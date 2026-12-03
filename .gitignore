@@ -73,3 +73,6 @@ docs/ai/*
 .codex/**/output/
 .reasonix/
 reasonix.toml
+# Built-in JDBC drivers
+!/drivers/
+!/drivers/*.jar
