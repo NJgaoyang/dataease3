@@ -173,7 +173,8 @@ public class UserService {
         long now=System.currentTimeMillis();
         user.setPasswordHash(passwords.encode(password)); user.setUpdatedAt(now); users.save(user);
         UserSecurityEntity state=securityState(userId);
-        TemporaryCredential.issue(state,now); state.setPasswordChangedAt(null); security.save(state);
+        TemporaryCredential.issue(state,now); state.setPasswordChangedAt(null);
+        state.setMfaFailedAttempts(0); state.setMfaFailureWindow(0); security.save(state);
         mfaChallenges.deleteByUserId(userId);
         sessions.revokeUser(userId);
         return new UserCredentialVO(userId.toString(),user.getAccount(),password,state.getTemporaryExpiresAt());

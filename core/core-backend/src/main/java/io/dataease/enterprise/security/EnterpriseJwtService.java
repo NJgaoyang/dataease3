@@ -37,9 +37,15 @@ public class EnterpriseJwtService {
 
     @Transactional
     public IssuedToken issue(Long userId, Long orgId, boolean mfaVerified, String ip, String userAgent) {
+        return issue(userId,orgId,mfaVerified,ip,userAgent,Long.MAX_VALUE);
+    }
+
+    @Transactional
+    public IssuedToken issue(Long userId, Long orgId, boolean mfaVerified, String ip, String userAgent, long notAfter) {
         long now = System.currentTimeMillis();
         long effectiveTtl = Math.max(300_000L, settings.longValue("security.session.ttlMillis", ttlMillis));
-        long expiresAt = now + effectiveTtl;
+        long expiresAt = Math.min(now+effectiveTtl,notAfter);
+        if(expiresAt<=now)throw new IllegalArgumentException("Session deadline expired");
         String sid = UUID.randomUUID().toString();
         UserSessionEntity session = new UserSessionEntity();
         session.setId(sid);

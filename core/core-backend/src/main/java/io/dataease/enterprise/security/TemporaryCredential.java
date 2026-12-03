@@ -33,11 +33,19 @@ public final class TemporaryCredential {
                 ||state.getTemporaryExpiresAt()>now&&state.getTemporarySession().isEmpty();
     }
 
+    /** Temporary credentials only authorize a short password-rotation session. */
+    public static long rotationDeadline(UserSecurityEntity state,long now){
+        if(!state.isMustChangePassword()||bootstrap(state))return Long.MAX_VALUE;
+        if(!mayLogin(state,now))throw new IllegalStateException("Temporary credential is no longer valid");
+        return Math.min(state.getTemporaryExpiresAt(),now+ROTATION_WINDOW);
+    }
+
     public static void consume(UserSecurityEntity state,String session,long now){
         if(!state.isMustChangePassword()||bootstrap(state))return;
         if(!mayLogin(state,now)||session==null||session.isBlank())throw new IllegalStateException("Temporary credential is no longer valid");
+        long deadline=rotationDeadline(state,now);
         state.setTemporarySession(session);
-        state.setTemporaryExpiresAt(Math.min(state.getTemporaryExpiresAt(),now+ROTATION_WINDOW));
+        state.setTemporaryExpiresAt(deadline);
     }
 
     public static boolean mayRotate(UserSecurityEntity state,String session,long now){

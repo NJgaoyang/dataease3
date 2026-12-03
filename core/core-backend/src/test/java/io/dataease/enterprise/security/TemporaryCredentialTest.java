@@ -21,6 +21,17 @@ class TemporaryCredentialTest {
         assertTrue(TemporaryCredential.mayLogin(state,2001));
         assertFalse(TemporaryCredential.mayLogin(state,2000+24*60*60_000L));
     }
+    @Test void rotationDeadlineNeverExtendsCredentialValidity(){
+        var state=new UserSecurityEntity();
+        state.setUserId(2L);
+        TemporaryCredential.issue(state,1000);
+        long expiry=state.getTemporaryExpiresAt();
+        assertEquals(1001+15*60_000L,TemporaryCredential.rotationDeadline(state,1001));
+        assertEquals(expiry,TemporaryCredential.rotationDeadline(state,expiry-1));
+        TemporaryCredential.consume(state,"session",expiry-1);
+        assertEquals(expiry,state.getTemporaryExpiresAt());
+        assertThrows(IllegalStateException.class,()->TemporaryCredential.rotationDeadline(state,expiry-1));
+    }
     @Test void legacySharedPasswordCannotBeUsedExceptBootstrapAdmin(){
         var state=new UserSecurityEntity();
         state.setUserId(2L);

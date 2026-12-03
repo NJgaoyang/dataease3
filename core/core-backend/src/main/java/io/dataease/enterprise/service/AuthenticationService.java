@@ -101,13 +101,17 @@ public class AuthenticationService {
 
         boolean mfaReady = state.isMfaEnabled() && StringUtils.isNotBlank(state.getMfaSecret());
         boolean mfaRequired = settings.boolValue("security.mfa.required", false) || state.isMfaEnabled();
-        EnterpriseJwtService.IssuedToken issued = jwt.issue(user.getId(), user.getDefaultOrgId(), !mfaRequired, ip(), userAgent());
+        long deadline=TemporaryCredential.rotationDeadline(state,now);
+        // A forced-rotation token is not an ordinary MFA-verified session.
+        EnterpriseJwtService.IssuedToken issued = state.isMustChangePassword()
+                ? jwt.issue(user.getId(),user.getDefaultOrgId(),false,ip(),userAgent(),deadline)
+                : jwt.issue(user.getId(),user.getDefaultOrgId(),!mfaRequired,ip(),userAgent());
 
         TemporaryCredential.consume(state,issued.sessionId(),now);
         if(state.isMustChangePassword())userSecurity.save(state);
 
         MfaItem mfa = null;
-        if (mfaRequired) {
+        if (mfaRequired && !state.isMustChangePassword()) {
             MfaChallengeEntity challenge = new MfaChallengeEntity();
             // Reuse the pending session identifier as the challenge key. The signed
             // pending JWT and challenge must belong to the same login attempt.
@@ -228,6 +232,7 @@ public class AuthenticationService {
     public void modifyInvalidPassword(ModifyPwdRequest request) {
         if (request == null) throw new IllegalArgumentException("密码请求不能为空");
         dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         Long currentUser = EnterpriseIdentityContext.require().userId();
         if (request.getUid() != null && !Objects.equals(currentUser, request.getUid())) throw access.forbidden();
         UserEntity user = users.findByIdForUpdate(currentUser).orElseThrow(access::forbidden);

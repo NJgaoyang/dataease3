@@ -20,6 +20,17 @@ class SessionRotationTest {
         verify(sessions,times(1)).save(any());
     }
 
+    @Test void restrictedSessionHonorsAbsoluteDeadline(){
+        var sessions=mock(UserSessionRepository.class);
+        var settings=mock(SecuritySettingService.class);
+        when(settings.longValue(anyString(),anyLong())).thenReturn(300000L);
+        var jwt=new EnterpriseJwtService(sessions,settings,"x".repeat(64),300000L);
+        long deadline=System.currentTimeMillis()+60000L;
+        var issued=jwt.issue(1L,2L,false,null,null,deadline);
+        assertEquals(deadline,issued.expiresAt());
+        verify(sessions).save(argThat(s->s.getExpiresAt()==deadline));
+    }
+
     @Test void incompleteMfaCannotConsumeSession(){
         var sessions=mock(UserSessionRepository.class);
         var jwt=new EnterpriseJwtService(sessions,mock(SecuritySettingService.class),"x".repeat(64),300000L);
