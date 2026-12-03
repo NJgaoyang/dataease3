@@ -41,7 +41,7 @@ public class FontSettingsManage {
     private DataSize multipartFileSize = DataSize.ofMegabytes(500);
     @Value("#{T(org.springframework.util.unit.DataSize).parse('${spring.servlet.multipart.max-request-size:500MB}')}")
     private DataSize multipartRequestSize = DataSize.ofMegabytes(500);
-    @Value("${dataease.path.font:/opt/dataease3.0/data/font/}")
+    @Value("${dataease.path.font:${dataease.path.data:${dataease.home:${user.dir}}/data}/font/}")
     private String path;
 
     public record Limits(long uploadBytes, long storageBytes) { }

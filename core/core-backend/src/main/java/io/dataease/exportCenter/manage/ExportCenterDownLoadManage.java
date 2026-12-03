@@ -115,7 +115,7 @@ public class ExportCenterDownLoadManage {
     @Value("${dataease.export.queue.size:100}")
     private int queueSize;
 
-    @Value("${dataease.path.exportData:/opt/dataease3.0/data/exportData/}")
+    @Value("${dataease.path.exportData:${dataease.path.data:${dataease.home:${user.dir}}/data}/export/}")
     private String exportData_path;
     @Value("${dataease.export.page.size:50000}")
     private Integer extractPageSize;

@@ -30,6 +30,16 @@ assert_absent "Removed external authentication implementation is still reference
 assert_absent "Removed SAML runtime is still referenced" -n -E 'org\.opensaml|<artifactId>opensaml-' -- ':(glob)**/src/main/**/*.java' ':(glob)**/pom.xml'
 assert_absent "Removed Redis implementation is still referenced by Java sources" -n -E 'org\.springframework\.data\.redis|io\.lettuce\.core|redis\.clients\.jedis|RedisCacheImpl|RedisCacheListener' -- '*.java'
 assert_absent "Removed external identity persistence is still referenced" -n -E 'UserIdentityEntity|UserIdentityRepository|core_user_identity' -- ':(glob)**/src/main/**/*.java'
+# Keep the known standalone path entry points free of fixed installation roots.
+assert_absent "Legacy fixed DataEase runtime path in storage entry point" -n -E '/opt/dataease3[.]0|"dataease3[.]0"' -- 'sdk/common/src/main/java/io/dataease/utils/ConfigUtils.java' 'sdk/common/src/main/java/io/dataease/constant/StaticResourceConstants.java' 'core/core-backend/src/main/java/io/dataease/standalone/StandalonePaths.java' 'core/core-backend/src/main/java/io/dataease/visualization/server/StaticResourceServer.java' 'core/core-backend/src/main/java/io/dataease/font/manage/FontManage.java' 'core/core-backend/src/main/java/io/dataease/font/manage/FontSettingsManage.java' 'core/core-backend/src/main/java/io/dataease/exportCenter/manage/ExportCenterManage.java' 'core/core-backend/src/main/java/io/dataease/exportCenter/manage/ExportCenterDownLoadManage.java' 'core/core-backend/src/main/java/io/dataease/share/manage/ShareSecretManage.java' 'core/core-backend/src/main/resources/logback-spring.xml' 'distribution/conf/*.yml' 'distribution/bin/*.sh'
+# Report additional legacy path references for review without rejecting historical SQL
+# or non-standalone profiles which are not part of this deployment.
+if git grep -n -E '/opt/dataease3[.]0|"dataease3[.]0"' -- 'core/core-backend/src/main/**/*.java' 'sdk/**/src/main/**/*.java'; then
+  echo "WARNING: review additional legacy runtime path references listed above" >&2
+else
+  scan_status=$?
+  [[ "$scan_status" == 1 ]] || exit "$scan_status"
+fi
 for file in distribution/conf/application.yml distribution/conf/jvm.options distribution/conf/logback-spring.xml; do
   [[ -s "$file" ]] || { echo "Missing runtime configuration: $file" >&2; exit 1; }
 done

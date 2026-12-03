@@ -71,7 +71,7 @@ public class ExportCenterManage implements BaseExportApi {
     private ExportCenterDownLoadManage exportCenterDownLoadManage;
     @Resource
     private SysParameterManage sysParameterManage;
-    @Value("${dataease.path.exportData:/opt/dataease3.0/data/exportData/}")
+    @Value("${dataease.path.exportData:${dataease.path.data:${dataease.home:${user.dir}}/data}/export/}")
     private String exportData_path;
     @Resource
     private ExportNodeIdentity exportNodeIdentity;

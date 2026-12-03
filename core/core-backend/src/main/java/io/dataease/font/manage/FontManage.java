@@ -37,7 +37,7 @@ import java.util.concurrent.Semaphore;
 @Component
 public class FontManage {
 
-    @Value("${dataease.path.font:/opt/dataease3.0/data/font/}")
+    @Value("${dataease.path.font:${dataease.path.data:${dataease.home:${user.dir}}/data}/font/}")
     private String path;
 
     @Resource
