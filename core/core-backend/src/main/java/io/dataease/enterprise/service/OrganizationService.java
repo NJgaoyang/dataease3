@@ -73,6 +73,8 @@ public class OrganizationService {
         Long parentId = request == null ? null : request.getPid();
         if (parentId == null || parentId == 0L) parentId = EnterpriseIdentityContext.require().organizationId();
         access.requireOrganizationAccess(parentId, true);
+        // Creation and deletion share the policy lock; verify the parent even for system admins.
+        access.requireOrganization(parentId);
         String name = requireName(request == null ? null : request.getName());
         if (organizations.findByNameAndParentId(name, parentId).isPresent()) throw new IllegalArgumentException("同级组织名称已存在");
         OrganizationEntity org = new OrganizationEntity();
@@ -130,7 +132,14 @@ public class OrganizationService {
     }
 
     public List<MountedVO> mounted(String keyword) {
-        return mountedChildren(null, keyword, new HashSet<>());
+        List<OrganizationEntity> visible = scopedOrganizations();
+        Set<Long> ids = visible.stream().map(OrganizationEntity::getId).collect(Collectors.toSet());
+        Map<Long, List<OrganizationEntity>> children = new HashMap<>();
+        for (OrganizationEntity org : visible) {
+            Long parent = ids.contains(org.getParentId()) ? org.getParentId() : null;
+            children.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(org);
+        }
+        return mountedChildren(null, keyword, children, new HashSet<>());
     }
 
     public List<Long> logScope() {
@@ -251,15 +260,21 @@ public class OrganizationService {
         OrgPageVO vo = new OrgPageVO(); vo.setId(org.getId()); vo.setName(org.getName());
         vo.setCreateTime(org.getCreatedAt()); vo.setReadOnly(false); vo.setChildren(new ArrayList<>()); return vo;
     }
-    private MountedVO mounted(OrganizationEntity org, String keyword, Set<Long> path) {
-        Set<Long> next = new HashSet<>(path); next.add(org.getId());
-        MountedVO vo = new MountedVO(); vo.setId(org.getId()); vo.setName(org.getName()); vo.setReadOnly(false);
-        vo.setChildren(mountedChildren(org.getId(), keyword, next)); vo.setLeaf(vo.getChildren().isEmpty()); return vo;
-    }
-    private List<MountedVO> mountedChildren(Long parentId, String keyword, Set<Long> path) {
-        return scopedOrganizations().stream().filter(o -> Objects.equals(o.getParentId(), parentId) && !path.contains(o.getId()))
-                .filter(o -> StringUtils.isBlank(keyword) || StringUtils.containsIgnoreCase(o.getName(), keyword) || parentId != null)
-                .map(o -> mounted(o, keyword, path)).toList();
+    private List<MountedVO> mountedChildren(Long parentId, String keyword,
+                                            Map<Long, List<OrganizationEntity>> children, Set<Long> path) {
+        List<MountedVO> result = new ArrayList<>();
+        for (OrganizationEntity org : children.getOrDefault(parentId, List.of())) {
+            if (!path.add(org.getId())) continue;
+            List<MountedVO> descendants = mountedChildren(org.getId(), keyword, children, path);
+            path.remove(org.getId());
+            if (StringUtils.isNotBlank(keyword) && !StringUtils.containsIgnoreCase(org.getName(), keyword)
+                    && descendants.isEmpty()) continue;
+            MountedVO vo = new MountedVO();
+            vo.setId(org.getId()); vo.setName(org.getName()); vo.setReadOnly(false);
+            vo.setChildren(descendants); vo.setLeaf(descendants.isEmpty());
+            result.add(vo);
+        }
+        return result;
     }
     private SysOrgMemberVO member(UserEntity user, Long orgId) {
         SysOrgMemberVO vo = new SysOrgMemberVO(); vo.setId(user.getId()); vo.setAccount(user.getAccount());
@@ -276,7 +291,7 @@ public class OrganizationService {
     }
     private String requireName(String name) { if (StringUtils.isBlank(name)) throw new IllegalArgumentException("组织名称不能为空"); return name.trim(); }
     private <T> PageResult<T> page(List<T> values, int page, int size) {
-        int p=Math.max(1,page), s=Math.max(1,Math.min(500,size)); int from=Math.min((p-1)*s,values.size()),to=Math.min(from+s,values.size());
+        int p=Math.max(1,page), s=Math.max(1,Math.min(500,size)); int from=(int)Math.min((long)(p-1)*s,values.size()),to=(int)Math.min((long)from+s,values.size());
         return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));
     }
 }

@@ -320,5 +320,5 @@ public class UserService {
     }
     private String requireInitialPassword() { if(StringUtils.isBlank(initialPassword))throw new IllegalStateException("dataease.security.initial-user-password is not configured");passwordPolicy.validateInitial(initialPassword);return initialPassword; }
     private String required(String value,String message){if(StringUtils.isBlank(value))throw new IllegalArgumentException(message);return value.trim();}
-    private <T> PageResult<T> slice(List<T> values,int page,int size){int p=Math.max(1,page),s=Math.max(1,Math.min(500,size));int from=Math.min((p-1)*s,values.size()),to=Math.min(from+s,values.size());return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));}
+    private <T> PageResult<T> slice(List<T> values,int page,int size){int p=Math.max(1,page),s=Math.max(1,Math.min(500,size));int from=(int)Math.min((long)(p-1)*s,values.size()),to=(int)Math.min((long)from+s,values.size());return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));}
 }

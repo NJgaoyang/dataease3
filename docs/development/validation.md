@@ -41,7 +41,7 @@
 - 后端局部编译可使用 `mvn -f core/core-backend/pom.xml compile -Pstandalone`，前提是父 POM、SDK 和所需前端产物已就绪。Maven 生命周期可能复制资源、生成 Q 类和 flattened POM；它不是无副作用的语法检查。
 - `standalone` 默认启用；`desktop` 使用桌面配置；`distributed` 需要相应依赖并排除替补权限代码。以实际 POM 为准，不使用未定义的 Profile。
 - 前端 Maven 当前固定执行 `build:distributed`，不要认为后端 `-Pdesktop` 或 `-Pstandalone` 会自动切换前端模式。
-- 后端 Surefire 当前有显式 `<skip>true</skip>`。普通 `mvn test` 成功不代表测试执行；必须核对有效配置、实际日志和本次生成的测试报告。不要假定添加 `-DskipTests=false` 就能覆盖该配置。
+- 后端 POM 当前 Surefire 的 `<skip>` 配置为 `false`；仍须核对所选 Profile 的有效 POM、命令行参数、实际日志和本次生成的测试报告，不得仅凭 `mvn test` 成功判断测试已执行。
 - 行为测试需要启用时，先确认可行的项目测试入口；若需调整构建配置，保持改动明确且符合任务范围。无法执行时说明原因，不把编译结果写成测试通过。
 - 不默认执行 `mvn clean`：前端 Maven clean 会清理依赖和锁文件，后端部分 Profile 会清理生成的静态资源。只在确实需要清理时使用。
 - 不直接修改已有 SDK 二进制或生成类来绕过编译错误；修复源码及依赖关系后重新生成。

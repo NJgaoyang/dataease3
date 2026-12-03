@@ -175,7 +175,7 @@ public class AuthenticationService {
         if(orgId==null||!identity.mfaVerified())throw access.forbidden();
         // Serialize with organization membership mutations, then check the
         // existing session and user state before consuming the session once.
-        dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         access.requireFreshActor(identity);
         var user=users.findByIdForUpdate(identity.userId()).orElseThrow(access::forbidden);
         if(!user.isEnabled()||user.isLocked()||security(user.getId()).isMustChangePassword())throw access.forbidden();

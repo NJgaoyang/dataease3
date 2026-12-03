@@ -356,8 +356,19 @@ public class ResourceAuthorizationService {
         String type=type(request.getFlag());
         requireAuthorize(type,request.getId());
         Long org=EnterpriseIdentityContext.require().organizationId();
-        return permissionView(grants.findByResourceTypeAndResourceId(type,request.getId()).stream()
-                .filter(g->g.getOrganizationId()==null||Objects.equals(g.getOrganizationId(),org)).toList());
+        requireSubjectDirectoryAccess();
+        String subject=subjectType(request.getType());
+        List<ResourceGrantEntity> values=grants.findByResourceTypeAndResourceId(type,request.getId()).stream()
+                .filter(g->subject.equals(g.getSubjectType()))
+                .filter(g->g.getOrganizationId()==null||Objects.equals(g.getOrganizationId(),org)).toList();
+        PermissionVO vo=new PermissionVO();
+        vo.setPermissions(values.stream().filter(g->Objects.equals(g.getOrganizationId(),org))
+                .map(this::subjectPermissionItem).toList());
+        // Global grants cannot be revoked by the organization-scoped editor.
+        vo.setPermissionOrigins(values.stream().filter(g->g.getOrganizationId()==null)
+                .map(g->new PermissionOrigin(g.getSubjectId(),subjectName(g),"ROLE".equals(subject)?1:0,
+                        List.of(subjectPermissionItem(g)))).toList());
+        return vo;
     }
 
     @Transactional
@@ -527,6 +538,7 @@ public class ResourceAuthorizationService {
     }
     private PermissionVO permissionView(List<ResourceGrantEntity> values){PermissionVO vo=new PermissionVO();vo.setPermissions(values.stream().map(this::permission).toList());vo.setPermissionOrigins(values.stream().map(g->new PermissionOrigin(g.getSubjectId(),subjectName(g),g.getSubjectType().equals("ROLE")?1:0,List.of(permission(g)))).toList());return vo;}
     private PermissionItem permission(ResourceGrantEntity grant){PermissionItem item=new PermissionItem();item.setId(grant.getResourceId());item.setWeight(grant.getPermissionWeight());item.setExt(grant.getPermissionExt());item.setOid(grant.getOrganizationId());return item;}
+    private PermissionItem subjectPermissionItem(ResourceGrantEntity grant){PermissionItem item=permission(grant);item.setId(grant.getSubjectId());return item;}
     private String subjectName(ResourceGrantEntity g){return "ROLE".equals(g.getSubjectType())?roles.findById(g.getSubjectId()).map(RoleEntity::getName).orElse(""):users.findById(g.getSubjectId()).map(UserEntity::getName).orElse("");}
     private ResourceVO resource(ResourceEntity entity,boolean disabled){ResourceVO vo=new ResourceVO();vo.setId(entity.getResourceId());vo.setName(entity.getName());vo.setLeaf(entity.isLeaf());vo.setExtraFlag(entity.getExtraFlag());vo.setDisabled(disabled);vo.setChildren(new ArrayList<>());return vo;}
     private void flatten(ResourceVO node,List<ResourceItemVO> out){ResourceItemVO item=new ResourceItemVO();item.setId(node.getId());item.setName(node.getName());out.add(item);if(node.getChildren()!=null)node.getChildren().forEach(c->flatten(c,out));}
