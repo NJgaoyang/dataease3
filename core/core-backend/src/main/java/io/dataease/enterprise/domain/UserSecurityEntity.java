@@ -13,4 +13,6 @@ public class UserSecurityEntity {
     @Column(name = "password_changed_at") private Long passwordChangedAt;
     @Column(name = "mfa_secret", length = 1024) private String mfaSecret;
     @Column(name = "mfa_enabled", nullable = false) private boolean mfaEnabled;
+    @Column(name = "mfa_failed_attempts", nullable = false) private int mfaFailedAttempts;
+    @Column(name = "mfa_failure_window", nullable = false) private long mfaFailureWindow;
 }

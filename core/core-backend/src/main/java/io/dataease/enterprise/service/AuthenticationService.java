@@ -121,7 +121,7 @@ public class AuthenticationService {
         return new LoginResult(issued, mfa, invalidPassword(user.getId(), state));
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = FailedMfaException.class)
     public LoginResult completeMfa(MfaLoginDTO request) {
         if (request == null || request.getId() == null || StringUtils.isBlank(request.getChallenge())) {
             throw forbidden("MFA请求无效");
@@ -141,7 +141,34 @@ public class AuthenticationService {
                 .orElseThrow(() -> forbidden("MFA挑战已过期"));
         UserSecurityEntity state = security(user.getId());
         String secret = protector.reveal(state.getMfaSecret());
-        if (StringUtils.isBlank(secret) || !totp.verify(secret, request.getCode())) throw forbidden("MFA验证码错误");
+        long now=System.currentTimeMillis();
+        int limit=Math.max(3,settings.intValue("security.mfa.maxFailures",5));
+        long window=Math.max(60_000L,settings.longValue("security.login.lockMillis",lockMillis));
+        if (state.getMfaFailureWindow()<=0 || now-state.getMfaFailureWindow()>=window) {
+            state.setMfaFailureWindow(now);
+            state.setMfaFailedAttempts(0);
+        }
+        if (StringUtils.isBlank(secret) || !totp.verify(secret, request.getCode())) {
+            challenge.setFailedAttempts(challenge.getFailedAttempts()+1);
+            state.setMfaFailedAttempts(state.getMfaFailedAttempts()+1);
+            if (challenge.getFailedAttempts()>=limit) {
+                challenge.setUsedAt(now);
+                jwt.revoke(identity.sessionId());
+            }
+            if (state.getMfaFailedAttempts()>=limit) {
+                user.setLocked(true);
+                user.setLockedUntil(now+window);
+                user.setUpdatedAt(now);
+                users.save(user);
+                jwt.revokeUser(user.getId());
+            }
+            challenges.saveAndFlush(challenge);
+            userSecurity.saveAndFlush(state);
+            throw new FailedMfaException("MFA验证码错误或尝试次数已达上限");
+        }
+        state.setMfaFailedAttempts(0);
+        state.setMfaFailureWindow(0);
+        userSecurity.save(state);
         if (!state.isMfaEnabled()) {
             if (!settings.boolValue("security.mfa.required", false)) throw forbidden("MFA未启用");
             state.setMfaEnabled(true);
@@ -352,6 +379,13 @@ public class AuthenticationService {
             setCategory(source.getCategory());
             setMessageKey(source.getMessageKey());
             setArgs(source.getArgs());
+        }
+    }
+
+    /** Persist failed attempts even when the HTTP request is rejected. */
+    private static final class FailedMfaException extends DEException {
+        private FailedMfaException(String message) {
+            super(ResultCode.PERMISSION_NO_ACCESS.code(),message);
         }
     }
 

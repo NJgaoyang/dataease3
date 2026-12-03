@@ -94,7 +94,7 @@ public class SysVariableService {
         access.requireSystemAdmin();Long variableId=request==null?null:request.getSysVariableId();
         List<SysVariableValueDto> result=(variableId==null?values.findAll():values.findByVariableIdOrderByIdAsc(variableId)).stream()
                 .filter(v->request==null||StringUtils.isBlank(request.getValue())||StringUtils.containsIgnoreCase(v.getValue(),request.getValue())).map(this::toDto).toList();
-        int p=Math.max(1,page),s=Math.max(1,Math.min(500,size)),from=Math.min((p-1)*s,result.size()),to=Math.min(from+s,result.size());
+        int p=Math.max(1,page),s=Math.max(1,Math.min(500,size)),from=(int)Math.min((long)(p-1)*s,result.size()),to=(int)Math.min((long)from+s,result.size());
         return new PageResult<>(result.subList(from,to),(long)result.size(),PageRequest.of(p-1,s));
     }
 
@@ -291,7 +291,13 @@ public class SysVariableService {
                     throw new IllegalArgumentException("数值变量超出范围");
             }catch(NumberFormatException e){throw new IllegalArgumentException("数值变量格式错误",e);}
         }else if("time".equalsIgnoreCase(variable.getType())){
-            if(StringUtils.isBlank(item.getVariableValue())||item.getVariableValue().length()>32)throw new IllegalArgumentException("时间变量格式错误");
+            var time=parseTime(item.getVariableValue());
+            var start=optionalTime(variable.getStartTime());
+            var end=optionalTime(variable.getEndTime());
+            validateTimeRange(start,end);
+            if(start!=null&&time.isBefore(start)||end!=null&&time.isAfter(end))
+                throw new IllegalArgumentException("时间变量超出范围");
+            item.setVariableValue(TIME_FORMAT.format(time));
         }else throw new IllegalArgumentException("未知变量类型");
     }
 
@@ -305,11 +311,27 @@ public class SysVariableService {
         if(resolved.length()>2048)throw new IllegalArgumentException("系统变量值超出长度限制");
         return resolved;
     }
+    private static final java.time.format.DateTimeFormatter TIME_FORMAT =
+            java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss",Locale.ROOT)
+                    .withResolverStyle(java.time.format.ResolverStyle.STRICT);
+    static java.time.LocalDateTime parseTime(String value){
+        if(StringUtils.isBlank(value))throw new IllegalArgumentException("时间变量不能为空");
+        try{return java.time.LocalDateTime.parse(value.trim(),TIME_FORMAT);}
+        catch(java.time.format.DateTimeParseException e){throw new IllegalArgumentException("时间格式必须为 yyyy-MM-dd HH:mm:ss",e);}
+    }
+    private static java.time.LocalDateTime optionalTime(String value){
+        return StringUtils.isBlank(value)?null:parseTime(value);
+    }
+    static void validateTimeRange(java.time.LocalDateTime start,java.time.LocalDateTime end){
+        if(start!=null&&end!=null&&start.isAfter(end))throw new IllegalArgumentException("时间变量范围无效");
+    }
     private void validate(SysVariableDto dto,boolean id){
         if(dto==null||id&&dto.getId()==null||StringUtils.isBlank(dto.getName())||dto.getName().trim().length()>128
                 ||StringUtils.isBlank(dto.getType())||!Set.of("text","num","time").contains(dto.getType().trim().toLowerCase(Locale.ROOT)))
             throw new IllegalArgumentException("系统变量参数不完整");
         if(dto.getMin()!=null&&dto.getMax()!=null&&dto.getMin()>dto.getMax())throw new IllegalArgumentException("变量范围无效");
+        if("time".equalsIgnoreCase(dto.getType().trim()))
+            validateTimeRange(optionalTime(dto.getStartTime()),optionalTime(dto.getEndTime()));
     }
     private void validateValue(SysVariableEntity variable,SysVariableValueDto dto){
         if(!"text".equalsIgnoreCase(variable.getType())||StringUtils.isBlank(dto.getValue())||dto.getValue().length()>1024||

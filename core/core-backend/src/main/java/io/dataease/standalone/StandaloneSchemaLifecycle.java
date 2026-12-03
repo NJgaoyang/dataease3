@@ -84,6 +84,9 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureLineageProjectionIndex(lockConnection);
                 ensureLineageGraphIndex(lockConnection);
                 ensureDataPolicyRevision(lockConnection);
+                ensureSecurityColumn(lockConnection,"core_mfa_challenge","failed_attempts","INT NOT NULL DEFAULT 0");
+                ensureSecurityColumn(lockConnection,"core_user_security","mfa_failed_attempts","INT NOT NULL DEFAULT 0");
+                ensureSecurityColumn(lockConnection,"core_user_security","mfa_failure_window","BIGINT NOT NULL DEFAULT 0");
                 configureActions(properties,null);
             }
         } catch (Exception e) {
@@ -113,6 +116,22 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
         properties.put("jakarta.persistence.schema-generation.scripts.create-target",baseline.toUri().toString());
         properties.put("hibernate.hbm2ddl.delimiter",";");
         properties.put("hibernate.hbm2ddl.schema-generation.script.append",false);
+    }
+
+    // Only fixed internal identifiers and DDL literals are passed by the startup lifecycle.
+    private static void ensureSecurityColumn(Connection connection,String table,String column,String definition) throws SQLException {
+        try (PreparedStatement statement=connection.prepareStatement(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?")) {
+            statement.setString(1,table);
+            statement.setString(2,column);
+            try (ResultSet result=statement.executeQuery()) {
+                if(!result.next())throw new SQLException("Cannot inspect security schema");
+                if(result.getInt(1)!=0)return;
+            }
+        }
+        try (Statement statement=connection.createStatement()) {
+            statement.executeUpdate("ALTER TABLE "+table+" ADD COLUMN "+column+" "+definition);
+        }
     }
 
     private static void ensureResourceOrganizationColumn(Connection connection) throws SQLException {

@@ -12,4 +12,5 @@ public class MfaChallengeEntity {
     @Column(name = "user_id", nullable = false) private Long userId;
     @Column(name = "expires_at", nullable = false) private long expiresAt;
     @Column(name = "used_at") private Long usedAt;
+    @Column(name = "failed_attempts", nullable = false) private int failedAttempts;
 }
