@@ -55,7 +55,7 @@ else
 fi
 if [[ "${1:-}" == --release ]]; then
   bash scripts/generate-frontend-locks.sh --check
-  echo "Frontend and source inputs verified. Maven runtime driver resolution and database acceptance are separate."
+  echo "Frontend and source inputs verified. Local JDBC inputs and runtime driver loading are checked by package.sh; database acceptance is separate."
 else
   echo "Static source checks passed; compile and runtime validation are separate."
 fi

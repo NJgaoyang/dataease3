@@ -57,6 +57,27 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);if (!(a===20&&
 # Always perform the offline source checks before resolving dependencies.
 bash "$ROOT/scripts/verify-standalone-source.sh"
 bash "$ROOT/scripts/test-standalone-lineage.sh"
+# Local vendor JDBC inputs: fail before expensive frontend/backend builds.
+DRIVER_DIR="$ROOT/drivers"
+BUILTIN_DRIVER_NAMES=(
+  DmJdbcDriver18.jar
+  ImpalaJDBC42-2.6.26.1031.jar
+  clickhouse-jdbc-0.4.6.jar
+  db2jcc-db2jcc4.jar
+  gaussdbjdbc.jar
+  kingbase8-9.0.1.jar
+  mariadb-java-client-3.3.7.jar
+  mssql-jdbc-13.4.0.jre11.jar
+  ojdbc10-19.19.0.0.jar
+  postgresql-42.7.11.jar
+  redshift-jdbc42-2.1.0.34.jar
+)
+for name in "${BUILTIN_DRIVER_NAMES[@]}"; do
+  [[ -f "$DRIVER_DIR/$name" && ! -L "$DRIVER_DIR/$name" && -s "$DRIVER_DIR/$name" ]] || {
+    echo "Missing or invalid local JDBC driver: $DRIVER_DIR/$name" >&2
+    exit 1
+  }
+done
 echo "[1/6] prepare frontend dependencies"
 if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
   if [[ "${DATAEASE_REQUIRE_LOCKS:-0}" == 1 ]]; then
@@ -134,8 +155,21 @@ mvn -f "$BACK/pom.xml" dependency:copy-dependencies \
   -DoutputDirectory="$DIST_ROOT/lib" \
   -DexcludeArtifactIds=core-backend
 
-# All built-in drivers and their dependencies come from Maven's runtime graph.
-# Do not copy arbitrary JARs from the source checkout or download from GitHub.
+# Use only the explicitly listed local vendor drivers. Never download or restore them.
+# Remove Maven copies of these connector families before using the local files.
+for name in "${BUILTIN_DRIVER_NAMES[@]}"; do
+  family="$(sed -E 's/-[0-9].*\.jar$|\.jar$//' <<< "$name")"
+  for existing in "$DIST_ROOT/lib/$family.jar" "$DIST_ROOT/lib/$family"-[0-9]*.jar; do
+    [[ ! -f "$existing" ]] || rm -- "$existing"
+  done
+  cp -- "$DRIVER_DIR/$name" "$DIST_ROOT/lib/$name"
+done
+# DB2's Maven artifact uses a different basename from the original vendor file.
+for existing in "$DIST_ROOT/lib"/jcc-[0-9]*.jar; do
+  [[ ! -f "$existing" ]] || rm -- "$existing"
+done
+# Record the exact local inputs included in this release.
+(cd "$DIST_ROOT/lib" && sha256sum "${BUILTIN_DRIVER_NAMES[@]}") > "$DIST_ROOT/licenses/builtin-drivers.sha256"
 # Verify every declared built-in class against the assembled runtime classpath.
 java --class-path "$DIST_ROOT/lib/*" "$ROOT/scripts/VerifyJdbcDrivers.java"
 

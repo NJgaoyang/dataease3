@@ -36,7 +36,7 @@
 如果验证发现遗留引用或不兼容，针对证据修复，而不是恢复超出产品范围的功能。
 
 ## 本地验收顺序（不触发远程 CI）
-1. 在自己的 fork 的 dev20261203 分支拉取代码，执行 `bash package.sh`。构建通过 Maven 解析全部固定 JDBC 依赖，自动准备并核验前端锁，最后校验发行包 JDBC 类，不需要连接数据库或手动恢复驱动。
+1. 在自己的 fork 的 dev20261203 分支拉取代码，执行 `bash package.sh`。构建读取本地 drivers/ 中的原内置厂商 JDBC JAR，MySQL/H2/SQLite 由 Maven 提供，自动准备并核验前端锁，最后校验发行包 JDBC 类，不需要连接数据库。
 2. 构建后检查实际 Maven dependency:tree / dependency:analyze、前端依赖图及编译和回归报告；针对实际错误进行必要修正。
 3. 把正式 TAR 解压到独立安装目录，配置隔离的空 MySQL 8 元数据库，启动并审核生成的 data/schema/mysql8-baseline.sql（不需要回填源码或重新打包）。
 4. 使用同一个正式 TAR 在第二个空测试库复核初始化与重启，验证上述权限矩阵、StarRocks 和原社区版功能。
