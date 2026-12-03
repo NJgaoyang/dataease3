@@ -33,25 +33,30 @@ assert_absent "Removed external identity persistence is still referenced" -n -E 
 for file in distribution/conf/application.yml distribution/conf/jvm.options distribution/conf/logback-spring.xml; do
   [[ -s "$file" ]] || { echo "Missing runtime configuration: $file" >&2; exit 1; }
 done
-missing=0
-for file in core/core-frontend/package-lock.json core/core-frontend/flushbonading/package-lock.json distribution/conf/schema/baseline.sql; do
-  if [[ ! -s "$file" ]]; then echo "LOCAL VALIDATION REQUIRED: $file is not generated"; missing=1; fi
-done
-if [[ "${1:-}" == --release ]]; then
-  [[ "$missing" == 0 ]] || { echo "Release inputs are incomplete" >&2; exit 1; }
-  bash scripts/restore-builtin-drivers.sh --release
-  bash scripts/generate-frontend-locks.sh --check
-  # A reviewed baseline is still required to pass a clean MySQL startup.
-  grep -Eiq '^[[:space:]]*create[[:space:]]+table[[:space:]]' distribution/conf/schema/baseline.sql ||
+# A schema baseline is optional: the first startup creates an empty MySQL
+# schema from current JPA metadata. SQL upgrades still need their reviewed
+# pre-upgrade baseline for an empty installation.
+baseline=distribution/conf/schema/baseline.sql
+if [[ -e "$baseline" || -L "$baseline" ]]; then
+  [[ -f "$baseline" && ! -L "$baseline" && -s "$baseline" && -r "$baseline" ]] ||
+    { echo "Invalid optional baseline: $baseline" >&2; exit 1; }
+  grep -Eiq '^[[:space:]]*create[[:space:]]+table[[:space:]]' "$baseline" ||
     { echo "Baseline has no CREATE TABLE statements" >&2; exit 1; }
-  if grep -Eiq '^[[:space:]]*(drop|truncate|delete)[[:space:]]' distribution/conf/schema/baseline.sql; then
+  if grep -Eiq '^[[:space:]]*(drop|truncate|delete)[[:space:]]' "$baseline"; then
     echo "Baseline contains destructive statements" >&2; exit 1
   fi
-  for file in core/core-frontend/package-lock.json core/core-frontend/flushbonading/package-lock.json distribution/conf/schema/baseline.sql; do
-    git ls-files --error-unmatch "$file" >/dev/null || { echo "Release input not tracked: $file" >&2; exit 1; }
-    git diff --quiet HEAD -- "$file" || { echo "Commit reviewed release input: $file" >&2; exit 1; }
-  done
-  echo "Release inputs are present and tracked; clean database and runtime validation are still required."
+else
+  shopt -s nullglob
+  migrations=(distribution/conf/schema/*.sql)
+  shopt -u nullglob
+  (( ${#migrations[@]} == 0 )) ||
+    { echo "SQL upgrades require a compatible pre-upgrade baseline for fresh installations" >&2; exit 1; }
+  echo "No optional SQL baseline: empty MySQL databases initialize automatically at first startup."
+fi
+if [[ "${1:-}" == --release ]]; then
+  bash scripts/restore-builtin-drivers.sh --check-prepared
+  bash scripts/generate-frontend-locks.sh --check
+  echo "Build inputs verified. Database startup and runtime acceptance are separate."
 else
   echo "Static source checks passed; compile and runtime validation are separate."
 fi

@@ -36,13 +36,11 @@
 如果验证发现遗留引用或不兼容，针对证据修复，而不是恢复超出产品范围的功能。
 
 ## 本地验收顺序（不触发远程 CI）
-1. 在自己的 fork 的 dev20261130 分支拉取代码，执行 `bash scripts/verify-standalone-source.sh`。
-2. 使用真实 npm registry 生成两个 package-lock.json，并执行 `bash scripts/generate-frontend-locks.sh --check`。
-3. 在 JDK 21、Maven 3.9+、受支持 Node.js 环境执行 `bash package.sh`。
-4. 构建后检查实际 Maven dependency:tree / dependency:analyze、前端依赖图及编译和回归报告；针对实际错误进行必要修正。
-5. 把包安装在新目录，配置隔离的空 MySQL 8 元数据库，启动并审核生成的 data/schema/mysql8-baseline.sql。
-6. 将审核后的 DDL 放入 distribution/conf/schema/baseline.sql；提交真实依赖锁和 DDL，执行 `bash scripts/verify-standalone-source.sh --release`。
-7. 重新打包，在第二个空测试库重放正式基线，验证启动、重启、上述权限矩阵、StarRocks 和原社区版功能。
+1. 在自己的 fork 的 dev20261203 分支拉取代码，执行 `bash package.sh`。构建自动准备并核验固定 JDBC 输入和前端依赖锁，不需要连接数据库。
+2. 构建后检查实际 Maven dependency:tree / dependency:analyze、前端依赖图及编译和回归报告；针对实际错误进行必要修正。
+3. 把正式 TAR 解压到独立安装目录，配置隔离的空 MySQL 8 元数据库，启动并审核生成的 data/schema/mysql8-baseline.sql（不需要回填源码或重新打包）。
+4. 使用同一个正式 TAR 在第二个空测试库复核初始化与重启，验证上述权限矩阵、StarRocks 和原社区版功能。
+5. 后续如引入版本化 SQL 升级脚本，由版本维护者同时提供并验证相容的升级前基线；已有库继续校验迁移记录和实体结构。
 
 不使用虚构的依赖锁或手写占位 DDL；不得指向生产数据库进行首次初始化。
 仅以实际构建、启动及验收结果作为正式发布的判断依据。

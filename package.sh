@@ -7,19 +7,10 @@ VERSION="$(sed -n 's/.*<dataease.version>\([^<]*\)<\/dataease.version>.*/\1/p' "
 
 FRONT="$ROOT/core/core-frontend"
 BACK="$ROOT/core/core-backend"
-# Production is the only published TAR. A schema bootstrap candidate stays in a separate local directory.
-case "${1:-}" in
-  "") CANDIDATE=0 ;;
-  --schema-candidate) CANDIDATE=1 ;;
-  *) echo "Usage: $0 [--schema-candidate]" >&2; exit 2 ;;
-esac
+# One production build; database initialization belongs to runtime startup.
+[[ $# == 0 ]] || { echo "Usage: $0" >&2; exit 2; }
 FINAL_DIST_ROOT="$ROOT/target/dataease-$VERSION"
 ARCHIVE="$ROOT/target/dataease-$VERSION-bin.tar.gz"
-if (( CANDIDATE )); then
-  FINAL_DIST_ROOT="$ROOT/target/schema-candidate/dataease-$VERSION"
-  ARCHIVE="$ROOT/target/schema-candidate/dataease-$VERSION-bin.tar.gz"
-  mkdir -p "$ROOT/target/schema-candidate"
-fi
 
 command -v java >/dev/null || { echo "Java 21 is required" >&2; exit 1; }
 command -v mvn >/dev/null || { echo "Maven 3.9+ is required" >&2; exit 1; }
@@ -64,13 +55,10 @@ grep -qE 'Apache Maven (3\.(9|[1-9][0-9])\.|[4-9][0-9]*\.)' <<< "$maven_version"
 node -e 'const [a,b]=process.versions.node.split(".").map(Number);if (!(a===20&&b>=19||a===22&&b>=12||a>=24)) {console.error("Node 20.19+, 22.12+, or 24+ required");process.exit(1)}'
 
 # Always perform the offline source checks before resolving dependencies.
-if (( CANDIDATE )); then
-  bash "$ROOT/scripts/verify-standalone-source.sh"
-else
-  bash "$ROOT/scripts/verify-standalone-source.sh" --release
-fi
+bash "$ROOT/scripts/verify-standalone-source.sh"
 bash "$ROOT/scripts/test-standalone-lineage.sh"
-echo "[1/6] prepare frontend dependencies"
+echo "[1/6] prepare JDBC and frontend dependencies"
+bash "$ROOT/scripts/restore-builtin-drivers.sh" --prepare
 if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
   if [[ "${DATAEASE_REQUIRE_LOCKS:-0}" == 1 ]]; then
     echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
@@ -79,7 +67,7 @@ if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock
   echo "Warning: creating missing frontend lockfiles; commit both files to reproduce this dependency set" >&2
   bash "$ROOT/scripts/generate-frontend-locks.sh" --missing-only
 fi
-bash "$ROOT/scripts/generate-frontend-locks.sh" --check
+bash "$ROOT/scripts/verify-standalone-source.sh" --release
 (cd "$FRONT" && npm ci --include=dev --no-audit --no-fund)
 [[ -x "$FRONT/node_modules/.bin/vite" ]] || {
   echo "Vite was not installed under $FRONT/node_modules/.bin" >&2
@@ -147,11 +135,12 @@ mvn -f "$BACK/pom.xml" dependency:copy-dependencies \
   -DoutputDirectory="$DIST_ROOT/lib" \
   -DexcludeArtifactIds=core-backend
 
-# DataEase keeps vendor JDBC drivers outside Maven. Production distribution flattens
-# them into lib/ so there is only one runtime JAR directory.
-if [[ -d "$ROOT/drivers" ]]; then
-  while IFS= read -r -d '' driver; do
-    name="$(basename "$driver")"
+# Only pinned, verified built-in drivers prepared for this build are eligible.
+# Retain the Maven-managed version if that driver family is already supplied.
+bash "$ROOT/scripts/restore-builtin-drivers.sh" --check-prepared
+while read -r hash name extra; do
+    [[ -z "$hash" || "$hash" == \#* ]] && continue
+    driver="$ROOT/target/builtin-drivers/$name"
     # Prefer the Maven-managed version of a vendor driver if already present.
     family="$(sed -E 's/-[0-9].*\.jar$//' <<< "$name")"
     if [[ "$family" != "$name" ]] && compgen -G "$DIST_ROOT/lib/$family-[0-9]*.jar" >/dev/null; then
@@ -161,16 +150,10 @@ if [[ -d "$ROOT/drivers" ]]; then
     else
       cp "$driver" "$DIST_ROOT/lib/$name"
     fi
-  done < <(find "$ROOT/drivers" -maxdepth 1 -type f -name '*.jar' -print0)
-fi
+done < "$ROOT/drivers/builtin-drivers.manifest"
 
-# Verify the declared built-in classes against the exact runtime classpath,
-# not just a self-generated list of whichever JARs happen to be present.
-if (( CANDIDATE )); then
-  echo "Schema candidate only: JDBC release gate deferred until reviewed drivers are present."
-else
-  java --class-path "$DIST_ROOT/lib/*" "$ROOT/scripts/VerifyJdbcDrivers.java"
-fi
+# Verify every declared built-in class against the assembled runtime classpath.
+java --class-path "$DIST_ROOT/lib/*" "$ROOT/scripts/VerifyJdbcDrivers.java"
 
 # Record the exact runtime JAR set. check-env.sh uses this to reject stale JARs
 # left behind when a new distribution is extracted over an older installation.
@@ -179,6 +162,7 @@ find "$DIST_ROOT/lib" -maxdepth 1 -type f -name '*.jar' -printf '%f\n' | LC_ALL=
 
 mvn -f "$BACK/pom.xml" dependency:list -DincludeScope=runtime -DoutputFile="$ROOT/target/dependency-list.txt" -DappendOutput=false
 cp "$ROOT/target/dependency-list.txt" "$DIST_ROOT/licenses/dependency-list.txt"
+cp "$ROOT/drivers/builtin-drivers.manifest" "$DIST_ROOT/licenses/builtin-drivers.manifest"
 cp "$ROOT/distribution/README.md" "$DIST_ROOT/README.md"
 cp "$ROOT/distribution/RELEASE-ACCEPTANCE.md" "$DIST_ROOT/RELEASE-ACCEPTANCE.md"
 cp "$ROOT/distribution/SOURCE-CLOSEOUT.md" "$DIST_ROOT/SOURCE-CLOSEOUT.md"
@@ -206,6 +190,20 @@ tar -czf "$STAGING/$archive_name" -C "$STAGING" "dataease-$VERSION"
 ( cd "$STAGING" && sha256sum "$archive_name" > "$archive_name.sha256" && sha256sum --check --strict "$archive_name.sha256" )
 # Refuse to replace an existing symlink or an actual running installation.
 [[ ! -L "$FINAL_DIST_ROOT" ]] || { echo "Refusing to replace symlink: $FINAL_DIST_ROOT" >&2; exit 1; }
+# A clean previous build may contain an older version of the shipped config.
+# Compare it with its own recorded Git revision before treating it as customized.
+unmodified_target_conf() {
+  if diff -qr "$ROOT/distribution/conf" "$FINAL_DIST_ROOT/conf" >/dev/null 2>&1; then
+    return 0
+  fi
+  local previous_revision
+  [[ -f "$FINAL_DIST_ROOT/SOURCE-REVISION" && ! -L "$FINAL_DIST_ROOT/SOURCE-REVISION" ]] || return 1
+  previous_revision="$(sed -n 's/^commit=//p' "$FINAL_DIST_ROOT/SOURCE-REVISION")"
+  [[ "$previous_revision" =~ ^[0-9a-f]{40}$ ]] || return 1
+  mkdir -p "$STAGING/previous-config" || return 1
+  git -C "$ROOT" archive "$previous_revision" distribution/conf | tar -x -C "$STAGING/previous-config" || return 1
+  diff -qr "$STAGING/previous-config/distribution/conf" "$FINAL_DIST_ROOT/conf" >/dev/null 2>&1
+}
 if [[ -e "$FINAL_DIST_ROOT" ]]; then
   # Never replace a stopped instance containing user data, generated secrets,
   # custom configuration or logs. The target directory is build output only.
@@ -215,7 +213,7 @@ if [[ -e "$FINAL_DIST_ROOT" ]]; then
         -e "$FINAL_DIST_ROOT/conf/initial-user-password" ||
         -e "$FINAL_DIST_ROOT/conf/bootstrap-admin-password" ]] ||
      [[ -n "$(find "$FINAL_DIST_ROOT/data" "$FINAL_DIST_ROOT/logs" -mindepth 1 -print -quit 2>/dev/null || true)" ]] ||
-     ! diff -qr "$ROOT/distribution/conf" "$FINAL_DIST_ROOT/conf" >/dev/null 2>&1; then
+     ! unmodified_target_conf; then
     echo "Existing target contains runtime state or customized configuration. Move it before packaging." >&2
     exit 1
   fi

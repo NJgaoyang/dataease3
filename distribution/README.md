@@ -27,7 +27,7 @@ dataease-<version>/
 最终包不包含独立 `drivers/`、`run/`、`runtime/` 目录。仓库源码中的 JDBC
 驱动会在打包阶段统一复制到 `lib/`。
 
-迁库后缺失的 11 个 JDBC 文件来自固定上游提交，清单见 `drivers/builtin-drivers.manifest`。在本地审查各厂商驱动的分发许可后，执行 `bash scripts/restore-builtin-drivers.sh /root/dataease_back` 从原始 Git 对象恢复；如原仓库不可用，可明确执行 `bash scripts/restore-builtin-drivers.sh --upstream` 从固定上游提交恢复。脚本校验 Git blob 哈希，不会覆盖不同版本的文件、不会自动提交。审核后提交驱动文件。正式打包强制检查已提交的固定输入，并使用最终 lib classpath 加载 JDBC 驱动类；候选包仅供生成数据库基线，不代表驱动验收完成。
+打包自动准备清单 `drivers/builtin-drivers.manifest` 中固定的 11 个内置 JDBC 驱动，优先复用 `target/builtin-drivers/` 的已校验缓存、源码仓库中的原始文件或 Git 对象；缺失时从固定上游提交经 HTTPS 下载。内网构建可设置 `DATAEASE_DRIVER_SOURCE=/root/dataease_back`，从原仓库 Git 对象读取而无需访问上游。所有准备的驱动均校验固定 Git blob 哈希，错误或缺失即终止打包，不自动提交文件，不要求手动恢复驱动。打包保留 Maven 管理的同类驱动版本，并检查最终 lib classpath 的全部内置 JDBC 类。使用及再分发仍须遵守各厂商许可。
 
 ## 运行前提
 
@@ -64,6 +64,8 @@ export DATAEASE_DB_PASSWORD='change-me'
 页面配置，不写死在发行配置中。
 
 ## 首次启动
+
+一次 `bash package.sh` 即可生成正式 TAR，不需要数据库连接、数据库基线或候选包。解压到独立安装目录，预先创建空的 MySQL 8 数据库并配置专用账号（应用不会自动创建数据库本身），再执行：
 
 ```bash
 ./bin/check-env.sh
@@ -138,7 +140,7 @@ target/
 
 ### 可复现构建及本地验证
 
-首次生成依赖锁：在仓库根目录执行 `bash scripts/generate-frontend-locks.sh`，审核并提交两个 package-lock.json。锁文件缺失时 package.sh 默认先生成缺失锁，再通过 npm ci 安装；设置 DATAEASE_REQUIRE_LOCKS=1 可禁止临时解析依赖。已存在的锁文件不会被自动改写。注意本轮仅提交生成工具及构建逻辑，尚未实际解析依赖生成锁文件。
+首次生成依赖锁：在仓库根目录执行 `bash scripts/generate-frontend-locks.sh`，审核并提交两个 package-lock.json。锁文件缺失时 package.sh 默认先生成缺失锁，再通过 npm ci 安装；设置 DATAEASE_REQUIRE_LOCKS=1 可禁止临时解析依赖。已存在的锁文件不会被自动改写。生成或更新依赖锁后建议提交审核过的锁文件，以便其他构建机器复现相同依赖。
 
 完整生命周期验证仍需在独立 MySQL 8 测试库与 StarRocks 只读测试环境中进行，包括首次安装、登录、权限隔离、查询及导出、重启与数据库断开恢复。不要使用生产库进行破坏性测试。
 
@@ -204,7 +206,7 @@ StarRocks 视图血缘补充 information_schema.materialized_views 查询（绑�
 
 会话刷新由数据库条件更新原子消费原会话，账号修改及密码变更使用用户行锁；分享访问禁止行列权限管理控制器，权限心跳失败后阻止展示旧数据但不自动无限刷新。StarRocks SQL 输出字段血缘支持跨库/跨 Catalog 元数据，使用绑定数据库/表名和严格限定的 Catalog，列索引指纹含当前 Catalog/数据库。尚需真实集群验证。
 
-package.sh 持构建锁，使用临时发行目录生成完整运行库清单、校验文件及压缩包；仅在准备成功后发布，打包不会删除旧运行中的发行目录。构建完成后仍应检查 archive SHA-256 并在空 MySQL 8 测试库启动。前端依赖锁仍需要实际 npm 解析，MySQL DDL 基线仍需成功启动生成。没有执行远程 CI。
+package.sh 持构建锁，使用临时发行目录生成完整运行库清单、校验文件及压缩包；仅在准备成功后发布，打包不会删除旧运行中的发行目录。构建完成后仍应检查 archive SHA-256 并在空 MySQL 8 测试库启动。缺失的前端锁在打包时自动解析；MySQL DDL 在首次启动空库时生成，与打包解耦。没有执行远程 CI。
 
 ### 递归、参数及控制依赖血缘
 
@@ -222,7 +224,7 @@ package.sh 持构建锁，使用临时发行目录生成完整运行库清单、
 
 ### 本地交付检查（不触发 GitHub Actions）
 
-`bash scripts/generate-frontend-locks.sh --check` 离线核对两个真实锁文件与 package.json；`bash scripts/verify-standalone-source.sh --release` 要求两个锁文件及审核后的 MySQL 基线均存在且已经提交。正式 `package.sh` 在安装依赖前强制执行发布门禁。初次生成基线时使用 `bash package.sh --schema-candidate`，候选包位于 `target/schema-candidate/`，不得作为生产包发布。正式基线必须使用真实 Java/Hibernate/MySQL 8 生成并在第二个空库验证，不能手写占位文件。`--release` 只是输入门禁，不等于测试通过。
+正常构建只执行 `bash package.sh`。构建自动准备驱动和缺失的前端锁文件，并执行 `bash scripts/verify-standalone-source.sh --release` 检查准备后的输入，不要求锁文件、驱动或数据库基线在本地额外提交。没有 SQL 升级脚本时，`conf/schema/baseline.sql` 是可选的：首次启动空库由当前 JPA 元数据自动创建表并生成诊断用 DDL。若将来加入版本化 SQL 升级脚本，必须提供与其匹配的经审核的升级前基线，以保证空库可重放；这属于版本维护工作，不是每次构建的操作。发行包仍需实际首次启动、重启及业务回归验收。
 
 本轮补齐动态条件的限定 AND/OR 组合、XLSX 整行整列与共享公式平移、会话撤销入口实时复核，及旧外部身份映射超长索引修复。旧外部身份表不再提供绑定能力；兼容实体暂留，移除原 utf8mb4 下可能超过 InnoDB 长度上限的联合索引定义，已有库不执行删索引。首次空库初始化显式启用 JPA create-only 语义和脚本生成，正常启动清除继承的 JPA schema-generation 操作，强制 validate；基线文件仅在已创建元数据库后原子发布。实际 DDL、依赖锁和运行结果仍须在本地环境验证。
 

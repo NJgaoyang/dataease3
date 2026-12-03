@@ -7,14 +7,14 @@ read-only StarRocks test datasource. Never point first-start schema initializati
 | --- | --- | --- |
 | Source scope | bash scripts/verify-standalone-source.sh | Exit 0; inspect any missing-input notices |
 | Offline lineage smoke | bash scripts/test-standalone-lineage.sh | JDK 21; 8 SQL-template and 15 Excel checks pass; no external dependencies |
-| Resolve frontend locks | bash scripts/generate-frontend-locks.sh | Review both full npm lockfiles; commit reviewed files |
+| Resolve frontend locks | `package.sh` prepares missing locks automatically; `bash scripts/generate-frontend-locks.sh --check` | Both locks match package manifests; review and commit for reproducibility |
 | Check locks | bash scripts/generate-frontend-locks.sh --check | Exit 0 |
-| Build and test | bash package.sh --schema-candidate (only to generate the initial schema; isolated output under target/schema-candidate) | SDK/backend test reports, frontend build, tar and checksum |
+| Build and test | `bash package.sh` | SDK/backend test reports, frontend build, production tar and checksum; no metadata database needed during build |
 | First startup | Extract into a fresh directory; configure an empty MySQL 8 metadata database; run bin/start.sh and bin/status.sh | RUNNING and READY; generated data/schema/mysql8-baseline.sql |
-| Review schema | Review generated DDL; copy to distribution/conf/schema/baseline.sql; commit it | No destructive SQL; reviewed schema and commit |
-| Built-in JDBC inputs | bash scripts/restore-builtin-drivers.sh /path/to/original/dataease; review licenses and commit files; or explicitly use --upstream | All eleven pinned source blobs present; final lib class loading succeeds and each supported datasource is tested |
-| Release inputs | bash scripts/verify-standalone-source.sh --release | Exit 0 |
-| Baseline replay | Rebuild with bash package.sh; extract cleanly; start against another empty MySQL 8 database; restart | Successful initialization and subsequent validation, no unexpected DDL |
+| Review schema | Review generated DDL as diagnostic/maintenance output | No destructive DDL; no copy or second package build required |
+| Built-in JDBC inputs | Automatic pinned input preparation during `package.sh`; optional `DATAEASE_DRIVER_SOURCE` points to the original Git checkout | All eleven source blobs verified, vendor redistribution terms reviewed, final lib class loading succeeds and each supported datasource is tested |
+| Build inputs | `bash scripts/verify-standalone-source.sh --release` (also called by package.sh after preparation) | Exit 0; prepared drivers and lockfiles verified |
+| Repeatable initialization | Extract the same production TAR into a clean directory and start against another empty MySQL 8 database; restart | Successful initialization and subsequent validation, no unexpected DDL |
 | Community regression | Local login, password rotation, dashboards, screens, datasets, datasource, spreadsheet and sharing | Expected behavior and no browser/backend errors |
 | Permission regression | Ordinary user, org admin, system admin, cross-org denial, revoked session, row/column masks, export and share revocation | Allowed requests succeed; forbidden requests fail; no stale data |
 | Lineage regression | StarRocks direct table, SQL, recursive CTE, conditional predicate, cross-catalog, shared XLSX formula | Correct verified origins, explicit unsupported states, no data execution |
