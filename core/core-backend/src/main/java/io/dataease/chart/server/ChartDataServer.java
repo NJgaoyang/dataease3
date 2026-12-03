@@ -96,11 +96,16 @@ public class ChartDataServer implements ChartDataApi {
     @Override
     public ChartViewDTO getData(ChartViewDTO chartViewDTO) throws Exception {
         var securitySnapshot = queryPolicy.capture();
-        guard.checkChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId(), false);
+        boolean template = CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(chartViewDTO.getDataFrom());
+        if (template) {
+            guard.checkTemplateChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId());
+        } else {
+            guard.checkChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId(), false);
+        }
         if (chartViewDTO.getChartExtRequest() != null) chartViewDTO.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
         try {
             // 从模板数据获取
-            if (CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(chartViewDTO.getDataFrom())) {
+            if (template) {
                 var dto = extendDataManage.getChartDataInfo(chartViewDTO.getId(), chartViewDTO);
                 queryPolicy.requireCurrent(securitySnapshot);
                 return dto;

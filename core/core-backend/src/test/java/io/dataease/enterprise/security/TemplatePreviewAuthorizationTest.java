@@ -1,0 +1,91 @@
+package io.dataease.enterprise.security;
+
+import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
+import io.dataease.constant.AuthEnum;
+import io.dataease.dao.auto.entity.CoreChartView;
+import io.dataease.dao.auto.entity.DataVisualizationInfo;
+import io.dataease.enterprise.service.ResourceAuthorizationService;
+import io.dataease.exception.DEException;
+import io.dataease.permission.model.LinkIdentity;
+import io.dataease.permission.util.V3UserUtil;
+import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
+import io.dataease.visualization.dao.auto.mapper.SnapshotCoreChartViewRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.Optional;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class TemplatePreviewAuthorizationTest {
+    private final DataVisualizationInfoRepository canvases = mock(DataVisualizationInfoRepository.class);
+    private final CoreChartViewRepository charts = mock(CoreChartViewRepository.class);
+    private final SnapshotCoreChartViewRepository drafts = mock(SnapshotCoreChartViewRepository.class);
+    private final ResourceAuthorizationService authorization = mock(ResourceAuthorizationService.class);
+    private final VisualizationResourceGuard guard = spy(new VisualizationResourceGuard(canvases, charts, drafts, authorization));
+
+    private void login(long uid, long org, String session, boolean admin) {
+        V3UserUtil.clear();
+        V3UserUtil.setUid(uid);
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(uid, org, admin, false, session, true));
+    }
+
+    @AfterEach void clear() {
+        EnterpriseIdentityContext.clear();
+        V3UserUtil.clear();
+    }
+
+    @Test void creatorCanPreviewBeforeCanvasIsSaved() {
+        login(1L, 1L, "admin", true);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        assertDoesNotThrow(() -> guard.checkTemplateChartInput(20L, 10L, null));
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(21L, 10L, null));
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 11L, null));
+        assertThrows(DEException.class, () -> guard.canvas(10L, AuthEnum.READ));
+    }
+
+    @Test void previewIsBoundToUserOrganizationAndSessionEvenForAdministrators() {
+        login(2L, 1L, "owner", false);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        login(1L, 1L, "admin", true);
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+        login(2L, 2L, "owner", false);
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+        login(2L, 1L, "another-session", false);
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+        login(2L, 1L, "owner", false);
+        V3UserUtil.setLink(new LinkIdentity(10L, 2L, 3L, 1L));
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+    }
+
+    @Test void switchingToLiveDatasetStillRequiresDatasetPermission() {
+        login(2L, 1L, "owner", false);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        doThrow(new SecurityException("denied")).when(guard).dataset(30L, AuthEnum.READ);
+        assertThrows(SecurityException.class, () -> guard.checkChartInput(20L, 10L, 30L, false));
+        verify(guard).dataset(30L, AuthEnum.READ);
+        assertThrows(DEException.class, () -> guard.checkChartInput(20L, 10L, 30L, true));
+    }
+
+    @Test void persistedOrDeletedCanvasCannotUseTemporaryPreview() {
+        login(1L, 1L, "admin", true);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        var resource = new DataVisualizationInfo();
+        resource.setId(10L);
+        resource.setType("dashboard");
+        resource.setDeleteFlag(true);
+        when(canvases.findById(10L)).thenReturn(Optional.of(resource));
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+        resource.setDeleteFlag(false);
+        var chart = new CoreChartView();
+        chart.setSceneId(10L);
+        chart.setDataFrom("dataset");
+        when(charts.findById(20L)).thenReturn(Optional.of(chart));
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+        chart.setDataFrom("template");
+        assertDoesNotThrow(() -> guard.checkTemplateChartInput(20L, 10L, null));
+        verify(authorization).require(any());
+    }
+}

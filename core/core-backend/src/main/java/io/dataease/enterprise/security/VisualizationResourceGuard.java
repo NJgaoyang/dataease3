@@ -15,6 +15,10 @@ import io.dataease.visualization.utils.VisualizationUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.Objects;
+import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import io.dataease.constant.CommonConstants;
 
 /** Checks stored resource identities, never a client-supplied business flag. */
 @Component
@@ -23,10 +27,83 @@ public class VisualizationResourceGuard {
     private final CoreChartViewRepository charts;
     private final SnapshotCoreChartViewRepository drafts;
     private final ResourceAuthorizationService authorization;
+    private final Map<Long, TemplatePreview> templatePreviews = new LinkedHashMap<>();
+    private static final long PREVIEW_LIFETIME_MS = 8L * 60 * 60 * 1000;
+    private static final int MAX_PREVIEWS = 1024;
+    private static final int MAX_PREVIEW_CHARTS = 4096;
+
+    private record TemplatePreview(Long userId, Long orgId, String sessionId,
+                                   Set<Long> chartIds, long expiresAt) { }
 
     public VisualizationResourceGuard(DataVisualizationInfoRepository canvases, CoreChartViewRepository charts,
             SnapshotCoreChartViewRepository drafts, ResourceAuthorizationService authorization) {
         this.canvases = canvases; this.charts = charts; this.drafts = drafts; this.authorization = authorization;
+    }
+
+    /** Only server-generated, not-yet-persisted template instances are registered here. */
+    public synchronized void registerTemplatePreview(Long sceneId, Set<Long> chartIds) {
+        var actor = previewActor();
+        if (sceneId == null || sceneId <= 0 || chartIds == null
+                || chartIds.size() > MAX_PREVIEW_CHARTS || chartIds.stream().anyMatch(id -> id == null || id <= 0)
+                || canvases.existsById(sceneId)) throw denied();
+        long now = System.currentTimeMillis();
+        templatePreviews.values().removeIf(preview -> preview.expiresAt() <= now);
+        if (templatePreviews.containsKey(sceneId)) throw denied();
+        while (templatePreviews.size() >= MAX_PREVIEWS) {
+            templatePreviews.remove(templatePreviews.keySet().iterator().next());
+        }
+        templatePreviews.put(sceneId, new TemplatePreview(actor.userId(), actor.organizationId(),
+                actor.sessionId(), Set.copyOf(chartIds), now + PREVIEW_LIFETIME_MS));
+    }
+
+    private EnterpriseIdentityContext.Identity previewActor() {
+        if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()) throw denied();
+        var actor = EnterpriseIdentityContext.require();
+        if (!actor.mfaVerified() || actor.sessionId() == null || actor.sessionId().isBlank()
+                || actor.organizationId() == null || !Objects.equals(actor.userId(), V3UserUtil.getUid()))
+            throw denied();
+        return actor;
+    }
+
+    private synchronized void requireTemplatePreview(Long sceneId, Long chartId) {
+        var actor = previewActor();
+        var preview = templatePreviews.get(sceneId);
+        if (preview == null || preview.expiresAt() <= System.currentTimeMillis()
+                || !Objects.equals(preview.userId(), actor.userId())
+                || !Objects.equals(preview.orgId(), actor.organizationId())
+                || !Objects.equals(preview.sessionId(), actor.sessionId())
+                || chartId == null || !preview.chartIds().contains(chartId)
+                || charts.existsById(chartId) || drafts.existsById(chartId)) throw denied();
+    }
+
+    /** Static template data must match a server-issued preview or a stored template chart. */
+    public void checkTemplateChartInput(Long id, Long sceneId, Long tableId) {
+        if (id == null || id <= 0 || sceneId == null || sceneId <= 0) throw denied();
+        var resource = canvases.findById(sceneId);
+        if (resource.isEmpty()) {
+            requireTemplatePreview(sceneId, id);
+            // The template cache contains imported sample data, not a live dataset query.
+            return;
+        }
+        if (Boolean.TRUE.equals(resource.get().getDeleteFlag())) throw denied();
+        var core = charts.findById(id);
+        var draft = drafts.findById(id);
+        if (core.isPresent() && Objects.equals(core.get().getSceneId(), sceneId)
+                && Objects.equals(core.get().getTableId(), tableId)
+                && CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(core.get().getDataFrom())) {
+            canvas(sceneId, AuthEnum.READ);
+            if (V3UserUtil.getLink() != null
+                    && !VisualizationUtils.canvasViewIds(resource.get().getComponentData()).contains(id)) throw denied();
+        } else if (V3UserUtil.getLink() == null && draft.isPresent()
+                && Objects.equals(draft.get().getSceneId(), sceneId)
+                && Objects.equals(draft.get().getTableId(), tableId)
+                && CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(draft.get().getDataFrom())
+                && (core.isEmpty() || Objects.equals(core.get().getSceneId(), sceneId))) {
+            canvas(sceneId, AuthEnum.MANAGE);
+        } else {
+            throw denied();
+        }
+        if (tableId != null && tableId > 0) dataset(tableId, AuthEnum.READ);
     }
 
     public DataVisualizationInfo canvas(Long id, AuthEnum permission) {
@@ -112,7 +189,10 @@ public class VisualizationResourceGuard {
         var core = charts.findById(id);
         var draft = drafts.findById(id);
         if (core.isEmpty() && draft.isEmpty()) {
-            if (sceneId != null && sceneId > 0) canvas(sceneId, AuthEnum.MANAGE);
+            if (sceneId != null && sceneId > 0) {
+                if (canvases.findById(sceneId).isEmpty()) requireTemplatePreview(sceneId, id);
+                else canvas(sceneId, AuthEnum.MANAGE);
+            }
             return null;
         }
         Long storedScene = core.isPresent() ? core.get().getSceneId() : draft.get().getSceneId();
@@ -131,6 +211,13 @@ public class VisualizationResourceGuard {
             ChartIdentity stored = chart(id, "core", AuthEnum.READ);
             if (!Objects.equals(stored.sceneId(), sceneId) || !Objects.equals(stored.tableId(), tableId)) throw denied();
         } else {
+            // Switching an unsaved template chart to a real dataset still requires
+            // authenticated preview ownership AND normal dataset/row/column authorization.
+            if (!write && sceneId != null && sceneId > 0 && canvases.findById(sceneId).isEmpty()) {
+                requireTemplatePreview(sceneId, id);
+                dataset(tableId, AuthEnum.READ);
+                return;
+            }
             if (sceneId != null && sceneId > 0) canvas(sceneId, write ? AuthEnum.MANAGE : AuthEnum.READ);
             if (id != null && id > 0) {
                 var draft = drafts.findById(id);

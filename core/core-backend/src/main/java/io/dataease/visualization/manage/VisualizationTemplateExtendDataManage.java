@@ -2,42 +2,31 @@ package io.dataease.visualization.manage;
 
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.exception.DEException;
-import io.dataease.template.dao.auto.entity.VisualizationTemplateExtendData;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.template.dao.auto.mapper.VisualizationTemplateExtendDataRepository;
 import io.dataease.utils.JsonUtil;
-import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
-import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
+import java.util.Objects;
 
-
-/**
- * @author : WangJiaHao
- * @date : 2023/11/13 13:25
- */
 @Service
 public class VisualizationTemplateExtendDataManage {
-
     @Resource
     private VisualizationTemplateExtendDataRepository extendDataRepository;
 
+    /** The caller authorizes the chart; bind cached data to the same canvas and view. */
     public ChartViewDTO getChartDataInfo(Long viewId, ChartViewDTO view) {
-        List<VisualizationTemplateExtendData> extendDataList = extendDataRepository.findByViewId(viewId);
-        if (CollectionUtils.isNotEmpty(extendDataList)) {
-            try{
-                ChartViewDTO chartViewTemplate = JsonUtil.parseObject(extendDataList.get(0).getViewDetails(),ChartViewDTO.class);
-                if(chartViewTemplate != null){
-                    view.setData(chartViewTemplate.getData());
-                }
-            }catch (Exception e){
-                LogUtil.error("未获取内置数据："+viewId);
-            }
-
-        } else {
-            DEException.throwException("模板缓存数据中未获取指定图表数据：" + viewId);
-        }
+        if (view == null || viewId == null || viewId <= 0 || !Objects.equals(viewId, view.getId())
+                || view.getSceneId() == null || view.getSceneId() <= 0)
+            throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        var rows = extendDataRepository.findByDvIdAndViewId(view.getSceneId(), viewId);
+        if (rows.size() != 1)
+            throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
+        ChartViewDTO template = JsonUtil.parseObject(rows.get(0).getViewDetails(), ChartViewDTO.class);
+        if (template == null)
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        view.setData(template.getData());
         return view;
     }
 }

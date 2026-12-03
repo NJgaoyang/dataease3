@@ -964,6 +964,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Override
     public DataVisualizationVO decompression(DataVisualizationBaseRequest request) throws Exception {
+        // Public links must not create private template-preview identities.
+        if (V3UserUtil.getLink() != null) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        io.dataease.enterprise.security.EnterpriseIdentityContext.require();
         try {
             Long newDvId = IDUtils.snowID();
             String newFrom = request.getNewFrom();
@@ -1085,7 +1088,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
             if (DataVisualizationConstants.NEW_PANEL_FROM.NEW_INNER_TEMPLATE.equals(newFrom)) {
                 result.setMaterialSourceTemplateId(request.getTemplateId());
             }
+            resourceGuard.registerTemplatePreview(newDvId, canvasViewInfo.keySet());
             return result;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             LogUtil.error(e);
             DEException.throwException("解析错误");
