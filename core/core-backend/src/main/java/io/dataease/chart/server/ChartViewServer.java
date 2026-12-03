@@ -43,9 +43,8 @@ public class ChartViewServer implements ChartViewApi {
 
     @Override
     public Map<String, List<ChartViewFieldDTO>> listByDQ(Long id, Long chartId, ChartViewDTO dto) {
-        guard.dataset(id, io.dataease.constant.AuthEnum.READ);
-        if (dto != null) guard.checkChartInput(chartId, dto.getSceneId(), id, false);
-        Map<String, List<ChartViewFieldDTO>> stringListMap = chartViewManege.listByDQ(id, chartId, dto);
+        Long authorizedChartId = guard.authorizeFieldLookup(chartId, dto == null ? null : dto.getSceneId(), id);
+        Map<String, List<ChartViewFieldDTO>> stringListMap = chartViewManege.listByDQ(id, authorizedChartId, dto);
         DatasetUtils.listEncode(stringListMap.get("dimensionList"));
         DatasetUtils.listEncode(stringListMap.get("quotaList"));
         return stringListMap;

@@ -92,6 +92,38 @@ public class VisualizationResourceGuard {
                 || !authorization.checkFor(link.creator(), link.orgId(), new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, permission))) throw denied();
     }
 
+    /**
+     * The original field-list API sends a chart ID and dataset ID, often without a scene ID.
+     * Resolve an existing chart's scene from storage; never trust a mismatched supplied ID.
+     * An unsaved chart may browse dataset fields, but must not read orphaned chart fields.
+     */
+    public Long authorizeFieldLookup(Long id, Long sceneId, Long tableId) {
+        dataset(tableId, AuthEnum.READ);
+        if (V3UserUtil.getLink() != null) {
+            ChartIdentity stored = chart(id, "core", AuthEnum.READ);
+            if ((sceneId != null && !Objects.equals(stored.sceneId(), sceneId))
+                    || !Objects.equals(stored.tableId(), tableId)) throw denied();
+            return id;
+        }
+        if (id == null || id <= 0) {
+            if (sceneId != null && sceneId > 0) canvas(sceneId, AuthEnum.READ);
+            return null;
+        }
+        var core = charts.findById(id);
+        var draft = drafts.findById(id);
+        if (core.isEmpty() && draft.isEmpty()) {
+            if (sceneId != null && sceneId > 0) canvas(sceneId, AuthEnum.MANAGE);
+            return null;
+        }
+        Long storedScene = core.isPresent() ? core.get().getSceneId() : draft.get().getSceneId();
+        Long storedTable = core.isPresent() ? core.get().getTableId() : draft.get().getTableId();
+        if ((sceneId != null && !Objects.equals(storedScene, sceneId))
+                || (draft.isPresent() && !Objects.equals(draft.get().getSceneId(), storedScene))) throw denied();
+        canvas(storedScene, core.isEmpty() || !Objects.equals(storedTable, tableId)
+                ? AuthEnum.MANAGE : AuthEnum.READ);
+        return id;
+    }
+
     public void checkChartInput(Long id, Long sceneId, Long tableId, boolean write) {
         var link = V3UserUtil.getLink();
         if (link != null) {
