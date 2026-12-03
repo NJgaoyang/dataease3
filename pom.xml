@@ -76,7 +76,7 @@
         <impala.jdbc.version>2.6.26.1031</impala.jdbc.version>
         <clickhouse.jdbc.version>0.4.6</clickhouse.jdbc.version>
         <db2.jdbc.version>11.5.9.0</db2.jdbc.version>
-        <gaussdb.jdbc.version>505.2.1</gaussdb.jdbc.version>
+        <gaussdb.jdbc.version>505.2.1.SPC0800</gaussdb.jdbc.version>
         <kingbase.jdbc.version>9.0.1</kingbase.jdbc.version>
         <sqlserver.jdbc.version>13.4.0.jre11</sqlserver.jdbc.version>
         <oracle.jdbc.version>19.19.0.0</oracle.jdbc.version>
