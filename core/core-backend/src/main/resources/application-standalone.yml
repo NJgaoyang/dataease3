@@ -1,0 +1,34 @@
+spring:
+  quartz:
+    auto-startup: true
+    scheduler-name: deSyncJob
+    job-store-type: memory
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceId: AUTO
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${DATAEASE_DB_URL:jdbc:mysql://127.0.0.1:3306/dataease3?autoReconnect=false&useUnicode=true&characterEncoding=UTF-8&characterSetResults=UTF-8&zeroDateTimeBehavior=convertToNull&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${DATAEASE_DB_USER:root}
+    password: ${DATAEASE_DB_PASSWORD:123456}
+  flyway:
+    enabled: false
+  jpa:
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        jdbc:
+          batch_size: 1000
+          lob:
+            non_contextual_creation: true
+        order_inserts: true
+        order_updates: true
+        temp:
+          use_jdbc_metadata_defaults: false
+    hibernate:
+      naming:
+        physical-strategy:  io.dataease.config.DynamicCaseNamingStrategy
+      ddl-auto: validate # empty standalone database is created once by StandaloneSchemaLifecycle
+    show-sql: false

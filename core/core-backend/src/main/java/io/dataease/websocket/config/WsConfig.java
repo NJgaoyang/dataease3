@@ -1,0 +1,52 @@
+package io.dataease.websocket.config;
+
+import io.dataease.auth.interceptor.CorsConfig;
+import io.dataease.websocket.WebSocketAuthService;
+import io.dataease.websocket.factory.DeWsHandlerFactory;
+import io.dataease.websocket.handler.DeHandshakeInterceptor;
+import io.dataease.websocket.handler.PrincipalHandshakeHandler;
+import jakarta.annotation.Resource;
+import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.stereotype.Component;
+import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
+import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
+
+import java.util.List;
+
+@Component
+public class WsConfig implements WebSocketMessageBrokerConfigurer {
+
+    @Resource
+    private WebSocketAuthService webSocketAuthService;
+
+    @Resource
+    private CorsConfig corsConfig;
+
+    @Override
+    public void registerStompEndpoints(StompEndpointRegistry registry) {
+        List<String> allowedOriginPatterns = corsConfig.isCorsStrict()
+                ? corsConfig.getAllOrigins()
+                : List.of("*");
+        registry.addEndpoint("/websocket")
+                .setAllowedOriginPatterns(allowedOriginPatterns.toArray(new String[0]))
+                .setHandshakeHandler(new PrincipalHandshakeHandler())
+                .addInterceptors(new DeHandshakeInterceptor(webSocketAuthService, allowedOriginPatterns))
+                .withSockJS();
+    }
+
+    @Override
+    public void configureMessageBroker(MessageBrokerRegistry registry) {
+        registry.enableSimpleBroker("/topic", "/user");
+        registry.setApplicationDestinationPrefixes("/app");
+        registry.setUserDestinationPrefix("/user");
+    }
+
+    @Override
+    public void configureWebSocketTransport(WebSocketTransportRegistration registry) {
+        registry.addDecoratorFactory(new DeWsHandlerFactory());
+        registry.setMessageSizeLimit(8192) //设置消息字节数大小
+                .setSendBufferSizeLimit(8192)//设置消息缓存大小
+                .setSendTimeLimit(10000); //设置消息发送时间限制毫秒
+    }
+}

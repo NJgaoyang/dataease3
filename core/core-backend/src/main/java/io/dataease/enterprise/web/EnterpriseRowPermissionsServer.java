@@ -1,0 +1,132 @@
+package io.dataease.enterprise.web;
+
+import io.dataease.api.permissions.auth.dto.*;
+import io.dataease.api.permissions.auth.vo.SubjectNode;
+import io.dataease.api.permissions.dataset.api.RowPermissionsApi;
+import io.dataease.api.permissions.dataset.dto.*;
+import io.dataease.api.permissions.user.vo.UserFormVO;
+import io.dataease.constant.*;
+import io.dataease.enterprise.domain.*;
+import io.dataease.enterprise.repository.*;
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.enterprise.service.*;
+import io.dataease.extensions.view.dto.DatasetRowPermissionsTreeObj;
+import io.dataease.result.PageResult;
+import io.dataease.utils.*;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.*;
+
+@RestController("rowPermissionsServer")
+@RequestMapping("/dataset/rowPermissions")
+public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
+    private final RowPolicyRepository policies;
+    private final UserService users;
+    private final RoleRepository roles;
+    private final OrganizationRepository organizations;
+    private final ResourceAuthorizationService authorization;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.EnterpriseAccessService access;
+
+    public EnterpriseRowPermissionsServer(RowPolicyRepository policies, UserService users, RoleRepository roles,
+                                          OrganizationRepository organizations, ResourceAuthorizationService authorization) {
+        this.policies=policies;this.users=users;this.roles=roles;this.organizations=organizations;this.authorization=authorization;
+    }
+
+    @Override
+    public PageResult<DataSetRowPermissionsTreeDTO> rowPermissions(Long datasetId,int page,int size){
+        requireManage(datasetId);
+        List<DataSetRowPermissionsTreeDTO> values=policies.findByDatasetIdOrderByUpdatedAtDesc(datasetId).stream().map(this::toDto).toList();
+        int p=Math.max(1,page),s=Math.max(1,Math.min(size,500)),from=(int)Math.min((long)(p-1)*s,values.size()),to=(int)Math.min((long)from+s,values.size());
+        return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));
+    }
+
+    @Override @Transactional
+    public void save(DataSetRowPermissionsTreeDTO dto){
+        dataPolicyRevision.bump();
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        if(dto==null||dto.getDatasetId()==null||StringUtils.isBlank(dto.getAuthTargetType()))throw new IllegalArgumentException("行权限参数不完整");
+        requireManage(dto.getDatasetId());validateSubject(dto.getAuthTargetType(),dto.getAuthTargetId());
+        RowPolicyEntity entity=dto.getId()==null?new RowPolicyEntity():policies.findById(dto.getId()).orElseThrow();
+        if(entity.getId()!=null && !Objects.equals(entity.getDatasetId(),dto.getDatasetId()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        if(entity.getId()==null)entity.setId(IDUtils.snowID());
+        entity.setDatasetId(dto.getDatasetId());entity.setEnabled(!Boolean.FALSE.equals(dto.getEnable()));
+        entity.setSubjectType(normalize(dto.getAuthTargetType()));entity.setSubjectId(dto.getAuthTargetId());
+        String expression=StringUtils.isNotBlank(dto.getExpressionTree())?dto.getExpressionTree():String.valueOf(JsonUtil.toJSONString(dto.getTree()));
+        if(StringUtils.isBlank(expression)||"null".equals(expression))throw new IllegalArgumentException("行权限表达式不能为空");
+        entity.setExpressionTree(expression);entity.setWhitelistUser(dto.getWhiteListUser());entity.setWhitelistRole(dto.getWhiteListRole());
+        entity.setWhitelistOrg(dto.getWhiteListDept());entity.setExportData(dto.isExportData());entity.setUpdatedAt(System.currentTimeMillis());
+        policies.save(entity);
+    }
+
+    @Override @Transactional
+    public void delete(DataSetRowPermissionsTreeDTO dto){
+        dataPolicyRevision.bump();
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        if(dto==null||dto.getId()==null)return;RowPolicyEntity entity=policies.findById(dto.getId()).orElseThrow();requireManage(entity.getDatasetId());policies.delete(entity);
+    }
+
+    @Override
+    public List<Item> authObjs(Long datasetId,String type){
+        requireManage(datasetId);
+        String subject=normalize(type);Set<Long> ids=new LinkedHashSet<>();
+        policies.findByDatasetIdAndSubjectType(datasetId,subject).stream().map(RowPolicyEntity::getSubjectId).filter(Objects::nonNull).forEach(ids::add);
+        return ids.stream().map(id->item(subject,id)).filter(Objects::nonNull).toList();
+    }
+
+    @Override public DataSetRowPermissionsTreeDTO dataSetRowPermissionInfo(DataSetRowPermissionsTreeDTO request){if(request==null||request.getId()==null)return null;RowPolicyEntity entity=policies.findById(request.getId()).orElse(null);if(entity==null)return null;requireManage(entity.getDatasetId());return toDto(entity);}
+    @Override public List<UserFormVO> whiteListUsers(WhiteListUsersRequest request){
+        if(request==null||request.getDatasetId()==null)throw access.forbidden();
+        requireManage(request.getDatasetId());
+        return users.visibleUsers(null).stream().map(u->users.form(u.getId())).toList();
+    }
+    @Override public UserFormVO getUserById(Long id){return users.form(id);}
+
+    @Override
+    public List<DataSetRowPermissionsTreeDTO> list(DatasetRowPermissionsTreeRequest request){
+        if(request==null||request.getDatasetId()==null)return List.of();
+        return policies.findByDatasetIdOrderByUpdatedAtDesc(request.getDatasetId()).stream()
+                .filter(p->request.getEnable()==null||p.isEnabled()==request.getEnable())
+                .filter(p->StringUtils.isBlank(request.getAuthTargetType())||p.getSubjectType().equals(normalize(request.getAuthTargetType())))
+                .filter(p->request.getAuthTargetIds()==null||request.getAuthTargetIds().isEmpty()||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
+                .map(this::toDto).toList();
+    }
+
+    @Override
+    public List<SubjectNode> subjectTree(PermissionSubjectRequest request){
+        if(request==null||request.getDatasetId()==null)
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        requireManage(request.getDatasetId());
+        String type=request.getType()==1?"role":request.getType()==2?"dept":"user";
+        String keyword=request==null?null:request.getKeyword();
+        Long org=EnterpriseIdentityContext.require().organizationId();
+        if("role".equals(type))return roles.findByOrganizationIdOrderByBuiltInDescNameAsc(org).stream()
+                .filter(r->StringUtils.isBlank(keyword)||StringUtils.containsIgnoreCase(r.getName(),keyword))
+                .map(r->new SubjectNode(r.getId(),org,r.getName(),1)).toList();
+        if("dept".equals(type)||"org".equals(type))return organizations.findAll().stream()
+                .filter(o->io.dataease.enterprise.security.EnterpriseIdentityContext.require().systemAdmin()||access.isDescendantOrSelf(o.getId(),org))
+                .filter(o->StringUtils.isBlank(keyword)||StringUtils.containsIgnoreCase(o.getName(),keyword))
+                .map(o->new SubjectNode(o.getId(),org,o.getName(),2)).toList();
+        return users.visibleUsers(null).stream().filter(u->StringUtils.isBlank(keyword)||StringUtils.containsIgnoreCase(u.getName(),keyword)||StringUtils.containsIgnoreCase(u.getAccount(),keyword))
+                .map(u->new SubjectNode(u.getId(),org,u.getName(),0)).toList();
+    }
+
+    private DataSetRowPermissionsTreeDTO toDto(RowPolicyEntity entity){
+        DataSetRowPermissionsTreeDTO dto=new DataSetRowPermissionsTreeDTO();dto.setId(entity.getId());dto.setDatasetId(entity.getDatasetId());dto.setEnable(entity.isEnabled());
+        dto.setAuthTargetType(entity.getSubjectType());dto.setAuthTargetId(entity.getSubjectId());dto.setExpressionTree(entity.getExpressionTree());
+        dto.setWhiteListUser(entity.getWhitelistUser());dto.setWhiteListRole(entity.getWhitelistRole());dto.setWhiteListDept(entity.getWhitelistOrg());
+        dto.setExportData(entity.isExportData());dto.setUpdateTime(entity.getUpdatedAt());dto.setTree(JsonUtil.parseObject(entity.getExpressionTree(),DatasetRowPermissionsTreeObj.class));
+        dto.setAuthTargetName(subjectName(entity.getSubjectType(),entity.getSubjectId()));return dto;
+    }
+    private void requireManage(Long datasetId){authorization.require(new BusiPerCheckDTO(datasetId,BusiResourceEnum.DATASET,AuthEnum.AUTH));}
+    private void validateSubject(String type,Long id){String t=normalize(type);if("sysparams".equals(t))return;if(id==null)throw new IllegalArgumentException("授权对象不能为空");if("user".equals(t))users.form(id);else if("role".equals(t)){var role=roles.findById(id).orElseThrow();if(role.getOrganizationId()!=null)access.requireOrganizationAccess(role.getOrganizationId(),false);}else if("dept".equals(t)||"org".equals(t))access.requireOrganizationAccess(id,false);else throw new IllegalArgumentException("未知授权对象类型");}
+    private Item item(String type,Long id){Item item=new Item();item.setId(id);if("role".equals(type))item.setName(roles.findById(id).map(RoleEntity::getName).orElse(null));else if("user".equals(type)){UserFormVO u=users.form(id);item.setName(u.getName());item.setAccount(u.getAccount());}else item.setName(organizations.findById(id).map(OrganizationEntity::getName).orElse(null));return item.getName()==null?null:item;}
+    private String subjectName(String type,Long id){if(id==null)return "系统变量";if("role".equals(type))return roles.findById(id).map(RoleEntity::getName).orElse("");if("user".equals(type))return users.form(id).getName();return organizations.findById(id).map(OrganizationEntity::getName).orElse("");}
+    private String normalize(String value){String v=StringUtils.defaultString(value).trim().toLowerCase(Locale.ROOT);return "organization".equals(v)||"org".equals(v)?"dept":v;}
+}

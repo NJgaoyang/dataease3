@@ -1,0 +1,53 @@
+package io.dataease.enterprise.web;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Public capability descriptor for independently implemented community features.
+ * It is deliberately separate from commercial license state.
+ */
+@RestController
+@RequestMapping("/community")
+public class EnterpriseCapabilityServer {
+    private final io.dataease.enterprise.security.PasswordPolicy passwordPolicy;
+
+    public EnterpriseCapabilityServer(io.dataease.enterprise.security.PasswordPolicy passwordPolicy) {
+        this.passwordPolicy = passwordPolicy;
+    }
+
+    @GetMapping("/password-policy")
+    public io.dataease.enterprise.security.PasswordPolicy.Policy passwordPolicy() {
+        return passwordPolicy.current();
+    }
+
+    @GetMapping("/capabilities")
+    public Map<String,Object> capabilities() {
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("enterpriseCommunity", true);
+        result.put("multiUser", true);
+        result.put("organization", true);
+        result.put("rbac", true);
+        result.put("rowColumnPermission", true);
+        result.put("securitySettings", true);
+        result.put("systemVariable", true);
+        result.put("authentication", false);
+        result.put("localAuthentication", true);
+        result.put("externalAuthentication", false);
+        result.put("shareVisitorPermission", true);
+        result.put("audit", true);
+        result.put("sessionManagement", true);
+        result.put("smtp", true);
+        result.put("plugin", false);
+        result.put("lineage", true);
+        result.put("webhook", false);
+        result.put("scheduledReport", false);
+        result.put("scheduledDataFilling", false);
+        result.put("xpackDataSync", false);
+        return result;
+    }
+}

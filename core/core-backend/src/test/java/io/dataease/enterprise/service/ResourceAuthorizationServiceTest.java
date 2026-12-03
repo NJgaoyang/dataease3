@@ -1,0 +1,241 @@
+package io.dataease.enterprise.service;
+
+import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
+import io.dataease.constant.AuthEnum;
+import io.dataease.constant.BusiResourceEnum;
+import io.dataease.enterprise.domain.*;
+import io.dataease.enterprise.repository.*;
+import io.dataease.enterprise.security.*;
+import org.junit.jupiter.api.*;
+import org.mockito.Mockito;
+
+import java.util.*;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+class ResourceAuthorizationServiceTest {
+    private ResourceRepository resources;
+    private UserRepository users;
+    private ResourceGrantRepository grants;
+    private MembershipService memberships;
+    private EnterpriseAccessService access;
+    private ResourceAuthorizationService service;
+
+    @BeforeEach
+    void setUp(){
+        resources=mock(ResourceRepository.class);
+        grants=mock(ResourceGrantRepository.class);
+        users=mock(UserRepository.class);
+        RoleRepository roles=mock(RoleRepository.class);
+        memberships=mock(MembershipService.class);
+        access=mock(EnterpriseAccessService.class);
+        service=new ResourceAuthorizationService(resources,grants,users,roles,memberships,access);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"dataPolicyRevision",mock(io.dataease.enterprise.security.DataPolicyRevision.class));
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,false,false,"s",true));
+    }
+
+    @AfterEach
+    void clear(){EnterpriseIdentityContext.clear();}
+
+    @Test
+    void parentRoleGrantIsInheritedWithinActiveOrganization(){
+        ResourceEntity child=resource(200L,100L);
+        ResourceEntity parent=resource(100L,null);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(child));
+        when(resources.findByResourceTypeAndResourceId("dataset",100L)).thenReturn(Optional.of(parent));
+        when(memberships.roleIds(100L,10L)).thenReturn(List.of(300L));
+        when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of());
+        ResourceGrantEntity grant=grant(100L,"ROLE",300L,10L,AuthEnum.READ.getWeight());
+        when(grants.findByResourceTypeAndResourceId("dataset",100L)).thenReturn(List.of(grant));
+
+        boolean allowed=service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.READ));
+
+        assertThat(allowed).isTrue();
+    }
+
+    @Test
+    void exportPermissionsUseIndependentExtBits(){
+        ResourceEntity dataset=resource(200L,null);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        when(memberships.roleIds(100L,10L)).thenReturn(List.of(300L));
+        ResourceGrantEntity grant=grant(200L,"ROLE",300L,10L,4);
+        grant.setPermissionExt(1);
+        when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of(grant));
+
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.EXPORT))).isTrue();
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.EXPORT_VIEW))).isFalse();
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.EXPORT_DETAIL))).isFalse();
+    }
+
+    @Test
+    void grantFromAnotherOrganizationIsIgnored(){
+        ResourceEntity dataset=resource(200L,null);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        when(memberships.roleIds(100L,10L)).thenReturn(List.of(300L));
+        when(grants.findByResourceTypeAndResourceId("dataset",200L))
+                .thenReturn(List.of(grant(200L,"ROLE",300L,11L,AuthEnum.MANAGE.getWeight())));
+
+        boolean allowed=service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.READ));
+
+        assertThat(allowed).isFalse();
+    }
+
+    @Test
+    void resourceCannotMoveUnderUnauthorizedParent(){
+        ResourceEntity source=resource(200L,null);source.setOwnerId(100L);
+        ResourceEntity parent=resource(201L,null);parent.setLeaf(false);parent.setOwnerId(900L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(source));
+        when(resources.findByResourceTypeAndResourceId("dataset",201L)).thenReturn(Optional.of(parent));
+        var move=new io.dataease.api.permissions.auth.dto.BusiResourceMover();
+        move.setId(200L);move.setPid(201L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.move(move));
+        verify(resources,never()).save(any());
+    }
+
+    @Test
+    void authorizedUserListExcludesOtherOrganizationsAndRevokedMembers(){
+        ResourceEntity dataset=resource(200L,null);dataset.setOwnerId(100L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of(
+                grant(200L,"USER",301L,10L,AuthEnum.READ.getWeight()),
+                grant(200L,"USER",302L,11L,AuthEnum.READ.getWeight()),
+                grant(200L,"USER",303L,10L,AuthEnum.READ.getWeight())));
+        when(access.hasOrganization(301L,10L)).thenReturn(true);
+        UserEntity member=mock(UserEntity.class);when(member.isEnabled()).thenReturn(true);
+        when(users.findById(301L)).thenReturn(Optional.of(member));
+        var request=new io.dataease.api.permissions.auth.dto.SubjectByResourceRequest();
+        request.setResourceId(200L);
+        request.setResourceFlag(BusiResourceEnum.DATASET.getFlag());
+        assertThat(service.authorizedUserIds(request)).containsExactly(301L);
+    }
+
+    @Test
+    void permissionQueryDoesNotTrustClientSuppliedRoles(){
+        ResourceEntity dataset=resource(200L,null);dataset.setOwnerId(100L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of(
+                grant(200L,"ROLE",999L,10L,AuthEnum.READ.getWeight()),
+                grant(200L,"USER",301L,11L,AuthEnum.READ.getWeight())));
+        when(access.hasOrganization(301L,10L)).thenReturn(true);
+        UserEntity member=mock(UserEntity.class);when(member.isEnabled()).thenReturn(true);
+        when(users.findById(301L)).thenReturn(Optional.of(member));
+        when(memberships.roleIds(301L,10L)).thenReturn(List.of(500L));
+        var request=new io.dataease.api.permissions.auth.dto.ResourcePermissionRequest();
+        request.setResourceType(BusiResourceEnum.DATASET.getFlag());
+        request.setResourceIds(List.of(200L));
+        var target=new io.dataease.api.permissions.user.vo.UserReciVO(301L);
+        target.setRoleIds(List.of(999L));
+        request.setTargets(List.of(target));
+        var result=service.queryResourcePermission(request).getFirst();
+        assertThat(result.isEnable()).isFalse();
+        assertThat(result.getRoleIds()).containsExactly(500L);
+    }
+
+    @Test
+    void ownerCannotAccessResourceFromAnotherOrganization(){
+        var dataset=resource(200L,null);
+        dataset.setOwnerId(100L);
+        dataset.setOrganizationId(11L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.AUTH))).isFalse();
+    }
+
+    @Test
+    void resourceCannotInheritGrantAcrossOrganizationBoundary(){
+        var child=resource(200L,201L);
+        var parent=resource(201L,null);
+        parent.setOrganizationId(11L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(child));
+        when(resources.findByResourceTypeAndResourceId("dataset",201L)).thenReturn(Optional.of(parent));
+        when(memberships.roleIds(100L,10L)).thenReturn(List.of(300L));
+        when(grants.findByResourceTypeAndResourceId("dataset",201L)).thenReturn(List.of(
+                grant(201L,"ROLE",300L,10L,AuthEnum.AUTH.getWeight())));
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.READ))).isFalse();
+    }
+
+    @Test
+    void unassignedLegacyResourceIsNotVisibleToNonSystemAdmin(){
+        var dataset=resource(200L,null);
+        dataset.setOrganizationId(null);
+        dataset.setOwnerId(100L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.READ))).isFalse();
+    }
+
+    @Test
+    void menuEditorExcludesHiddenRoutesAndExcludedExtensionSubtrees() {
+        var parent = menu(100L, 0L, false);
+        var visible = menu(101L, 100L, false);
+        var hidden = menu(102L, 100L, true);
+        var hiddenChild = menu(103L, 102L, false);
+        var excluded = menu(io.dataease.enterprise.init.EnterpriseMenuBootstrap.AUDIT, 0L, false);
+        var excludedChild = menu(104L, excluded.getId(), false);
+        var orphan = menu(105L, 999L, false);
+        var cycle = menu(106L, 106L, false);
+        var definitions = Map.of(parent.getId(), parent, visible.getId(), visible,
+                hidden.getId(), hidden, hiddenChild.getId(), hiddenChild,
+                excluded.getId(), excluded, excludedChild.getId(), excludedChild,
+                orphan.getId(), orphan, cycle.getId(), cycle);
+        assertThat(ResourceAuthorizationService.isDisplayedMenu(visible, definitions)).isTrue();
+        for (var item : List.of(hidden, hiddenChild, excluded, excludedChild, orphan, cycle)) {
+            assertThat(ResourceAuthorizationService.isDisplayedMenu(item, definitions)).isFalse();
+        }
+    }
+
+    @Test
+    void subjectPermissionDeltaRevokesOnlyExplicitlySubmittedGrant() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
+        when(access.hasOrganization(301L, 10L)).thenReturn(true);
+        var removed = grant(200L, "USER", 301L, 10L, AuthEnum.READ.getWeight());
+        var untouched = grant(201L, "USER", 301L, 10L, AuthEnum.READ.getWeight());
+        when(grants.findBySubjectTypeAndSubjectIdAndResourceType("USER", 301L, "dataset"))
+                .thenReturn(List.of(removed, untouched));
+        when(resources.findByResourceTypeAndResourceId("dataset", 200L))
+                .thenReturn(Optional.of(resource(200L, null)));
+        when(grants.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndOrganizationId(
+                "dataset", 200L, "USER", 301L, 10L)).thenReturn(Optional.of(removed));
+        var item = new io.dataease.api.permissions.auth.vo.PermissionItem();
+        item.setId(200L);
+        item.setWeight(0);
+        item.setExt(0);
+        var editor = new io.dataease.api.permissions.auth.dto.SubjectPermissionEditor();
+        editor.setId(301L);
+        editor.setType(0);
+        editor.setFlag("dataset");
+        editor.setOid(10L);
+        editor.setPermissions(List.of(item));
+        service.saveSubjectPermission(editor);
+        verify(grants).delete(removed);
+        verify(grants, never()).delete(untouched);
+    }
+
+    private io.dataease.menu.dao.auto.entity.CoreMenu menu(Long id, Long parent, boolean hidden) {
+        var menu = new io.dataease.menu.dao.auto.entity.CoreMenu();
+        menu.setId(id);
+        menu.setPid(parent);
+        menu.setHidden(hidden);
+        return menu;
+    }
+
+    private ResourceEntity resource(Long id,Long parent){
+        ResourceEntity entity=new ResourceEntity();
+        entity.setId(id+1000);entity.setResourceType("dataset");entity.setResourceId(id);
+        entity.setParentResourceId(parent);entity.setOrganizationId(10L);entity.setName("r"+id);return entity;
+    }
+
+    private ResourceGrantEntity grant(Long resourceId,String subjectType,Long subjectId,Long orgId,int weight){
+        ResourceGrantEntity grant=new ResourceGrantEntity();
+        grant.setId(resourceId+2000);grant.setResourceType("dataset");grant.setResourceId(resourceId);
+        grant.setSubjectType(subjectType);grant.setSubjectId(subjectId);grant.setOrganizationId(orgId);
+        grant.setPermissionWeight(weight);return grant;
+    }
+
+    @Test void publicCatalogSyncCannotClaimAnUnregisteredBusinessResource(){
+        var request=new io.dataease.api.permissions.auth.dto.BusiResourceCreator();
+        request.setId(200L);request.setFlag("dataset");
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.empty());
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.registerExisting(request));
+        verify(resources,never()).save(any());
+    }
+}

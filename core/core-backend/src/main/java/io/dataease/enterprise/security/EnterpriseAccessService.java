@@ -1,0 +1,142 @@
+package io.dataease.enterprise.security;
+
+import io.dataease.enterprise.domain.*;
+import io.dataease.enterprise.repository.*;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.result.ResultCode;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+
+@Service
+public class EnterpriseAccessService {
+    @jakarta.annotation.Resource
+    private UserSessionRepository sessions;
+    private final UserRepository users;
+    private final OrganizationRepository organizations;
+    private final RoleRepository roles;
+    private final MembershipRepository roleAssignments;
+    private final OrgMemberRepository orgMembers;
+
+    public EnterpriseAccessService(UserRepository users, OrganizationRepository organizations,
+                                   RoleRepository roles, MembershipRepository roleAssignments,
+                                   OrgMemberRepository orgMembers) {
+        this.users = users;
+        this.organizations = organizations;
+        this.roles = roles;
+        this.roleAssignments = roleAssignments;
+        this.orgMembers = orgMembers;
+    }
+
+    public UserEntity requireUser(Long id) {
+        return users.findById(id).orElseThrow(() -> new DEException(ResultCode.USER_NOT_EXIST.code(), "用户不存在"));
+    }
+    public UserEntity requireUserInScope(Long id) {
+        UserEntity user = requireUser(id);
+        EnterpriseIdentityContext.Identity actor = EnterpriseIdentityContext.require();
+        if (!actor.systemAdmin() && !Objects.equals(actor.userId(), id)) {
+            requireOrganizationAccess(user.getDefaultOrgId(), false);
+        }
+        return user;
+    }
+
+    public OrganizationEntity requireOrganization(Long id) {
+        return organizations.findById(id).orElseThrow(() -> new DEException(ResultCode.RESOURCE_NOT_EXIST.code(), "组织不存在"));
+    }
+    public RoleEntity requireRole(Long id) {
+        return roles.findById(id).orElseThrow(() -> new DEException(ResultCode.RESOURCE_NOT_EXIST.code(), "角色不存在"));
+    }
+
+    public EnterpriseIdentityContext.Identity identity(EnterpriseJwtService.Claims claims) {
+        UserEntity user = requireUser(claims.userId());
+        if (!user.isEnabled() || user.isLocked()) throw new SecurityException("user disabled");
+        if(claims.organizationId()==null||!organizations.existsById(claims.organizationId()))
+            throw new SecurityException("organization no longer exists");
+        boolean systemAdmin = isSystemAdmin(user.getId());
+        if (!systemAdmin && !hasOrganization(user.getId(), claims.organizationId())) {
+            throw new SecurityException("organization access revoked");
+        }
+        return new EnterpriseIdentityContext.Identity(user.getId(), claims.organizationId(),
+                systemAdmin, isOrganizationAdmin(user.getId(), claims.organizationId()),
+                claims.sessionId(), claims.mfaVerified());
+    }
+
+    /**
+     * Recheck the actor against committed membership and account state after a
+     * policy mutation lock was acquired. A request authenticated before removal
+     * must not create a new owned resource in the removed organization.
+     */
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,
+            propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void requireFreshActor(EnterpriseIdentityContext.Identity expected) {
+        if(expected==null||!expected.mfaVerified())throw forbidden();
+        validateLiveIdentity(expected);
+    }
+
+    /** For password rotation and MFA enrollment before a fully verified login. */
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,
+            propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void requireLiveIdentity(EnterpriseIdentityContext.Identity expected){
+        validateLiveIdentity(expected);
+    }
+    private void validateLiveIdentity(EnterpriseIdentityContext.Identity expected){
+        if(expected==null||expected.sessionId()==null)throw forbidden();
+        var session=sessions.findById(expected.sessionId()).orElseThrow(this::forbidden);
+        if(session.getRevokedAt()!=null||session.getExpiresAt()<=System.currentTimeMillis()
+                ||!Objects.equals(expected.userId(),session.getUserId())
+                ||!Objects.equals(expected.organizationId(),session.getOrganizationId()))throw forbidden();
+        try{
+            var current=identity(new EnterpriseJwtService.Claims(expected.userId(),expected.organizationId(),
+                    expected.sessionId(),Long.MAX_VALUE,expected.mfaVerified()));
+            if(!expected.equals(current))throw forbidden();
+        }catch(SecurityException ex){throw forbidden();}
+    }
+
+    public List<Long> roleIds(Long userId, Long orgId) {
+        return roleAssignments.findByUserId(userId).stream()
+                .filter(m -> orgId == null || Objects.equals(m.getOrganizationId(), orgId))
+                .map(MembershipEntity::getRoleId).distinct().toList();
+    }
+
+    public boolean hasOrganization(Long userId, Long orgId) {
+        return orgId != null && orgMembers.existsByUserIdAndOrganizationId(userId, orgId);
+    }
+
+    public boolean isSystemAdmin(Long userId) {
+        return roleAssignments.findByUserId(userId).stream().map(MembershipEntity::getRoleId)
+                .map(roles::findById).flatMap(Optional::stream)
+                .anyMatch(r -> r.getTypeCode() == EnterpriseRoles.SYSTEM_ADMIN);
+    }
+
+    public boolean isOrganizationAdmin(Long userId, Long orgId) {
+        return roleAssignments.findByUserId(userId).stream()
+                .filter(m -> Objects.equals(m.getOrganizationId(), orgId))
+                .map(MembershipEntity::getRoleId).map(roles::findById).flatMap(Optional::stream)
+                .anyMatch(r -> r.getTypeCode() == EnterpriseRoles.ORG_ADMIN);
+    }
+
+    public void requireSystemAdmin() {
+        if (!EnterpriseIdentityContext.require().systemAdmin()) throw forbidden();
+    }
+
+    public void requireOrganizationAccess(Long orgId, boolean write) {
+        EnterpriseIdentityContext.Identity actor = EnterpriseIdentityContext.require();
+        if (actor.systemAdmin()) return;
+        if (!hasOrganization(actor.userId(), orgId) || !isDescendantOrSelf(orgId, actor.organizationId())) throw forbidden();
+        if (write && !actor.organizationAdmin()) throw forbidden();
+    }
+
+    public boolean isDescendantOrSelf(Long candidate, Long ancestor) {
+        if (candidate == null || ancestor == null) return false;
+        Set<Long> visited = new HashSet<>();
+        Long current = candidate;
+        while (current != null && visited.add(current)) {
+            if (Objects.equals(current, ancestor)) return true;
+            current = organizations.findById(current).map(OrganizationEntity::getParentId).orElse(null);
+        }
+        return false;
+    }
+
+    public DEException forbidden() { return DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"); }
+}

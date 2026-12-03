@@ -1,0 +1,66 @@
+package io.dataease.enterprise.security;
+
+import io.dataease.constant.AuthConstant;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.permission.model.LinkIdentity;
+import io.dataease.permission.template.LinkTokenVerifier;
+import io.dataease.permission.util.V3UserUtil;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.util.Objects;
+
+/** Rejects results computed against an obsolete committed permission generation or session. */
+@Service
+public class QueryPolicyGuard {
+    private final DataPolicyRevision revision;
+    private final EnterpriseJwtService jwt;
+    private final EnterpriseAccessService access;
+    private final LinkTokenVerifier links;
+
+    public QueryPolicyGuard(DataPolicyRevision revision,EnterpriseJwtService jwt,EnterpriseAccessService access,
+                            @Qualifier("linkTokenValidationManage") LinkTokenVerifier links){
+        this.revision=revision;this.jwt=jwt;this.access=access;this.links=links;
+    }
+
+    public record Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link){}
+
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public Snapshot capture(){
+        var link=V3UserUtil.getLink();
+        var identity=link==null?EnterpriseIdentityContext.require():null;
+        var snapshot=new Snapshot(revision.current(),identity,link);
+        requireCurrent(snapshot);
+        return snapshot;
+    }
+
+    // Fresh persistence context: do not reuse session/user entities read before the SQL ran.
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void requireCurrent(Snapshot snapshot){
+        if(snapshot==null||snapshot.revision()!=revision.current())throw stale();
+        var attributes=RequestContextHolder.getRequestAttributes();
+        if(!(attributes instanceof ServletRequestAttributes servlet))throw denied();
+        var request=servlet.getRequest();
+        try{
+            if(snapshot.link()!=null){
+                if(!Objects.equals(snapshot.link(),links.verify(request.getHeader(AuthConstant.LINK_TOKEN_KEY))))throw denied();
+                var creator=access.requireUser(snapshot.link().creator());
+                if(!creator.isEnabled()||creator.isLocked())throw denied();
+            }else{
+                var token=request.getHeader(AuthConstant.TOKEN_KEY);
+                if(token==null||token.isBlank()||!Objects.equals(snapshot.identity(),access.identity(jwt.verify(token))))throw denied();
+            }
+        }catch(com.auth0.jwt.exceptions.JWTVerificationException|SecurityException|IllegalArgumentException e){throw denied();}
+        if(snapshot.revision()!=revision.current())throw stale();
+        if(!Objects.equals(snapshot.link(),V3UserUtil.getLink())
+                ||!Objects.equals(snapshot.identity(),EnterpriseIdentityContext.get()))throw denied();
+        var response=servlet.getResponse();
+        if(response!=null)response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.revision()));
+    }
+
+    private static DEException stale(){return DEException.of(ErrorCategory.CONFLICT,"i18n_error_version_conflict");}
+    private static DEException denied(){return DEException.of(ErrorCategory.UNAUTHENTICATED,"i18n_user_not_logged_in");}
+}
