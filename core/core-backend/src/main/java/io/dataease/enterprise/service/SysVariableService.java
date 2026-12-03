@@ -44,7 +44,16 @@ public class SysVariableService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireSystemAdmin();validate(dto,true);SysVariableEntity entity=variables.findById(dto.getId()).orElseThrow();
         variables.findByName(dto.getName().trim()).filter(v->!Objects.equals(v.getId(),dto.getId())).ifPresent(v->{throw new IllegalArgumentException("系统变量名称已存在");});
-        if (!StringUtils.equalsIgnoreCase(entity.getType(), dto.getType())) {
+        boolean sameType=StringUtils.equalsIgnoreCase(entity.getType(),dto.getType());
+        if(sameType){
+            // The name editor does not send range settings; retain the configured bounds.
+            if(dto.getMin()==null)dto.setMin(entity.getMin());
+            if(dto.getMax()==null)dto.setMax(entity.getMax());
+            if(dto.getStartTime()==null)dto.setStartTime(entity.getStartTime());
+            if(dto.getEndTime()==null)dto.setEndTime(entity.getEndTime());
+            validate(dto,true);
+        }
+        if (!sameType) {
             values.deleteByVariableId(entity.getId());
             bindings.deleteByVariableId(entity.getId());
             entity.setScopeConfig(null);
@@ -70,7 +79,10 @@ public class SysVariableService {
         dataPolicyRevision.bump();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireSystemAdmin();if(dto==null||dto.getSysVariableId()==null)throw new IllegalArgumentException("变量ID不能为空");
-        validateValue(variables.findById(dto.getSysVariableId()).orElseThrow(),dto);
+        SysVariableEntity variable=variables.findById(dto.getSysVariableId()).orElseThrow();
+        if(!"text".equalsIgnoreCase(variable.getType())&&!values.findByVariableIdOrderByIdAsc(variable.getId()).isEmpty())
+            throw new IllegalArgumentException("范围已存在，请编辑现有范围");
+        validateValue(variable,dto);
         SysVariableValueEntity entity=new SysVariableValueEntity();entity.setId(IDUtils.snowID());copy(dto,entity);return toDto(values.save(entity));
     }
 
@@ -80,13 +92,14 @@ public class SysVariableService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireSystemAdmin();if(dto==null||dto.getId()==null)throw new IllegalArgumentException("变量值ID不能为空");SysVariableValueEntity entity=values.findById(dto.getId()).orElseThrow();
         if(!Objects.equals(entity.getVariableId(),dto.getSysVariableId()))throw access.forbidden();
-        validateValue(variables.findById(entity.getVariableId()).orElseThrow(),dto);copy(dto,entity);return toDto(values.save(entity));
+        SysVariableEntity variable=variables.findById(entity.getVariableId()).orElseThrow();
+        validateValue(variable,dto);copy(dto,entity);return toDto(values.save(entity));
     }
 
     @Transactional
     public void deleteValue(Long id){
         dataPolicyRevision.bump();
-        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());access.requireSystemAdmin();values.deleteById(id);}
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());access.requireSystemAdmin();deleteValueInternal(id);}
 
     public List<SysVariableValueDto> selected(Long variableId){access.requireSystemAdmin();return values.findByVariableIdOrderByIdAsc(variableId).stream().map(this::toDto).toList();}
 
@@ -101,7 +114,7 @@ public class SysVariableService {
     @Transactional
     public void batchDelete(Collection<Long> ids){
         dataPolicyRevision.bump();
-        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());access.requireSystemAdmin();if(ids!=null)ids.forEach(values::deleteById);}
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());access.requireSystemAdmin();if(ids!=null)ids.forEach(this::deleteValueInternal);}
 
     @Transactional
     public void bindUser(Long userId,List<SysVariableValueItem> items){
@@ -333,9 +346,38 @@ public class SysVariableService {
         if("time".equalsIgnoreCase(dto.getType().trim()))
             validateTimeRange(optionalTime(dto.getStartTime()),optionalTime(dto.getEndTime()));
     }
+    private void deleteValueInternal(Long id){
+        var value=values.findById(id).orElseThrow();
+        var variable=variables.findById(value.getVariableId()).orElseThrow();
+        if(!"text".equalsIgnoreCase(variable.getType())){
+            variable.setMin(null);variable.setMax(null);variable.setStartTime(null);variable.setEndTime(null);
+            variable.setUpdatedAt(System.currentTimeMillis());variables.save(variable);
+        }
+        values.delete(value);
+    }
+    static Long optionalInteger(String value){
+        if(StringUtils.isBlank(value))return null;
+        try{return Long.valueOf(value.trim());}
+        catch(NumberFormatException e){throw new IllegalArgumentException("数值范围必须为整数",e);}
+    }
     private void validateValue(SysVariableEntity variable,SysVariableValueDto dto){
-        if(!"text".equalsIgnoreCase(variable.getType())||StringUtils.isBlank(dto.getValue())||dto.getValue().length()>1024||
-                dto.getValueDesc()!=null&&dto.getValueDesc().length()>1024)throw new IllegalArgumentException("变量值无效");
+        if("text".equalsIgnoreCase(variable.getType())){
+            if(StringUtils.isBlank(dto.getValue())||dto.getValue().length()>1024||
+                    dto.getValueDesc()!=null&&dto.getValueDesc().length()>1024)throw new IllegalArgumentException("变量值无效");
+            dto.setBegin(null);dto.setEnd(null);return;
+        }
+        if("num".equalsIgnoreCase(variable.getType())){
+            Long start=optionalInteger(dto.getBegin()),end=optionalInteger(dto.getEnd());
+            if(start!=null&&end!=null&&start>end)throw new IllegalArgumentException("变量范围无效");
+            variable.setMin(start);variable.setMax(end);
+            dto.setBegin(start==null?null:start.toString());dto.setEnd(end==null?null:end.toString());
+        }else if("time".equalsIgnoreCase(variable.getType())){
+            var start=optionalTime(dto.getBegin());var end=optionalTime(dto.getEnd());validateTimeRange(start,end);
+            dto.setBegin(start==null?null:TIME_FORMAT.format(start));dto.setEnd(end==null?null:TIME_FORMAT.format(end));
+            variable.setStartTime(dto.getBegin());variable.setEndTime(dto.getEnd());
+        }else throw new IllegalArgumentException("未知变量类型");
+        dto.setValue(null);dto.setValueDesc(null);
+        variable.setUpdatedAt(System.currentTimeMillis());variables.save(variable);
     }
     private void copy(SysVariableDto dto,SysVariableEntity e){e.setType(dto.getType().trim());e.setName(dto.getName().trim());e.setMin(dto.getMin());e.setMax(dto.getMax());e.setStartTime(dto.getStartTime());e.setEndTime(dto.getEndTime());}
     private SysVariableDto toDto(SysVariableEntity e){SysVariableDto d=new SysVariableDto();d.setId(e.getId());d.setType(e.getType());d.setName(e.getName());d.setMin(e.getMin());d.setMax(e.getMax());d.setStartTime(e.getStartTime());d.setEndTime(e.getEndTime());return d;}
