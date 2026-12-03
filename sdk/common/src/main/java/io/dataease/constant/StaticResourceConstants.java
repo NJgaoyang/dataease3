@@ -3,6 +3,7 @@ package io.dataease.constant;
 import io.dataease.utils.ConfigUtils;
 
 import java.io.File;
+import java.nio.file.Path;
 
 import static io.dataease.utils.StaticResourceUtils.ensureSuffix;
 
@@ -13,9 +14,9 @@ public class StaticResourceConstants {
 
     public static final String FILE_SEPARATOR = File.separator;
 
-    public static final String USER_HOME = getHomeData();
+    public static String USER_HOME = getHomeData();
 
-    public static String WORK_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "static-resource" + FILE_SEPARATOR;
+    public static String WORK_DIR = staticResourceDirectory();
 
     // 宿主机持久化目录仅保存用户修改后的内置地图覆盖文件
     public static String MAP_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "map";
@@ -41,12 +42,26 @@ public class StaticResourceConstants {
      */
     public static final String URL_SEPARATOR = "/";
 
-    /**
-     * 所有运行模式都优先使用外部 dataease.path.data 配置。
-     * 迁移后的 V3 可以将持久化文件保存在独立目录，而不必写入固定的 /opt/dataease3.0/data；
-     * 未配置时仍回退到原默认路径，保持现有部署兼容性。
-     */
     public static String getHomeData() {
-        return ConfigUtils.getConfig("dataease.path.data", "/opt/dataease3.0/data");
+        return ConfigUtils.runtimePath("dataease.path.data",
+                ConfigUtils.installationHome().resolve("data")).toString();
+    }
+
+    private static String staticResourceDirectory() {
+        return ensureSuffix(ConfigUtils.runtimePath("dataease.path.static-resource",
+                Path.of(USER_HOME).resolve("static-resource")).toString(), FILE_SEPARATOR);
+    }
+
+    /** Refresh paths once configuration has been loaded, before resource beans are created. */
+    public static void configurePaths() {
+        USER_HOME = getHomeData();
+        WORK_DIR = staticResourceDirectory();
+        MAP_DIR = Path.of(USER_HOME, "map").toString();
+        MAP_ORIGIN_DIR = Path.of(USER_HOME, "map-origin").toString();
+        CUSTOM_MAP_DIR = Path.of(USER_HOME, "geo").toString();
+        APPEARANCE_DIR = Path.of(USER_HOME, "appearance").toString();
+        REPORT_DIR = Path.of(USER_HOME, "report").toString();
+        PLUGIN_DIR = Path.of(USER_HOME, "plugin").toString();
+        I18N_DIR = Path.of(USER_HOME, "i18n", "front").toString();
     }
 }

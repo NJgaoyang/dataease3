@@ -88,16 +88,18 @@ dataease:
       enabled: true
   path:
     data: ${DATAEASE_HOME}/data
-    upload: ${DATAEASE_HOME}/data/upload
-    excel: ${DATAEASE_HOME}/data/excel
-    export: ${DATAEASE_HOME}/data/export
-    exportData: ${DATAEASE_HOME}/data/export
-    cache: ${DATAEASE_HOME}/data/cache
-    ehcache: ${DATAEASE_HOME}/data/cache/ehcache
-    temp: ${DATAEASE_HOME}/data/temp
+    upload: ${dataease.path.data}/upload
+    excel: ${dataease.path.data}/excel
+    export: ${dataease.path.data}/export
+    exportData: ${dataease.path.export}
+    cache: ${dataease.path.data}/cache
+    ehcache: ${dataease.path.cache}/ehcache
+    temp: ${dataease.path.data}/temp
+    font: ${dataease.path.data}/font
+    static-resource: ${dataease.path.data}/static-resource
     share-secret: ${DATAEASE_HOME}/conf/share-secret.json
     driver: ${DATAEASE_HOME}/lib
-    i18n: file:${DATAEASE_HOME}/data/i18n/custom
+    i18n: file:${dataease.path.data}/i18n/custom
 
 mybatis:
   configuration:

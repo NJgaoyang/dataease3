@@ -1,37 +1,32 @@
 package io.dataease.utils;
 
-import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
+import org.springframework.core.env.Environment;
 
-import java.io.File;
-import java.util.Objects;
-import java.util.Properties;
+import java.nio.file.Path;
 
-/**
- * @Author Junjun
- */
+/** Read the actual Spring configuration rather than a separate legacy YAML file. */
 public class ConfigUtils {
+    private static volatile Environment environment;
 
-    public static String configPath = "opt" + File.separator + "dataease3.0" + File.separator + "config" + File.separator + "application.yml";
+    public static void configure(Environment configured) {
+        environment = configured;
+    }
 
     public static String getConfig(String key, String defaultValue) {
-        try {
-            String filePath = System.getProperty("user.home");
-            filePath = filePath.replace("file:", "");
-            Resource resource = new FileSystemResource(filePath + File.separator + configPath);
-            YamlPropertiesFactoryBean factory = new YamlPropertiesFactoryBean();
-            factory.setResources(resource);
-            factory.afterPropertiesSet();
-            Properties properties = Objects.requireNonNull(factory.getObject());
+        Environment current = environment;
+        String value = current == null ? System.getProperty(key) : current.getProperty(key);
+        return value == null || value.isBlank() ? defaultValue : value;
+    }
 
-            String basePath = properties.getProperty("base-path", "");
-            basePath = basePath.replaceAll("\\$\\{user.home}", System.getProperty("user.home").replaceAll("\\\\", "/"));
+    public static Path installationHome() {
+        String value = System.getProperty("dataease.home");
+        if (value == null || value.isBlank()) value = System.getenv("DATAEASE_HOME");
+        if (value == null || value.isBlank()) value = System.getProperty("user.dir");
+        return Path.of(value).toAbsolutePath().normalize();
+    }
 
-            String property = properties.getProperty(key, defaultValue);
-            return property.replaceAll("\\$\\{base-path}", basePath);
-        } catch (Exception e) {
-        }
-        return defaultValue;
+    public static Path runtimePath(String key, Path fallback) {
+        Path value = Path.of(getConfig(key, fallback.toString()));
+        return (value.isAbsolute() ? value : installationHome().resolve(value)).normalize();
     }
 }
