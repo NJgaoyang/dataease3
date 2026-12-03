@@ -5,6 +5,7 @@ import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.s
 import { ref, reactive, onMounted, computed, onBeforeUnmount, h } from 'vue'
 import useClipboard from 'vue-clipboard3'
 import { ElMessage, ElLoading } from 'element-plus-secondary'
+import { showTemporaryCredential } from './temporaryCredential'
 import { Icon } from '@/components/icon-custom'
 import { useI18n } from '@/hooks/web/useI18n'
 import { EMAIL_REGEX } from '@/utils/validate'
@@ -14,8 +15,7 @@ import {
   userCreateApi,
   userEditApi,
   roleOptionForUserApi,
-  queryFormApi,
-  defaultPwdApi
+  queryFormApi
 } from '@/api/user'
 import { searchVariableApi, valueForVariable } from '@/api/variable'
 import { searchApi as orgSearchApi } from '@/api/org'
@@ -61,7 +61,6 @@ const { toClipboard } = useClipboard()
 const { t } = useI18n()
 const dialogVisible = ref(false)
 const formType = ref('add')
-const defaultPWD = ref(null)
 const loadingInstance = ref(null)
 const createUserForm = ref<FormInstance>()
 const originName = ref(null)
@@ -92,15 +91,6 @@ state.roleList = [
     options: []
   }
 ]
-
-const copyInfo = async () => {
-  try {
-    await toClipboard(defaultPWD.value)
-    ElMessage.success(t('common.copy_success'))
-  } catch (e) {
-    ElMessage.warning(t('common.copy_unsupported'), e)
-  }
-}
 
 const validateUsername = (_, value, callback) => {
   const pattern = '^[a-zA-Z0-9][a-zA-Z0-9\@._-]*$'
@@ -359,6 +349,9 @@ const submitForm = async (formEl: FormInstance | undefined) => {
       method(param)
         .then(res => {
           if (!res.msg) {
+            if (formType.value === 'add') {
+              void showTemporaryCredential(res.data, t, toClipboard)
+            }
             ElMessage.success(t('common.save_success'))
             if (formType.value === 'modify' && state.form.id === curUid.value) {
               userStore.setUser()
@@ -410,13 +403,6 @@ const loadOrgTree = () => {
 }
 const refreshRole = () => {
   queryRole()
-}
-const loadPwdInfo = async () => {
-  showLoading()
-  defaultPwdApi().then(res => {
-    defaultPWD.value = res.data
-    closeLoading()
-  })
 }
 const showLoading = () => {
   loadingInstance.value = ElLoading.service({ target: '.user-form-dialog' })
@@ -537,7 +523,6 @@ defineExpose({
 })
 onMounted(() => {
   queryRole()
-  loadPwdInfo()
 })
 onBeforeUnmount(() => {
   removeKeyDown()
@@ -559,10 +544,7 @@ onBeforeUnmount(() => {
       <el-icon>
         <Icon name="icon_info_colorful"><icon_info_colorful class="svg-icon" /></Icon>
       </el-icon>
-      <span class="pwd">{{ $t('user.default_pwd') + '：' + defaultPWD }}</span>
-      <el-button @click="copyInfo" text>
-        {{ $t('common.copy') }}
-      </el-button>
+      <span class="pwd">{{ t('user.temporary_pwd_notice') }}</span>
     </div>
     <el-form
       ref="createUserForm"

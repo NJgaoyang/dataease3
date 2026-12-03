@@ -71,7 +71,6 @@ dataease:
   security:
     jwt-secret: ${DATAEASE_SECURITY_JWT_SECRET:}
     encryption-secret: ${DATAEASE_SECURITY_ENCRYPTION_SECRET:${DATAEASE_SECURITY_JWT_SECRET:}}
-    initial-user-password: ${DATAEASE_INITIAL_USER_PASSWORD:}
     session-ttl-ms: 28800000
     password:
       min-length: 10

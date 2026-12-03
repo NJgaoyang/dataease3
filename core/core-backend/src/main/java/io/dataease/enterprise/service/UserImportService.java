@@ -2,6 +2,7 @@ package io.dataease.enterprise.service;
 
 import io.dataease.api.permissions.user.dto.UserCreator;
 import io.dataease.api.permissions.user.vo.UserImportVO;
+import io.dataease.api.permissions.user.vo.UserCredentialVO;
 import io.dataease.excel.*;
 import io.dataease.standalone.StandalonePaths;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,17 +40,18 @@ public class UserImportService {
         if (file.getSize() > MAX_SIZE) throw new IllegalArgumentException("导入文件不能超过10MB");
         List<Map<String,String>> rows = read(file);
         List<String> errors = new ArrayList<>();
+        List<UserCredentialVO> credentials = new ArrayList<>();
         int success = 0;
         for (int i=0; i<rows.size(); i++) {
             try {
-                users.create(toCreator(rows.get(i)));
+                credentials.add(users.create(toCreator(rows.get(i))));
                 success++;
             } catch (RuntimeException e) {
                 errors.add((i + 2) + "," + csv(e.getMessage()));
             }
         }
         String key = errors.isEmpty() ? null : saveErrors(errors);
-        return new UserImportVO(key, success, errors.size());
+        return new UserImportVO(key, success, errors.size(), List.copyOf(credentials));
     }
 
     public void writeErrors(String key, HttpServletResponse response) {

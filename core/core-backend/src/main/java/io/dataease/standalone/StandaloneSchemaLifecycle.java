@@ -87,6 +87,8 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureSecurityColumn(lockConnection,"core_mfa_challenge","failed_attempts","INT NOT NULL DEFAULT 0");
                 ensureSecurityColumn(lockConnection,"core_user_security","mfa_failed_attempts","INT NOT NULL DEFAULT 0");
                 ensureSecurityColumn(lockConnection,"core_user_security","mfa_failure_window","BIGINT NOT NULL DEFAULT 0");
+                ensureSecurityColumn(lockConnection,"core_user_security","temporary_expires_at","BIGINT NOT NULL DEFAULT 0");
+                ensureSecurityColumn(lockConnection,"core_user_security","temporary_session","VARCHAR(64) NOT NULL DEFAULT ''");
                 configureActions(properties,null);
             }
         } catch (Exception e) {

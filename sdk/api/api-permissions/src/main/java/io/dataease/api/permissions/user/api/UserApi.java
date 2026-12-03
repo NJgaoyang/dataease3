@@ -74,7 +74,7 @@ public interface UserApi {
     @Operation(summary = "创建")
     @DePermit(value = "m:read", busiFlag = "SYSUSER")
     @PostMapping("/create")
-    String create(@RequestBody UserCreator creator);
+    UserCredentialVO create(@RequestBody UserCreator creator);
 
     @Operation(summary = "创建第三方用户")
     @DePermit(value = "m:read", busiFlag = "SYSUSER")
@@ -150,16 +150,17 @@ public interface UserApi {
     @GetMapping("/clearErrorRecord/{key}")
     void clearErrorRecord(@PathVariable("key") String key);
 
-    @Operation(summary = "查询默认密码")
+    @Deprecated
+    @Operation(summary = "已停用的共享默认密码接口")
     @DePermit(value = {"m:read"}, busiFlag = "SYSUSER|USER")
     @GetMapping("/defaultPwd")
     String defaultPwd();
 
-    @Operation(summary = "重置为默认密码")
+    @Operation(summary = "签发新的单次临时密码")
     @Parameter(name = "id", description = "用户ID", required = true, in = ParameterIn.PATH)
     @DePermit(value = {"m:read"}, busiFlag = "SYSUSER|USER")
     @PostMapping("/resetPwd/{id}")
-    void resetPwd(@PathVariable("id") Long id);
+    UserCredentialVO resetPwd(@PathVariable("id") Long id);
 
     @Operation(summary = "解锁用户")
     @Parameter(name = "id", description = "用户ID", required = true, in = ParameterIn.PATH)

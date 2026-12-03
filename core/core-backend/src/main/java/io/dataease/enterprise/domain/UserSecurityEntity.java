@@ -15,4 +15,6 @@ public class UserSecurityEntity {
     @Column(name = "mfa_enabled", nullable = false) private boolean mfaEnabled;
     @Column(name = "mfa_failed_attempts", nullable = false) private int mfaFailedAttempts;
     @Column(name = "mfa_failure_window", nullable = false) private long mfaFailureWindow;
+    @Column(name = "temporary_expires_at", nullable = false) private long temporaryExpiresAt;
+    @Column(name = "temporary_session", nullable = false, length = 64) private String temporarySession = "";
 }

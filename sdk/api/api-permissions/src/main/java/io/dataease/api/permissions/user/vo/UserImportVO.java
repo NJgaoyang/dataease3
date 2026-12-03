@@ -22,6 +22,12 @@ public class UserImportVO implements Serializable {
     private int successCount;
     @Schema(description = "失败数量")
     private int errorCount;
+    @Schema(description = "仅本次返回的独立临时凭据")
+    private java.util.List<UserCredentialVO> credentials;
+
+    public UserImportVO(String dataKey,int successCount,int errorCount) {
+        this(dataKey,successCount,errorCount,java.util.List.of());
+    }
 
     public UserImportVO(String dataKey) {
         this.dataKey = dataKey;

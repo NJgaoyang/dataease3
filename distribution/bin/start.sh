@@ -43,7 +43,6 @@ if [[ -z "${DATAEASE_SECURITY_ENCRYPTION_SECRET:-}" && ! -s "$DATAEASE_HOME/conf
 fi
 secure_value DATAEASE_SECURITY_ENCRYPTION_SECRET "$DATAEASE_HOME/conf/encryption-secret" 64
 unset legacy_key
-secure_value DATAEASE_INITIAL_USER_PASSWORD "$DATAEASE_HOME/conf/initial-user-password" 16 "DE-A9-"
 # The community default applies only when the bootstrap administrator is first created.
 # New-user/reset credentials remain independent; existing database passwords are not changed.
 export DATAEASE_BOOTSTRAP_ADMIN_PASSWORD="${DATAEASE_BOOTSTRAP_ADMIN_PASSWORD:-DataEase@123456}"

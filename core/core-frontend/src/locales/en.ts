@@ -1494,6 +1494,10 @@ export default {
     reset_pwd: 'Reset password',
     reset_confirm: 'Do you want to restore to the initial password? ',
     reset_success: 'Reset successful',
+    temporary_pwd_title: 'One-time temporary password',
+    temporary_pwd_notice:
+      'The unique temporary password is shown only once and expires in 24 hours. Change it within 15 minutes of first login. Deliver it securely.',
+    download_credentials: 'Download temporary credentials',
     modify_cur_pwd: 'You need to log in again after modifying the current user password',
     password_changed_relogin: 'Password changed, please login again',
     login_invalid_relogin: 'Your session is no longer valid. Please log in again',

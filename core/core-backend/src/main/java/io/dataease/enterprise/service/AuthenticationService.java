@@ -91,16 +91,20 @@ public class AuthenticationService {
             throw new FailedPasswordException(loginError());
         }
 
+        UserSecurityEntity state = security(user.getId());
+        if(!TemporaryCredential.mayLogin(state,now))throw loginError();
         user.setFailedAttempts(0);
         user.setLocked(false);
         user.setLockedUntil(null);
         user.setUpdatedAt(now);
         users.save(user);
 
-        UserSecurityEntity state = security(user.getId());
         boolean mfaReady = state.isMfaEnabled() && StringUtils.isNotBlank(state.getMfaSecret());
         boolean mfaRequired = settings.boolValue("security.mfa.required", false) || state.isMfaEnabled();
         EnterpriseJwtService.IssuedToken issued = jwt.issue(user.getId(), user.getDefaultOrgId(), !mfaRequired, ip(), userAgent());
+
+        TemporaryCredential.consume(state,issued.sessionId(),now);
+        if(state.isMustChangePassword())userSecurity.save(state);
 
         MfaItem mfa = null;
         if (mfaRequired) {
@@ -223,19 +227,23 @@ public class AuthenticationService {
     @Transactional
     public void modifyInvalidPassword(ModifyPwdRequest request) {
         if (request == null) throw new IllegalArgumentException("密码请求不能为空");
+        dataPolicyRevision.bump();
         Long currentUser = EnterpriseIdentityContext.require().userId();
         if (request.getUid() != null && !Objects.equals(currentUser, request.getUid())) throw access.forbidden();
         UserEntity user = users.findByIdForUpdate(currentUser).orElseThrow(access::forbidden);
         access.requireLiveIdentity(EnterpriseIdentityContext.require());
         if(!user.isEnabled()||user.isLocked())throw access.forbidden();
+        UserSecurityEntity state = security(user.getId());
+        if(!TemporaryCredential.mayRotate(state,EnterpriseIdentityContext.require().sessionId(),System.currentTimeMillis()))
+            throw access.forbidden();
         if (!passwords.matches(request.getPwd(), user.getPasswordHash())) throw access.forbidden();
         passwordPolicy.validate(request.getNewPwd());
         if (passwords.matches(request.getNewPwd(), user.getPasswordHash())) throw new IllegalArgumentException("新密码不能与旧密码相同");
         user.setPasswordHash(passwords.encode(request.getNewPwd()));
         user.setUpdatedAt(System.currentTimeMillis());
         users.save(user);
-        UserSecurityEntity state = security(user.getId());
         state.setMustChangePassword(false);
+        TemporaryCredential.clear(state);
         state.setPasswordChangedAt(System.currentTimeMillis());
         userSecurity.save(state);
         challenges.deleteByUserId(user.getId());
