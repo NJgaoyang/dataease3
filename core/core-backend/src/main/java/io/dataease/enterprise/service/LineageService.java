@@ -26,6 +26,8 @@ public class LineageService {
     private final ObjectMapper json;
     private final LineageInputIndex inputIndex;
     private final LineageGraphIndex graphIndex;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.SecretProtector cursorProtector;
     public LineageService(JdbcTemplate jdbc, ResourceAuthorizationService authorization, ObjectMapper json,
                           LineageInputIndex inputIndex,LineageGraphIndex graphIndex) {
         this.jdbc = jdbc; this.authorization = authorization; this.json = json; this.inputIndex=inputIndex;this.graphIndex=graphIndex;
@@ -57,11 +59,12 @@ public class LineageService {
     }
 
     @Transactional(readOnly=true)
-    public Options datasets(String keyword, Long cursor) {
+    public Options datasets(String keyword, String cursor) {
         requireMenu();
         String term=keyword==null?"":keyword.strip();
         if(term.length()>128)throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
-        long after=cursor==null?0:cursor;
+        String scope="datasets:"+term;
+        long after=decodeCursor(cursor,scope);
         // Scan bounded keyset pages; the cursor advances past inaccessible rows as well.
         var candidates=jdbc.query("SELECT id,name FROM core_dataset_group WHERE node_type='dataset' AND id>? AND LOCATE(?,COALESCE(name,''))>0 ORDER BY id LIMIT 301",
                 (r,i)->new Option(r.getString(1),r.getString(2)),after,term.isEmpty()?"":term);
@@ -71,21 +74,22 @@ public class LineageService {
             var option=candidates.get(i);
             if(allowed(Long.parseLong(option.id()),BusiResourceEnum.DATASET,AuthEnum.READ))visible.add(option);
         }
-        return new Options(visible,candidates.size()>300?candidates.get(299).id():null);
+        return new Options(visible,candidates.size()>300?encodeCursor(Long.parseLong(candidates.get(299).id()),scope):null);
     }
 
     /**
      * Reverse lookup against saved BI inputs, restricted to one authorized datasource.
      * Exact stored table identifiers are used: ambiguous schema/case aliases are not guessed.
-     * Cursor is an input ID, so callers must continue until nextCursor is null.
+     * Cursor is opaque and bound to the current identity and query scope.
      */
     @Transactional
-    public Impact tableImpact(long datasourceId, String table, Long cursor) {
+    public Impact tableImpact(long datasourceId, String table, String cursor) {
         requireMenu();
         require(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.READ);
-        if (table == null || table.isBlank() || table.length() > 512 || datasourceId <= 0
-                || (cursor != null && cursor < 0))
+        if (table == null || table.isBlank() || table.length() > 512 || datasourceId <= 0)
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        String scope="impact:"+datasourceId+":"+table;
+        long after=decodeCursor(cursor,scope);
         var inputs = jdbc.query("""
                 SELECT t.id,g.id,g.name,t.table_name,t.type,t.info
                 FROM core_dataset_table t JOIN core_dataset_group g ON t.dataset_group_id=g.id
@@ -93,7 +97,7 @@ public class LineageService {
                   AND (t.type='db' OR t.type='sql')
                 ORDER BY t.id LIMIT 101
                 """, (r,i)->new ImpactInput(r.getLong(1),r.getLong(2),r.getString(3),
-                r.getString(4),r.getString(5),r.getString(6)), datasourceId,cursor==null?0L:cursor);
+                r.getString(4),r.getString(5),r.getString(6)), datasourceId,after);
         Map<Long,Option> matches = new LinkedHashMap<>();
         Map<Long,Boolean> visibility = new HashMap<>();
         Set<String> warnings = new LinkedHashSet<>();
@@ -111,8 +115,33 @@ public class LineageService {
             }
         }
         return new Impact(List.copyOf(matches.values()),
-                inputs.size()>100 ? Long.toString(inputs.get(99).id()) : null,
+                inputs.size()>100 ? encodeCursor(inputs.get(99).id(),scope) : null,
                 List.copyOf(warnings));
+    }
+
+    private String cursorScope(String scope){
+        var identity=EnterpriseIdentityContext.require();
+        return identity.userId()+":"+identity.organizationId()+":"+scope;
+    }
+
+    private String encodeCursor(long after,String scope){
+        String payload=after+"\n"+(System.currentTimeMillis()+30*60_000L)+"\n"+cursorScope(scope);
+        return cursorProtector.protect(payload);
+    }
+
+    private long decodeCursor(String cursor,String scope){
+        if(cursor==null)return 0L;
+        try{
+            if(cursor.length()>4096)throw new IllegalArgumentException();
+            String[] fields=cursorProtector.reveal(cursor).split("\n",3);
+            if(fields.length!=3||!cursorScope(scope).equals(fields[2])
+                    ||Long.parseLong(fields[1])<System.currentTimeMillis())throw new IllegalArgumentException();
+            long after=Long.parseLong(fields[0]);
+            if(after<=0)throw new IllegalArgumentException();
+            return after;
+        }catch(RuntimeException e){
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        }
     }
 
     private String decodeSql(String info) throws Exception {
@@ -131,10 +160,11 @@ public class LineageService {
         var tables=jdbc.query("SELECT id,datasource_id,name,table_name,type,info FROM core_dataset_table WHERE dataset_group_id=? ORDER BY id LIMIT 201",
                 (r,i)->new Input(r.getLong(1),r.getObject(2,Long.class),r.getString(3),r.getString(4),r.getString(5),r.getString(6)),id);
         Map<Long,Source> sources=new LinkedHashMap<>();
-        for(var input:tables.stream().limit(200).toList()){
-            if(input.datasource()==null||sources.containsKey(input.datasource()))continue;
-            var labels=jdbc.query("SELECT name,type FROM core_datasource WHERE id=?",(r,i)->new Source(Objects.toString(r.getString(1),""),r.getString(2)),input.datasource());
-            if(!labels.isEmpty())sources.put(input.datasource(),labels.getFirst());
+        var sourceIds=tables.stream().limit(200).map(Input::datasource).filter(Objects::nonNull).distinct().sorted().toList();
+        if(!sourceIds.isEmpty()){
+            jdbc.query("SELECT id,name,type FROM core_datasource WHERE id IN ("+placeholders(sourceIds.size())+") ORDER BY id",
+                    rs->{sources.put(rs.getLong(1),new Source(Objects.toString(rs.getString(2),""),rs.getString(3)));},
+                    sourceIds.toArray());
         }
         var fields=jdbc.query("""
                 SELECT id,dataset_table_id,name,ext_field,origin_name
@@ -144,7 +174,7 @@ public class LineageService {
                 """,(r,i)->new SavedField(r.getLong(1),r.getObject(2,Long.class),
                 r.getString(3),r.getObject(4,Integer.class),r.getString(5)),id);
         var charts=jdbc.query("""
-                SELECT c.id,c.scene_id,c.title,v.name,v.type,v.component_data,
+                SELECT c.id,c.scene_id,c.title,v.name,v.type,SHA2(v.component_data,256),
                        c.x_axis,c.x_axis_ext,c.y_axis,c.y_axis_ext,c.ext_stack,c.ext_bubble,c.ext_label,c.ext_tooltip,
                        c.drill_fields,c.flow_map_start_name,c.flow_map_end_name,c.ext_color,c.sort_priority,c.custom_filter,c.is_plugin
                 FROM core_chart_view c JOIN data_visualization_info v ON c.scene_id=v.id
@@ -165,7 +195,7 @@ public class LineageService {
         // Saved drafts are a different version of the same resource. The graph
         // carries MANAGE scope for all draft nodes; READ alone never reveals them.
         var drafts=jdbc.query("""
-                SELECT c.id,c.scene_id,c.title,s.name,v.type,s.component_data,
+                SELECT c.id,c.scene_id,c.title,s.name,v.type,SHA2(s.component_data,256),
                        c.x_axis,c.x_axis_ext,c.y_axis,c.y_axis_ext,c.ext_stack,c.ext_bubble,c.ext_label,c.ext_tooltip,
                        c.drill_fields,c.flow_map_start_name,c.flow_map_end_name,c.ext_color,c.sort_priority,c.custom_filter,c.is_plugin
                 FROM snapshot_core_chart_view c JOIN snapshot_data_visualization_info s ON c.scene_id=s.id
@@ -179,12 +209,29 @@ public class LineageService {
                         r.getString(13),r.getString(14),r.getString(15),r.getString(16),r.getString(17),r.getString(18),r.getString(19)),
                 r.getString(20),r.getBoolean(21)),id);
         var metadata=new Metadata(name,tables,sources,fields,charts,chartFields,drafts);
-        var indexed=graphIndex.resolve(id,metadata,()->buildGraph(id,metadata));
+        var indexed=graphIndex.resolve(id,metadata,()->buildGraph(id,new Metadata(name,tables,sources,fields,
+                loadCanvasComponents(charts,false),chartFields,loadCanvasComponents(drafts,true))));
         // Never treat a persisted graph as an ACL cache. All scopes are rechecked
         // for the current request; hidden upstream nodes also hide derived fields.
         Map<LineageGraphIndex.Scope,Boolean> visibility=new HashMap<>();
         return LineageGraphIndex.visible(indexed,scope->visibility.computeIfAbsent(scope,
                 key->allowed(key.resource(),key.type(),key.permission())));
+    }
+
+    private static String placeholders(int size){
+        return String.join(",",Collections.nCopies(size,"?"));
+    }
+
+    // Read full canvas JSON only on cache miss, once per distinct scene.
+    private List<Chart> loadCanvasComponents(List<Chart> charts,boolean draft){
+        var sceneIds=charts.stream().map(Chart::scene).distinct().sorted().toList();
+        if(sceneIds.isEmpty())return charts;
+        Map<Long,String> components=new HashMap<>();
+        String table=draft?"snapshot_data_visualization_info":"data_visualization_info";
+        jdbc.query("SELECT id,component_data FROM "+table+" WHERE id IN ("+placeholders(sceneIds.size())+")",
+                rs->{components.put(rs.getLong(1),rs.getString(2));},sceneIds.toArray());
+        return charts.stream().map(c->new Chart(c.id(),c.scene(),c.title(),c.name(),c.type(),
+                components.get(c.scene()),c.fieldLists(),c.filter(),c.plugin())).toList();
     }
 
     private LineageGraphIndex.IndexedGraph buildGraph(long id,Metadata metadata){

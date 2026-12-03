@@ -51,10 +51,12 @@ jdbc:mysql://127.0.0.1:3306/dataease3
 推荐通过环境变量提供连接信息：
 
 ```bash
-export DATAEASE_DB_URL='jdbc:mysql://10.0.0.10:3306/dataease3?...'
+export DATAEASE_DB_URL='jdbc:mysql://db.example.internal:3306/dataease3?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/opt/dataease/conf/mysql-truststore.p12&trustCertificateKeyStoreType=PKCS12'
 export DATAEASE_DB_USER='dataease'
 export DATAEASE_DB_PASSWORD='change-me'
 ```
+
+账号和密码必须显式设置，不能使用 root 或模板口令作为默认值。默认本机 URL 要求 TLS；远程数据库使用 VERIFY_IDENTITY 并预先配置受信任的 CA/证书及信任库凭据。使用专属数据库账号，将权限限制在 dataease3；初始化及升级需要该库的建表、索引、修改表及种子数据权限，日常运行仅授予实际使用的数据读写权限（若启动检查发现需要迁移，先由维护账号执行升级）。不授予全局管理员权限。
 
 也可以直接修改 `conf/application.yml`。业务 StarRocks 等数据源继续通过 DataEase
 页面配置，不写死在发行配置中。
@@ -219,7 +221,7 @@ package.sh 持构建锁，使用临时发行目录生成完整运行库清单、
 
 ### 本地交付检查（不触发 GitHub Actions）
 
-`bash scripts/generate-frontend-locks.sh --check` 离线核对两个真实锁文件与 package.json；`bash scripts/verify-standalone-source.sh --release` 要求两个锁文件及审核后的 MySQL 基线均存在且已经提交。普通 `package.sh` 保留空库首次生成基线的流程，并在安装依赖前执行静态检查。正式基线必须使用真实 Java/Hibernate/MySQL 8 生成并在第二个空库验证，不能手写占位文件。`--release` 只是输入门禁，不等于测试通过。
+`bash scripts/generate-frontend-locks.sh --check` 离线核对两个真实锁文件与 package.json；`bash scripts/verify-standalone-source.sh --release` 要求两个锁文件及审核后的 MySQL 基线均存在且已经提交。正式 `package.sh` 在安装依赖前强制执行发布门禁。初次生成基线时使用 `bash package.sh --schema-candidate`，候选包位于 `target/schema-candidate/`，不得作为生产包发布。正式基线必须使用真实 Java/Hibernate/MySQL 8 生成并在第二个空库验证，不能手写占位文件。`--release` 只是输入门禁，不等于测试通过。
 
 本轮补齐动态条件的限定 AND/OR 组合、XLSX 整行整列与共享公式平移、会话撤销入口实时复核，及旧外部身份映射超长索引修复。旧外部身份表不再提供绑定能力；兼容实体暂留，移除原 utf8mb4 下可能超过 InnoDB 长度上限的联合索引定义，已有库不执行删索引。首次空库初始化显式启用 JPA create-only 语义和脚本生成，正常启动清除继承的 JPA schema-generation 操作，强制 validate；基线文件仅在已创建元数据库后原子发布。实际 DDL、依赖锁和运行结果仍须在本地环境验证。
 

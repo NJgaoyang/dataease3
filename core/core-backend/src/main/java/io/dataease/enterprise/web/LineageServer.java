@@ -30,13 +30,13 @@ public class LineageServer {
     public io.dataease.enterprise.service.SqlFieldLineageService.Result sqlColumns(@RequestParam long datasetId,@RequestParam long inputId){return checked(()->sqlFields.inspect(datasetId,inputId));}
     @GetMapping("/datasets")
     public LineageService.Options datasets(@RequestParam(defaultValue="") String keyword,
-                                            @RequestParam(required=false) Long cursor){
+                                            @RequestParam(required=false) String cursor){
         return checked(()->lineage.datasets(keyword,cursor));
     }
     @GetMapping("/table-impact")
     public LineageService.Impact tableImpact(@RequestParam long datasourceId,
                                              @RequestParam String table,
-                                             @RequestParam(required=false) Long cursor){
+                                             @RequestParam(required=false) String cursor){
         return checked(()->lineage.tableImpact(datasourceId,table,cursor));
     }
     @GetMapping("/physical-columns")

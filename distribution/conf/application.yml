@@ -31,9 +31,9 @@ spring:
       config: classpath:ehcache/ehcache.xml
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: ${DATAEASE_DB_URL:jdbc:mysql://127.0.0.1:3306/dataease3?autoReconnect=false&useUnicode=true&characterEncoding=UTF-8&characterSetResults=UTF-8&zeroDateTimeBehavior=convertToNull&useSSL=false&allowPublicKeyRetrieval=true}
-    username: ${DATAEASE_DB_USER:root}
-    password: ${DATAEASE_DB_PASSWORD:123456}
+    url: ${DATAEASE_DB_URL:jdbc:mysql://127.0.0.1:3306/dataease3?autoReconnect=false&useUnicode=true&characterEncoding=UTF-8&characterSetResults=UTF-8&zeroDateTimeBehavior=convertToNull&sslMode=REQUIRED}
+    username: ${DATAEASE_DB_USER}
+    password: ${DATAEASE_DB_PASSWORD}
   flyway:
     enabled: false
   jpa:

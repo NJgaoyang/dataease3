@@ -19,7 +19,7 @@ import java.util.function.Supplier;
 /** Canonical saved-metadata graph. Scope describes what must be checked, never who is allowed. */
 @Service
 public class LineageGraphIndex {
-    private static final String VERSION="graph-v8";
+    private static final String VERSION="graph-v9";
     private static final int MAX_JSON=8_000_000;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;

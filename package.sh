@@ -7,8 +7,19 @@ VERSION="$(sed -n 's/.*<dataease.version>\([^<]*\)<\/dataease.version>.*/\1/p' "
 
 FRONT="$ROOT/core/core-frontend"
 BACK="$ROOT/core/core-backend"
+# Production is the only published TAR. A schema bootstrap candidate stays in a separate local directory.
+case "${1:-}" in
+  "") CANDIDATE=0 ;;
+  --schema-candidate) CANDIDATE=1 ;;
+  *) echo "Usage: $0 [--schema-candidate]" >&2; exit 2 ;;
+esac
 FINAL_DIST_ROOT="$ROOT/target/dataease-$VERSION"
 ARCHIVE="$ROOT/target/dataease-$VERSION-bin.tar.gz"
+if (( CANDIDATE )); then
+  FINAL_DIST_ROOT="$ROOT/target/schema-candidate/dataease-$VERSION"
+  ARCHIVE="$ROOT/target/schema-candidate/dataease-$VERSION-bin.tar.gz"
+  mkdir -p "$ROOT/target/schema-candidate"
+fi
 
 command -v java >/dev/null || { echo "Java 21 is required" >&2; exit 1; }
 command -v mvn >/dev/null || { echo "Maven 3.9+ is required" >&2; exit 1; }
@@ -53,7 +64,11 @@ grep -qE 'Apache Maven (3\.(9|[1-9][0-9])\.|[4-9][0-9]*\.)' <<< "$maven_version"
 node -e 'const [a,b]=process.versions.node.split(".").map(Number);if (!(a===20&&b>=19||a===22&&b>=12||a>=24)) {console.error("Node 20.19+, 22.12+, or 24+ required");process.exit(1)}'
 
 # Always perform the offline source checks before resolving dependencies.
-bash "$ROOT/scripts/verify-standalone-source.sh"
+if (( CANDIDATE )); then
+  bash "$ROOT/scripts/verify-standalone-source.sh"
+else
+  bash "$ROOT/scripts/verify-standalone-source.sh" --release
+fi
 bash "$ROOT/scripts/test-standalone-lineage.sh"
 echo "[1/6] prepare frontend dependencies"
 if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
