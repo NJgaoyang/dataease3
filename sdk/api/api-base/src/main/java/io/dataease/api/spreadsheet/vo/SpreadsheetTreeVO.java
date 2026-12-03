@@ -24,6 +24,7 @@ public class SpreadsheetTreeVO implements Serializable, TreeResultModel<Spreadsh
     @Schema(description = "名称")
     private String name;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     @Schema(description = "父目录ID")
     private Long pid;
 
@@ -38,6 +39,10 @@ public class SpreadsheetTreeVO implements Serializable, TreeResultModel<Spreadsh
 
     @Schema(description = "状态: 0-未发布, 1-已发布, 2-已保存未发布")
     private Integer status;
+
+    private Integer weight;
+    private Integer extraFlag = 0;
+    private Integer extraFlag1 = 0;
 
     @Schema(description = "创建时间")
     private Long createTime;

@@ -734,7 +734,8 @@ const publishSavedSpreadsheet = async (id: string | number) => {
   const revision = sessionRevision
   const result = await updateStatus({
     id,
-    status: SpreadsheetPublishStatus.Published
+    status: SpreadsheetPublishStatus.Published,
+    version: spreadsheetVersion.value
   })
   if (!isCurrentSession(revision)) return
   spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Published
