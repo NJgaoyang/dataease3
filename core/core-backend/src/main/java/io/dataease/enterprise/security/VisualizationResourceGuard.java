@@ -56,6 +56,22 @@ public class VisualizationResourceGuard {
                 actor.sessionId(), Set.copyOf(chartIds), now + PREVIEW_LIFETIME_MS));
     }
 
+    /** A registered preview cannot be saved by a different login session. Ordinary new canvases
+     * continue through their existing destination authorization. */
+    public synchronized void checkTemplatePreviewSave(Long sceneId) {
+        var preview = templatePreviews.get(sceneId);
+        if (preview == null) return;
+        var actor = previewActor();
+        if (!Objects.equals(preview.userId(), actor.userId())
+                || !Objects.equals(preview.orgId(), actor.organizationId())
+                || !Objects.equals(preview.sessionId(), actor.sessionId())) throw denied();
+    }
+
+    /** Called after the initial save commits; deleted resources must not revive old previews. */
+    public synchronized void finishTemplatePreview(Long sceneId) {
+        templatePreviews.remove(sceneId);
+    }
+
     private EnterpriseIdentityContext.Identity previewActor() {
         if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()) throw denied();
         var actor = EnterpriseIdentityContext.require();

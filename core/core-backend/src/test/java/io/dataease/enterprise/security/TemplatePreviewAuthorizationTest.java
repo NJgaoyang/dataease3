@@ -69,6 +69,17 @@ class TemplatePreviewAuthorizationTest {
         assertThrows(DEException.class, () -> guard.checkChartInput(20L, 10L, 30L, true));
     }
 
+    @Test void onlyOwnerMayFinalizePreviewAndCommittedSaveRevokesIt() {
+        login(2L, 1L, "owner", false);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        login(1L, 1L, "other", true);
+        assertThrows(DEException.class, () -> guard.checkTemplatePreviewSave(10L));
+        login(2L, 1L, "owner", false);
+        assertDoesNotThrow(() -> guard.checkTemplatePreviewSave(10L));
+        guard.finishTemplatePreview(10L);
+        assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+    }
+
     @Test void persistedOrDeletedCanvasCannotUseTemporaryPreview() {
         login(1L, 1L, "admin", true);
         guard.registerTemplatePreview(10L, Set.of(20L));

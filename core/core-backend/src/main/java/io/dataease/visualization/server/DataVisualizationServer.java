@@ -321,6 +321,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
         checkSaveDestination(request);
+        resourceGuard.checkTemplatePreviewSave(request.getId());
         /*
          * 发布兼容逻辑
          * saveCanvas 为初次保存 包括 模板 应用 普通创建 所有变更操作都走snapshot表
@@ -639,6 +640,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
         }
         //保存图表信息
         chartDataManage.saveChartViewFromVisualization(VisualizationUtils.canvasViewIds(request.getComponentData()), newDvId, canvasViews);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() {
+                            resourceGuard.finishTemplatePreview(newDvId);
+                        }
+                    });
+        } else {
+            resourceGuard.finishTemplatePreview(newDvId);
+        }
         return newDvId.toString();
     }
 
