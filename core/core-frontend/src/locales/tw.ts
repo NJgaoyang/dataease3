@@ -1402,7 +1402,8 @@ export default {
     reset_confirm: '是否恢復為初始密碼？ ',
     reset_success: '重置成功',
     temporary_pwd_title: '一次性臨時密碼',
-    temporary_pwd_notice: '獨立臨時密碼僅顯示一次，有效期 24 小時。首次登入後須在 15 分鐘內改密，請妥善交付。',
+    temporary_pwd_notice:
+      '獨立臨時密碼僅顯示一次，有效期 24 小時。首次登入後須在 15 分鐘內改密，請妥善交付。',
     download_credentials: '下載本次臨時憑證',
     modify_cur_pwd: '修改目前使用者密碼後需要重新登入',
     password_changed_relogin: '密碼變更，請重新登入',
