@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION="$(sed -n 's/.*<dataease.version>\([^<]*\)<\/dataease.version>.*/\1/p' "$ROOT/pom.xml" | head -n1)"
+[[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$VERSION" != *..* ]] || { echo "Invalid DataEase version" >&2; exit 1; }
+
+FRONT="$ROOT/core/core-frontend"
+BACK="$ROOT/core/core-backend"
+FINAL_DIST_ROOT="$ROOT/target/dataease-$VERSION"
+ARCHIVE="$ROOT/target/dataease-$VERSION-bin.tar.gz"
+
+command -v java >/dev/null || { echo "Java 21 is required" >&2; exit 1; }
+command -v mvn >/dev/null || { echo "Maven 3.9+ is required" >&2; exit 1; }
+command -v node >/dev/null || { echo "Node.js is required to build the frontend" >&2; exit 1; }
+command -v npm >/dev/null || { echo "npm is required to build the frontend" >&2; exit 1; }
+command -v flock >/dev/null || { echo "flock is required to serialize builds" >&2; exit 1; }
+command -v sha256sum >/dev/null || { echo "sha256sum is required" >&2; exit 1; }
+mkdir -p "$ROOT/target"
+exec 8>"$ROOT/target/.package.lock"
+flock -n 8 || { echo "Another package.sh build is running" >&2; exit 1; }
+
+# Never leave an earlier successful archive at the canonical output path while
+# a new build is running or after it fails. Keep the previous release for recovery.
+PREVIOUS_ARCHIVE_DIR=""
+report_package_failure() {
+  local code="$1"
+  if (( code != 0 )); then
+    echo "Packaging failed (exit=$code). Do not deploy a previous release as the new build." >&2
+    if [[ -n "$PREVIOUS_ARCHIVE_DIR" ]]; then
+      echo "Previous archive/checksum preserved in: $PREVIOUS_ARCHIVE_DIR" >&2
+    fi
+  fi
+  return "$code"
+}
+trap 'report_package_failure "$?"' EXIT
+if [[ -e "$ARCHIVE" || -L "$ARCHIVE" || -e "$ARCHIVE.sha256" || -L "$ARCHIVE.sha256" ]]; then
+  PREVIOUS_ARCHIVE_DIR="$(mktemp -d "$ROOT/target/.previous-package.XXXXXX")"
+  for previous in "$ARCHIVE" "$ARCHIVE.sha256"; do
+    if [[ -e "$previous" || -L "$previous" ]]; then
+      mv -- "$previous" "$PREVIOUS_ARCHIVE_DIR/"
+    fi
+  done
+  echo "Previous package moved to: $PREVIOUS_ARCHIVE_DIR"
+fi
+echo "Building source revision: $(git -C "$ROOT" rev-parse HEAD)"
+
+
+java_version="$(java -version 2>&1)"
+grep -qE 'version "21([."]|$)' <<< "$java_version" || { echo "Java 21 is required" >&2; exit 1; }
+maven_version="$(mvn -version 2>&1)"
+grep -qE 'Apache Maven (3\.(9|[1-9][0-9])\.|[4-9][0-9]*\.)' <<< "$maven_version" || { echo "Maven 3.9+ is required" >&2; exit 1; }
+node -e 'const [a,b]=process.versions.node.split(".").map(Number);if (!(a===20&&b>=19||a===22&&b>=12||a>=24)) {console.error("Node 20.19+, 22.12+, or 24+ required");process.exit(1)}'
+
+# Always perform the offline source checks before resolving dependencies.
+bash "$ROOT/scripts/verify-standalone-source.sh"
+bash "$ROOT/scripts/test-standalone-lineage.sh"
+echo "[1/6] prepare frontend dependencies"
+if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
+  if [[ "${DATAEASE_REQUIRE_LOCKS:-0}" == 1 ]]; then
+    echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
+    exit 1
+  fi
+  echo "Warning: creating missing frontend lockfiles; commit both files to reproduce this dependency set" >&2
+  bash "$ROOT/scripts/generate-frontend-locks.sh" --missing-only
+fi
+bash "$ROOT/scripts/generate-frontend-locks.sh" --check
+(cd "$FRONT" && npm ci --include=dev --no-audit --no-fund)
+[[ -x "$FRONT/node_modules/.bin/vite" ]] || {
+  echo "Vite was not installed under $FRONT/node_modules/.bin" >&2
+  exit 1
+}
+
+echo "[2/6] check and build frontend"
+# Check committed source before expensive bundling; never rewrite source during packaging.
+(cd "$FRONT" && npm run lint:check && npm run build:base)
+
+echo "[3/6] install SDK artifacts"
+mvn -f "$ROOT/sdk/pom.xml" install -Dcheckstyle.skip=true
+
+echo "[4/6] build plain backend jar"
+mvn -f "$BACK/pom.xml" clean package -Dcheckstyle.skip=true -Dspring-boot.repackage.skip=true
+
+echo "[5/6] assemble distribution"
+# Assemble beside the final release; the previous successful archive has already
+# been preserved outside the canonical output path.
+STAGING="$(mktemp -d "$ROOT/target/.dataease-package.XXXXXX")"
+cleanup_package() {
+  local code=$?
+  if (( code != 0 )); then
+    # A failed publication must not expose a partial archive/checksum pair.
+    for partial in "$ARCHIVE" "$ARCHIVE.sha256"; do
+      if [[ -e "$partial" || -L "$partial" ]]; then
+        mv -- "$partial" "$STAGING/" || echo "Unable to isolate incomplete output: $partial" >&2
+      fi
+    done
+    report_package_failure "$code" || true
+  fi
+  # If interrupted between publication renames, restore the previous directory
+  # or leave its backup untouched for manual recovery.
+  if [[ -e "$STAGING/previous-distribution" && ! -e "$FINAL_DIST_ROOT" ]]; then
+    mv -- "$STAGING/previous-distribution" "$FINAL_DIST_ROOT" || {
+      echo "Previous distribution preserved at $STAGING/previous-distribution" >&2
+      return "$code"
+    }
+  fi
+  if [[ "$code" != 0 && -e "$STAGING/previous-distribution" ]]; then
+    echo "Previous distribution preserved at $STAGING/previous-distribution" >&2
+    return "$code"
+  fi
+  rm -rf -- "$STAGING"
+  return "$code"
+}
+trap cleanup_package EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+DIST_ROOT="$STAGING/dataease-$VERSION"
+mkdir -p "$DIST_ROOT"/{bin,conf,lib,web,resources,data,logs,licenses}
+cp -a "$ROOT/distribution/bin/." "$DIST_ROOT/bin/"
+cp -a "$ROOT/distribution/conf/." "$DIST_ROOT/conf/"
+cp -a "$FRONT/dist/." "$DIST_ROOT/web/"
+[[ -d "$ROOT/mapFiles" ]] && cp -a "$ROOT/mapFiles" "$DIST_ROOT/resources/maps"
+[[ -d "$ROOT/staticResource" ]] && cp -a "$ROOT/staticResource" "$DIST_ROOT/resources/static"
+
+mapfile -t app_jars < <(find "$BACK/target" -maxdepth 1 -type f -name 'core-backend-*.jar' ! -name '*sources*' ! -name '*javadoc*' ! -name '*tests*' | LC_ALL=C sort)
+[[ "${#app_jars[@]}" -eq 1 ]] || { echo "Expected exactly one plain backend jar" >&2; exit 1; }
+APP_JAR="${app_jars[0]}"
+cp "$APP_JAR" "$DIST_ROOT/lib/dataease-server.jar"
+
+mvn -f "$BACK/pom.xml" dependency:copy-dependencies \
+  -DincludeScope=runtime \
+  -DoutputDirectory="$DIST_ROOT/lib" \
+  -DexcludeArtifactIds=core-backend
+
+# DataEase keeps vendor JDBC drivers outside Maven. Production distribution flattens
+# them into lib/ so there is only one runtime JAR directory.
+if [[ -d "$ROOT/drivers" ]]; then
+  while IFS= read -r -d '' driver; do
+    name="$(basename "$driver")"
+    # Prefer the Maven-managed version of a vendor driver if already present.
+    family="$(sed -E 's/-[0-9].*\.jar$//' <<< "$name")"
+    if [[ "$family" != "$name" ]] && compgen -G "$DIST_ROOT/lib/$family-[0-9]*.jar" >/dev/null; then
+      echo "Using Maven-managed driver: $family"
+    elif [[ -e "$DIST_ROOT/lib/$name" ]]; then
+      echo "Using existing runtime driver: $name"
+    else
+      cp "$driver" "$DIST_ROOT/lib/$name"
+    fi
+  done < <(find "$ROOT/drivers" -maxdepth 1 -type f -name '*.jar' -print0)
+fi
+
+# Record the exact runtime JAR set. check-env.sh uses this to reject stale JARs
+# left behind when a new distribution is extracted over an older installation.
+find "$DIST_ROOT/lib" -maxdepth 1 -type f -name '*.jar' -printf '%f\n' | LC_ALL=C sort > "$DIST_ROOT/lib/.manifest"
+(cd "$DIST_ROOT/lib" && while IFS= read -r jar; do sha256sum "$jar"; done < .manifest > .manifest.sha256)
+
+mvn -f "$BACK/pom.xml" dependency:list -DincludeScope=runtime -DoutputFile="$ROOT/target/dependency-list.txt" -DappendOutput=false
+cp "$ROOT/target/dependency-list.txt" "$DIST_ROOT/licenses/dependency-list.txt"
+cp "$ROOT/distribution/README.md" "$DIST_ROOT/README.md"
+cp "$ROOT/distribution/RELEASE-ACCEPTANCE.md" "$DIST_ROOT/RELEASE-ACCEPTANCE.md"
+cp "$ROOT/distribution/SOURCE-CLOSEOUT.md" "$DIST_ROOT/SOURCE-CLOSEOUT.md"
+{
+  printf 'commit=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
+  if [[ -z "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; then
+    printf 'worktree=clean\n'
+  else
+    printf 'worktree=dirty\n'
+  fi
+} > "$DIST_ROOT/SOURCE-REVISION"
+cp "$ROOT/LICENSE" "$DIST_ROOT/LICENSE"
+[[ -f "$ROOT/THIRD-PARTY-NOTICES" ]] && {
+  cp "$ROOT/THIRD-PARTY-NOTICES" "$DIST_ROOT/THIRD-PARTY-NOTICES"
+  cp "$ROOT/THIRD-PARTY-NOTICES" "$DIST_ROOT/licenses/THIRD-PARTY-NOTICES"
+}
+printf '%s\n' "$VERSION" > "$DIST_ROOT/VERSION"
+chmod +x "$DIST_ROOT"/bin/*.sh
+
+# Verify the staged layout before publishing. This does not start the application.
+"$DIST_ROOT/bin/check-env.sh"
+echo "[6/6] create archive"
+archive_name="$(basename "$ARCHIVE")"
+tar -czf "$STAGING/$archive_name" -C "$STAGING" "dataease-$VERSION"
+( cd "$STAGING" && sha256sum "$archive_name" > "$archive_name.sha256" && sha256sum --check --strict "$archive_name.sha256" )
+# Refuse to replace an existing symlink or an actual running installation.
+[[ ! -L "$FINAL_DIST_ROOT" ]] || { echo "Refusing to replace symlink: $FINAL_DIST_ROOT" >&2; exit 1; }
+if [[ -e "$FINAL_DIST_ROOT" ]]; then
+  # Never replace a stopped instance containing user data, generated secrets,
+  # custom configuration or logs. The target directory is build output only.
+  if [[ -e "$FINAL_DIST_ROOT/logs/dataease.pid" ||
+        -e "$FINAL_DIST_ROOT/conf/jwt-secret" ||
+        -e "$FINAL_DIST_ROOT/conf/encryption-secret" ||
+        -e "$FINAL_DIST_ROOT/conf/initial-user-password" ||
+        -e "$FINAL_DIST_ROOT/conf/bootstrap-admin-password" ]] ||
+     [[ -n "$(find "$FINAL_DIST_ROOT/data" "$FINAL_DIST_ROOT/logs" -mindepth 1 -print -quit 2>/dev/null || true)" ]] ||
+     ! diff -qr "$ROOT/distribution/conf" "$FINAL_DIST_ROOT/conf" >/dev/null 2>&1; then
+    echo "Existing target contains runtime state or customized configuration. Move it before packaging." >&2
+    exit 1
+  fi
+fi
+if [[ -e "$FINAL_DIST_ROOT" ]]; then mv -- "$FINAL_DIST_ROOT" "$STAGING/previous-distribution"; fi
+if ! mv -- "$DIST_ROOT" "$FINAL_DIST_ROOT"; then
+  [[ ! -e "$STAGING/previous-distribution" ]] || mv -- "$STAGING/previous-distribution" "$FINAL_DIST_ROOT"
+  exit 1
+fi
+# Same filesystem: each rename is atomic. A checksum mismatch detects interruption
+# between the two publication renames.
+mv -f -- "$STAGING/$archive_name" "$ARCHIVE"
+mv -f -- "$STAGING/$archive_name.sha256" "$ARCHIVE.sha256"
+echo "Created: $ARCHIVE"
+echo "Source revision:"
+cat "$FINAL_DIST_ROOT/SOURCE-REVISION"

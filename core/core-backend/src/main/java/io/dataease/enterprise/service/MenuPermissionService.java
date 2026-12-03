@@ -1,0 +1,43 @@
+package io.dataease.enterprise.service;
+
+import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
+import io.dataease.constant.*;
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.menu.dao.auto.entity.CoreMenu;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+
+@Service
+public class MenuPermissionService {
+    private final ResourceAuthorizationService authorization;
+    public MenuPermissionService(ResourceAuthorizationService authorization){this.authorization=authorization;}
+
+    public boolean canRead(Long menuId){
+        if(menuId==null||io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(menuId))return false;
+        EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.get();
+        return identity!=null&&(identity.systemAdmin()||authorization.check(new BusiPerCheckDTO(menuId,BusiResourceEnum.MENU,AuthEnum.READ)));
+    }
+
+    public List<CoreMenu> filterVisible(List<CoreMenu> menus){
+        menus=menus.stream().filter(m->!io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(m.getId())).toList();
+        EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.get();
+        if(identity==null)return List.of();
+        if(identity.systemAdmin())return menus;
+        Map<Long,CoreMenu> byId=new HashMap<>();
+        menus.forEach(m->byId.put(m.getId(),m));
+        Set<Long> visible=new HashSet<>();
+        for(CoreMenu menu:menus){
+            if(!Boolean.TRUE.equals(menu.getAuth())||canRead(menu.getId())){
+                Long current=menu.getId();
+                Set<Long> seen=new HashSet<>();
+                while(current!=null&&current!=0&&seen.add(current)){
+                    visible.add(current);
+                    CoreMenu node=byId.get(current);
+                    current=node==null?null:node.getPid();
+                }
+            }
+        }
+        return menus.stream().filter(m->visible.contains(m.getId())).toList();
+    }
+}

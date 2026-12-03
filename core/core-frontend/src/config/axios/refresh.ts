@@ -1,0 +1,140 @@
+import { useCache } from '@/hooks/web/useCache'
+import { refreshApi } from '@/api/login'
+import { useUserStoreWithOut } from '@/store/modules/user'
+import { useRequestStoreWithOut } from '@/store/modules/request'
+
+import { isLink } from '@/utils/utils'
+const { wsCache } = useCache()
+const userStore = useUserStoreWithOut()
+const requestStore = useRequestStoreWithOut()
+const refreshUrl = '/login/refresh'
+
+const expConstants = 10000
+
+const expTimeConstants = 90000
+
+const isExpired = () => {
+  const exp = wsCache.get('user.exp')
+  if (!exp) {
+    return false
+  }
+  const time = wsCache.get('user.time')
+  if (!time) {
+    return exp - Date.now() < expConstants
+  }
+  return Date.now() - time > expTimeConstants
+}
+
+const takeCachedRequests = () => {
+  const requests = [...requestStore.getRequestList]
+  requestStore.cleanCacheRequest()
+  activeRefresh = undefined
+  return requests
+}
+
+const delayExecute = (token: string) => {
+  takeCachedRequests().forEach(request => request.resolve(token))
+}
+
+const rejectCachedRequests = (error: unknown) => {
+  takeCachedRequests().forEach(request => request.reject(error))
+}
+
+// The request queue belongs to this tab. A shared storage lock cannot release another tab's queue.
+let activeRefresh: { token: string; uid: unknown; oid: unknown } | undefined
+const isRefreshOwner = (flight: NonNullable<typeof activeRefresh>) =>
+  wsCache.get('user.token') === flight.token &&
+  wsCache.get('user.uid') === flight.uid &&
+  wsCache.get('user.oid') === flight.oid
+const obsoleteSession = () => new Error('Authentication session changed during refresh')
+
+export const configHandler = config => {
+  // Reject the previous session's queue before accepting any new work.
+  if (activeRefresh && !isRefreshOwner(activeRefresh)) rejectCachedRequests(obsoleteSession())
+  const desktop = wsCache.get('app.desktop')
+  if (desktop) {
+    return config
+  }
+  if (isLink()) {
+    return config
+  }
+  // Anonymous bootstrap requests must not carry a stale login token or join its refresh queue.
+  const publicPath = (config.url || '').split('?')[0].replace(/^\/+/, '')
+  const publicRequest = [
+    'login/localLogin',
+    'dekey',
+    'model',
+    'xpackModel',
+    'community/capabilities',
+    'community/password-policy',
+    'sysParameter/ui',
+    'sysParameter/defaultLogin',
+    'sysParameter/defaultSettings',
+    'sysParameter/requestTimeOut',
+    'sysParameter/i18nOptions',
+    'typeface/listFont',
+    'typeface/defaultFont',
+    'perSetting/hmac/info',
+    'perSetting/hmac/exchange'
+  ].includes(publicPath)
+  if (publicRequest) {
+    return config
+  }
+  // Do not replace the dialog's explicitly supplied restricted credential with a cached user.
+  if (publicPath === 'login/modifyInvalidPwd' && config.headers['X-DE-TOKEN']) {
+    return config
+  }
+  if (wsCache.get('user.token')) {
+    config.headers['X-DE-TOKEN'] = wsCache.get('user.token')
+    const expired = isExpired()
+    // Restricted first-login/MFA tokens cannot use the ordinary refresh endpoint.
+    const restrictedFlow = /^\/?(?:login\/modifyInvalidPwd|mfa\/|logout(?:$|\?))/.test(
+      config.url || ''
+    )
+    if (expired && !restrictedFlow && !config.url.includes(refreshUrl)) {
+      const retry = new Promise<typeof config>((resolve, reject) => {
+        requestStore.addCacheRequest({
+          resolve: token => {
+            config.headers['X-DE-TOKEN'] = token
+            resolve(config)
+          },
+          reject
+        })
+      })
+      if (!activeRefresh) {
+        const flight = {
+          token: wsCache.get('user.token'),
+          uid: wsCache.get('user.uid'),
+          oid: wsCache.get('user.oid')
+        }
+        activeRefresh = flight
+        refreshApi(Date.now())
+          .then(res => {
+            // A delayed refresh cannot restore a logged-out session or replace a new login.
+            if (activeRefresh !== flight) return
+            if (!isRefreshOwner(flight)) {
+              rejectCachedRequests(obsoleteSession())
+              return
+            }
+            if (res?.data?.token) {
+              userStore.setToken(res.data.token)
+              userStore.setExp(res.data.exp)
+              userStore.setTime(Date.now())
+              config.headers['X-DE-TOKEN'] = res.data.token
+              delayExecute(res.data.token)
+            } else {
+              rejectCachedRequests(new Error('Refresh response is missing a token'))
+            }
+          })
+          .catch(error => {
+            // A failure from a superseded flight must not reject the new session's queue.
+            if (activeRefresh === flight) rejectCachedRequests(error)
+          })
+      }
+      return retry
+    } else {
+      return config
+    }
+  }
+  return config
+}

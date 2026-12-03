@@ -1,0 +1,68 @@
+package io.dataease.dataset.server;
+
+import io.dataease.api.dataset.dto.MultFieldValuesRequest;
+import io.dataease.api.dataset.dto.PreviewSqlDTO;
+import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import io.dataease.dataset.manage.DatasetDataManage;
+import io.dataease.enterprise.security.QueryPolicyGuard;
+import io.dataease.enterprise.service.ResourceAuthorizationService;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+import java.util.Map;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class DatasetDataServerPolicyTest {
+    private final DatasetDataServer server=new DatasetDataServer();
+    private final DatasetDataManage data=mock(DatasetDataManage.class);
+    private final QueryPolicyGuard policy=mock(QueryPolicyGuard.class);
+    private final ResourceAuthorizationService authorization=mock(ResourceAuthorizationService.class);
+    private final QueryPolicyGuard.Snapshot snapshot=new QueryPolicyGuard.Snapshot(7L,null,null);
+
+    @BeforeEach void setup(){
+        ReflectionTestUtils.setField(server,"datasetDataManage",data);
+        ReflectionTestUtils.setField(server,"queryPolicy",policy);
+        ReflectionTestUtils.setField(server,"authorization",authorization);
+        when(policy.capture()).thenReturn(snapshot);
+    }
+    @Test void enumerationRejectsStaleResultInsteadOfReturningNull()throws Exception{
+        var request=mock(MultFieldValuesRequest.class);
+        when(data.getFieldEnum(request,true)).thenReturn(List.of("restricted"));
+        var stale=DEException.of(ErrorCategory.CONFLICT,"i18n_error_version_conflict");
+        doThrow(stale).when(policy).requireCurrent(snapshot);
+        assertSame(stale,assertThrows(DEException.class,()->server.getFieldEnum(request)));
+        var ordered=inOrder(policy,data);
+        ordered.verify(policy).capture();
+        ordered.verify(data).getFieldEnum(request,true);
+        ordered.verify(policy).requireCurrent(snapshot);
+    }
+    @Test void permissionDenialIsNotSwallowed()throws Exception{
+        var request=mock(MultFieldValuesRequest.class);
+        var denied=DEException.of(ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        when(data.getFieldEnum(request,true)).thenThrow(denied);
+        assertSame(denied,assertThrows(DEException.class,()->server.getFieldEnum(request)));
+    }
+    @Test void previewChecksAuthorizationBeforeQueryAndPolicyBeforeResponse()throws Exception{
+        var request=mock(PreviewSqlDTO.class);
+        when(request.getDatasourceId()).thenReturn(7L);
+        when(data.previewSqlWithLog(request)).thenReturn(Map.of("data",List.of("result")));
+        assertEquals(Map.of("data",List.of("result")),server.previewSql(request));
+        var ordered=inOrder(policy,authorization,data);
+        ordered.verify(policy).capture();
+        ordered.verify(authorization).require(any());
+        ordered.verify(data).previewSqlWithLog(request);
+        ordered.verify(policy).requireCurrent(snapshot);
+    }
+    @Test void countRechecksAfterQuery()throws Exception{
+        var request=mock(DatasetGroupInfoDTO.class);
+        when(request.getId()).thenReturn(7L);
+        when(data.getDatasetCountWithWhere(7L)).thenReturn(9L);
+        assertEquals(9L,server.getDatasetTotal(request));
+        verify(policy).requireCurrent(snapshot);
+    }
+}

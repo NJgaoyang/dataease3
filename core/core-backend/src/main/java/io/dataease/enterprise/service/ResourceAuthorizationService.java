@@ -1,0 +1,543 @@
+package io.dataease.enterprise.service;
+
+import io.dataease.api.permissions.auth.dto.*;
+import io.dataease.api.permissions.auth.vo.*;
+import io.dataease.api.permissions.user.vo.UserReciVO;
+import io.dataease.constant.*;
+import io.dataease.enterprise.domain.*;
+import io.dataease.enterprise.repository.*;
+import io.dataease.enterprise.security.*;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.enterprise.init.EnterpriseMenuBootstrap;
+import io.dataease.i18n.Translator;
+import io.dataease.menu.dao.auto.entity.CoreMenu;
+import io.dataease.menu.dao.auto.mapper.CoreMenuRepository;
+import io.dataease.utils.IDUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+
+@Service
+public class ResourceAuthorizationService {
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
+    @jakarta.annotation.Resource
+    private CoreMenuRepository coreMenuRepository;
+    private final ResourceRepository resources;
+    private final ResourceGrantRepository grants;
+    private final UserRepository users;
+    private final RoleRepository roles;
+    private final MembershipService memberships;
+    private final EnterpriseAccessService access;
+
+    public ResourceAuthorizationService(ResourceRepository resources, ResourceGrantRepository grants,
+                                        UserRepository users, RoleRepository roles,
+                                        MembershipService memberships, EnterpriseAccessService access) {
+        this.resources=resources; this.grants=grants; this.users=users; this.roles=roles;
+        this.memberships=memberships; this.access=access;
+    }
+
+    public boolean check(BusiPerCheckDTO request) {
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.get();
+        return actor != null && checkFor(actor, request);
+    }
+
+    public boolean checkFor(Long userId, Long organizationId, BusiPerCheckDTO request) {
+        if (userId == null || organizationId == null) return false;
+        UserEntity subject = users.findById(userId).orElse(null);
+        if (subject == null || !subject.isEnabled() || subject.isLocked()) return false;
+        boolean administrator = access.isSystemAdmin(userId);
+        if (!administrator && !access.hasOrganization(userId, organizationId)) return false;
+        EnterpriseIdentityContext.Identity actor = new EnterpriseIdentityContext.Identity(
+                userId, organizationId, administrator,
+                access.isOrganizationAdmin(userId, organizationId), null, true);
+        return checkFor(actor, request);
+    }
+
+    public PermissionValVO permissionFor(Long userId, Long organizationId, Long resourceId, BusiResourceEnum type) {
+        int weight = 0;
+        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.AUTH))) {
+            weight = AuthEnum.AUTH.getWeight();
+        } else if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.MANAGE))) {
+            weight = AuthEnum.MANAGE.getWeight();
+        } else if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.USER))) {
+            weight = AuthEnum.USER.getWeight();
+        } else if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.READ))) {
+            weight = AuthEnum.READ.getWeight();
+        }
+
+        int ext = 0;
+        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.EXPORT))) ext += 1;
+        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.EXPORT_VIEW))) ext += 10;
+        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.EXPORT_DETAIL))) ext += 100;
+        return new PermissionValVO(weight, ext);
+    }
+
+    private boolean checkFor(EnterpriseIdentityContext.Identity actor, BusiPerCheckDTO request) {
+        if(request==null||request.getId()==null||request.getBusiEnum()==null||request.getAuthEnum()==null)return false;
+        if(actor.systemAdmin())return true;
+        String type=type(request.getBusiEnum());
+        ResourceEntity resource=resources.findByResourceTypeAndResourceId(type,request.getId()).orElse(null);
+        if(resource==null||!inOrganization(resource,actor.organizationId()))return false;
+        // Ownership is valid only within the resource's organization.
+        if(Objects.equals(resource.getOwnerId(),actor.userId()))return true;
+        Set<Long> visited=new HashSet<>();
+        ResourceEntity candidate=resource;
+        while(candidate!=null&&inOrganization(candidate,actor.organizationId())&&visited.add(candidate.getResourceId())){
+            if(granted(candidate.getResourceId(),type,actor,request.getAuthEnum()))return true;
+            Long parent=candidate.getParentResourceId();
+            candidate=parent==null?null:resources.findByResourceTypeAndResourceId(type,parent).orElse(null);
+        }
+        return false;
+    }
+
+    private boolean inOrganization(ResourceEntity resource, Long organizationId) {
+        return "menu".equals(resource.getResourceType()) ||
+                (organizationId!=null && Objects.equals(resource.getOrganizationId(),organizationId));
+    }
+
+    public void require(BusiPerCheckDTO request){if(!check(request))throw forbidden();}
+
+    @Transactional
+    public void register(BusiResourceCreator creator) {
+        dataPolicyRevision.bump();
+        registerLocked(creator);
+    }
+
+    /**
+     * HTTP compatibility sync may refresh an already registered resource only.
+     * New ownership must originate from the business persistence transaction,
+     * not from a client-supplied resource identifier.
+     */
+    @Transactional
+    public void registerExisting(BusiResourceCreator creator){
+        dataPolicyRevision.bump();
+        if(creator==null||creator.getId()==null||StringUtils.isBlank(creator.getFlag()))throw invalid();
+        String kind=type(creator.getFlag());
+        if(resources.findByResourceTypeAndResourceId(kind,creator.getId()).isEmpty())throw notFound();
+        registerLocked(creator);
+    }
+
+    private void registerLocked(BusiResourceCreator creator){
+        if(creator==null||creator.getId()==null||StringUtils.isBlank(creator.getFlag()))throw invalid();
+        String type=type(creator.getFlag());
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
+        access.requireFreshActor(actor);
+        if("menu".equals(type)&&!actor.systemAdmin())throw forbidden();
+        ResourceEntity entity=resources.findByResourceTypeAndResourceId(type,creator.getId()).orElseGet(ResourceEntity::new);
+        boolean existing=entity.getId()!=null;
+        if(existing)requireManage(entity);
+        Long resourceOrg=existing?entity.getOrganizationId():actor.organizationId();
+        if(!"menu".equals(type)&&resourceOrg==null)throw forbidden();
+        Long targetParent=creator.getPid()==null||creator.getPid()==0?null:creator.getPid();
+        if(targetParent!=null && targetParent>0 && (entity.getId()==null || !Objects.equals(targetParent,entity.getParentResourceId()))){
+            ResourceEntity parent=resources.findByResourceTypeAndResourceId(type,targetParent).orElse(null);
+            if(parent!=null){
+                if(parent.isLeaf()||isDescendant(parent,creator.getId()))throw invalid();
+                if(!inOrganization(parent,resourceOrg))throw forbidden();
+                requireManage(parent);
+            }else{
+                // Virtual organization roots do not have a business resource row.
+                if(!Objects.equals(targetParent,resourceOrg))throw forbidden();
+                access.requireOrganizationAccess(targetParent,false);
+            }
+        }
+        if(!existing){entity.setId(IDUtils.snowID());entity.setCreatedAt(System.currentTimeMillis());
+            entity.setOrganizationId("menu".equals(type)?null:resourceOrg);}
+        entity.setResourceType(type);entity.setResourceId(creator.getId());
+        entity.setParentResourceId(creator.getPid()==null||creator.getPid()==0?null:creator.getPid());
+        entity.setOwnerId(entity.getOwnerId()==null?actor.userId():entity.getOwnerId());
+        entity.setName(StringUtils.defaultIfBlank(creator.getName(),String.valueOf(creator.getId())).trim());
+        entity.setLeaf(!Boolean.FALSE.equals(creator.getLeaf()));entity.setExtraFlag(creator.getExtraFlag());entity.setExtraFlag1(creator.getExtraFlag1());
+        entity.setUpdatedAt(System.currentTimeMillis());resources.save(entity);
+    }
+
+    /**
+     * Called only from the business persistence layer, after endpoint authorization.
+     * Never claim an existing, unregistered legacy resource for its current editor.
+     */
+    @Transactional
+    public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
+                                Boolean leaf, boolean created) {
+        if (EnterpriseIdentityContext.get() == null || id == null) return;
+        // Acquire the shared mutation lock before reading prior ownership.
+        dataPolicyRevision.bump();
+        ResourceEntity prior = resources.findByResourceTypeAndResourceId(type(kind), id).orElse(null);
+        if (prior == null && !created) return;
+        BusiResourceCreator creator = new BusiResourceCreator();
+        creator.setId(id);
+        creator.setFlag(kind.name());
+        creator.setPid(parent != null ? parent : prior == null ? Long.valueOf(0L) : prior.getParentResourceId());
+        creator.setName(name != null ? name : prior == null ? String.valueOf(id) : prior.getName());
+        creator.setLeaf(leaf != null ? leaf : prior == null || prior.isLeaf());
+        if (prior != null) {
+            creator.setExtraFlag(prior.getExtraFlag());
+            creator.setExtraFlag1(prior.getExtraFlag1());
+        }
+        registerLocked(creator);
+    }
+
+    /** Remove catalog rows and grants after the corresponding business row is deleted. */
+    @Transactional
+    public void forgetPersisted(BusiResourceEnum kind, Long id) {
+        dataPolicyRevision.bump();
+        if (id == null) return;
+        String key = type(kind);
+        grants.findByResourceTypeAndResourceId(key,id).forEach(grants::delete);
+        resources.findByResourceTypeAndResourceId(key,id).ifPresent(resources::delete);
+    }
+
+    public boolean mayRead(BusiResourceEnum kind, Long id) {
+        return check(new BusiPerCheckDTO(id,kind,AuthEnum.READ));
+    }
+
+    public List<io.dataease.model.BusiNodeVO> filterBusinessTree(BusiResourceEnum kind,
+                                                                List<io.dataease.model.BusiNodeVO> nodes) {
+        var actor = EnterpriseIdentityContext.get();
+        if (actor == null || nodes == null) return List.of();
+        List<io.dataease.model.BusiNodeVO> result = new ArrayList<>();
+        for (var node : nodes) {
+            var children = filterBusinessTree(kind,node.getChildren());
+            if (Objects.equals(node.getId(),0L)) {
+                long menu = AuthResourceEnum.valueOf(kind.name()).getMenuId();
+                boolean writable = check(new BusiPerCheckDTO(menu,BusiResourceEnum.MENU,AuthEnum.MANAGE));
+                node.setWeight(writable ? AuthEnum.MANAGE.getWeight() : AuthEnum.READ.getWeight());
+                node.setExt(0);
+                node.setChildren(children);
+                result.add(node);
+            } else if (mayRead(kind,node.getId())) {
+                var permission = permissionFor(actor.userId(),actor.organizationId(),node.getId(),kind);
+                node.setWeight(permission.getWeight());
+                node.setExt(permission.getExt());
+                node.setChildren(children);
+                result.add(node);
+            } else {
+                // Preserve authorized descendants without revealing the hidden ancestor.
+                result.addAll(children);
+            }
+        }
+        return result;
+    }
+
+    @Transactional
+    public void edit(io.dataease.api.permissions.auth.dto.BusiResourceEditor editor){
+        dataPolicyRevision.bump();
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        if(editor==null||editor.getId()==null)throw invalid();
+        ResourceEntity entity=findByAnyType(editor.getId()).orElseThrow(this::notFound);
+        requireManage(entity);
+        if(StringUtils.isNotBlank(editor.getName()))entity.setName(editor.getName().trim());
+        entity.setExtraFlag(editor.getExtraFlag());entity.setExtraFlag1(editor.getExtraFlag1());entity.setUpdatedAt(System.currentTimeMillis());resources.save(entity);
+    }
+
+    @Transactional
+    public void move(BusiResourceMover mover){
+        dataPolicyRevision.bump();
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        if(mover==null||mover.getId()==null)throw invalid();
+        ResourceEntity entity=findByAnyType(mover.getId()).orElseThrow(this::notFound);
+        requireManage(entity);
+        Long parent=mover.getPid()==null||mover.getPid()==0?null:mover.getPid();
+        if(Objects.equals(parent,entity.getResourceId()))throw invalid();
+        if(parent!=null){
+            ResourceEntity parentEntity=resources.findByResourceTypeAndResourceId(entity.getResourceType(),parent).orElseThrow(this::notFound);
+            if(parentEntity.isLeaf()||isDescendant(parentEntity,entity.getResourceId()))throw invalid();
+            if(!inOrganization(parentEntity,entity.getOrganizationId()))throw forbidden();
+            requireManage(parentEntity);
+        }
+        entity.setParentResourceId(parent);entity.setUpdatedAt(System.currentTimeMillis());resources.save(entity);
+    }
+
+    @Transactional
+    public void delete(Long resourceId){
+        dataPolicyRevision.bump();
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        ResourceEntity entity=findByAnyType(resourceId).orElseThrow(this::notFound);
+        requireManage(entity);
+        if(!resources.findByResourceTypeAndParentResourceId(entity.getResourceType(),resourceId).isEmpty())throw invalid();
+        grants.findByResourceTypeAndResourceId(entity.getResourceType(),resourceId).forEach(grants::delete);
+        resources.delete(entity);
+    }
+
+    public boolean canDelete(Long resourceId){
+        return findByAnyType(resourceId).map(r->check(new BusiPerCheckDTO(resourceId,
+                BusiResourceEnum.valueOf(r.getResourceType().toUpperCase(Locale.ROOT)),AuthEnum.MANAGE))
+                && resources.findByResourceTypeAndParentResourceId(r.getResourceType(),resourceId).isEmpty()).orElse(false);
+    }
+
+    public List<ResourceVO> resourceTree(BusiResourceRequest request){
+        String type=type(request==null?null:request.getFlag());
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
+        if ("menu".equals(type)) return menuResourceTree(actor);
+        List<ResourceEntity> manageable=new ArrayList<>(resources.findByResourceTypeOrderByNameAsc(type).stream()
+                .filter(r->actor.systemAdmin()||canAuthorize(type,r.getResourceId())).toList());
+        // Promote an authorized descendant to a root when its parent is not authorized.
+        // Do not expose hidden folder identifiers or names as placeholders.
+        Map<Long,ResourceVO> mapped=new LinkedHashMap<>();
+        manageable.stream().sorted(Comparator.comparing(ResourceEntity::getName))
+                .forEach(r->mapped.put(r.getResourceId(),resource(r,false)));
+        List<ResourceVO> roots=new ArrayList<>();
+        manageable.forEach(r->{ResourceVO node=mapped.get(r.getResourceId());ResourceVO parent=r.getParentResourceId()==null?null:mapped.get(r.getParentResourceId());if(parent==null)roots.add(node);else parent.getChildren().add(node);});
+        return roots;
+    }
+
+    /** Build the permission editor from the live menu definitions, not internal catalog names. */
+    private List<ResourceVO> menuResourceTree(EnterpriseIdentityContext.Identity actor) {
+        Map<Long, CoreMenu> definitions = new HashMap<>();
+        coreMenuRepository.findAll().forEach(menu -> definitions.put(menu.getId(), menu));
+        Map<Long, ResourceEntity> catalog = new HashMap<>();
+        resources.findByResourceTypeOrderByNameAsc("menu")
+                .forEach(resource -> catalog.put(resource.getResourceId(), resource));
+
+        List<CoreMenu> visible = definitions.values().stream()
+                .filter(menu -> isDisplayedMenu(menu, definitions))
+                .filter(menu -> catalog.containsKey(menu.getId()))
+                .filter(menu -> actor.systemAdmin() || canAuthorize("menu", menu.getId()))
+                .sorted(Comparator.comparing(CoreMenu::getMenuSort, Comparator.nullsLast(Integer::compareTo))
+                        .thenComparing(CoreMenu::getId))
+                .toList();
+        Map<Long, ResourceVO> mapped = new LinkedHashMap<>();
+        for (CoreMenu menu : visible) {
+            ResourceVO node = resource(catalog.get(menu.getId()), false);
+            String key = "i18n_menu." + menu.getName();
+            String title = Translator.get(key);
+            node.setName(key.equals(title) ? menu.getName() : title);
+            node.setLeaf(!Objects.equals(menu.getType(), 1));
+            mapped.put(menu.getId(), node);
+        }
+        List<ResourceVO> roots = new ArrayList<>();
+        for (CoreMenu menu : visible) {
+            ResourceVO node = mapped.get(menu.getId());
+            ResourceVO parent = mapped.get(menu.getPid());
+            if (parent == null) roots.add(node);
+            else parent.getChildren().add(node);
+        }
+        pruneEmptyMenuGroups(roots);
+        return roots;
+    }
+
+    static boolean isDisplayedMenu(CoreMenu menu, Map<Long, CoreMenu> definitions) {
+        Set<Long> visited = new HashSet<>();
+        CoreMenu current = menu;
+        while (current != null && visited.add(current.getId())) {
+            if (Boolean.TRUE.equals(current.getHidden())
+                    || EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(current.getId())) {
+                return false;
+            }
+            Long parent = current.getPid();
+            if (Objects.equals(parent, 0L)) return true;
+            current = definitions.get(parent);
+        }
+        return false;
+    }
+
+    private void pruneEmptyMenuGroups(List<ResourceVO> nodes) {
+        for (ResourceVO node : nodes) pruneEmptyMenuGroups(node.getChildren());
+        nodes.removeIf(node -> !node.isLeaf() && node.getChildren().isEmpty());
+    }
+
+    public PermissionVO subjectPermission(BasePermissionRequest request){
+        if(request==null||request.getId()==null)throw invalid();
+        String type=type(request.getFlag());String subject=subjectType(request.getType());Long org=scopeOrg(request.getOid());
+        requireSubjectDirectoryAccess();
+        validateSubject(subject,request.getId(),org);
+        List<ResourceGrantEntity> values=grants.findBySubjectTypeAndSubjectIdAndResourceType(subject,request.getId(),type).stream()
+                .filter(g->Objects.equals(g.getOrganizationId(),org)||g.getOrganizationId()==null)
+                .filter(g->canAuthorize(type,g.getResourceId()))
+                .toList();
+        return permissionView(values);
+    }
+
+    public PermissionVO resourcePermission(BasePermissionRequest request){
+        if(request==null||request.getId()==null)throw invalid();
+        String type=type(request.getFlag());
+        requireAuthorize(type,request.getId());
+        Long org=EnterpriseIdentityContext.require().organizationId();
+        return permissionView(grants.findByResourceTypeAndResourceId(type,request.getId()).stream()
+                .filter(g->g.getOrganizationId()==null||Objects.equals(g.getOrganizationId(),org)).toList());
+    }
+
+    @Transactional
+    public void saveSubjectPermission(SubjectPermissionEditor editor){
+        dataPolicyRevision.bump();
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        if(editor==null||editor.getId()==null)throw invalid();
+        String type=type(editor.getFlag());String subject=subjectType(editor.getType());Long org=scopeOrg(editor.getOid());
+        requireSubjectDirectoryAccess();
+        validateSubject(subject,editor.getId(),org);
+        // The editor sends a delta (including explicit zero-weight revocations).
+        // Omitted entries are unchanged, including internal route grants.
+        for(PermissionItem permission:editor.getPermissions()==null?List.<PermissionItem>of():editor.getPermissions()){
+            if(permission.getId()==null)continue;
+            requireAuthorize(type,permission.getId());
+            upsert(type,permission.getId(),subject,editor.getId(),org,permission.getWeight(),permission.getExt());
+        }
+    }
+
+    @Transactional
+    public void saveResourcePermission(ResourcePermissionEditor editor){
+        dataPolicyRevision.bump();
+        access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        if(editor==null||editor.getResourceList()==null)throw invalid();
+        String type=type(editor.getFlag());String subject=subjectType(editor.getType());
+        Long org=EnterpriseIdentityContext.require().organizationId();
+        requireSubjectDirectoryAccess();
+        for(ResourceItemDTO resource:editor.getResourceList()){
+            if(resource==null||resource.getId()==null)continue;
+            resources.findByResourceTypeAndResourceId(type,resource.getId()).orElseThrow(this::notFound);
+            requireAuthorize(type,resource.getId());
+            for(BasePermissionItem permission:editor.getPermissions()==null?List.<BasePermissionItem>of():editor.getPermissions()){
+                if(permission.getId()==null)continue;
+                validateSubject(subject,permission.getId(),org);
+                upsert(type,resource.getId(),subject,permission.getId(),org,permission.getWeight(),permission.getExt());
+            }
+        }
+    }
+
+    public List<ResourceItemVO> allResources(BasePermissionRequest request){
+        BusiResourceRequest r=new BusiResourceRequest();r.setFlag(request==null?null:request.getFlag());
+        List<ResourceItemVO> out=new ArrayList<>();for(ResourceVO root:resourceTree(r))flatten(root,out);return out;
+    }
+
+    public List<SubjectNode> subjects(SubjectRequest request){
+        requireSubjectDirectoryAccess();
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();String keyword=request==null?"":StringUtils.defaultString(request.getKeyword()).trim();
+        if(request!=null&&request.getType()==1){
+            return roles.findByOrganizationIdOrderByBuiltInDescNameAsc(actor.organizationId()).stream()
+                    .filter(r->StringUtils.isBlank(keyword)||StringUtils.containsIgnoreCase(r.getName(),keyword))
+                    .map(r -> {
+                        SubjectNode node = new SubjectNode(r.getId(), actor.organizationId(), r.getName(), 1);
+                        // Built-in roles here have editable grants, not implicit commercial root permissions.
+                        node.setAttrs(Map.of("typeCode", r.getTypeCode(), "root", false));
+                        return node;
+                    }).toList();
+        }
+        return users.findAll().stream().filter(u->access.hasOrganization(u.getId(),actor.organizationId()))
+                .filter(u->StringUtils.isBlank(keyword)||StringUtils.containsIgnoreCase(u.getName(),keyword)||StringUtils.containsIgnoreCase(u.getAccount(),keyword))
+                .map(u -> {
+                    SubjectNode node = new SubjectNode(u.getId(), actor.organizationId(), u.getName(), 0);
+                    node.setAttrs(Map.of("account", u.getAccount()));
+                    return node;
+                }).toList();
+    }
+
+    public List<Long> authorizedUserIds(SubjectByResourceRequest request){
+        if(request==null||request.getResourceId()==null)return List.of();
+        String type=type(request.getResourceFlag());
+        requireAuthorize(type,request.getResourceId());
+        Long org=EnterpriseIdentityContext.require().organizationId();
+        Set<Long> result=new LinkedHashSet<>();
+        for(ResourceGrantEntity grant:grants.findByResourceTypeAndResourceId(type,request.getResourceId())){
+            if(!grantInOrganization(grant,org))continue;
+            if(grant.getSubjectType().equals("USER"))result.add(grant.getSubjectId());
+            else if(grant.getSubjectType().equals("ROLE"))membershipsForRole(grant.getSubjectId(),org).forEach(result::add);
+        }
+        return result.stream().filter(uid->activeMember(uid,org)).toList();
+    }
+
+    public List<SubjectVO> allSubjects(Integer subjectType){
+        requireSubjectDirectoryAccess();
+        Long org=EnterpriseIdentityContext.require().organizationId();
+        if(subjectType!=null&&subjectType==1)return roles.findByOrganizationIdOrderByBuiltInDescNameAsc(org).stream().map(r->new SubjectVO(r.getId(),1,r.getName(),null)).toList();
+        return users.findAll().stream().filter(u->access.hasOrganization(u.getId(),org)).map(u->new SubjectVO(u.getId(),0,u.getName(),u.getAccount())).toList();
+    }
+
+    public List<ResourcePermissionVO> queryResourcePermission(ResourcePermissionRequest request){
+        if(request==null||request.getResourceIds()==null)return List.of();
+        String type=type(request.getResourceType());List<ResourcePermissionVO> result=new ArrayList<>();
+        Long org=EnterpriseIdentityContext.require().organizationId();
+        Map<Long,List<Long>> actualRoles=new HashMap<>();
+        for(Long rid:request.getResourceIds()){
+            requireAuthorize(type,rid);
+            var scopedGrants=grants.findByResourceTypeAndResourceId(type,rid).stream()
+                    .filter(g->grantInOrganization(g,org)).toList();
+            for(UserReciVO target:request.getTargets()==null?List.<UserReciVO>of():request.getTargets()){
+                if(target==null||target.getUserId()==null)throw invalid();
+                Long uid=target.getUserId();
+                if(!activeMember(uid,org))throw forbidden();
+                // Role IDs in the request are not authority; always read current membership.
+                List<Long> roleIds=actualRoles.computeIfAbsent(uid,key->memberships.roleIds(key,org));
+                ResourcePermissionVO vo=new ResourcePermissionVO();vo.setResourceId(rid);vo.setUserId(uid);vo.setRoleIds(roleIds);
+                vo.setEnable(scopedGrants.stream().anyMatch(g->("USER".equals(g.getSubjectType())&&Objects.equals(g.getSubjectId(),uid))
+                        ||("ROLE".equals(g.getSubjectType())&&roleIds.contains(g.getSubjectId()))));result.add(vo);
+            }
+        }return result;
+    }
+
+    private boolean activeMember(Long userId, Long org) {
+        if(userId==null||!access.hasOrganization(userId,org))return false;
+        return users.findById(userId).map(u->u.isEnabled()&&!u.isLocked()).orElse(false);
+    }
+
+    private boolean grantInOrganization(ResourceGrantEntity grant, Long org) {
+        return Objects.equals(grant.getOrganizationId(),org)||grant.getOrganizationId()==null;
+    }
+
+    private boolean granted(Long resourceId,String type,EnterpriseIdentityContext.Identity actor,AuthEnum requested){
+        List<Long> roleIds=memberships.roleIds(actor.userId(),actor.organizationId());
+        return grants.findByResourceTypeAndResourceId(type,resourceId).stream()
+                .filter(g->Objects.equals(g.getOrganizationId(),actor.organizationId()) || ("menu".equals(type)&&g.getOrganizationId()==null))
+                .anyMatch(g->("USER".equals(g.getSubjectType())&&Objects.equals(g.getSubjectId(),actor.userId())
+                        ||"ROLE".equals(g.getSubjectType())&&roleIds.contains(g.getSubjectId()))&&covers(g,requested));
+    }
+    private boolean hasAnyAccess(ResourceEntity r,String type){return Arrays.stream(AuthEnum.values()).anyMatch(a->check(new BusiPerCheckDTO(r.getResourceId(),BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT)),a)));}
+    private boolean covers(ResourceGrantEntity grant,AuthEnum requested){
+        int weight=grant.getPermissionWeight();
+        if(requested==AuthEnum.EXPORT||requested==AuthEnum.EXPORT_VIEW||requested==AuthEnum.EXPORT_DETAIL){
+            if(weight>=AuthEnum.AUTH.getWeight())return true;
+            if(weight<=AuthEnum.READ.getWeight())return false;
+            int divisor=requested==AuthEnum.EXPORT?1:requested==AuthEnum.EXPORT_VIEW?10:100;
+            return (grant.getPermissionExt()/divisor)%10>0;
+        }
+        return weight>=requested.getWeight();
+    }
+    private void requireManage(ResourceEntity resource){if(EnterpriseIdentityContext.require().systemAdmin())return;require(new BusiPerCheckDTO(resource.getResourceId(),BusiResourceEnum.valueOf(resource.getResourceType().toUpperCase(Locale.ROOT)),AuthEnum.MANAGE));}
+
+    private boolean canAuthorize(String type,Long resourceId){
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
+        if(actor.systemAdmin())return true;
+        BusiResourceEnum resourceType;
+        try{resourceType=BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT));}
+        catch(IllegalArgumentException e){return false;}
+        return check(new BusiPerCheckDTO(resourceId,resourceType,AuthEnum.AUTH));
+    }
+
+    private void requireAuthorize(String type,Long resourceId){
+        if(!canAuthorize(type,resourceId))throw forbidden();
+    }
+
+    private void requireSubjectDirectoryAccess(){
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
+        if(actor.systemAdmin()||actor.organizationAdmin())return;
+        boolean canDelegate=resources.findAll().stream()
+                .anyMatch(r->!"menu".equals(r.getResourceType())&&canAuthorize(r.getResourceType(),r.getResourceId()));
+        if(!canDelegate)throw forbidden();
+    }
+    private Long scopeOrg(Long requested){Long org=requested==null?EnterpriseIdentityContext.require().organizationId():requested;access.requireOrganizationAccess(org,false);return org;}
+    private void validateSubject(String subject,Long id,Long org){if("USER".equals(subject)){access.requireUser(id);if(!access.hasOrganization(id,org))throw forbidden();}else{RoleEntity role=access.requireRole(id);if(role.getOrganizationId()!=null&&!Objects.equals(role.getOrganizationId(),org))throw forbidden();}}
+    private void upsert(String type,Long resourceId,String subject,Long subjectId,Long org,int weight,int ext){
+        ResourceEntity resource=resources.findByResourceTypeAndResourceId(type,resourceId).orElseThrow(this::notFound);
+        if(!inOrganization(resource,org))throw forbidden();
+        var existing=grants.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndOrganizationId(type,resourceId,subject,subjectId,org);
+        if(weight<=0&&ext<=0){existing.ifPresent(grants::delete);return;}ResourceGrantEntity grant=existing.orElseGet(ResourceGrantEntity::new);
+        if(grant.getId()==null)grant.setId(IDUtils.snowID());grant.setResourceType(type);grant.setResourceId(resourceId);grant.setSubjectType(subject);grant.setSubjectId(subjectId);grant.setOrganizationId(org);grant.setPermissionWeight(weight);grant.setPermissionExt(ext);grant.setCreatedBy(EnterpriseIdentityContext.require().userId());grant.setUpdatedAt(System.currentTimeMillis());grants.save(grant);
+    }
+    private PermissionVO permissionView(List<ResourceGrantEntity> values){PermissionVO vo=new PermissionVO();vo.setPermissions(values.stream().map(this::permission).toList());vo.setPermissionOrigins(values.stream().map(g->new PermissionOrigin(g.getSubjectId(),subjectName(g),g.getSubjectType().equals("ROLE")?1:0,List.of(permission(g)))).toList());return vo;}
+    private PermissionItem permission(ResourceGrantEntity grant){PermissionItem item=new PermissionItem();item.setId(grant.getResourceId());item.setWeight(grant.getPermissionWeight());item.setExt(grant.getPermissionExt());item.setOid(grant.getOrganizationId());return item;}
+    private String subjectName(ResourceGrantEntity g){return "ROLE".equals(g.getSubjectType())?roles.findById(g.getSubjectId()).map(RoleEntity::getName).orElse(""):users.findById(g.getSubjectId()).map(UserEntity::getName).orElse("");}
+    private ResourceVO resource(ResourceEntity entity,boolean disabled){ResourceVO vo=new ResourceVO();vo.setId(entity.getResourceId());vo.setName(entity.getName());vo.setLeaf(entity.isLeaf());vo.setExtraFlag(entity.getExtraFlag());vo.setDisabled(disabled);vo.setChildren(new ArrayList<>());return vo;}
+    private void flatten(ResourceVO node,List<ResourceItemVO> out){ResourceItemVO item=new ResourceItemVO();item.setId(node.getId());item.setName(node.getName());out.add(item);if(node.getChildren()!=null)node.getChildren().forEach(c->flatten(c,out));}
+    private Set<Long> membershipsForRole(Long roleId,Long org){return new HashSet<>(users.findAll().stream().filter(u->(org==null||access.hasOrganization(u.getId(),org))&&memberships.roleIds(u.getId(),org).contains(roleId)).map(UserEntity::getId).toList());}
+    private Optional<ResourceEntity> findByAnyType(Long id){for(BusiResourceEnum type:BusiResourceEnum.values()){Optional<ResourceEntity> r=resources.findByResourceTypeAndResourceId(type.name().toLowerCase(Locale.ROOT),id);if(r.isPresent())return r;}return Optional.empty();}
+    private boolean isDescendant(ResourceEntity candidate,Long ancestor){Set<Long> seen=new HashSet<>();ResourceEntity current=candidate;while(current!=null&&seen.add(current.getResourceId())){if(Objects.equals(current.getResourceId(),ancestor))return true;Long parent=current.getParentResourceId();current=parent==null?null:resources.findByResourceTypeAndResourceId(current.getResourceType(),parent).orElse(null);}return false;}
+    private String subjectType(Integer type){return type!=null&&type==1?"ROLE":"USER";}
+    private String type(BusiResourceEnum type){return type.name().toLowerCase(Locale.ROOT);}
+    private String type(String flag){if(StringUtils.isBlank(flag))throw invalid();try{return type(Integer.valueOf(flag));}catch(NumberFormatException e){try{return BusiResourceEnum.valueOf(flag.toUpperCase(Locale.ROOT)).name().toLowerCase(Locale.ROOT);}catch(Exception ex){throw invalid();}}}
+    private String type(Integer flag){if(flag==null)throw invalid();return Arrays.stream(BusiResourceEnum.values()).filter(v->v.getFlag()==flag).findFirst().orElseThrow(this::invalid).name().toLowerCase(Locale.ROOT);}
+    private DEException invalid(){return DEException.of(ErrorCategory.VALIDATION,"i18n_error_parameter_invalid");}
+    private DEException forbidden(){return DEException.of(ErrorCategory.FORBIDDEN,"i18n_error_forbidden");}
+    private DEException notFound(){return DEException.of(ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");}
+}

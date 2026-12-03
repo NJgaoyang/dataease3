@@ -1,0 +1,108 @@
+server:
+  address: 0.0.0.0
+  port: 8100
+  shutdown: graceful
+  max-http-request-header-size: 500KB
+  tomcat:
+    connection-timeout: 70000
+  compression:
+    enabled: true
+
+spring:
+  servlet:
+    multipart:
+      max-file-size: 500MB
+      max-request-size: 500MB
+  quartz:
+    auto-startup: true
+    scheduler-name: deSyncJob
+    job-store-type: memory
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceId: AUTO
+  messages:
+    encoding: UTF-8
+    basename: i18n/lic,i18n/core,i18n/permissions,i18n/xpack,i18n/sync
+  cache:
+    type: jcache
+    jcache:
+      config: classpath:ehcache/ehcache.xml
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${DATAEASE_DB_URL:jdbc:mysql://127.0.0.1:3306/dataease3?autoReconnect=false&useUnicode=true&characterEncoding=UTF-8&characterSetResults=UTF-8&zeroDateTimeBehavior=convertToNull&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${DATAEASE_DB_USER:root}
+    password: ${DATAEASE_DB_PASSWORD:123456}
+  flyway:
+    enabled: false
+  jpa:
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        jdbc:
+          batch_size: 1000
+          lob:
+            non_contextual_creation: true
+        order_inserts: true
+        order_updates: true
+        temp:
+          use_jdbc_metadata_defaults: false
+    hibernate:
+      naming:
+        physical-strategy: io.dataease.config.DynamicCaseNamingStrategy
+      ddl-auto: validate # empty standalone database is created once by StandaloneSchemaLifecycle
+    open-in-view: false
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+dataease:
+  login_timeout: 2880
+  sqlbot:
+    encrypt: false
+    log: false
+    ds-id-fixed: false
+  xpack-front-distributed: false
+  origin-list: http://localhost:8080
+  home: ${DATAEASE_HOME}
+  version: ${DATAEASE_VERSION:unknown}
+  bootstrap:
+    admin-password: ${DATAEASE_BOOTSTRAP_ADMIN_PASSWORD:DataEase@123456}
+  security:
+    jwt-secret: ${DATAEASE_SECURITY_JWT_SECRET:}
+    encryption-secret: ${DATAEASE_SECURITY_ENCRYPTION_SECRET:${DATAEASE_SECURITY_JWT_SECRET:}}
+    initial-user-password: ${DATAEASE_INITIAL_USER_PASSWORD:}
+    session-ttl-ms: 28800000
+    password:
+      min-length: 10
+      max-length: 72
+    login:
+      max-failures: 5
+      lock-millis: 900000
+    cleanup:
+      initial-delay-ms: 300000
+      fixed-delay-ms: 3600000
+      session-retention-ms: 604800000
+      audit-retention-ms: 15552000000
+  standalone:
+    web:
+      enabled: true
+  path:
+    data: ${DATAEASE_HOME}/data
+    upload: ${DATAEASE_HOME}/data/upload
+    excel: ${DATAEASE_HOME}/data/excel
+    export: ${DATAEASE_HOME}/data/export
+    exportData: ${DATAEASE_HOME}/data/export
+    cache: ${DATAEASE_HOME}/data/cache
+    ehcache: ${DATAEASE_HOME}/data/cache/ehcache
+    temp: ${DATAEASE_HOME}/data/temp
+    share-secret: ${DATAEASE_HOME}/conf/share-secret.json
+    driver: ${DATAEASE_HOME}/lib
+    i18n: file:${DATAEASE_HOME}/data/i18n/custom
+
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+
+logging:
+  config: ${DATAEASE_HOME}/conf/logback-spring.xml
