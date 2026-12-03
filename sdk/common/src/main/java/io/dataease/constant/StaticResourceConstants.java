@@ -24,7 +24,7 @@ public class StaticResourceConstants {
     public static String MAP_ORIGIN_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "map-origin";
     public static String CUSTOM_MAP_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "geo";
     public static String APPEARANCE_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "appearance";
-    public static String REPORT_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "report";
+    public static String REPORT_DIR = ConfigUtils.runtimePath("dataease.path.report", Path.of(USER_HOME, "report")).toString();
     public static String PLUGIN_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "plugin";
     public static String I18N_DIR = ensureSuffix(USER_HOME, FILE_SEPARATOR) + "i18n/front";
 
@@ -60,7 +60,7 @@ public class StaticResourceConstants {
         MAP_ORIGIN_DIR = Path.of(USER_HOME, "map-origin").toString();
         CUSTOM_MAP_DIR = Path.of(USER_HOME, "geo").toString();
         APPEARANCE_DIR = Path.of(USER_HOME, "appearance").toString();
-        REPORT_DIR = Path.of(USER_HOME, "report").toString();
+        REPORT_DIR = ConfigUtils.runtimePath("dataease.path.report", Path.of(USER_HOME, "report")).toString();
         PLUGIN_DIR = Path.of(USER_HOME, "plugin").toString();
         I18N_DIR = Path.of(USER_HOME, "i18n", "front").toString();
     }

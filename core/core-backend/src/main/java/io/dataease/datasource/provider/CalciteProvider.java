@@ -66,7 +66,6 @@ public class CalciteProvider extends Provider {
     @Resource
     private EngineConfigManage engineConfigManage;
     protected ExtendedJdbcClassLoader extendedJdbcClassLoader;
-    private Map<Long, ExtendedJdbcClassLoader> customJdbcClassLoaders = new HashMap<>();
     // Only registry lookups and mutations hold this monitor. Never wait for a source or run SQL under it.
     private final Object schemaMonitor = new Object();
     private final ConcurrentMap<String, StampedLock> sourceLocks = new MapMaker().weakValues().makeMap();
@@ -90,10 +89,6 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    @Value("${dataease.path.driver:/opt/dataease3.0/drivers}")
-    private String FILE_PATH;
-    @Value("${dataease.path.custom-drivers:/opt/dataease3.0/custom-drivers/}")
-    private String CUSTOM_PATH;
     private static String split = "DE";
 
     private record QueryAndParams(String sql, List<String> params) {
@@ -193,26 +188,10 @@ public class CalciteProvider extends Provider {
 
     @PostConstruct
     public void init() throws Exception {
-        try {
-            String jarPath = FILE_PATH;
-            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-            extendedJdbcClassLoader = new ExtendedJdbcClassLoader(new URL[]{new File(jarPath).toURI().toURL()}, classLoader);
-            File file = new File(jarPath);
-            File[] array = file.listFiles();
-            Optional.ofNullable(array).ifPresent(files -> {
-                for (File tmp : array) {
-                    if (tmp.getName().endsWith(".jar")) {
-                        try {
-                            extendedJdbcClassLoader.addFile(tmp);
-                        } catch (IOException e) {
-                            LogUtil.error(e);
-                        }
-                    }
-                }
-            });
-        } catch (Exception e) {
-
-        }
+        // The production launcher puts every built-in driver on the application classpath.
+        // Do not reload application or third-party JARs in a child-first classloader.
+        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+        extendedJdbcClassLoader = new ExtendedJdbcClassLoader(new URL[0], classLoader);
     }
 
     @Override

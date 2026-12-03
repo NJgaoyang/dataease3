@@ -59,6 +59,8 @@ class StandalonePathsTest {
             assertThat(environment.getProperty("dataease.path.static-resource")).isEqualTo(temp.resolve("custom-material").toString());
             assertThat(environment.getProperty("dataease.path.exportData")).isEqualTo(temp.resolve("custom-export").toString());
             assertThat(environment.getProperty("dataease.path.font")).isEqualTo(temp.resolve("custom-data/font").toString());
+            assertThat(environment.getProperty("dataease.path.report")).isEqualTo(temp.resolve("custom-data/report").toString());
+            assertThat(Files.isDirectory(temp.resolve("custom-data/report"))).isTrue();
             assertThat(environment.getProperty("dataease.path.share-secret")).isEqualTo(temp.resolve("conf/share-secret.json").toString());
             assertThat(Files.isDirectory(temp.resolve("custom-data/geo"))).isTrue();
             assertThat(Files.isDirectory(temp.resolve("custom-material"))).isTrue();

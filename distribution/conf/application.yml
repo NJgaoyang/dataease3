@@ -96,6 +96,7 @@ dataease:
     ehcache: ${dataease.path.cache}/ehcache
     temp: ${dataease.path.data}/temp
     font: ${dataease.path.data}/font
+    report: ${dataease.path.data}/report
     static-resource: ${dataease.path.data}/static-resource
     share-secret: ${DATAEASE_HOME}/conf/share-secret.json
     driver: ${DATAEASE_HOME}/lib

@@ -46,7 +46,7 @@ public final class StandalonePaths {
         Map<String, Object> resolved = new LinkedHashMap<>();
         resolved.put("dataease.path.data", data.toString());
         Map<String, Path> defaults = new LinkedHashMap<>();
-        for (String name : new String[]{"upload", "excel", "export", "cache", "temp", "font", "static-resource"}) {
+        for (String name : new String[]{"upload", "excel", "export", "cache", "temp", "font", "static-resource", "report"}) {
             defaults.put(name, data.resolve(name));
         }
         defaults.put("exportData", resolveRuntimePath(environment.getProperty("dataease.path.export"), data.resolve("export")));
@@ -65,7 +65,7 @@ public final class StandalonePaths {
         resolved.put("dataease.path.i18n", i18n);
         try {
             Files.createDirectories(data);
-            for (String name : new String[]{"upload", "excel", "export", "exportData", "cache", "ehcache", "temp", "font", "static-resource"}) {
+            for (String name : new String[]{"upload", "excel", "export", "exportData", "cache", "ehcache", "temp", "font", "static-resource", "report"}) {
                 Files.createDirectories(Path.of((String) resolved.get("dataease.path." + name)));
             }
             for (String name : new String[]{"map", "geo", "map-origin", "appearance", "i18n/custom", "i18n/front"}) {
