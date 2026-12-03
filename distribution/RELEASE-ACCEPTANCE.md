@@ -12,6 +12,7 @@ read-only StarRocks test datasource. Never point first-start schema initializati
 | Build and test | bash package.sh --schema-candidate (only to generate the initial schema; isolated output under target/schema-candidate) | SDK/backend test reports, frontend build, tar and checksum |
 | First startup | Extract into a fresh directory; configure an empty MySQL 8 metadata database; run bin/start.sh and bin/status.sh | RUNNING and READY; generated data/schema/mysql8-baseline.sql |
 | Review schema | Review generated DDL; copy to distribution/conf/schema/baseline.sql; commit it | No destructive SQL; reviewed schema and commit |
+| Built-in JDBC inputs | bash scripts/restore-builtin-drivers.sh /path/to/original/dataease; review licenses and commit files; or explicitly use --upstream | All eleven pinned source blobs present; final lib class loading succeeds and each supported datasource is tested |
 | Release inputs | bash scripts/verify-standalone-source.sh --release | Exit 0 |
 | Baseline replay | Rebuild with bash package.sh; extract cleanly; start against another empty MySQL 8 database; restart | Successful initialization and subsequent validation, no unexpected DDL |
 | Community regression | Local login, password rotation, dashboards, screens, datasets, datasource, spreadsheet and sharing | Expected behavior and no browser/backend errors |

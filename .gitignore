@@ -12,6 +12,7 @@
 
 # Package Files #
 *.jar
+!drivers/*.jar
 *.war
 *.nar
 *.ear

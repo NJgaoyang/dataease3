@@ -164,6 +164,14 @@ if [[ -d "$ROOT/drivers" ]]; then
   done < <(find "$ROOT/drivers" -maxdepth 1 -type f -name '*.jar' -print0)
 fi
 
+# Verify the declared built-in classes against the exact runtime classpath,
+# not just a self-generated list of whichever JARs happen to be present.
+if (( CANDIDATE )); then
+  echo "Schema candidate only: JDBC release gate deferred until reviewed drivers are present."
+else
+  java --class-path "$DIST_ROOT/lib/*" "$ROOT/scripts/VerifyJdbcDrivers.java"
+fi
+
 # Record the exact runtime JAR set. check-env.sh uses this to reject stale JARs
 # left behind when a new distribution is extracted over an older installation.
 find "$DIST_ROOT/lib" -maxdepth 1 -type f -name '*.jar' -printf '%f\n' | LC_ALL=C sort > "$DIST_ROOT/lib/.manifest"

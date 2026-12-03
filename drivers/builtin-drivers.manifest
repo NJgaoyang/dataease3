@@ -1,0 +1,13 @@
+# Pinned original dev-v3 distribution inputs (Git blob SHA-1, filename).
+# Source: dataease/dataease@a43e40d6b55da94b0811e95f87411a72b8bd1848
+c03102c0e4b736bf79461d6e7a7cc3d81dcf4e2c DmJdbcDriver18.jar
+8b7dd1fbec64cfef778504f51c5f07e614c03324 ImpalaJDBC42-2.6.26.1031.jar
+20482ad827e1a4ccb4ba98f40821711261d2675b clickhouse-jdbc-0.4.6.jar
+7a791c79b4dddf99da740dce33603753d4dc9910 db2jcc-db2jcc4.jar
+202ce1c6908e2770a9ca306477753d955f56a5bb gaussdbjdbc.jar
+89c45ad417f8a1fce1e8c6e0edd50702da802f8e kingbase8-9.0.1.jar
+7eb1dbfa67c6efbbb295f3293cd2fa591f6e1228 mariadb-java-client-3.3.7.jar
+946c146a8e5d32388b2e0c5f571614f26c1133da mssql-jdbc-13.4.0.jre11.jar
+240ea64153c9d00b4d321632b7c4d5b20522905f ojdbc10-19.19.0.0.jar
+e42f175a7326bb2edfa39544a9e06bab86da0008 postgresql-42.7.11.jar
+a745457e32bd77d01b23412f497a79359a1b37b7 redshift-jdbc42-2.1.0.34.jar

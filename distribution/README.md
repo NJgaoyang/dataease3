@@ -27,6 +27,8 @@ dataease-<version>/
 最终包不包含独立 `drivers/`、`run/`、`runtime/` 目录。仓库源码中的 JDBC
 驱动会在打包阶段统一复制到 `lib/`。
 
+迁库后缺失的 11 个 JDBC 文件来自固定上游提交，清单见 `drivers/builtin-drivers.manifest`。在本地审查各厂商驱动的分发许可后，执行 `bash scripts/restore-builtin-drivers.sh /root/dataease_back` 从原始 Git 对象恢复；如原仓库不可用，可明确执行 `bash scripts/restore-builtin-drivers.sh --upstream` 从固定上游提交恢复。脚本校验 Git blob 哈希，不会覆盖不同版本的文件、不会自动提交。审核后提交驱动文件。正式打包强制检查已提交的固定输入，并使用最终 lib classpath 加载 JDBC 驱动类；候选包仅供生成数据库基线，不代表驱动验收完成。
+
 ## 运行前提
 
 目标 Linux 服务器只要求：

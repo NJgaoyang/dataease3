@@ -39,6 +39,7 @@ for file in core/core-frontend/package-lock.json core/core-frontend/flushbonadin
 done
 if [[ "${1:-}" == --release ]]; then
   [[ "$missing" == 0 ]] || { echo "Release inputs are incomplete" >&2; exit 1; }
+  bash scripts/restore-builtin-drivers.sh --release
   bash scripts/generate-frontend-locks.sh --check
   # A reviewed baseline is still required to pass a clean MySQL startup.
   grep -Eiq '^[[:space:]]*create[[:space:]]+table[[:space:]]' distribution/conf/schema/baseline.sql ||
