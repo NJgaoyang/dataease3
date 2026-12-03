@@ -54,9 +54,8 @@ else
   echo "No optional SQL baseline: empty MySQL databases initialize automatically at first startup."
 fi
 if [[ "${1:-}" == --release ]]; then
-  bash scripts/restore-builtin-drivers.sh --check-prepared
   bash scripts/generate-frontend-locks.sh --check
-  echo "Build inputs verified. Database startup and runtime acceptance are separate."
+  echo "Frontend and source inputs verified. Maven runtime driver resolution and database acceptance are separate."
 else
   echo "Static source checks passed; compile and runtime validation are separate."
 fi

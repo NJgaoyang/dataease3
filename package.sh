@@ -57,8 +57,7 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);if (!(a===20&&
 # Always perform the offline source checks before resolving dependencies.
 bash "$ROOT/scripts/verify-standalone-source.sh"
 bash "$ROOT/scripts/test-standalone-lineage.sh"
-echo "[1/6] prepare JDBC and frontend dependencies"
-bash "$ROOT/scripts/restore-builtin-drivers.sh" --prepare
+echo "[1/6] prepare frontend dependencies"
 if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
   if [[ "${DATAEASE_REQUIRE_LOCKS:-0}" == 1 ]]; then
     echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
@@ -135,23 +134,8 @@ mvn -f "$BACK/pom.xml" dependency:copy-dependencies \
   -DoutputDirectory="$DIST_ROOT/lib" \
   -DexcludeArtifactIds=core-backend
 
-# Only pinned, verified built-in drivers prepared for this build are eligible.
-# Retain the Maven-managed version if that driver family is already supplied.
-bash "$ROOT/scripts/restore-builtin-drivers.sh" --check-prepared
-while read -r hash name extra; do
-    [[ -z "$hash" || "$hash" == \#* ]] && continue
-    driver="$ROOT/target/builtin-drivers/$name"
-    # Prefer the Maven-managed version of a vendor driver if already present.
-    family="$(sed -E 's/-[0-9].*\.jar$//' <<< "$name")"
-    if [[ "$family" != "$name" ]] && compgen -G "$DIST_ROOT/lib/$family-[0-9]*.jar" >/dev/null; then
-      echo "Using Maven-managed driver: $family"
-    elif [[ -e "$DIST_ROOT/lib/$name" ]]; then
-      echo "Using existing runtime driver: $name"
-    else
-      cp "$driver" "$DIST_ROOT/lib/$name"
-    fi
-done < "$ROOT/drivers/builtin-drivers.manifest"
-
+# All built-in drivers and their dependencies come from Maven's runtime graph.
+# Do not copy arbitrary JARs from the source checkout or download from GitHub.
 # Verify every declared built-in class against the assembled runtime classpath.
 java --class-path "$DIST_ROOT/lib/*" "$ROOT/scripts/VerifyJdbcDrivers.java"
 
@@ -162,7 +146,6 @@ find "$DIST_ROOT/lib" -maxdepth 1 -type f -name '*.jar' -printf '%f\n' | LC_ALL=
 
 mvn -f "$BACK/pom.xml" dependency:list -DincludeScope=runtime -DoutputFile="$ROOT/target/dependency-list.txt" -DappendOutput=false
 cp "$ROOT/target/dependency-list.txt" "$DIST_ROOT/licenses/dependency-list.txt"
-cp "$ROOT/drivers/builtin-drivers.manifest" "$DIST_ROOT/licenses/builtin-drivers.manifest"
 cp "$ROOT/distribution/README.md" "$DIST_ROOT/README.md"
 cp "$ROOT/distribution/RELEASE-ACCEPTANCE.md" "$DIST_ROOT/RELEASE-ACCEPTANCE.md"
 cp "$ROOT/distribution/SOURCE-CLOSEOUT.md" "$DIST_ROOT/SOURCE-CLOSEOUT.md"

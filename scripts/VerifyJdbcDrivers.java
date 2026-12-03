@@ -17,7 +17,8 @@ class VerifyJdbcDrivers {
                 "org.postgresql.Driver",
                 "com.amazon.redshift.jdbc42.Driver",
                 "dm.jdbc.driver.DmDriver",
-                "org.h2.Driver");
+                "org.h2.Driver",
+                "org.sqlite.JDBC");
         boolean valid=true;
         for(String name:drivers){
             try{

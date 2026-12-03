@@ -12,8 +12,8 @@ read-only StarRocks test datasource. Never point first-start schema initializati
 | Build and test | `bash package.sh` | SDK/backend test reports, frontend build, production tar and checksum; no metadata database needed during build |
 | First startup | Extract into a fresh directory; configure an empty MySQL 8 metadata database; run bin/start.sh and bin/status.sh | RUNNING and READY; generated data/schema/mysql8-baseline.sql |
 | Review schema | Review generated DDL as diagnostic/maintenance output | No destructive DDL; no copy or second package build required |
-| Built-in JDBC inputs | Automatic pinned input preparation during `package.sh`; optional `DATAEASE_DRIVER_SOURCE` points to the original Git checkout | All eleven source blobs verified, vendor redistribution terms reviewed, final lib class loading succeeds and each supported datasource is tested |
-| Build inputs | `bash scripts/verify-standalone-source.sh --release` (also called by package.sh after preparation) | Exit 0; prepared drivers and lockfiles verified |
+| Built-in JDBC inputs | Maven runtime dependencies in backend POM; `dependency:copy-dependencies` and `VerifyJdbcDrivers.java` during `package.sh` | All 14 driver classes load, dependency graph has no duplicate driver families, vendor redistribution terms reviewed and each supported datasource is tested |
+| Build inputs | `bash scripts/verify-standalone-source.sh --release` (also called by package.sh after preparation) | Exit 0; source and frontend lockfiles verified; Maven dependencies checked during build |
 | Repeatable initialization | Extract the same production TAR into a clean directory and start against another empty MySQL 8 database; restart | Successful initialization and subsequent validation, no unexpected DDL |
 | Community regression | Local login, password rotation, dashboards, screens, datasets, datasource, spreadsheet and sharing | Expected behavior and no browser/backend errors |
 | Permission regression | Ordinary user, org admin, system admin, cross-org denial, revoked session, row/column masks, export and share revocation | Allowed requests succeed; forbidden requests fail; no stale data |

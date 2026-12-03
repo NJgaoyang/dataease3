@@ -24,10 +24,11 @@ dataease-<version>/
 └── VERSION
 ```
 
-最终包不包含独立 `drivers/`、`run/`、`runtime/` 目录。仓库源码中的 JDBC
-驱动会在打包阶段统一复制到 `lib/`。
+最终包不包含独立 `drivers/`、`run/`、`runtime/` 目录。全部 JDBC 驱动由 Maven 解析，随运行时依赖统一复制到 `lib/`。
 
-打包自动准备清单 `drivers/builtin-drivers.manifest` 中固定的 11 个内置 JDBC 驱动，优先复用 `target/builtin-drivers/` 的已校验缓存、源码仓库中的原始文件或 Git 对象；缺失时从固定上游提交经 HTTPS 下载。内网构建可设置 `DATAEASE_DRIVER_SOURCE=/root/dataease_back`，从原仓库 Git 对象读取而无需访问上游。所有准备的驱动均校验固定 Git blob 哈希，错误或缺失即终止打包，不自动提交文件，不要求手动恢复驱动。打包保留 Maven 管理的同类驱动版本，并检查最终 lib classpath 的全部内置 JDBC 类。使用及再分发仍须遵守各厂商许可。
+内置 JDBC 驱动版本统一由根 `pom.xml` 管理（MySQL Connector/J 沿用 Spring Boot BOM），在 `core/core-backend/pom.xml` 以 runtime 依赖声明。通过 Maven Central、现有 Fit2Cloud Maven 仓库及 Cloudera Maven 仓库解析，不再从 GitHub 下载、从旧源码仓库恢复或复制本地驱动目录。Impala 使用 `Impala:ImpalaJDBC42:2.6.26.1031`，其 Maven 仓库为 https://repository.cloudera.com/repository/cloudera-repos/；内网可通过 Maven `settings.xml` 的 mirror 配置代理上述仓库，私服需能获取全部坐标（Impala 可能需要厂商仓库访问权限）。禁止使用 systemPath 或任意 JAR 替代。构建后检查最终 lib classpath 的全部 14 个 JDBC 驱动类，失败则不发布。使用及再分发仍须遵守各厂商许可。
+
+驱动版本说明：原文件未标明版本的达梦、DB2、GaussDB 改用公开 Maven 坐标对应的固定版本 DmJdbcDriver18 8.1.3.140、jcc 11.5.9.0、gaussdbjdbc 505.2.1；不是原文件二进制哈希等价声明。原白名单中的 SQLite 也补齐 Maven 依赖。其他明确标明版本的驱动保持原版本。需在本地验证所有驱动下载、Java 21 类加载及真实数据源连接。
 
 ## 运行前提
 
@@ -224,7 +225,7 @@ package.sh 持构建锁，使用临时发行目录生成完整运行库清单、
 
 ### 本地交付检查（不触发 GitHub Actions）
 
-正常构建只执行 `bash package.sh`。构建自动准备驱动和缺失的前端锁文件，并执行 `bash scripts/verify-standalone-source.sh --release` 检查准备后的输入，不要求锁文件、驱动或数据库基线在本地额外提交。没有 SQL 升级脚本时，`conf/schema/baseline.sql` 是可选的：首次启动空库由当前 JPA 元数据自动创建表并生成诊断用 DDL。若将来加入版本化 SQL 升级脚本，必须提供与其匹配的经审核的升级前基线，以保证空库可重放；这属于版本维护工作，不是每次构建的操作。发行包仍需实际首次启动、重启及业务回归验收。
+正常构建只执行 `bash package.sh`。构建通过 Maven 解析驱动并自动准备缺失的前端锁文件，执行 `bash scripts/verify-standalone-source.sh --release` 检查源码和前端锁；驱动由 Maven 构建及最终类加载检查验证，不要求锁文件、驱动或数据库基线在本地额外提交。没有 SQL 升级脚本时，`conf/schema/baseline.sql` 是可选的：首次启动空库由当前 JPA 元数据自动创建表并生成诊断用 DDL。若将来加入版本化 SQL 升级脚本，必须提供与其匹配的经审核的升级前基线，以保证空库可重放；这属于版本维护工作，不是每次构建的操作。发行包仍需实际首次启动、重启及业务回归验收。
 
 本轮补齐动态条件的限定 AND/OR 组合、XLSX 整行整列与共享公式平移、会话撤销入口实时复核，及旧外部身份映射超长索引修复。旧外部身份表不再提供绑定能力；兼容实体暂留，移除原 utf8mb4 下可能超过 InnoDB 长度上限的联合索引定义，已有库不执行删索引。首次空库初始化显式启用 JPA create-only 语义和脚本生成，正常启动清除继承的 JPA schema-generation 操作，强制 validate；基线文件仅在已创建元数据库后原子发布。实际 DDL、依赖锁和运行结果仍须在本地环境验证。
 
