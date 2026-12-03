@@ -32,6 +32,10 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
     private final ResourceAuthorizationService authorization;
     @jakarta.annotation.Resource
     private io.dataease.enterprise.security.EnterpriseAccessService access;
+    @jakarta.annotation.Resource
+    private io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository policyFields;
+    @jakarta.annotation.Resource
+    private SysVariableRepository variables;
 
     public EnterpriseRowPermissionsServer(RowPolicyRepository policies, UserService users, RoleRepository roles,
                                           OrganizationRepository organizations, ResourceAuthorizationService authorization) {
@@ -60,6 +64,12 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         entity.setSubjectType(normalize(dto.getAuthTargetType()));entity.setSubjectId(dto.getAuthTargetId());
         String expression=StringUtils.isNotBlank(dto.getExpressionTree())?dto.getExpressionTree():String.valueOf(JsonUtil.toJSONString(dto.getTree()));
         if(StringUtils.isBlank(expression)||"null".equals(expression))throw new IllegalArgumentException("行权限表达式不能为空");
+        if (expression.length() > 262144) throw new IllegalArgumentException("行权限表达式过大");
+        validateTree(JsonUtil.parseObject(expression, DatasetRowPermissionsTreeObj.class), dto.getDatasetId(),
+                "sysparams".equals(normalize(dto.getAuthTargetType())), 0, new int[]{0});
+        validateWhitelist("user", dto.getWhiteListUser());
+        validateWhitelist("role", dto.getWhiteListRole());
+        validateWhitelist("dept", dto.getWhiteListDept());
         entity.setExpressionTree(expression);entity.setWhitelistUser(dto.getWhiteListUser());entity.setWhitelistRole(dto.getWhiteListRole());
         entity.setWhitelistOrg(dto.getWhiteListDept());entity.setExportData(dto.isExportData());entity.setUpdatedAt(System.currentTimeMillis());
         policies.save(entity);
@@ -94,7 +104,7 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         return policies.findByDatasetIdOrderByUpdatedAtDesc(request.getDatasetId()).stream()
                 .filter(p->request.getEnable()==null||p.isEnabled()==request.getEnable())
                 .filter(p->StringUtils.isBlank(request.getAuthTargetType())||p.getSubjectType().equals(normalize(request.getAuthTargetType())))
-                .filter(p->request.getAuthTargetIds()==null||request.getAuthTargetIds().isEmpty()||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
+                .filter(p->request.getAuthTargetIds()==null||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
                 .map(this::toDto).toList();
     }
 
@@ -124,6 +134,53 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         dto.setExportData(entity.isExportData());dto.setUpdateTime(entity.getUpdatedAt());dto.setTree(JsonUtil.parseObject(entity.getExpressionTree(),DatasetRowPermissionsTreeObj.class));
         dto.setAuthTargetName(subjectName(entity.getSubjectType(),entity.getSubjectId()));return dto;
     }
+    private void validateWhitelist(String type, String json) {
+        if (StringUtils.isBlank(json)) return;
+        if (json.length() > 65536) throw new IllegalArgumentException("白名单过大");
+        List<Long> ids = JsonUtil.parseList(json, new com.fasterxml.jackson.core.type.TypeReference<List<Long>>() {});
+        if (ids == null || ids.size() > 1000) throw new IllegalArgumentException("白名单无效");
+        for (Long id : new LinkedHashSet<>(ids)) validateSubject(type, id);
+    }
+
+    private void validateTree(DatasetRowPermissionsTreeObj tree, Long datasetId, boolean systemVariable, int depth, int[] count) {
+        if (tree == null || tree.getItems() == null || tree.getItems().isEmpty() || depth > 32)
+            throw new IllegalArgumentException("行权限表达式无效");
+        io.dataease.engine.utils.Utils.transLogic(tree.getLogic());
+        for (var item : tree.getItems()) {
+            if (item == null || ++count[0] > 1000) throw new IllegalArgumentException("行权限表达式过大");
+            if ("tree".equalsIgnoreCase(item.getType())) {
+                validateTree(item.getSubTree(), datasetId, systemVariable, depth + 1, count);
+                continue;
+            }
+            if (!"item".equalsIgnoreCase(item.getType()) || item.getFieldId() == null)
+                throw new IllegalArgumentException("行权限字段无效");
+            var field = policyFields.findById(item.getFieldId()).orElseThrow(() -> new IllegalArgumentException("行权限字段不存在"));
+            if (!Objects.equals(field.getDatasetGroupId(), datasetId) || field.getChartId() != null)
+                throw new IllegalArgumentException("行权限字段不属于数据集");
+            if ("enum".equalsIgnoreCase(item.getFilterType())) {
+                if (item.getEnumValue() == null || item.getEnumValue().isEmpty() || item.getEnumValue().size() > 1000
+                        || item.getEnumValue().stream().anyMatch(Objects::isNull))
+                    throw new IllegalArgumentException("行权限枚举值无效");
+                continue;
+            }
+            if (!"logic".equalsIgnoreCase(item.getFilterType()) || StringUtils.isBlank(item.getTerm())
+                    || StringUtils.isBlank(io.dataease.engine.utils.Utils.transFilterTerm(item.getTerm())))
+                throw new IllegalArgumentException("行权限操作符无效");
+            String value = item.getValue();
+            if (Set.of("null", "not_null", "empty", "not_empty").contains(item.getTerm())) continue;
+            if (value == null || value.length() > 32768) throw new IllegalArgumentException("行权限值无效");
+            if (value.startsWith("${") && value.endsWith("}")) {
+                if (!systemVariable) throw new IllegalArgumentException("系统变量只能用于系统变量规则");
+                String key = value.substring(2, value.length() - 1);
+                if (Set.of("sysParams.userId","sysParams.userEmail","sysParams.userName","sysParams.userPhone","sysParams.orgName").contains(key)) continue;
+                try {
+                    if (variables.existsById(Long.valueOf(key))) continue;
+                } catch (NumberFormatException ignored) { }
+                throw new IllegalArgumentException("行权限系统变量不存在");
+            }
+        }
+    }
+
     private void requireManage(Long datasetId){authorization.require(new BusiPerCheckDTO(datasetId,BusiResourceEnum.DATASET,AuthEnum.AUTH));}
     private void validateSubject(String type,Long id){String t=normalize(type);if("sysparams".equals(t))return;if(id==null)throw new IllegalArgumentException("授权对象不能为空");if("user".equals(t))users.form(id);else if("role".equals(t)){var role=roles.findById(id).orElseThrow();if(role.getOrganizationId()!=null)access.requireOrganizationAccess(role.getOrganizationId(),false);}else if("dept".equals(t)||"org".equals(t))access.requireOrganizationAccess(id,false);else throw new IllegalArgumentException("未知授权对象类型");}
     private Item item(String type,Long id){Item item=new Item();item.setId(id);if("role".equals(type))item.setName(roles.findById(id).map(RoleEntity::getName).orElse(null));else if("user".equals(type)){UserFormVO u=users.form(id);item.setName(u.getName());item.setAccount(u.getAccount());}else item.setName(organizations.findById(id).map(OrganizationEntity::getName).orElse(null));return item.getName()==null?null:item;}

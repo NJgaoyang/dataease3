@@ -192,7 +192,11 @@ service.interceptors.request.use(
     if (isMobile()) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-MOBILE'] = true
     }
-    if (linkStore.getLinkToken) {
+    if (!isLink()) {
+      config.headers.delete('X-DE-LINK-TOKEN')
+      if (linkStore.getLinkToken) linkStore.$reset()
+    }
+    if (isLink() && linkStore.getLinkToken) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-LINK-TOKEN'] = linkStore.getLinkToken
     } else if (embeddedStore.token) {
       ;(config.headers as AxiosRequestHeaders)['X-EMBEDDED-TOKEN'] = embeddedStore.token
@@ -271,7 +275,7 @@ service.interceptors.response.use(
     }
     if (response.headers['x-de-error-contract'] === '2') markErrorContractResponse(response.data)
     executeVersionHandler(response)
-    if (response.headers['x-de-link-token']) {
+    if (isLink() && response.headers['x-de-link-token']) {
       linkStore.setLinkToken(response.headers['x-de-link-token'])
     }
 

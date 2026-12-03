@@ -284,7 +284,7 @@ public class DatasetDataManage {
         }
         List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
         Long uid = V3UserUtil.getUid();
-        if (uid != null && checkPermission) {
+        if (checkPermission) {
             rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
         }
         Provider provider;
@@ -349,7 +349,7 @@ public class DatasetDataManage {
         DatasetGroupInfoDTO dto = datasetQueryManage.getForCount(datasetGroupId);
         if (ObjectUtils.isEmpty(dto)) return 0L;
         if (StringUtils.equalsIgnoreCase(dto.getNodeType(), "dataset")) {
-            return getDatasetTotal(dto, null, new ChartExtRequest());
+            return getDatasetCountWithWhere(datasetGroupId);
         }
         return 0L;
     }
@@ -384,9 +384,7 @@ public class DatasetDataManage {
 
             List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
             Long uid = V3UserUtil.getUid();
-            if (uid != null) {
-                rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
-            }
+            rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
 
             Provider provider;
             if (crossDs) {
@@ -403,8 +401,10 @@ public class DatasetDataManage {
             Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
             String replaceSql = provider.rebuildSQL(SQLProvider.createQuerySQL(sqlMeta, false, false, false), sqlMeta, crossDs, dsMap);
             return getDatasetTotal(datasetGroupInfoDTO, replaceSql, null);
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
-            return null;
+            throw DEException.of(io.dataease.exception.ErrorCategory.INTERNAL, "i18n_error_internal");
         }
     }
 
@@ -684,6 +684,17 @@ public class DatasetDataManage {
 
         // 获取allFields
         List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
+        List<DataSetRowPermissionsTreeDTO> rowPolicies = List.of();
+        if (datasetGroupInfoDTO.getId() != null && datasetGroupInfoDTO.getId() > 0) {
+            var stored = datasetTableFieldManage.selectById(field.getId());
+            if (stored == null || !Objects.equals(stored.getDatasetGroupId(), datasetGroupInfoDTO.getId()))
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            Map<String, ColumnPermissionItem> masks = new HashMap<>();
+            fields = permissionManage.filterColumnPermissions(List.of(stored), masks, datasetGroupInfoDTO.getId(), null);
+            if (fields.isEmpty() || !masks.isEmpty())
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            rowPolicies = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), null);
+        }
         buildFieldName(sqlMap, fields);
 
         List<String> dsList = new ArrayList<>();
@@ -706,7 +717,7 @@ public class DatasetDataManage {
         }
 
         Field2SQLObj.field2sqlObj(sqlMeta, fields, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
-        WhereTree2Str.transFilterTrees(sqlMeta, null, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
+        WhereTree2Str.transFilterTrees(sqlMeta, rowPolicies, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
         Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
         String querySQL;
         querySQL = SQLProvider.createQuerySQL(sqlMeta, false, needOrder, !StringUtils.equalsIgnoreCase(dsType, "es"));
@@ -808,7 +819,7 @@ public class DatasetDataManage {
 
             List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
             Long uid = V3UserUtil.getUid();
-            if (uid != null && withPermissions) {
+            if (withPermissions) {
                 rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
             }
 
@@ -920,6 +931,7 @@ public class DatasetDataManage {
         }
 
         List<DatasetTableFieldDTO> allFields = new ArrayList<>();
+        Long expectedDatasetId = null;
 
         for (Long id : ids) {
             DatasetTableFieldDTO field = datasetTableFieldManage.selectById(id);
@@ -929,6 +941,9 @@ public class DatasetDataManage {
 
             // 根据图表计算字段，获取数据集
             Long datasetGroupId = field.getDatasetGroupId();
+            if (datasetGroupId == null || (expectedDatasetId != null && !Objects.equals(expectedDatasetId, datasetGroupId)))
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            expectedDatasetId = datasetGroupId;
 
             // check permission
             BusiPerCheckDTO dto = new BusiPerCheckDTO(datasetGroupId, BusiResourceEnum.DATASET, AuthEnum.READ);
@@ -974,9 +989,7 @@ public class DatasetDataManage {
 
         List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
         Long uid = V3UserUtil.getUid();
-        if (uid != null) {
-            rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
-        }
+        rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
 
         //组件过滤条件
         List<ChartExtFilterDTO> extFilterList = new ArrayList<>();
@@ -1221,9 +1234,7 @@ public class DatasetDataManage {
 
         List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
         Long uid = V3UserUtil.getUid();
-        if (uid != null) {
-            rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
-        }
+        rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
 
         Provider provider;
         if (crossDs) {

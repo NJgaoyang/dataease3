@@ -56,6 +56,8 @@ public class PermissionManage {
     private ColumnPermissionsApi columnPermissionsApi = null;
     @Resource
     private CoreDatasetTableFieldRepository coreDatasetTableFieldRepository;
+    @Resource
+    private io.dataease.enterprise.repository.OrganizationRepository organizations;
 
     private RowPermissionsApi getRowPermissionsApi() {
 
@@ -322,12 +324,22 @@ public class PermissionManage {
 
     private List<DataSetRowPermissionsTreeDTO> rowPermissionsTree(Long datasetId, Long userId) {
         List<DataSetRowPermissionsTreeDTO> datasetRowPermissions = new ArrayList<>();
-        userId = userId != null ? userId : V3UserUtil.getUid();
-
-        if (V3UserUtil.isSysAdmin(userId)) {
+        Long currentUid = V3UserUtil.getUid();
+        userId = userId != null ? userId : currentUid;
+        var identity = io.dataease.enterprise.security.EnterpriseIdentityContext.get();
+        var link = V3UserUtil.getLink();
+        if (datasetId == null || currentUid == null || !Objects.equals(userId, currentUid)
+                || (link == null && (identity == null || !Objects.equals(identity.userId(), currentUid)))
+                || (link != null && !Objects.equals(link.creator(), currentUid))) {
+            throw invalidPolicy();
+        }
+        // Only an authenticated system administrator, never a share or proxy, is exempt.
+        if (link == null && identity.systemAdmin() && !V3UserUtil.getProxy().isProxy()) {
             return datasetRowPermissions;
         }
+        if (getRowPermissionsApi() == null) throw invalidPolicy();
         UserFormVO userEntity = getRowPermissionsApi().getUserById(userId);
+        if (userEntity == null || userEntity.getRoleIds() == null) throw invalidPolicy();
         List<Long> roleIds = userEntity.getRoleIds().stream().map(x -> Long.valueOf(x)).collect(Collectors.toList());
         DatasetRowPermissionsTreeRequest dataSetRowPermissionsDTO = new DatasetRowPermissionsTreeRequest();
         dataSetRowPermissionsDTO.setDatasetId(datasetId);
@@ -348,8 +360,10 @@ public class PermissionManage {
         Long activeRowOid = Optional.ofNullable(V3UserUtil.getUser(userId))
                 .map(io.dataease.permission.model.V3BaseUser::getOid)
                 .orElse(userEntity.getDefaultOid());
-        if (activeRowOid != null) {
-            dataSetRowPermissionsDTO.setAuthTargetIds(Collections.singletonList(activeRowOid));
+        if (activeRowOid == null) throw invalidPolicy();
+        List<Long> organizationIds = organizationAncestors(activeRowOid);
+        if (!organizationIds.isEmpty()) {
+            dataSetRowPermissionsDTO.setAuthTargetIds(organizationIds);
             dataSetRowPermissionsDTO.setAuthTargetType("dept");
             datasetRowPermissions.addAll(getRowPermissionsApi().list(dataSetRowPermissionsDTO));
         }
@@ -380,12 +394,24 @@ public class PermissionManage {
             // 替换系统变量
             if (StringUtils.equalsIgnoreCase(record.getAuthTargetType(), "sysParams")) {
                 DatasetRowPermissionsTreeObj tree = JsonUtil.parseObject(record.getExpressionTree(), DatasetRowPermissionsTreeObj.class);
+                // Bound recursion and validate field ownership before resolving variables.
+                getField(tree, datasetId, 0, new int[]{0});
                 replaceSysVariables(tree, userEntity);
                 record.setTree(tree);
             }
             result.add(record);
         }
         return result;
+    }
+
+    private List<Long> organizationAncestors(Long orgId) {
+        Set<Long> seen = new LinkedHashSet<>();
+        Long current = orgId;
+        while (current != null && current != 0L) {
+            if (!seen.add(current) || seen.size() > 128) throw invalidPolicy();
+            current = organizations.findById(current).orElseThrow(this::invalidPolicy).getParentId();
+        }
+        return List.copyOf(seen);
     }
 
     private void replaceSysVariables(DatasetRowPermissionsTreeObj tree, UserFormVO userEntity) {
@@ -437,6 +463,20 @@ public class PermissionManage {
         if (StringUtils.equalsIgnoreCase(itemValue, "${sysParams.orgName}")) {
             item.setValue(requirePermissionVariable(itemValue, userEntity.getOrgName()));
             return true;
+        }
+        if ("in".equalsIgnoreCase(item.getTerm()) || "not in".equalsIgnoreCase(item.getTerm())) {
+            for (SysVariableValueItem variable : Optional.ofNullable(userEntity.resolvedVariables()).orElse(List.of())) {
+                if (variable.isValid() && Objects.equals(itemValue, "${" + variable.getVariableId() + "}")
+                        && variable.getSysVariableDto() != null
+                        && "text".equalsIgnoreCase(variable.getSysVariableDto().getType())) {
+                    List<String> values = variable.getValueList().stream()
+                            .filter(v -> variable.getVariableValueIds().contains(v.getId().toString()))
+                            .map(SysVariableValueDto::getValue).toList();
+                    if (values.isEmpty() || values.stream().anyMatch(StringUtils::isBlank)) throw invalidPolicy();
+                    item.setResolvedPermissionValues(values);
+                    return true;
+                }
+            }
         }
         String value = handleSysVariable(userEntity, item);
         item.setValue(requirePermissionVariable(itemValue, value));
