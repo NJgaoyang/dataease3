@@ -5,7 +5,6 @@ import io.dataease.constant.SQLConstants;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.utils.Utils;
 import io.dataease.extensions.datasource.api.PluginManageApi;
-import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
 import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
@@ -107,13 +106,12 @@ public class WhereTree2Str {
         if (ObjectUtils.isNotEmpty(field.getExtField()) && Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) {
             // 解析origin name中有关联的字段生成sql表达式
             // Use the persisted policy field, not a request-supplied copy of its formula.
-            List<DatasetTableFieldDTO> policyFields = new ArrayList<>(originFields);
-            policyFields.removeIf(candidate -> Objects.equals(candidate.getId(), field.getId()));
-            policyFields.add(field);
+            List<DatasetTableFieldDTO> policyFields = item.getTrustedPolicyFields();
+            if (CollectionUtils.isEmpty(policyFields)) throw invalidPolicy();
             String calcFieldExp = Utils.calcFieldRegex(field, tableObj, policyFields, isCross, dsMap, paramMap, pluginManage);
             if (StringUtils.isBlank(calcFieldExp)) throw invalidPolicy();
             // 给计算字段处加一个占位符，后续SQL方言转换后再替换
-            originName = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
+            originName = "DE_ROW_POLICY_FIELD_" + field.getId() + "_END";
             fieldsDialect.put(originName, calcFieldExp);
             if (isCross) {
                 originName = calcFieldExp;
@@ -125,9 +123,11 @@ public class WhereTree2Str {
                 originName = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), field.getDataeaseName());
             }
         } else if (ObjectUtils.isNotEmpty(field.getExtField()) && Objects.equals(field.getExtField(), ExtFieldConstant.EXT_GROUP)) {
-            String groupFieldExp = Utils.transGroupFieldToSql(field, originFields, isCross, dsMap, pluginManage);
+            List<DatasetTableFieldDTO> policyFields = item.getTrustedPolicyFields();
+            if (CollectionUtils.isEmpty(policyFields)) throw invalidPolicy();
+            String groupFieldExp = Utils.transGroupFieldToSql(field, policyFields, isCross, dsMap, pluginManage);
             // 给计算字段处加一个占位符，后续SQL方言转换后再替换
-            originName = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
+            originName = "DE_ROW_POLICY_FIELD_" + field.getId() + "_END";
             fieldsDialect.put(originName, groupFieldExp);
             if (isCross) {
                 originName = groupFieldExp;

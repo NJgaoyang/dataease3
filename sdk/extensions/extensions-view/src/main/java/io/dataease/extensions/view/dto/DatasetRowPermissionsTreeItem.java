@@ -38,6 +38,9 @@ public class DatasetRowPermissionsTreeItem implements Serializable {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private List<String> resolvedPermissionValues;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private List<DatasetTableFieldDTO> trustedPolicyFields;
+
     private String timeType; // 时间细粒度
 
     private DatasetRowPermissionsTreeObj subTree;

@@ -36,6 +36,9 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
     private io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository policyFields;
     @jakarta.annotation.Resource
     private SysVariableRepository variables;
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private io.dataease.dataset.manage.PermissionManage permissionManage;
 
     public EnterpriseRowPermissionsServer(RowPolicyRepository policies, UserService users, RoleRepository roles,
                                           OrganizationRepository organizations, ResourceAuthorizationService authorization) {
@@ -65,8 +68,9 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         String expression=StringUtils.isNotBlank(dto.getExpressionTree())?dto.getExpressionTree():String.valueOf(JsonUtil.toJSONString(dto.getTree()));
         if(StringUtils.isBlank(expression)||"null".equals(expression))throw new IllegalArgumentException("行权限表达式不能为空");
         if (expression.length() > 262144) throw new IllegalArgumentException("行权限表达式过大");
-        validateTree(JsonUtil.parseObject(expression, DatasetRowPermissionsTreeObj.class), dto.getDatasetId(),
-                "sysparams".equals(normalize(dto.getAuthTargetType())), 0, new int[]{0});
+        DatasetRowPermissionsTreeObj parsed = JsonUtil.parseObject(expression, DatasetRowPermissionsTreeObj.class);
+        validateTree(parsed, dto.getDatasetId(), "sysparams".equals(normalize(dto.getAuthTargetType())), 0, new int[]{0});
+        permissionManage.validateRowFieldReferences(parsed, dto.getDatasetId());
         validateWhitelist("user", dto.getWhiteListUser());
         validateWhitelist("role", dto.getWhiteListRole());
         validateWhitelist("dept", dto.getWhiteListDept());

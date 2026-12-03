@@ -43,6 +43,7 @@ type InternalAxiosRequestConfigWidthLoading<T> = T & {
   loading?: boolean
   queryRequest?: QueryRequest
   releaseCancellation?: () => void
+  shareRoute?: string | null
   loadingPath?: string
 }
 
@@ -165,10 +166,13 @@ const revalidateLink = (requestConfig: InternalAxiosRequestConfig) => {
 // request拦截器
 service.interceptors.request.use(
   async (c: InternalAxiosRequestConfigWidthLoading<InternalAxiosRequestConfig>) => {
+    const shareRoute = isLink() ? window.location.hash : null
     let config = configHandler(c)
     if (config instanceof Promise) {
       config = await config
     }
+    ;(config as InternalAxiosRequestConfigWidthLoading<InternalAxiosRequestConfig>).shareRoute =
+      shareRoute
     if (embeddedStore.baseUrl) {
       config.baseURL = PATH_URL
     }
@@ -192,11 +196,14 @@ service.interceptors.request.use(
     if (isMobile()) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-MOBILE'] = true
     }
-    if (!isLink()) {
+    if (shareRoute !== (isLink() ? window.location.hash : null)) {
+      throw new axios.CanceledError('Obsolete share scope', config)
+    }
+    if (!shareRoute) {
       config.headers.delete('X-DE-LINK-TOKEN')
       if (linkStore.getLinkToken) linkStore.$reset()
     }
-    if (isLink() && linkStore.getLinkToken) {
+    if (shareRoute && linkStore.getLinkToken) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-LINK-TOKEN'] = linkStore.getLinkToken
     } else if (embeddedStore.token) {
       ;(config.headers as AxiosRequestHeaders)['X-EMBEDDED-TOKEN'] = embeddedStore.token
@@ -255,6 +262,9 @@ service.interceptors.response.use(
     response.config.releaseCancellation?.()
     response.config.queryRequest?.finish()
     response.config.loading && tryHideLoading(response.config.loadingPath)
+    if (response.config.shareRoute !== (isLink() ? window.location.hash : null)) {
+      return Promise.reject(new axios.CanceledError('Obsolete share scope', response.config))
+    }
     if (obsoleteUserRequest(response.config)) {
       return Promise.reject(
         new axios.CanceledError('Obsolete authentication session', response.config)
@@ -275,7 +285,7 @@ service.interceptors.response.use(
     }
     if (response.headers['x-de-error-contract'] === '2') markErrorContractResponse(response.data)
     executeVersionHandler(response)
-    if (isLink() && response.headers['x-de-link-token']) {
+    if (response.config.shareRoute && response.headers['x-de-link-token']) {
       linkStore.setLinkToken(response.headers['x-de-link-token'])
     }
 

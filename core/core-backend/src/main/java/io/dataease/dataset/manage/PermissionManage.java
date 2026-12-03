@@ -337,6 +337,10 @@ public class PermissionManage {
         if (link == null && identity.systemAdmin() && !V3UserUtil.getProxy().isProxy()) {
             return datasetRowPermissions;
         }
+        Long trustedOrg = link == null ? identity.organizationId() : link.orgId();
+        var scoped = V3UserUtil.getUser(userId);
+        if (trustedOrg == null || scoped == null || !Objects.equals(scoped.getOid(), trustedOrg))
+            throw invalidPolicy();
         if (getRowPermissionsApi() == null) throw invalidPolicy();
         UserFormVO userEntity = getRowPermissionsApi().getUserById(userId);
         if (userEntity == null || userEntity.getRoleIds() == null) throw invalidPolicy();
@@ -357,10 +361,7 @@ public class PermissionManage {
             datasetRowPermissions.addAll(getRowPermissionsApi().list(dataSetRowPermissionsDTO));
         }
 
-        Long activeRowOid = Optional.ofNullable(V3UserUtil.getUser(userId))
-                .map(io.dataease.permission.model.V3BaseUser::getOid)
-                .orElse(userEntity.getDefaultOid());
-        if (activeRowOid == null) throw invalidPolicy();
+        Long activeRowOid = trustedOrg;
         List<Long> organizationIds = organizationAncestors(activeRowOid);
         if (!organizationIds.isEmpty()) {
             dataSetRowPermissionsDTO.setAuthTargetIds(organizationIds);
@@ -445,23 +446,23 @@ public class PermissionManage {
             return true;
         }
         if (StringUtils.equalsIgnoreCase(itemValue, "${sysParams.userId}")) {
-            item.setValue(requirePermissionVariable(itemValue, userEntity.getAccount()));
+            assignPermissionVariable(item, itemValue, userEntity.getAccount());
             return true;
         }
         if (StringUtils.equalsIgnoreCase(itemValue, "${sysParams.userEmail}")) {
-            item.setValue(requirePermissionVariable(itemValue, userEntity.getEmail()));
+            assignPermissionVariable(item, itemValue, userEntity.getEmail());
             return true;
         }
         if (StringUtils.equalsIgnoreCase(itemValue, "${sysParams.userName}")) {
-            item.setValue(requirePermissionVariable(itemValue, userEntity.getName()));
+            assignPermissionVariable(item, itemValue, userEntity.getName());
             return true;
         }
         if (StringUtils.equalsIgnoreCase(itemValue, "${sysParams.userPhone}")) {
-            item.setValue(requirePermissionVariable(itemValue, userEntity.getPhone()));
+            assignPermissionVariable(item, itemValue, userEntity.getPhone());
             return true;
         }
         if (StringUtils.equalsIgnoreCase(itemValue, "${sysParams.orgName}")) {
-            item.setValue(requirePermissionVariable(itemValue, userEntity.getOrgName()));
+            assignPermissionVariable(item, itemValue, userEntity.getOrgName());
             return true;
         }
         if ("in".equalsIgnoreCase(item.getTerm()) || "not in".equalsIgnoreCase(item.getTerm())) {
@@ -479,8 +480,16 @@ public class PermissionManage {
             }
         }
         String value = handleSysVariable(userEntity, item);
-        item.setValue(requirePermissionVariable(itemValue, value));
+        assignPermissionVariable(item, itemValue, value);
         return true;
+    }
+
+    private void assignPermissionVariable(DatasetRowPermissionsTreeItem item, String expression, String value) {
+        String resolved = requirePermissionVariable(expression, value);
+        item.setTimeValue(null);
+        item.setValue(resolved);
+        if ("in".equalsIgnoreCase(item.getTerm()) || "not in".equalsIgnoreCase(item.getTerm()))
+            item.setResolvedPermissionValues(List.of(resolved));
     }
 
     private String requirePermissionVariable(String expression, String value) {
@@ -555,7 +564,54 @@ public class PermissionManage {
                 if(datasetId!=null&&(!Objects.equals(field.getDatasetGroupId(),datasetId)||field.getChartId()!=null))
                     throw invalidPolicy();
                 item.setField(field);
+                if (datasetId != null && (Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)
+                        || Objects.equals(field.getExtField(), ExtFieldConstant.EXT_GROUP))) {
+                    Map<Long, DatasetTableFieldDTO> trusted = new LinkedHashMap<>();
+                    collectPolicyDependencies(field, datasetId, trusted, new HashSet<>(), new int[]{0});
+                    item.setTrustedPolicyFields(List.copyOf(trusted.values()));
+                }
             }else throw invalidPolicy();
+        }
+    }
+
+    /** Validate persisted field references without client parameters. */
+    public void validateRowFieldReferences(DatasetRowPermissionsTreeObj tree, Long datasetId) {
+        if (datasetId == null) throw invalidPolicy();
+        getField(tree, datasetId, 0, new int[]{0});
+    }
+
+    private void collectPolicyDependencies(DatasetTableFieldDTO field, Long datasetId,
+            Map<Long, DatasetTableFieldDTO> trusted, Set<Long> visiting, int[] budget) {
+        if (field == null || field.getId() == null || ++budget[0] > 4096
+                || !Objects.equals(field.getDatasetGroupId(), datasetId) || field.getChartId() != null
+                || visiting.size() >= 100 || !visiting.add(field.getId())) throw invalidPolicy();
+        try {
+            if (trusted.containsKey(field.getId())) return;
+            Integer kind = field.getExtField();
+            if (Objects.equals(kind, ExtFieldConstant.EXT_CALC)) {
+                String formula = field.getOriginName();
+                var verified = io.dataease.engine.utils.VerifiedFieldExpression.parse(formula).orElseThrow(this::invalidPolicy);
+                if (verified.fieldIds().isEmpty() || CollectionUtils.isNotEmpty(field.getParams()))
+                    throw invalidPolicy();
+                if (Pattern.compile("(?i)\\b(?:SUM|AVG|MIN|MAX|COUNT|STDDEV|VARIANCE|OVER|ROW_NUMBER|RANK|DENSE_RANK|LAG|LEAD|FIRST_VALUE|LAST_VALUE)\\s*\\(")
+                        .matcher(formula).find()) throw invalidPolicy();
+                for (Long id : verified.fieldIds()) {
+                    var dependency = selectFieldById(id);
+                    if (Objects.equals(dependency.getExtField(), ExtFieldConstant.EXT_GROUP)) throw invalidPolicy();
+                    collectPolicyDependencies(dependency, datasetId, trusted, visiting, budget);
+                }
+            } else if (Objects.equals(kind, ExtFieldConstant.EXT_GROUP)) {
+                Long id;
+                try { id = Long.valueOf(field.getOriginName()); } catch (RuntimeException e) { throw invalidPolicy(); }
+                var dependency = selectFieldById(id);
+                if (!Objects.equals(dependency.getExtField(), ExtFieldConstant.EXT_NORMAL)) throw invalidPolicy();
+                collectPolicyDependencies(dependency, datasetId, trusted, visiting, budget);
+            } else if (kind != null && !Objects.equals(kind, ExtFieldConstant.EXT_NORMAL)) {
+                throw invalidPolicy();
+            }
+            trusted.put(field.getId(), field);
+        } finally {
+            visiting.remove(field.getId());
         }
     }
 

@@ -686,14 +686,16 @@ public class DatasetDataManage {
         List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
         List<DataSetRowPermissionsTreeDTO> rowPolicies = List.of();
         if (datasetGroupInfoDTO.getId() != null && datasetGroupInfoDTO.getId() > 0) {
-            var stored = datasetTableFieldManage.selectById(field.getId());
-            if (stored == null || !Objects.equals(stored.getDatasetGroupId(), datasetGroupInfoDTO.getId()))
-                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-            Map<String, ColumnPermissionItem> masks = new HashMap<>();
-            fields = permissionManage.filterColumnPermissions(List.of(stored), masks, datasetGroupInfoDTO.getId(), null);
-            if (fields.isEmpty() || !masks.isEmpty())
-                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
             rowPolicies = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), null);
+            if (!V3UserUtil.isSysAdmin()) {
+                var stored = field.getId() == null ? null : datasetTableFieldManage.selectById(field.getId());
+                if (stored == null || !Objects.equals(stored.getDatasetGroupId(), datasetGroupInfoDTO.getId()))
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+                Map<String, ColumnPermissionItem> masks = new HashMap<>();
+                fields = permissionManage.filterColumnPermissions(List.of(stored), masks, datasetGroupInfoDTO.getId(), null);
+                if (fields.isEmpty() || !masks.isEmpty())
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            }
         }
         buildFieldName(sqlMap, fields);
 

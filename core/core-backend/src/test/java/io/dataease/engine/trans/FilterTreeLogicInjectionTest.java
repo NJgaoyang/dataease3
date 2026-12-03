@@ -144,6 +144,18 @@ public class FilterTreeLogicInjectionTest {
     }
 
     @Test
+    public void resolvedPermissionValuesKeepCommasInsideOneValue() {
+        var rule = rowPermission("and");
+        var item = rule.getTree().getItems().get(0);
+        item.setTerm("in");
+        item.setResolvedPermissionValues(List.of("A,B", "C"));
+        SQLMeta meta = sqlMeta();
+        WhereTree2Str.transFilterTrees(meta, List.of(rule), List.of(field()), false,
+                new HashMap<>(), null, null, null);
+        assertTrue(meta.getWhereTrees(), meta.getWhereTrees().contains("'A,B','C'"));
+    }
+
+    @Test
     public void unknownRowPermissionOperatorFailsClosed() {
         var rule = rowPermission("and");
         rule.getTree().getItems().get(0).setTerm("unknown");
