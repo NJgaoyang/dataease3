@@ -11,5 +11,6 @@ public interface VisualizationTemplateExtendDataRepository extends JpaRepository
 
     List<VisualizationTemplateExtendData> findByViewId(Long viewId);
     List<VisualizationTemplateExtendData> findByDvIdAndViewId(Long dvId, Long viewId);
+    boolean existsByDvId(Long dvId);
 
 }

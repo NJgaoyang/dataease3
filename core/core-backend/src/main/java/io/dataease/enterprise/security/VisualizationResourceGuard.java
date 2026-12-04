@@ -16,8 +16,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.Objects;
 import java.util.Set;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import io.dataease.constant.CommonConstants;
 
 /** Checks stored resource identities, never a client-supplied business flag. */
@@ -27,69 +25,30 @@ public class VisualizationResourceGuard {
     private final CoreChartViewRepository charts;
     private final SnapshotCoreChartViewRepository drafts;
     private final ResourceAuthorizationService authorization;
-    private final Map<Long, TemplatePreview> templatePreviews = new LinkedHashMap<>();
-    private static final long PREVIEW_LIFETIME_MS = 8L * 60 * 60 * 1000;
-    private static final int MAX_PREVIEWS = 1024;
-    private static final int MAX_PREVIEW_CHARTS = 4096;
-
-    private record TemplatePreview(Long userId, Long orgId, String sessionId,
-                                   Set<Long> chartIds, long expiresAt) { }
+    @jakarta.annotation.Resource
+    private TemplatePreviewRegistry templatePreviews;
 
     public VisualizationResourceGuard(DataVisualizationInfoRepository canvases, CoreChartViewRepository charts,
             SnapshotCoreChartViewRepository drafts, ResourceAuthorizationService authorization) {
         this.canvases = canvases; this.charts = charts; this.drafts = drafts; this.authorization = authorization;
     }
 
-    /** Only server-generated, not-yet-persisted template instances are registered here. */
-    public synchronized void registerTemplatePreview(Long sceneId, Set<Long> chartIds) {
-        var actor = previewActor();
-        if (sceneId == null || sceneId <= 0 || chartIds == null
-                || chartIds.size() > MAX_PREVIEW_CHARTS || chartIds.stream().anyMatch(id -> id == null || id <= 0)
-                || canvases.existsById(sceneId)) throw denied();
-        long now = System.currentTimeMillis();
-        templatePreviews.values().removeIf(preview -> preview.expiresAt() <= now);
-        if (templatePreviews.containsKey(sceneId)) throw denied();
-        while (templatePreviews.size() >= MAX_PREVIEWS) {
-            templatePreviews.remove(templatePreviews.keySet().iterator().next());
-        }
-        templatePreviews.put(sceneId, new TemplatePreview(actor.userId(), actor.organizationId(),
-                actor.sessionId(), Set.copyOf(chartIds), now + PREVIEW_LIFETIME_MS));
+    public void registerTemplatePreview(Long sceneId, Set<Long> chartIds) {
+        if (sceneId == null || sceneId <= 0 || canvases.existsById(sceneId)) throw denied();
+        templatePreviews.register(sceneId, chartIds);
     }
 
-    /** A registered preview cannot be saved by a different login session. Ordinary new canvases
-     * continue through their existing destination authorization. */
-    public synchronized void checkTemplatePreviewSave(Long sceneId) {
-        var preview = templatePreviews.get(sceneId);
-        if (preview == null) return;
-        var actor = previewActor();
-        if (!Objects.equals(preview.userId(), actor.userId())
-                || !Objects.equals(preview.orgId(), actor.organizationId())
-                || !Objects.equals(preview.sessionId(), actor.sessionId())) throw denied();
+    public void checkTemplatePreviewSave(Long sceneId) {
+        if (sceneId != null) templatePreviews.checkSave(sceneId);
     }
 
-    /** Called after the initial save commits; deleted resources must not revive old previews. */
-    public synchronized void finishTemplatePreview(Long sceneId) {
-        templatePreviews.remove(sceneId);
+    public void finishTemplatePreview(Long sceneId) {
+        templatePreviews.finish(sceneId);
     }
 
-    private EnterpriseIdentityContext.Identity previewActor() {
-        if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()) throw denied();
-        var actor = EnterpriseIdentityContext.require();
-        if (!actor.mfaVerified() || actor.sessionId() == null || actor.sessionId().isBlank()
-                || actor.organizationId() == null || !Objects.equals(actor.userId(), V3UserUtil.getUid()))
-            throw denied();
-        return actor;
-    }
-
-    private synchronized void requireTemplatePreview(Long sceneId, Long chartId) {
-        var actor = previewActor();
-        var preview = templatePreviews.get(sceneId);
-        if (preview == null || preview.expiresAt() <= System.currentTimeMillis()
-                || !Objects.equals(preview.userId(), actor.userId())
-                || !Objects.equals(preview.orgId(), actor.organizationId())
-                || !Objects.equals(preview.sessionId(), actor.sessionId())
-                || chartId == null || !preview.chartIds().contains(chartId)
-                || charts.existsById(chartId) || drafts.existsById(chartId)) throw denied();
+    private void requireTemplatePreview(Long sceneId, Long chartId) {
+        if (chartId == null || charts.existsById(chartId) || drafts.existsById(chartId)) throw denied();
+        templatePreviews.requireChart(sceneId, chartId);
     }
 
     /** Static template data must match a server-issued preview or a stored template chart. */

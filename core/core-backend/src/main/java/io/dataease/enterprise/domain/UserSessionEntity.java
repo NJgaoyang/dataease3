@@ -17,6 +17,7 @@ public class UserSessionEntity {
     @Column(name = "created_at", nullable = false) private long createdAt;
     @Column(name = "expires_at", nullable = false) private long expiresAt;
     @Column(name = "revoked_at") private Long revokedAt;
+    @Column(name = "session_family", length = 64) private String sessionFamily;
     @Column(name = "remote_ip", length = 64) private String remoteIp;
     @Column(name = "user_agent", length = 512) private String userAgent;
 }

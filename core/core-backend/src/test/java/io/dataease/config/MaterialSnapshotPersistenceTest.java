@@ -326,6 +326,8 @@ class MaterialSnapshotPersistenceTest {
             var charts = mock(CoreChartViewRepository.class);
             var guard = new VisualizationResourceGuard(resources, charts,
                     mock(SnapshotCoreChartViewRepository.class), communityCatalog);
+            ReflectionTestUtils.setField(guard, "templatePreviews",
+                    mock(io.dataease.enterprise.security.TemplatePreviewRegistry.class));
             var manage = new CoreVisualizationManage();
             ReflectionTestUtils.setField(manage, "communityCatalog", communityCatalog);
             ReflectionTestUtils.setField(manage, "dataVisualizationInfoRepository", resources);

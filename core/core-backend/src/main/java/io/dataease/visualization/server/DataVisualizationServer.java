@@ -651,16 +651,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
         }
         //保存图表信息
         chartDataManage.saveChartViewFromVisualization(VisualizationUtils.canvasViewIds(request.getComponentData()), newDvId, canvasViews);
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override public void afterCommit() {
-                            resourceGuard.finishTemplatePreview(newDvId);
-                        }
-                    });
-        } else {
-            resourceGuard.finishTemplatePreview(newDvId);
-        }
+        // Consume the preview in the same transaction as the initial resource save.
+        resourceGuard.finishTemplatePreview(newDvId);
         return newDvId.toString();
     }
 
@@ -985,6 +977,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public DataVisualizationVO decompression(DataVisualizationBaseRequest request) throws Exception {
         // Public links must not create private template-preview identities.
         if (V3UserUtil.getLink() != null) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");

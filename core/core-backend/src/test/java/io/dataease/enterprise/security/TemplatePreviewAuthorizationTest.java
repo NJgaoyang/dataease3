@@ -26,6 +26,31 @@ class TemplatePreviewAuthorizationTest {
     private final ResourceAuthorizationService authorization = mock(ResourceAuthorizationService.class);
     private final VisualizationResourceGuard guard = spy(new VisualizationResourceGuard(canvases, charts, drafts, authorization));
 
+    private final io.dataease.enterprise.repository.TemplatePreviewRepository previews = mock(io.dataease.enterprise.repository.TemplatePreviewRepository.class);
+    private final io.dataease.enterprise.repository.UserSessionRepository sessions = mock(io.dataease.enterprise.repository.UserSessionRepository.class);
+    private final java.util.Map<Long,io.dataease.enterprise.domain.TemplatePreviewEntity> stored = new java.util.HashMap<>();
+
+    TemplatePreviewAuthorizationTest() {
+        when(previews.findById(anyLong())).thenAnswer(i -> Optional.ofNullable(stored.get(i.getArgument(0))));
+        when(previews.existsById(anyLong())).thenAnswer(i -> stored.containsKey(i.getArgument(0)));
+        when(previews.saveAndFlush(any())).thenAnswer(i -> {
+            io.dataease.enterprise.domain.TemplatePreviewEntity row = i.getArgument(0);
+            stored.put(row.getSceneId(), row);
+            return row;
+        });
+        when(sessions.findById(anyString())).thenAnswer(i -> {
+            var actor = EnterpriseIdentityContext.require();
+            var row = new io.dataease.enterprise.domain.UserSessionEntity();
+            row.setId(actor.sessionId()); row.setUserId(actor.userId()); row.setOrganizationId(actor.organizationId());
+            row.setSessionFamily("refresh".equals(actor.sessionId()) ? "owner" : actor.sessionId());
+            row.setExpiresAt(Long.MAX_VALUE);
+            return Optional.of(row);
+        });
+        var cache = mock(io.dataease.template.dao.auto.mapper.VisualizationTemplateExtendDataRepository.class);
+        var registry = new TemplatePreviewRegistry(previews, sessions, cache);
+        org.springframework.test.util.ReflectionTestUtils.setField(guard, "templatePreviews", registry);
+    }
+
     private void login(long uid, long org, String session, boolean admin) {
         V3UserUtil.clear();
         V3UserUtil.setUid(uid);
@@ -58,6 +83,15 @@ class TemplatePreviewAuthorizationTest {
         login(2L, 1L, "owner", false);
         V3UserUtil.setLink(new LinkIdentity(10L, 2L, 3L, 1L));
         assertThrows(DEException.class, () -> guard.checkTemplateChartInput(20L, 10L, null));
+    }
+
+    @Test void refreshWithinSameLoginKeepsPreviewButExpiryDeniesSave() {
+        login(2L, 1L, "owner", false);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        login(2L, 1L, "refresh", false);
+        assertDoesNotThrow(() -> guard.checkTemplateChartInput(20L, 10L, null));
+        stored.get(10L).setExpiresAt(0L);
+        assertThrows(DEException.class, () -> guard.checkTemplatePreviewSave(10L));
     }
 
     @Test void switchingToLiveDatasetStillRequiresDatasetPermission() {

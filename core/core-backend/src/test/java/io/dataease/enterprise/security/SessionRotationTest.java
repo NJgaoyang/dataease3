@@ -15,9 +15,13 @@ class SessionRotationTest {
         when(sessions.consumeActive(eq("old"),eq(1L),eq(2L),anyLong())).thenReturn(1,0);
         var jwt=new EnterpriseJwtService(sessions,settings,"x".repeat(64),300000L);
         var identity=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"old",true);
+        var old = new io.dataease.enterprise.domain.UserSessionEntity();
+        old.setId("old");
+        old.setSessionFamily("family");
+        when(sessions.findById("old")).thenReturn(java.util.Optional.of(old));
         assertNotNull(jwt.rotate(identity,null,null).token());
         assertThrows(DEException.class,()->jwt.rotate(identity,null,null));
-        verify(sessions,times(1)).save(any());
+        verify(sessions,times(1)).save(argThat(s -> "family".equals(s.getSessionFamily())));
     }
 
     @Test void restrictedSessionHonorsAbsoluteDeadline(){

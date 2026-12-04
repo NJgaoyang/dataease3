@@ -42,6 +42,11 @@ public class EnterpriseJwtService {
 
     @Transactional
     public IssuedToken issue(Long userId, Long orgId, boolean mfaVerified, String ip, String userAgent, long notAfter) {
+        return issue(userId, orgId, mfaVerified, ip, userAgent, notAfter, null);
+    }
+
+    private IssuedToken issue(Long userId, Long orgId, boolean mfaVerified, String ip, String userAgent,
+                              long notAfter, String family) {
         long now = System.currentTimeMillis();
         long effectiveTtl = Math.max(300_000L, settings.longValue("security.session.ttlMillis", ttlMillis));
         long expiresAt = Math.min(now+effectiveTtl,notAfter);
@@ -49,6 +54,7 @@ public class EnterpriseJwtService {
         String sid = UUID.randomUUID().toString();
         UserSessionEntity session = new UserSessionEntity();
         session.setId(sid);
+        session.setSessionFamily(family == null ? sid : family);
         session.setUserId(userId);
         session.setOrganizationId(orgId);
         session.setCreatedAt(now);
@@ -108,7 +114,14 @@ public class EnterpriseJwtService {
                 ||identity.userId()==null||identity.organizationId()==null||targetOrg==null
                 ||sessions.consumeActive(identity.sessionId(),identity.userId(),identity.organizationId(),System.currentTimeMillis())!=1)
             throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.UNAUTHENTICATED,"i18n_user_not_logged_in");
-        return issue(identity.userId(),targetOrg,true,ip,userAgent);
+        // A refresh retains the authenticated login lineage, but changing organization starts a new one.
+        String family = null;
+        if (java.util.Objects.equals(identity.organizationId(), targetOrg)) {
+            family = sessions.findById(identity.sessionId())
+                    .map(s -> s.getSessionFamily() == null ? s.getId() : s.getSessionFamily())
+                    .orElse(identity.sessionId());
+        }
+        return issue(identity.userId(),targetOrg,true,ip,userAgent,Long.MAX_VALUE,family);
     }
 
     /** Consume the pending login session only after successful MFA verification. */

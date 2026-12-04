@@ -89,6 +89,8 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureSecurityColumn(lockConnection,"core_user_security","mfa_failure_window","BIGINT NOT NULL DEFAULT 0");
                 ensureSecurityColumn(lockConnection,"core_user_security","temporary_expires_at","BIGINT NOT NULL DEFAULT 0");
                 ensureSecurityColumn(lockConnection,"core_user_security","temporary_session","VARCHAR(64) NOT NULL DEFAULT ''");
+                ensureSecurityColumn(lockConnection,"core_user_session","session_family","VARCHAR(64) NULL");
+                ensureTemplatePreviewTable(lockConnection);
                 ensureCommunitySpreadsheetTables(lockConnection);
                 configureActions(properties,null);
             }
@@ -134,6 +136,19 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
         }
         try (Statement statement=connection.createStatement()) {
             statement.executeUpdate("ALTER TABLE "+table+" ADD COLUMN "+column+" "+definition);
+        }
+    }
+
+    private static void ensureTemplatePreviewTable(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS core_template_preview (
+                        scene_id BIGINT NOT NULL PRIMARY KEY, user_id BIGINT NOT NULL, org_id BIGINT NOT NULL,
+                        session_family VARCHAR(64) NOT NULL, chart_ids LONGTEXT NOT NULL,
+                        expires_at BIGINT NOT NULL, consumed BIT NOT NULL,
+                        KEY idx_template_preview_expiry(expires_at)
+                    )
+                    """);
         }
     }
 
