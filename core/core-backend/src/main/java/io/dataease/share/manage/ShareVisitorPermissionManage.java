@@ -18,15 +18,30 @@ public class ShareVisitorPermissionManage {
 
     @Resource
     private XpackShareRepository repository;
+    @Resource
+    private io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository visualizations;
+    @Resource
+    private io.dataease.enterprise.service.ResourceAuthorizationService authorization;
+    @Resource
+    private ShareAuthorizationManage shareAuthorization;
 
     public static int permissions(XpackShare share) {
-        return share.getVisitorPermissions() == null ? 7 : share.getVisitorPermissions();
+        Integer value = share.getVisitorPermissions();
+        return value == null || value < 0 || value > 7 ? 0 : value;
     }
 
     public int creatorPermissions(Long resourceId) {
-        var auth = io.dataease.utils.CommonBeanFactory.getBean(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class);
-        if (auth == null) return 0;
-        var permission = auth.queryAuth(resourceId);
+        var link = io.dataease.permission.util.V3UserUtil.getLink();
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.get();
+        if (resourceId == null || (link != null && !java.util.Objects.equals(link.resourceId(), resourceId))
+                || (link == null && (actor == null || !actor.mfaVerified()))) return 0;
+        var resource = visualizations.findById(resourceId).orElse(null);
+        if (resource == null || Boolean.TRUE.equals(resource.getDeleteFlag())) return 0;
+        var type = "dashboard".equals(resource.getType()) ? io.dataease.constant.BusiResourceEnum.PANEL
+                : "dataV".equals(resource.getType()) ? io.dataease.constant.BusiResourceEnum.SCREEN : null;
+        if (type == null) return 0;
+        var permission = authorization.permissionFor(link == null ? actor.userId() : link.creator(),
+                link == null ? actor.organizationId() : link.orgId(), resourceId, type);
         if (permission == null || permission.getWeight() <= 1) return 0;
         if (permission.getWeight() == 9) return 7;
         int ext = permission.getExt();
@@ -45,6 +60,9 @@ public class ShareVisitorPermissionManage {
         Long resourceId = identity.resourceId();
         var share = repository.findById(identity.shareId())
                 .orElseThrow(() -> new IllegalArgumentException("Share unavailable"));
+        if (!java.util.Objects.equals(share.getResourceId(), resourceId)
+                || !java.util.Objects.equals(share.getCreator(), identity.creator())
+                || !java.util.Objects.equals(shareAuthorization.requireValidShare(share), identity.orgId())) return 0;
         // Independently implemented community enterprise permissions use the same resource ACL
         // rather than falling back to unrestricted visitor capabilities when no commercial license exists.
         return permissions(share)

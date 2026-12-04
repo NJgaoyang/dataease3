@@ -27,6 +27,8 @@ public class EnterpriseExportSecurityService {
     private final ResourceAuthorizationService authorization;
     @jakarta.annotation.Resource
     private DataPolicyRevision dataPolicyRevision;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.repository.UserSessionRepository sessions;
     private final io.dataease.chart.dao.auto.mapper.CoreChartViewRepository charts;
     private final io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository canvases;
 
@@ -78,6 +80,14 @@ public class EnterpriseExportSecurityService {
     }
 
     public void captureRevision(CoreExportTask task,Long uid,Long oid){
+        var actor = EnterpriseIdentityContext.require();
+        if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy() || !actor.mfaVerified()
+                || !java.util.Objects.equals(actor.userId(), uid) || !java.util.Objects.equals(actor.organizationId(), oid)
+                || !java.util.Objects.equals(task.getUserId(), uid) || !java.util.Objects.equals(task.getOrganizationId(), oid))
+            throw access.forbidden();
+        access.requireFreshActor(actor);
+        var session = sessions.findById(actor.sessionId()).orElseThrow(access::forbidden);
+        task.setSessionFamily(session.getSessionFamily() == null ? session.getId() : session.getSessionFamily());
         long before=dataPolicyRevision.current();
         require(task,uid,oid);
         if(before!=dataPolicyRevision.current())throw stale();
@@ -86,8 +96,16 @@ public class EnterpriseExportSecurityService {
 
     public void requireSnapshot(CoreExportTask task,Long uid,Long oid){
         if(task==null||!DataPolicyRevision.matches(task.getSecurityRevision(),dataPolicyRevision.current()))throw stale();
+        requireActiveSession(task, uid, oid);
         require(task,uid,oid);
         if(!DataPolicyRevision.matches(task.getSecurityRevision(),dataPolicyRevision.current()))throw stale();
+    }
+
+    private void requireActiveSession(CoreExportTask task, Long uid, Long oid) {
+        if (!java.util.Objects.equals(task.getUserId(), uid) || !java.util.Objects.equals(task.getOrganizationId(), oid)
+                || StringUtils.isBlank(task.getSessionFamily())
+                || sessions.countActiveFamily(uid, oid, task.getSessionFamily(), System.currentTimeMillis()) == 0)
+            throw access.forbidden();
     }
 
     private RuntimeException stale(){

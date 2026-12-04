@@ -93,6 +93,7 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
             userId=actor.userId();
             organizationId=actor.organizationId();
         }else if(V3UserUtil.getLink()!=null){
+            if (!java.util.Objects.equals(id,V3UserUtil.getLink().resourceId())) return new PermissionValVO(0,0);
             userId=V3UserUtil.getLink().creator();
             organizationId=V3UserUtil.getLink().orgId();
         }

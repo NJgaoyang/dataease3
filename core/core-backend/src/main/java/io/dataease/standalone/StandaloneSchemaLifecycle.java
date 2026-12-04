@@ -90,6 +90,7 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureSecurityColumn(lockConnection,"core_user_security","temporary_expires_at","BIGINT NOT NULL DEFAULT 0");
                 ensureSecurityColumn(lockConnection,"core_user_security","temporary_session","VARCHAR(64) NOT NULL DEFAULT ''");
                 ensureSecurityColumn(lockConnection,"core_user_session","session_family","VARCHAR(64) NULL");
+                ensureSecurityColumn(lockConnection,"core_export_task","session_family","VARCHAR(64) NULL");
                 ensureTemplatePreviewTable(lockConnection);
                 ensureCommunitySpreadsheetTables(lockConnection);
                 configureActions(properties,null);

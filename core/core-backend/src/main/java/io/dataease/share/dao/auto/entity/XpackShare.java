@@ -72,7 +72,7 @@ public class XpackShare {
     @Column(name = "ticket_require", nullable = false)
     private Boolean ticketRequire = false;
 
-    // null preserves the behavior of links created before visitor permissions existed.
+    // Legacy null grants no optional visitor details/export privileges.
     @Column(name = "visitor_permissions")
     private Integer visitorPermissions;
 
