@@ -46,6 +46,8 @@ public class ShareTicketManage {
 
     @Resource
     private ShareAuthorizationManage shareAuthorizationManage;
+    @Resource
+    private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
 
 
     public CoreShareTicket getByTicket(String ticket) {
@@ -56,6 +58,10 @@ public class ShareTicketManage {
 
     @Transactional
     public String saveTicket(TicketCreator creator) {
+        if(creator==null||creator.getExp()!=null&&(creator.getExp()<0||creator.getExp()>Long.MAX_VALUE/60_000L)
+                ||creator.getTicket()!=null&&creator.getTicket().length()>255)
+            throw new IllegalArgumentException("Invalid share Ticket");
+        dataPolicyRevision.bump();
         String uuid = creator.getUuid();
         if (StringUtils.isBlank(uuid)) {
             DEException.throwException("uuid为必填参数");
@@ -70,10 +76,10 @@ public class ShareTicketManage {
                 if (!isShareOwner(ticketEntity.getUuid())) {
                     DEException.throwException("无权操作此Ticket");
                 }
+                if (!StringUtils.equals(uuid, ticketEntity.getUuid())) {
+                    DEException.throwException("Ticket不属于此分享");
+                }
                 if (creator.isGenerateNew()) {
-                    if (!StringUtils.equals(uuid, ticketEntity.getUuid())) {
-                        DEException.throwException("Ticket不属于此分享");
-                    }
                     coreShareTicketRepository.deleteById(ticketEntity.getId());
                     String newTicket = CodingUtil.shortUuid();
                     CoreShareTicket newTicketEntity = new CoreShareTicket();
@@ -112,7 +118,10 @@ public class ShareTicketManage {
         coreShareTicketRepository.saveAndFlush(ticket);
     }
 
+    @Transactional
     public void deleteTicket(TicketDelRequest request) {
+        if(request==null)throw new IllegalArgumentException("Invalid share Ticket");
+        dataPolicyRevision.bump();
         String ticket = request.getTicket();
         if (StringUtils.isBlank(ticket)) {
             DEException.throwException("ticket为必填参数");
@@ -124,7 +133,7 @@ public class ShareTicketManage {
         if (!isShareOwner(existingTicket.getUuid())) {
             DEException.throwException("无权删除此Ticket");
         }
-        coreShareTicketRepository.deleteByTicket(ticket);
+        coreShareTicketRepository.delete(existingTicket);
     }
 
     private boolean isShareOwner(String uuid) {
@@ -140,7 +149,11 @@ public class ShareTicketManage {
         return true;
     }
 
+    @Transactional
     public void switchRequire(TicketSwitchRequest request) {
+        if(request==null||request.getRequire()==null||StringUtils.isBlank(request.getResourceId()))
+            throw new IllegalArgumentException("Invalid share Ticket requirement");
+        dataPolicyRevision.bump();
         String resourceId = request.getResourceId();
         shareAuthorizationManage.requireManage(Long.valueOf(resourceId));
         Boolean require = request.getRequire();
@@ -152,6 +165,7 @@ public class ShareTicketManage {
             return cb.and(predicates.toArray(new Predicate[0]));
         };
         XpackShare xpackShare = xpackShareRepository.findAll(xpackShareSpec).stream().findFirst().orElse(null);
+        if(xpackShare==null)throw new IllegalArgumentException("Share unavailable");
         xpackShare.setTicketRequire(require);
         xpackShareRepository.saveAndFlush(xpackShare);
     }
@@ -164,6 +178,7 @@ public class ShareTicketManage {
 
     public PageResult<TicketVO> query(Long resourceId, int goPage, int pageSize) {
         shareAuthorizationManage.requireManage(resourceId);
+        if(goPage<1||pageSize<1||pageSize>200)throw new IllegalArgumentException("Invalid Ticket page");
         Specification<XpackShare> xpackShareSpec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("resourceId"), resourceId));
@@ -196,13 +211,21 @@ public class ShareTicketManage {
         coreShareTicketRepository.deleteByUuid(uuid);
     }
 
+    @Transactional
     public TicketValidVO validateTicket(String ticket, XpackShare share) {
+        return validateTicket(ticket,share,true);
+    }
+
+    /** Start the first-access clock only after the password and link expiry checks pass. */
+    @Transactional
+    public TicketValidVO validateTicket(String ticket, XpackShare share, boolean activate) {
         TicketValidVO vo = new TicketValidVO();
         if (StringUtils.isBlank(ticket)) {
-            vo.setTicketValid(!share.getTicketRequire());
+            vo.setTicketValid(!Boolean.TRUE.equals(share.getTicketRequire()));
             return vo;
         }
-        CoreShareTicket linkTicket = getByTicket(ticket);
+        if(ticket.length()>255)return vo;
+        CoreShareTicket linkTicket = activate?coreShareTicketRepository.findForActivation(ticket).orElse(null):getByTicket(ticket);
         if (ObjectUtils.isEmpty(linkTicket)) {
             vo.setTicketValid(false);
             return vo;
@@ -215,9 +238,9 @@ public class ShareTicketManage {
         vo.setArgs(linkTicket.getArgs());
         Long accessTime = linkTicket.getAccessTime();
         long now = System.currentTimeMillis();
-        if (ObjectUtils.isEmpty(accessTime)) {
-            accessTime = now;
-            linkTicket.setAccessTime(accessTime);
+        if (accessTime==null) {
+            if(!activate)return vo;
+            linkTicket.setAccessTime(now);
             coreShareTicketRepository.saveAndFlush(linkTicket);
         }
         Long expiresAt = ticketExpiresAt(linkTicket);
@@ -258,7 +281,10 @@ public class ShareTicketManage {
     private Long ticketExpiresAt(CoreShareTicket ticket) {
         Long exp = ticket.getExp();
         if (exp == null || exp == 0L) return null;
-        return Math.addExact(ticket.getAccessTime(), Math.multiplyExact(exp, 60_000L));
+        if(exp<0||ticket.getAccessTime()==null)throw new IllegalArgumentException("Invalid share Ticket expiry");
+        try{
+            return Math.addExact(ticket.getAccessTime(), Math.multiplyExact(exp, 60_000L));
+        }catch(ArithmeticException e){throw new IllegalArgumentException("Invalid share Ticket expiry",e);}
     }
 
     public Integer getLimit() {

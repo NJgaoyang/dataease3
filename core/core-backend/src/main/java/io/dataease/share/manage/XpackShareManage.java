@@ -361,10 +361,9 @@ public class XpackShareManage {
         }
         Integer type = xpackShare.getType();
         String typeText = (ObjectUtils.isNotEmpty(type) && type == 1) ? "dashboard" : "dataV";
-        TicketValidVO validVO = shareTicketManage.validateTicket(request.getTicket(), xpackShare);
-
         boolean linkExp = linkExp(xpackShare);
         boolean pwdValid = pwdValid(xpackShare, request.getCiphertext());
+        TicketValidVO validVO = shareTicketManage.validateTicket(request.getTicket(), xpackShare, !linkExp && pwdValid);
 
         boolean authorized = !linkExp && pwdValid && validVO.isTicketValid() && !validVO.isTicketExp();
         if (authorized) {
@@ -381,13 +380,15 @@ public class XpackShareManage {
 
     private boolean linkExp(XpackShare xpackShare) {
         if (ObjectUtils.isEmpty(xpackShare.getExp()) || xpackShare.getExp().equals(0L)) return false;
-        return System.currentTimeMillis() > xpackShare.getExp();
+        return System.currentTimeMillis() >= xpackShare.getExp();
     }
 
     private boolean pwdValid(XpackShare xpackShare, String ciphertext) {
         if (StringUtils.isBlank(xpackShare.getPwd())) return true;
         if (StringUtils.isBlank(ciphertext)) return false;
-        String text = RsaUtils.decryptStr(ciphertext);
+        String text;
+        try{text=RsaUtils.decryptStr(ciphertext);}catch(RuntimeException e){return false;}
+        if(text==null||text.length()<8)return false;
         int splitIndex = text.indexOf(",");
         String pwd;
         if (splitIndex == -1) {
@@ -401,7 +402,10 @@ public class XpackShareManage {
     }
 
     public boolean validatePwd(XpackSharePwdValidator validator) {
-        String ciphertext = RsaUtils.decryptStr(validator.getCiphertext());
+        if(validator==null||StringUtils.isBlank(validator.getCiphertext()))return false;
+        String ciphertext;
+        try{ciphertext=RsaUtils.decryptStr(validator.getCiphertext());}catch(RuntimeException e){return false;}
+        if(ciphertext==null||ciphertext.length()<8)return false;
         String pwd;
         int splitIndex = ciphertext.indexOf(",");
         if (splitIndex == -1) {
@@ -446,6 +450,8 @@ public class XpackShareManage {
         if (ObjectUtils.isEmpty(xpackShare)) {
             return new XpackShareSubVO(false, null, false, false);
         }
+        try{shareAuthorizationManage.requireValidShare(xpackShare);}
+        catch(DEException e){return new XpackShareSubVO(false,null,false,false);}
         boolean expired = linkExp(xpackShare);
         boolean pwdRequired = StringUtils.isNotBlank(xpackShare.getPwd());
         return new XpackShareSubVO(true, xpackShare.getUuid(), expired, pwdRequired);

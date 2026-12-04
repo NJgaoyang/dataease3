@@ -28,16 +28,10 @@ public class ShareAuthorizationManage {
 
     /** Management operations require a login identity, never a public-link identity. */
     public Long requireManage(Long resourceId) {
-        if (V3UserUtil.getLink() != null || V3UserUtil.getUid() == null) deny();
+        if (V3UserUtil.getLink() != null || V3UserUtil.getUid() == null || V3UserUtil.getProxy().isProxy()) deny();
         DataVisualizationInfo resource = resource(resourceId);
         var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.require();
         Long oid = checkSubject(resource, V3UserUtil.getUid(),actor.organizationId());
-        // Management must additionally respect an administrator's active proxy scope.
-        if (V3UserUtil.getProxy().isProxy()) {
-            InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
-            if (auth == null) deny();
-            auth.checkAuth(request(resource));
-        }
         return oid;
     }
 
@@ -69,6 +63,7 @@ public class ShareAuthorizationManage {
                 request.getBusiEnum().name().toLowerCase(java.util.Locale.ROOT),resource.getId()).orElse(null);
         if(registration==null||!registration.isLeaf()||registration.getOrganizationId()==null)deny();
         Long ownerOrganization=registration.getOrganizationId();
+        if(!Objects.equals(ownerOrganization,resource.getOrgId()))deny();
         // A missing organization on an old link may use the confirmed resource organization,
         // never the creator's unrelated default organization.
         if(organizationId!=null&&!Objects.equals(ownerOrganization,organizationId))deny();
