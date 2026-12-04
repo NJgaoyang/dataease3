@@ -11,10 +11,12 @@ export const preserveEditorDraft = async (): Promise<boolean> => {
     const current = [wsCache.get('user.uid'), wsCache.get('user.oid'), wsCache.get('user.token')]
     if (identity.some((value, index) => value !== current[index])) return false
     const snapshot = snapshotStoreWithOut()
-    snapshot.snapshotCatchToStore()
+    const pendingChanges = snapshot.snapshotCacheTimes
+    if (!snapshot.checkpointDraft()) return false
     await flushCanvasDraft()
     return (
       !hasPendingCanvasDraft() &&
+      (snapshot.snapshotCacheTimes === pendingChanges || snapshot.snapshotCacheTimes === 0) &&
       identity[0] === wsCache.get('user.uid') &&
       identity[1] === wsCache.get('user.oid')
     )

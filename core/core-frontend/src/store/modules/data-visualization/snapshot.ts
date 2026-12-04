@@ -76,6 +76,28 @@ let defaultCanvasInfo = {
   }
 }
 
+// A security recovery must persist the editable model even while undo/redo
+// temporarily suppresses ordinary history snapshots.
+const currentDraftSnapshot = cacheViewIdInfo => {
+  const snapshotComponentData = deepCopy(componentData.value)
+  const snapshotCanvasViewInfo = deepCopy(canvasViewInfo.value)
+  dvMainStore.removeGroupArea(snapshotComponentData)
+  clearCanvasLinkageFilters(snapshotComponentData)
+  clearCanvasViewLinkageFilters(snapshotCanvasViewInfo)
+  return {
+    componentData: snapshotComponentData,
+    canvasStyleData: deepCopy(canvasStyleData.value),
+    canvasViewInfo: snapshotCanvasViewInfo,
+    cacheViewIdInfo: deepCopy(cacheViewIdInfo),
+    nowPanelTrackInfo: deepCopy(nowPanelTrackInfo.value),
+    invalidatedLinkageViewIds: { ...invalidatedLinkageViewIds.value },
+    nowPanelJumpInfo: deepCopy(nowPanelJumpInfo.value),
+    dvInfo: deepCopy(
+      Object.fromEntries(Object.entries(dvInfo.value).filter(([key]) => key !== 'materialBundle'))
+    )
+  }
+}
+
 // 存储快照结构 {componentData:[],canvasStyleData:{},canvasViewInfo:{}}
 export const snapshotStore = defineStore('snapshot', {
   state: () => {
@@ -116,6 +138,12 @@ export const snapshotStore = defineStore('snapshot', {
       if (this.snapshotCacheTimes) {
         this.recordSnapshot('snapshotCatchToStore')
       }
+    },
+    checkpointDraft(): boolean {
+      if (!this.snapshotCacheTimes) return true
+      if (!dataPrepareState.value) return false
+      // Do not alter history, undo/redo suppression, or the dirty counter.
+      return queueCanvasDraft(currentDraftSnapshot(this.cacheViewIdInfo))
     },
     recordSnapshotCacheToMobile(type, component = curComponent.value, otherComponent = null) {
       if (mobileInPc.value && component) {
@@ -296,26 +324,7 @@ export const snapshotStore = defineStore('snapshot', {
       // 移动端设计时暂不保存镜像
       if (dataPrepareState.value && !mobileInPc.value && Date.now() > this.snapshotDisableTime) {
         this.styleChangeTimes = ++this.styleChangeTimes
-        const snapshotComponentData = deepCopy(componentData.value)
-        const snapshotCanvasViewInfo = deepCopy(canvasViewInfo.value)
-        dvMainStore.removeGroupArea(snapshotComponentData)
-        clearCanvasLinkageFilters(snapshotComponentData)
-        clearCanvasViewLinkageFilters(snapshotCanvasViewInfo)
-        // 添加新的快照
-        const newSnapshot = {
-          componentData: snapshotComponentData,
-          canvasStyleData: deepCopy(canvasStyleData.value),
-          canvasViewInfo: snapshotCanvasViewInfo,
-          cacheViewIdInfo: deepCopy(this.cacheViewIdInfo),
-          nowPanelTrackInfo: deepCopy(nowPanelTrackInfo.value),
-          invalidatedLinkageViewIds: { ...invalidatedLinkageViewIds.value },
-          nowPanelJumpInfo: deepCopy(nowPanelJumpInfo.value),
-          dvInfo: deepCopy(
-            Object.fromEntries(
-              Object.entries(dvInfo.value).filter(([key]) => key !== 'materialBundle')
-            )
-          )
-        }
+        const newSnapshot = currentDraftSnapshot(this.cacheViewIdInfo)
         // 在 undo 过程中，添加新的快照时，要将它后面的快照清理掉
         if (this.snapshotIndex < this.snapshotData.length - 1) {
           this.snapshotData.splice(this.snapshotIndex + 1)
