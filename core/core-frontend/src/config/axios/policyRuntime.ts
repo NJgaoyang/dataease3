@@ -1,3 +1,5 @@
+import { useCache } from '@/hooks/web/useCache'
+
 // Shared by mounted built-in chart runtimes, not by persisted draft data.
 const listeners = new Set<() => void>()
 let revision: string | undefined
@@ -15,11 +17,93 @@ let timer: ReturnType<typeof setInterval> | undefined
 let pendingGeneration: number | undefined
 let generation = 0
 
-export const policyRuntimeBlocked = () => blocked
+let suspended = false
+let suspendedIdentity: unknown[] | undefined
+let notice: HTMLDivElement | undefined
+let noticeMessage: HTMLParagraphElement | undefined
+let retryButton: HTMLButtonElement | undefined
+let hiddenObserver: MutationObserver | undefined
+const hidden = new Map<HTMLElement | SVGElement, { display: string; inert?: boolean }>()
+
+const identity = () => {
+  const { wsCache } = useCache()
+  return [wsCache.get('user.uid'), wsCache.get('user.oid'), wsCache.get('user.token')]
+}
+const sameIdentity = (before: unknown[] | undefined) =>
+  !!before && !!before[2] && before.every((value, index) => value === identity()[index])
+
+export const policyRuntimeBlocked = () => blocked || suspended
+
+const hideRenderedData = () => {
+  if (!document.body || notice) return
+  const body = document.body
+  const cover = document.createElement('div')
+  notice = cover
+  cover.style.cssText =
+    'position:fixed;inset:0;z-index:2147483647;background:white;color:#303133;display:grid;place-content:center;text-align:center;visibility:visible;pointer-events:auto'
+  noticeMessage = document.createElement('p')
+  retryButton = document.createElement('button')
+  retryButton.textContent = '重试权限验证'
+  retryButton.onclick = () => void poll()
+  const reload = document.createElement('button')
+  reload.textContent = '保存本地草稿并重新验证'
+  reload.onclick = async () => {
+    reload.disabled = true
+    try {
+      const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+      if (!(await preserveEditorDraft())) {
+        if (noticeMessage) noticeMessage.textContent = '本地草稿尚未写入成功，请重试，当前编辑内容仍保留在内存中。'
+        return
+      }
+      window.location.reload()
+    } finally {
+      reload.disabled = false
+    }
+  }
+  cover.append(noticeMessage, retryButton, reload)
+  const conceal = () => {
+    for (const child of Array.from(body.children)) {
+      if (child === cover || !(child instanceof HTMLElement || child instanceof SVGElement)) continue
+      if (!hidden.has(child)) {
+        hidden.set(child, { display: child.style.display, inert: child instanceof HTMLElement ? child.inert : undefined })
+      }
+      child.style.display = 'none'
+      if (child instanceof HTMLElement) child.inert = true
+    }
+  }
+  conceal()
+  body.append(cover)
+  hiddenObserver = new MutationObserver(conceal)
+  hiddenObserver.observe(body, { childList: true })
+}
+
+const resumeEditor = () => {
+  if (blocked || !suspended) return
+  hiddenObserver?.disconnect()
+  hiddenObserver = undefined
+  hidden.forEach((state, child) => {
+    child.style.display = state.display
+    if (child instanceof HTMLElement && state.inert !== undefined) child.inert = state.inert
+  })
+  hidden.clear()
+  notice?.remove()
+  notice = undefined
+  noticeMessage = undefined
+  retryButton = undefined
+  suspended = false
+  suspendedIdentity = undefined
+}
+
+const checkpoint = () => {
+  void import('@/utils/preserveEditorDraft')
+    .then(({ preserveEditorDraft }) => preserveEditorDraft())
+    .catch(() => {})
+}
 
 const invalidate = () => {
   if (blocked) return
   blocked = true
+  suspended = false
   for (const clear of listeners) {
     try {
       clear()
@@ -27,49 +111,31 @@ const invalidate = () => {
       /* one chart must not prevent clearing the others */
     }
   }
-  // Hide rendered data before navigating, including legacy DOM or canvas snapshots.
-  // A canceled beforeunload must not reveal the previously authorized data again.
-  const body = document.body
-  if (body) {
-    for (const child of Array.from(body.children)) {
-      if (child instanceof HTMLElement || child instanceof SVGElement) child.style.display = 'none'
-      if (child instanceof HTMLElement) child.inert = true
-    }
-    const notice = document.createElement('div')
-    notice.style.cssText =
-      'position:fixed;inset:0;z-index:2147483647;background:white;color:#303133;display:grid;place-content:center;text-align:center;visibility:visible;pointer-events:auto'
-    const message = document.createElement('p')
-    message.textContent = '权限或会话需要重新验证。编辑内容仍保留，确认草稿写入后可安全刷新。'
-    const reload = document.createElement('button')
-    reload.textContent = '保存本地草稿并重新验证'
-    reload.onclick = async () => {
-      reload.disabled = true
-      try {
-        const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
-        if (!(await preserveEditorDraft())) {
-          message.textContent = '本地草稿尚未写入成功，请重试，当前编辑内容仍保留在内存中。'
-          return
-        }
-        window.location.reload()
-      } finally {
-        reload.disabled = false
-      }
-    }
-    notice.append(message, reload)
-    body.append(notice)
-    // Persist independently of navigation; the user can retry a failed write.
-    void import('@/utils/preserveEditorDraft')
-      .then(({ preserveEditorDraft }) => preserveEditorDraft())
-      .catch(() => {})
+  hideRenderedData()
+  if (retryButton) retryButton.hidden = true
+  if (noticeMessage) noticeMessage.textContent = '权限或会话需要重新验证。编辑内容仍保留，确认草稿写入后可安全刷新。'
+  checkpoint()
+}
+
+// Failed verification is not evidence of a policy change. Hide old data and
+// reject in-flight responses until the SAME session and policy are verified.
+const suspendEditor = () => {
+  if (blocked || suspended) return
+  if (revision === undefined || !identity()[2]) {
+    invalidate()
+    return
   }
-  // Never navigate from a timer or a query response. Keep stale data hidden
-  // until the user explicitly revalidates, preserving the in-memory editor.
+  suspendedIdentity = identity()
+  suspended = true
+  hideRenderedData()
+  if (noticeMessage) noticeMessage.textContent = '暂时无法验证权限，数据已隐藏。验证成功且权限未变化时，将原地恢复编辑。'
+  checkpoint()
 }
 
 // Return false for obsolete responses; a delayed response must never reset a
 // newer observation or resurrect previously authorized data.
 export const observePolicyRevision = (value: string, scope?: string): boolean => {
-  if (blocked) return false
+  if (policyRuntimeBlocked()) return false
   if (!listeners.size || !validRevision(value)) return true
   if (revision !== undefined && older(value, revision)) return false
   if (scope) {
@@ -128,6 +194,15 @@ const poll = async () => {
     const value = response.data?.revision
     if (!validRevision(value)) throw new Error('Invalid policy revision')
     if (revision !== undefined && older(value, revision)) return
+    if (suspended && !sameIdentity(suspendedIdentity)) {
+      invalidate()
+      return
+    }
+    if (!scoped && !unscoped && datasets.size > 0) {
+      // A chart response established a narrower baseline while the first
+      // global heartbeat was in flight; verify those scopes on the next poll.
+      return
+    }
     if (scoped && !unscoped) {
       const broad = response.data?.broad
       const versions = response.data?.datasets
@@ -149,8 +224,9 @@ const poll = async () => {
     } else {
       revision = value
     }
+    if (suspended) resumeEditor()
   } catch {
-    if (started === generation && listeners.size) invalidate()
+    if (started === generation && listeners.size) suspendEditor()
   } finally {
     if (pendingGeneration === started) pendingGeneration = undefined
   }
@@ -180,6 +256,9 @@ export const retainPolicyRuntime = (clear: () => void) => {
   return () => {
     listeners.delete(clear)
     if (listeners.size) return
+    // Losing every runtime while data is quarantined cannot establish a
+    // trustworthy new baseline. Keep the fail-closed recovery screen.
+    if (suspended) invalidate()
     generation++
     revision = undefined
     broadRevision = undefined

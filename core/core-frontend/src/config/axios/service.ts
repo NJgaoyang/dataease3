@@ -300,7 +300,7 @@ service.interceptors.response.use(
         return Promise.reject(new axios.CanceledError('Obsolete data permission revision', response.config))
       }
     }
-    if (policyRuntimeBlocked()) {
+    if (policyRuntimeBlocked() && !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(response.config.url || '')) {
       return Promise.reject(new axios.CanceledError('Data permissions changed', response.config))
     }
     if (response.headers['x-de-error-contract'] === '2') markErrorContractResponse(response.data)
