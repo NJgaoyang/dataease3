@@ -77,7 +77,13 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
                 default->throw access.forbidden();
             };
             authorization.require(new BusiPerCheckDTO(menuId,BusiResourceEnum.MENU,AuthEnum.MANAGE));
-        }else authorization.require(dto);
+        }else{
+            var target=resources.findByResourceTypeAndResourceId(dto.getBusiEnum().name().toLowerCase(Locale.ROOT),dto.getId())
+                    .orElseThrow(access::forbidden);
+            // Admin may inspect every organization, but writes use the selected organization.
+            if(target.isLeaf()||!Objects.equals(target.getOrganizationId(),actor.organizationId()))throw access.forbidden();
+            authorization.require(dto);
+        }
     }
 
     @Override

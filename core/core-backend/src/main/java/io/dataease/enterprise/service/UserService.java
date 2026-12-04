@@ -224,6 +224,25 @@ public class UserService {
                 .distinct().toList();
     }
 
+    /** Minimal policy identity; not an administrative user-directory lookup. */
+    public UserFormVO policyForm(Long userId) {
+        var subject=io.dataease.enterprise.security.DataPolicySubject.resolve(userId);
+        UserEntity user=access.requireUser(subject.userId());
+        if(!user.isEnabled()||user.isLocked())throw access.forbidden();
+        Long org=subject.organizationId();
+        UserFormVO vo=new UserFormVO();
+        vo.setId(user.getId());
+        vo.setDefaultOid(org);
+        vo.setAccount(user.getAccount());
+        vo.setName(user.getName());
+        vo.setEmail(user.getEmail());
+        vo.setPhone(user.getPhone());
+        vo.setOrgName(access.requireOrganization(org).getName());
+        vo.setRoleIds(membershipService.roleIds(user.getId(),org).stream().map(String::valueOf).toList());
+        vo.setEffectiveVariables(sysVariables.effectiveBindings(user.getId(),org));
+        return vo;
+    }
+
     public UserFormVO form(Long userId) {
         UserEntity user=access.requireUser(userId);
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.get();

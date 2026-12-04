@@ -107,12 +107,15 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         requireManage(request.getDatasetId());
         return users.visibleUsers(null).stream().map(u->users.form(u.getId())).toList();
     }
-    @Override public UserFormVO getUserById(Long id){return users.form(id);}
+    @Override public UserFormVO getUserById(Long id){return users.policyForm(id);}
 
     @Override
     public List<DataSetRowPermissionsTreeDTO> list(DatasetRowPermissionsTreeRequest request){
         if(request==null||request.getDatasetId()==null)return List.of();
-        return policies.findByDatasetIdOrderByUpdatedAtDesc(request.getDatasetId()).stream()
+        var candidates=StringUtils.isBlank(request.getAuthTargetType())
+                ?policies.findByDatasetIdOrderByUpdatedAtDesc(request.getDatasetId())
+                :policies.findByDatasetIdAndSubjectType(request.getDatasetId(),normalize(request.getAuthTargetType()));
+        return candidates.stream().sorted(java.util.Comparator.comparingLong(RowPolicyEntity::getUpdatedAt).reversed())
                 .filter(p->request.getEnable()==null||p.isEnabled()==request.getEnable())
                 .filter(p->StringUtils.isBlank(request.getAuthTargetType())||p.getSubjectType().equals(normalize(request.getAuthTargetType())))
                 .filter(p->request.getAuthTargetIds()==null||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))

@@ -826,8 +826,10 @@ public class DatasetDataManage {
             // 获取allFields
             List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
             Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-            if (withPermissions) {
-                fields = permissionManage.filterColumnPermissions(fields, desensitizationList, datasetGroupInfoDTO.getId(), null);
+            // AUTH permits policy administration, not unrestricted access to protected values.
+            {
+                var readable=permissionManage.filterColumnPermissions(allFields,desensitizationList,datasetGroupInfoDTO.getId(),null);
+                fields=readable.stream().filter(f->Objects.equals(f.getId(),id)).toList();
                 if (ObjectUtils.isEmpty(fields)) {
                     DEException.throwException(Translator.get("i18n_no_column_permission"));
                 }
@@ -842,9 +844,7 @@ public class DatasetDataManage {
 
             List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
             Long uid = V3UserUtil.getUid();
-            if (withPermissions) {
-                rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
-            }
+            rowPermissionsTree = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), uid);
 
             Provider provider;
             if (crossDs) {

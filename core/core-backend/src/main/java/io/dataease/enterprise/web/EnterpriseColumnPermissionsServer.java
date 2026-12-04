@@ -72,7 +72,10 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
     @Override
     public List<DataSetColumnPermissionsDTO> list(DataSetColumnPermissionsDTO request){
         if(request==null||request.getDatasetId()==null)return List.of();
-        return policies.findByDatasetIdOrderByUpdatedAtDesc(request.getDatasetId()).stream()
+        var candidates=StringUtils.isBlank(request.getAuthTargetType())
+                ?policies.findByDatasetIdOrderByUpdatedAtDesc(request.getDatasetId())
+                :policies.findByDatasetIdAndSubjectType(request.getDatasetId(),normalize(request.getAuthTargetType()));
+        return candidates.stream().sorted(java.util.Comparator.comparingLong(ColumnPolicyEntity::getUpdatedAt).reversed())
                 .filter(p->request.getEnable()==null||p.isEnabled()==request.getEnable())
                 .filter(p->StringUtils.isBlank(request.getAuthTargetType())||p.getSubjectType().equals(normalize(request.getAuthTargetType())))
                 .filter(p->request.getAuthTargetIds()==null||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
