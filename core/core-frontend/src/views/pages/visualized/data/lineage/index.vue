@@ -362,18 +362,31 @@ async function search(append = false) {
   const term = append ? appliedKeyword.value : keyword.value.trim()
   searching.value = true
   try {
-    const res = await request.get({
-      url: '/community/lineage/datasets',
-      params: { keyword: term, cursor: append ? cursor.value : undefined }
-    })
-    if (seq !== searchSeq) return
+    let nextCursor = append ? cursor.value : undefined
+    let items: Option[] = []
+    // A page can contain only inaccessible datasets. Skip a bounded number of empty pages.
+    for (let page = 0; page < 4; page++) {
+      const res = await request.get({
+        url: '/community/lineage/datasets',
+        params: { keyword: term, cursor: nextCursor }
+      })
+      if (seq !== searchSeq) return
+      items = (res.data?.items || []) as Option[]
+      const previousCursor = nextCursor
+      nextCursor = res.data?.nextCursor || undefined
+      if (items.length || !nextCursor) break
+      if (nextCursor === previousCursor) {
+        nextCursor = undefined
+        break
+      }
+    }
     const current = options.value.find(item => item.id === selected.value)
     const merged = new Map<string, Option>()
     if (current) merged.set(current.id, current)
     for (const item of append ? options.value : []) merged.set(item.id, item)
-    for (const item of (res.data?.items || []) as Option[]) merged.set(item.id, item)
+    for (const item of items) merged.set(item.id, item)
     options.value = [...merged.values()]
-    cursor.value = res.data?.nextCursor
+    cursor.value = nextCursor
     appliedKeyword.value = term
   } catch {
     // The request interceptor displays the error; preserve the previous search results.

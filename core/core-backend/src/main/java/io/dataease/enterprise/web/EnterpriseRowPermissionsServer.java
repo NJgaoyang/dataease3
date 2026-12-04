@@ -22,6 +22,7 @@ import java.util.*;
 
 @RestController("rowPermissionsServer")
 @RequestMapping("/dataset/rowPermissions")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
@@ -45,6 +46,7 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         this.policies=policies;this.users=users;this.roles=roles;this.organizations=organizations;this.authorization=authorization;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     @Override
     public PageResult<DataSetRowPermissionsTreeDTO> rowPermissions(Long datasetId,int page,int size){
         requireManage(datasetId);
@@ -53,6 +55,7 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     @Override @Transactional
     public void save(DataSetRowPermissionsTreeDTO dto){
         dataPolicyRevision.bump();
@@ -79,6 +82,7 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         policies.save(entity);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     @Override @Transactional
     public void delete(DataSetRowPermissionsTreeDTO dto){
         dataPolicyRevision.bump();
@@ -86,6 +90,7 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         if(dto==null||dto.getId()==null)return;RowPolicyEntity entity=policies.findById(dto.getId()).orElseThrow();requireManage(entity.getDatasetId());policies.delete(entity);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     @Override
     public List<Item> authObjs(Long datasetId,String type){
         requireManage(datasetId);
@@ -94,7 +99,9 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
         return ids.stream().map(id->item(subject,id)).filter(Objects::nonNull).toList();
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     @Override public DataSetRowPermissionsTreeDTO dataSetRowPermissionInfo(DataSetRowPermissionsTreeDTO request){if(request==null||request.getId()==null)return null;RowPolicyEntity entity=policies.findById(request.getId()).orElse(null);if(entity==null)return null;requireManage(entity.getDatasetId());return toDto(entity);}
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     @Override public List<UserFormVO> whiteListUsers(WhiteListUsersRequest request){
         if(request==null||request.getDatasetId()==null)throw access.forbidden();
         requireManage(request.getDatasetId());
@@ -112,6 +119,7 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
                 .map(this::toDto).toList();
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     @Override
     public List<SubjectNode> subjectTree(PermissionSubjectRequest request){
         if(request==null||request.getDatasetId()==null)

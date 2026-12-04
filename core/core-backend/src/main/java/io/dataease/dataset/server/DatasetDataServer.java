@@ -20,6 +20,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("datasetData")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class DatasetDataServer implements DatasetDataApi {
     @Resource
     private DatasetDataManage datasetDataManage;
@@ -59,6 +60,7 @@ public class DatasetDataServer implements DatasetDataApi {
     }
 
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, Object> previewData(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
         var snapshot=queryPolicy.capture();
@@ -68,6 +70,7 @@ public class DatasetDataServer implements DatasetDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<DatasetTableFieldDTO> tableField(DatasetTableDTO datasetTableDTO) throws Exception {
         var snapshot=queryPolicy.capture();
@@ -77,6 +80,7 @@ public class DatasetDataServer implements DatasetDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, Object> previewSql(PreviewSqlDTO dto) throws Exception {
         var snapshot=queryPolicy.capture();
@@ -95,6 +99,7 @@ public class DatasetDataServer implements DatasetDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> getFieldEnumDs(EnumObj map) throws Exception {
         var snapshot=queryPolicy.capture();
@@ -104,6 +109,7 @@ public class DatasetDataServer implements DatasetDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> getFieldEnum(MultFieldValuesRequest multFieldValuesRequest) {
         var snapshot=queryPolicy.capture();
@@ -119,6 +125,7 @@ public class DatasetDataServer implements DatasetDataApi {
         }
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<Map<String, Object>> getFieldEnumObj(EnumValueRequest request) throws Exception {
         var snapshot=queryPolicy.capture();
@@ -127,6 +134,7 @@ public class DatasetDataServer implements DatasetDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Long getDatasetCount(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
         var snapshot=queryPolicy.capture();
@@ -136,6 +144,7 @@ public class DatasetDataServer implements DatasetDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Long getDatasetTotal(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
         var snapshot=queryPolicy.capture();
@@ -145,6 +154,7 @@ public class DatasetDataServer implements DatasetDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<BaseTreeNodeDTO> getFieldValueTree(MultFieldValuesRequest multFieldValuesRequest) throws Exception {
         var snapshot=queryPolicy.capture();

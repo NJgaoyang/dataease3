@@ -27,7 +27,11 @@ class EnterpriseEndpointAccessTest {
                 UserApi.class, EnterpriseUserServer.class,
                 RoleApi.class, EnterpriseRoleServer.class,
                 OrgApi.class, EnterpriseOrgServer.class,
-                SysOrgApi.class, EnterpriseSysOrgServer.class);
+                SysOrgApi.class, EnterpriseSysOrgServer.class,
+                io.dataease.api.permissions.dataset.api.RowPermissionsApi.class, io.dataease.enterprise.web.EnterpriseRowPermissionsServer.class,
+                io.dataease.api.permissions.dataset.api.ColumnPermissionsApi.class, io.dataease.enterprise.web.EnterpriseColumnPermissionsServer.class,
+                io.dataease.api.dataset.DatasetDataApi.class, io.dataease.dataset.server.DatasetDataServer.class,
+                io.dataease.api.permissions.auth.api.ResourceAuthApi.class, io.dataease.enterprise.web.EnterpriseResourceAuthServer.class);
         contracts.forEach((contract, controller) -> {
             assertThat(controller.isAnnotationPresent(EnterpriseEndpointAccess.class)).isTrue();
             for (Method method : contract.getMethods()) {

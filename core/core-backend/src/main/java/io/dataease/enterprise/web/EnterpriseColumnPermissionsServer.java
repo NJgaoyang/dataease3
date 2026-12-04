@@ -18,6 +18,7 @@ import java.util.*;
 
 @RestController("columnPermissionsServer")
 @RequestMapping("/dataset/columnPermissions")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
@@ -36,6 +37,7 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
         this.policies=policies;this.users=users;this.roles=roles;this.organizations=organizations;this.authorization=authorization;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     @Override
     public PageResult<DataSetColumnPermissionsDTO> columnPermissions(Long datasetId,int page,int size){
         requireManage(datasetId);List<DataSetColumnPermissionsDTO> values=policies.findByDatasetIdOrderByUpdatedAtDesc(datasetId).stream().map(this::toDto).toList();
@@ -43,6 +45,7 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
         return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     @Override @Transactional
     public void save(DataSetColumnPermissionsDTO dto){
         dataPolicyRevision.bump();
@@ -58,10 +61,12 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
         entity.setWhitelistUser(dto.getWhiteListUser());entity.setUpdatedAt(System.currentTimeMillis());policies.save(entity);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     @Override @Transactional
     public void delete(DataSetColumnPermissionsDTO dto){
         dataPolicyRevision.bump();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());if(dto==null||dto.getId()==null)return;ColumnPolicyEntity entity=policies.findById(dto.getId()).orElseThrow();requireManage(entity.getDatasetId());policies.delete(entity);}
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     @Override public DataSetColumnPermissionsDTO DataSetColumnPermissionInfo(DataSetColumnPermissionsDTO request){if(request==null||request.getId()==null)return null;ColumnPolicyEntity entity=policies.findById(request.getId()).orElse(null);if(entity==null)return null;requireManage(entity.getDatasetId());return toDto(entity);}
 
     @Override
