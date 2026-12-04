@@ -238,7 +238,24 @@ service.interceptors.request.use(
       if (!config.queryRequest.isCurrent()) {
         throw new axios.CanceledError('Obsolete query', config)
       }
-      config.signal = config.queryRequest.signal
+      const signal = config.queryRequest.signal
+      config.signal = signal
+      const requestId = String(config.headers.get('X-DE-Request-ID'))
+      // Only authenticated local query scopes may cancel JDBC work. Old
+      // responses are still discarded even if the driver cannot cancel.
+      if (!shareRoute && !embeddedStore.token && !storedProxyInfo?.proxy) {
+        const cancel = () => {
+          if (obsoleteUserRequest(config)) return
+          void service({
+            method: 'post',
+            url: '/community/query-policy/cancel?requestId=' + encodeURIComponent(requestId),
+            timeout: 3000,
+            handleErrorLocally: true
+          }).catch(() => {})
+        }
+        signal.addEventListener('abort', cancel, { once: true })
+        config.releaseCancellation = () => signal.removeEventListener('abort', cancel)
+      }
     } else {
       config.releaseCancellation = registerLegacyCancellation(config)
     }

@@ -332,7 +332,8 @@ public class CalciteProvider extends Provider {
              Connection query = DriverManager.getConnection("jdbc:calcite:", shared.getProperties())) {
             attachQuerySchemas(request, shared.getRootSchema(), query.unwrap(CalciteConnection.class).getRootSchema(), access);
             previewQueryTimeout(0, deadline);
-            try (var statement = query.prepareStatement(request.getQuery())) {
+            try (var statement = query.prepareStatement(request.getQuery());
+                 var cancellation=io.dataease.enterprise.security.JdbcQueryCancellation.track(statement)) {
                 bindPreparedStatementValues(statement, request.getTableFieldWithValues(), null, null, null);
                 if (deadline != null) {
                     statement.setQueryTimeout(previewQueryTimeout(statement.getQueryTimeout(), deadline));
@@ -747,7 +748,8 @@ public class CalciteProvider extends Provider {
         boolean success = false;
         // Close the result and statement before returning the connection to the pool.
         try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
-             Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null)) {
+             Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null);
+             var cancellation=io.dataease.enterprise.security.JdbcQueryCancellation.track(statement)) {
             acquired = System.nanoTime();
             if ("StarRocks".equalsIgnoreCase(value.getType())) statement.setFetchSize(2000);
             ResultSet resultSet;
