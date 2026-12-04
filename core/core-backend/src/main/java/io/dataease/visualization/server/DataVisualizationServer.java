@@ -71,6 +71,7 @@ import io.dataease.visualization.dao.auto.entity.*;
 import io.dataease.visualization.dao.auto.mapper.*;
 import io.dataease.visualization.manage.*;
 import io.dataease.visualization.utils.VisualizationUtils;
+import io.dataease.visualization.utils.ImportReferenceRemapper;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.collections4.CollectionUtils;
@@ -86,7 +87,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 
@@ -447,6 +447,19 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     }
 
                 });
+                // Resolve physical Excel table identities separately from numeric IDs.
+                datasourceIdMap.forEach((key,value) -> {
+                    Map<String,String> oldNames=dsTableNamesMap.get(key);
+                    Map<String,String> newNames=dsTableNamesMap.get(value);
+                    if(MapUtils.isNotEmpty(oldNames))oldNames.forEach((name,physical) -> {
+                        String mapped=MapUtils.isNotEmpty(newNames)
+                                ? oldNames.size()==1&&newNames.size()==1?newNames.values().iterator().next():newNames.get(name)
+                                : null;
+                        if(StringUtils.isBlank(mapped))throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+                        String previous=excelTableNamesMap.putIfAbsent(physical,mapped);
+                        if(previous!=null&&!previous.equals(mapped))throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+                    });
+                });
                 // 新建数据集表
                 appData.getDatasetTablesInfo().forEach(appCoreDatasetTableVO -> {
                     Long oldId = appCoreDatasetTableVO.getId();
@@ -456,6 +469,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     datasetTable.setDatasetGroupId(dsGroupIdMap.get(datasetTable.getDatasetGroupId()));
                     datasetTable.setId(newId);
                     datasetTable.setDatasourceId(datasourceIdMap.get(datasetTable.getDatasourceId()));
+                    if (excelTableNamesMap.containsKey(datasetTable.getTableName()))
+                        datasetTable.setTableName(excelTableNamesMap.get(datasetTable.getTableName()));
+                    datasetTable.setInfo(ImportReferenceRemapper.tableInfo(datasetTable.getInfo(),excelTableNamesMap));
                     coreDatasetTableRepository.saveAndFlush(datasetTable);
                     dsTableIdMap.put(oldId, newId);
 
@@ -476,49 +492,19 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
                 // dsTableFields 中存在计算字段在OriginName中 也需要替换
                 dsTableFieldsList.forEach(dsTableFields -> {
-                    dsTableFieldsIdMap.forEach((key, value) -> {
-                        dsTableFields.setOriginName(dsTableFields.getOriginName().replaceAll(key.toString(), value.toString()));
-                    });
+                    if (Objects.equals(dsTableFields.getExtField(), 2))
+                        dsTableFields.setOriginName(ImportReferenceRemapper.expression(dsTableFields.getOriginName(), dsTableFieldsIdMap));
                     coreDatasetTableFieldRepository.saveAndFlush(dsTableFields);
                 });
 
                 List<String> dsGroupNameSave = new ArrayList<>();
                 // 持久化数据集
                 newDsGroupInfo.forEach(dsGroup -> {
-                    dsTableIdMap.forEach((key, value) -> {
-                        dsGroup.setInfo(dsGroup.getInfo().replaceAll(key.toString(), value.toString()));
-                    });
-
-                    dsTableFieldsIdMap.forEach((key, value) -> {
-                        dsGroup.setInfo(dsGroup.getInfo().replaceAll(key.toString(), value.toString()));
-                    });
-
-                    datasourceIdMap.forEach((key, value) -> {
-                        dsGroup.setInfo(dsGroup.getInfo().replaceAll(key.toString(), value.toString()));
-                        //表名映射更新
-                        Map<String, String> appDsTableNamesMap = dsTableNamesMap.get(key);
-                        Map<String, String> systemDsTableNamesMap = dsTableNamesMap.get(value);
-                        if (MapUtils.isNotEmpty(appDsTableNamesMap)) {
-                            appDsTableNamesMap.forEach((keyName, valueName) -> {
-                                // 检查是否都只有一个元素
-                                boolean bothHaveSingleEntry = appDsTableNamesMap.size() == 1 &&
-                                        systemDsTableNamesMap != null &&
-                                        systemDsTableNamesMap.size() == 1;
-                                if (bothHaveSingleEntry) {
-                                    // 直接使用 systemDsTableNamesMap 的第一个值
-                                    String firstSystemValue = systemDsTableNamesMap.values().iterator().next();
-                                    dsGroup.setInfo(dsGroup.getInfo().replaceAll(valueName, firstSystemValue));
-                                    excelTableNamesMap.put(valueName, firstSystemValue);
-                                } else if (MapUtils.isNotEmpty(systemDsTableNamesMap) &&
-                                        StringUtils.isNotEmpty(systemDsTableNamesMap.get(keyName))) {
-                                    dsGroup.setInfo(dsGroup.getInfo().replaceAll(valueName, systemDsTableNamesMap.get(keyName)));
-                                } else {
-                                    dsGroup.setInfo(dsGroup.getInfo().replaceAll(valueName, "excel_can_not_find"));
-                                }
-                            });
-                        }
-
-                    });
+                    dsGroup.setInfo(ImportReferenceRemapper.datasetTree(dsGroup.getInfo(),
+                            new ImportReferenceRemapper.Ids(dsGroupIdMap,dsTableIdMap,dsTableFieldsIdMap,datasourceIdMap,Map.of(),Map.of()),
+                            excelTableNamesMap));
+                    // Rebuild the in-memory union from the same mapped representation.
+                    dsGroup.setUnion(JsonUtil.parseList(dsGroup.getInfo(), new TypeReference<>() {}));
                     if (dsGroupNameSave.contains(dsGroup.getName())) {
                         dsGroup.setName(dsGroup.getName() + "-" + UUID.randomUUID().toString());
                     }
@@ -538,33 +524,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 DEException.throwException(e);
             }
             // 更换主数据内容
-            AtomicReference<String> componentDataStr = new AtomicReference<>(request.getComponentData());
-            dsGroupIdMap.forEach((key, value) -> {
-                componentDataStr.set(componentDataStr.get().replaceAll(key.toString(), value.toString()));
-            });
-            dsTableIdMap.forEach((key, value) -> {
-                componentDataStr.set(componentDataStr.get().replaceAll(key.toString(), value.toString()));
-            });
-
-            dsTableFieldsIdMap.forEach((key, value) -> {
-                componentDataStr.set(componentDataStr.get().replaceAll(key.toString(), value.toString()));
-            });
-
-            datasourceIdMap.forEach((key, value) -> {
-                componentDataStr.set(componentDataStr.get().replaceAll(key.toString(), value.toString()));
-                //表名映射更新
-                Map<String, String> appDsTableNamesMap = dsTableNamesMap.get(key);
-                Map<String, String> systemDsTableNamesMap = dsTableNamesMap.get(value);
-                if (MapUtils.isNotEmpty(appDsTableNamesMap) && MapUtils.isNotEmpty(systemDsTableNamesMap)) {
-                    appDsTableNamesMap.forEach((keyName, valueName) -> {
-                        if (StringUtils.isNotEmpty(systemDsTableNamesMap.get(keyName))) {
-                            componentDataStr.set(componentDataStr.get().replaceAll(key.toString(), value.toString()));
-                        }
-                    });
-                }
-
-            });
-            request.setComponentData(componentDataStr.get());
+            request.setComponentData(ImportReferenceRemapper.canvas(request.getComponentData(),
+                    new ImportReferenceRemapper.Ids(dsGroupIdMap,dsTableIdMap,dsTableFieldsIdMap,datasourceIdMap,Map.of(),Map.of())));
         }
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         BeanUtils.copyBean(visualizationInfo, request);
@@ -587,24 +548,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
         // 还原ID信息
         Map<Long, ChartViewDTO> canvasViews = request.getCanvasViewInfo();
         if (isAppSave) {
-            Map<Long, String> canvasViewsStr = VisualizationUtils.viewTransToStr(canvasViews);
-            canvasViewsStr.forEach((viewId, viewInfoStr) -> {
-                AtomicReference<String> mutableViewInfoStr = new AtomicReference<>(viewInfoStr);
-                datasourceIdMap.forEach((key, value) -> {
-                    mutableViewInfoStr.set(mutableViewInfoStr.get().replaceAll(key.toString(), value.toString()));
-                });
-                dsTableIdMap.forEach((key, value) -> {
-                    mutableViewInfoStr.set(mutableViewInfoStr.get().replaceAll(key.toString(), value.toString()));
-                });
-                dsTableFieldsIdMap.forEach((key, value) -> {
-                    mutableViewInfoStr.set(mutableViewInfoStr.get().replaceAll(key.toString(), value.toString()));
-                });
-                dsGroupIdMap.forEach((key, value) -> {
-                    mutableViewInfoStr.set(mutableViewInfoStr.get().replaceAll(key.toString(), value.toString()));
-                });
-                canvasViewsStr.put(viewId, mutableViewInfoStr.get());
-            });
-            canvasViews = VisualizationUtils.viewTransToObj(canvasViewsStr);
+            var mappedViews = new HashMap<Long,ChartViewDTO>();
+            var ids = new ImportReferenceRemapper.Ids(dsGroupIdMap,dsTableIdMap,dsTableFieldsIdMap,datasourceIdMap,Map.of(),Map.of());
+            canvasViews.forEach((viewId,viewInfo)->mappedViews.put(viewId,ImportReferenceRemapper.chart(viewInfo,ids)));
+            canvasViews=mappedViews;
             canvasViews.forEach((key, viewInfo) -> {
                 viewInfo.setDataFrom("dataset");
                 if (viewInfo.getTableId() == null) {
@@ -1110,10 +1057,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
             if (StringUtils.isNotEmpty(appDataStr) && appDataStr.length() > 10) {
                 try {
                     VisualizationExport2AppVO appDataFormat = JsonUtil.parseObject(appDataStr, VisualizationExport2AppVO.class);
-                    String dvInfo = appDataFormat.getVisualizationInfo();
-                    VisualizationBaseInfoVO baseInfoVO = JsonUtil.parseObject(dvInfo, VisualizationBaseInfoVO.class);
-                    Long sourceDvId = baseInfoVO.getId();
-                    appDataStr = appDataStr.replaceAll(sourceDvId.toString(), newDvId.toString());
+                    appDataFormat.setVisualizationInfo(ImportReferenceRemapper.visualizationInfo(appDataFormat.getVisualizationInfo(),newDvId));
+                    // Keep relation IDs in the source namespace until final app import consumes viewIdMap.
+                    appDataStr = String.valueOf(JsonUtil.toJSONString(appDataFormat));
                 } catch (Exception e) {
                     LogUtil.error(e);
                     appDataStr = null;
@@ -1152,17 +1098,23 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 // 数据处理 1.替换viewId 2.加入模板view data数据
                 VisualizationTemplateExtendDataDTO extendDataDTO = new VisualizationTemplateExtendDataDTO(newDvId, newViewId, originViewData);
                 extendDataInfo.put(newViewId, extendDataDTO);
-                templateData = templateData.replaceAll(originViewId, newViewId.toString());
                 viewIdsMap.put(Long.valueOf(originViewId),newViewId);
                 if (StringUtils.isNotEmpty(appDataStr)) {
                     chartView.setTableId(chartView.getSourceTableId());
-                    appDataStr = appDataStr.replaceAll(originViewId, newViewId.toString());
                 }
                 canvasViewInfo.put(chartView.getId(), chartView);
                 //插入模板数据 此处预先插入减少数据交互量
                 VisualizationTemplateExtendData extendData = new VisualizationTemplateExtendData();
                 templateExtendDataRepository.saveAndFlush(BeanUtils.copyBean(extendData, extendDataDTO));
             }
+            templateData=VisualizationUtils.remapCanvasViewIds(templateData,viewIdsMap);
+            var templateIds = new ImportReferenceRemapper.Ids(Map.of(),Map.of(),Map.of(),Map.of(),viewIdsMap,Map.of());
+            canvasViewInfo.replaceAll((id,view)->{
+                // The chart identity was allocated above; remap only its embedded chart references.
+                ChartViewDTO mapped=ImportReferenceRemapper.chart(view,templateIds);
+                mapped.setId(id);
+                return mapped;
+            });
             request.setComponentData(templateData);
             request.setCanvasStyleData(templateStyle);
             //Store static resource into the server
