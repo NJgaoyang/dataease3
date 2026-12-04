@@ -111,9 +111,17 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @DeLog(id = "#p0.id", ot = LogOT.DELETE, st = LogST.DATASET)
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
+    @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
     public void delete(ResourceDeleteRequest request) {
+        if(request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         requireDataset(request.getId(), io.dataease.constant.AuthEnum.MANAGE);
-        datasetGroupManage.delete(request.getId(), Boolean.TRUE.equals(request.getRootOrgNode()));
+        if(!coreDatasetGroupRepository.existsById(request.getId()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
+        resourceAuthorization.requireDeleteSubtree(BusiResourceEnum.DATASET,request.getId(),pid->
+                coreDatasetGroupRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),pid))
+                        .stream().map(io.dataease.dao.auto.entity.CoreDatasetGroup::getId).toList());
+        datasetGroupManage.delete(request.getId(), false);
     }
 
 

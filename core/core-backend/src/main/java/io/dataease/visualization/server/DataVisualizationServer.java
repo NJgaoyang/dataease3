@@ -171,6 +171,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Resource
     private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
     @Resource
+    private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
+    @Resource
     private DatasourceServer datasourceServer;
 
     @Resource
@@ -825,9 +827,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @Override
     public void deleteLogic(ResourceDeleteRequest request) {
-        if (Boolean.TRUE.equals(request.getRootOrgNode())) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-        requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
-        coreVisualizationManage.delete(request.getId(), Boolean.TRUE.equals(request.getRootOrgNode()));
+        if (request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode())) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        var stored=requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
+        resourceAuthorization.requireDeleteSubtree(resourceGuard.type(stored),stored.getId(),dataVisualizationInfoRepository::queryChildrenId);
+        coreVisualizationManage.delete(request.getId(), false);
     }
 
     private void resourceTreeTypeAdaptor(List<BusiNodeVO> tree, String type) {

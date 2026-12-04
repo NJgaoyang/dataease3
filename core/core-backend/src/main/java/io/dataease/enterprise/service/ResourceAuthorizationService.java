@@ -234,6 +234,38 @@ public class ResourceAuthorizationService {
         resources.findByResourceTypeAndResourceId(key,id).ifPresent(resources::delete);
     }
 
+    /**
+     * Validate the entire business subtree before recursive deletion. Do not
+     * rely on the parent grant alone when business and ACL trees diverge.
+     */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void requireDeleteSubtree(BusiResourceEnum kind,Long rootId,
+                                     java.util.function.Function<Long,List<Long>> businessChildren) {
+        if(kind==null||kind==BusiResourceEnum.MENU||rootId==null||rootId<=0||businessChildren==null)throw invalid();
+        var actor=EnterpriseIdentityContext.require();
+        dataPolicyRevision.lockCurrent();
+        access.requireFreshActor(actor);
+        String key=type(kind);
+        ResourceEntity root=resources.findByResourceTypeAndResourceId(key,rootId).orElseThrow(this::notFound);
+        Long org=root.getOrganizationId();
+        if(org==null)throw forbidden();
+        record Entry(Long id,Long parent){}
+        Deque<Entry> pending=new ArrayDeque<>();
+        pending.add(new Entry(rootId,null));
+        Set<Long> visited=new HashSet<>();
+        while(!pending.isEmpty()){
+            Entry entry=pending.removeFirst();
+            if(entry.id()==null||entry.id()<=0||!visited.add(entry.id())||visited.size()>10000)throw invalid();
+            ResourceEntity resource=resources.findByResourceTypeAndResourceId(key,entry.id()).orElseThrow(this::notFound);
+            if(!Objects.equals(resource.getOrganizationId(),org)
+                    ||entry.parent()!=null&&!Objects.equals(resource.getParentResourceId(),entry.parent()))throw forbidden();
+            require(new BusiPerCheckDTO(entry.id(),kind,AuthEnum.MANAGE));
+            List<Long> children=businessChildren.apply(entry.id());
+            if(children==null||children.size()>10000||pending.size()+children.size()>10000)throw invalid();
+            for(Long child:children)pending.addLast(new Entry(child,entry.id()));
+        }
+    }
+
     public boolean mayRead(BusiResourceEnum kind, Long id) {
         return check(new BusiPerCheckDTO(id,kind,AuthEnum.READ));
     }

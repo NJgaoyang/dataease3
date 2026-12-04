@@ -94,6 +94,9 @@ public class EnterpriseExportSecurityService {
         task.setSecurityRevision(before);
     }
 
+    // Never reuse the caller's repeatable-read snapshot after a long export or ticket lookup.
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,
+            propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireSnapshot(CoreExportTask task,Long uid,Long oid){
         if(task==null||!DataPolicyRevision.matches(task.getSecurityRevision(),dataPolicyRevision.current()))throw stale();
         requireActiveSession(task, uid, oid);

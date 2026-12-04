@@ -191,6 +191,9 @@ public class DatasourceServer implements DatasourceApi {
     private SyncDatasourceImportProvider syncDatasourceImportProvider;
 
 
+    @Resource
+    private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
+
     private void requireDatasourcePermission(Long id, AuthEnum permission) {
         if (id == null || id <= 0 || V3UserUtil.getLink() != null ||
                 !corePermissionManage.checkAuth(new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, permission))) {
@@ -672,9 +675,15 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public void delete(ResourceDeleteRequest request) throws DEException {
+        if(request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         requireDatasourcePermission(request.getId(), AuthEnum.MANAGE);
-        io.dataease.utils.CommonBeanFactory.getBean(DatasourceServer.class)
-                .delete(request.getId(), Boolean.TRUE.equals(request.getRootOrgNode()));
+        if(!coreDatasourceRepository.existsById(request.getId()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
+        resourceAuthorization.requireDeleteSubtree(BusiResourceEnum.DATASOURCE,request.getId(),pid->
+                coreDatasourceRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),pid))
+                        .stream().map(CoreDatasource::getId).toList());
+        io.dataease.utils.CommonBeanFactory.getBean(DatasourceServer.class).delete(request.getId(), false);
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)

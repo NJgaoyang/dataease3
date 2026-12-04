@@ -99,7 +99,11 @@ public class ExportCenterManage implements BaseExportApi {
     public void download(String id, String ticket, HttpServletResponse response) throws Exception {
         String safeTaskId = validateExportTaskId(id);
         CoreExportTask exportTask = validateDownloadTask(safeTaskId, ticket);
-        exportCenterDownLoadManage.download(resolveDownloadTarget(safeTaskId, exportTask), resolveDownloadFileName(exportTask), response);
+        var target=resolveDownloadTarget(safeTaskId,exportTask);
+        String fileName=resolveDownloadFileName(exportTask);
+        // Revalidate against committed session/policy state immediately before sending bytes.
+        exportSecurity.requireSnapshot(exportTask,exportTask.getUserId(),exportTask.getOrganizationId());
+        exportCenterDownLoadManage.download(target,fileName,response);
     }
 
     public void delete(String id) {

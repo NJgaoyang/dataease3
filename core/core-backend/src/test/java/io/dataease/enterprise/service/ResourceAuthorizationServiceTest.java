@@ -370,6 +370,28 @@ class ResourceAuthorizationServiceTest {
         grant.setPermissionWeight(weight);return grant;
     }
 
+    @Test void deletionPreflightRejectsCrossOrganizationOrMismatchedChildren(){
+        var parent=resource(200L,null);
+        parent.setLeaf(false);
+        parent.setOwnerId(100L);
+        var child=resource(201L,200L);
+        child.setOwnerId(100L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(parent));
+        when(resources.findByResourceTypeAndResourceId("dataset",201L)).thenReturn(Optional.of(child));
+        java.util.function.Function<Long,List<Long>> children=id->id==200L?List.of(201L):List.of();
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(()->service.requireDeleteSubtree(BusiResourceEnum.DATASET,200L,children));
+        child.setOrganizationId(11L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.requireDeleteSubtree(BusiResourceEnum.DATASET,200L,children));
+        child.setOrganizationId(10L);
+        child.setParentResourceId(999L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.requireDeleteSubtree(BusiResourceEnum.DATASET,200L,children));
+        child.setParentResourceId(200L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.requireDeleteSubtree(
+                BusiResourceEnum.DATASET,200L,id->id==200L?List.of(201L):List.of(200L)));
+        verify(resources,never()).delete(any());
+        verify(grants,never()).delete(any());
+    }
+
     @Test void publicCatalogSyncCannotReparentOrDeleteAnExistingBusinessResource(){
         var resource=resource(200L,100L);
         resource.setOwnerId(100L);
