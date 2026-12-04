@@ -24,7 +24,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.data.domain.Example;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -243,14 +242,12 @@ public class EngineManage {
     }
 
     public void initLocalDataSource() {
-        CoreDatasource coreDatasource = new CoreDatasource();
-        coreDatasource.setId(985188400292302848L);
-        coreDatasource.setCreateTime(1715053684176L);
-        Example<CoreDatasource> example = Example.of(coreDatasource);
+        // The seed's create time is not a stable existence test. Never overwrite a
+        // persisted datasource (including a subsequently edited demo datasource).
+        if (coreDatasourceRepository.existsById(985188400292302848L)) {
+            return;
+        }
         if (LocalModelUtils.isDesktop()) {
-            if (coreDatasourceRepository.count(example) > 0) {
-                return;
-            }
             Map<String, String> configuration = new HashMap<>();
             configuration.put("jdbc", env.getProperty("spring.datasource.url"));
             configuration.put("dataBase", "PUBLIC");
@@ -268,7 +265,7 @@ public class EngineManage {
         };
         // Spring Data JPA 在某些数据库下exists方法会自动生成 fetch first ? rows only，在 Oracle 11g 及以下会报 ORA-00933 错误
         // 使用count方法替代exists方法
-        if (!(coreDatasourceRepository.count(example) > 0) && !(deTemplateVersionRepository.count(spec) > 0)) {
+        if (deTemplateVersionRepository.count(spec) == 0) {
             Map<String, String> configuration = parseJdbcUrl();
             if (configuration == null) return;
 
@@ -297,15 +294,13 @@ public class EngineManage {
         initDatasource.setUpdateBy(1L);
         initDatasource.setStatus("success");
         initDatasource.setTaskStatus("WaitingForExecution");
-        V3UserUtil.setUid(1L);
-        coreDatasourceRepository.findById(985188400292302848L).ifPresent(coreDatasource1 -> {
-            coreDatasourceRepository.deleteById(coreDatasource1.getId());
-            boolean notFullDs = List.of("folder", "Excel", "API").stream().allMatch(e -> !StringUtils.contains(coreDatasource1.getType(), e));
-            if (notFullDs) {
-                calciteProvider.delete(coreDatasource1);
-            }
-        });
-        dataSourceManage.innerSave(initDatasource);
+        Long previousUid = V3UserUtil.getUid();
+        try {
+            V3UserUtil.setUid(1L);
+            dataSourceManage.innerSave(initDatasource);
+        } finally {
+            V3UserUtil.setUid(previousUid);
+        }
     }
 
     /**
