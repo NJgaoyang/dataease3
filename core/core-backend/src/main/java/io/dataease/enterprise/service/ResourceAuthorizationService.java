@@ -112,17 +112,56 @@ public class ResourceAuthorizationService {
     }
 
     /**
-     * HTTP compatibility sync may refresh an already registered resource only.
-     * New ownership must originate from the business persistence transaction,
-     * not from a client-supplied resource identifier.
+     * Legacy HTTP sync endpoints acknowledge already persisted metadata only.
+     * Catalog identity and hierarchy must be changed by the business transaction,
+     * otherwise ACL inheritance can diverge from the actual resource tree.
      */
-    @Transactional
+    @Transactional(readOnly=true)
     public void registerExisting(BusiResourceCreator creator){
-        dataPolicyRevision.bump();
         if(creator==null||creator.getId()==null||StringUtils.isBlank(creator.getFlag()))throw invalid();
         String kind=type(creator.getFlag());
-        if(resources.findByResourceTypeAndResourceId(kind,creator.getId()).isEmpty())throw notFound();
-        registerLocked(creator);
+        if(isRetiredMenu(kind,creator.getId()))throw forbidden();
+        ResourceEntity resource=resources.findByResourceTypeAndResourceId(kind,creator.getId()).orElseThrow(this::notFound);
+        requireManage(resource);
+        Long parent=creator.getPid()==null||creator.getPid()==0?null:creator.getPid();
+        if(!Objects.equals(resource.getParentResourceId(),parent)
+                ||StringUtils.isNotBlank(creator.getName())&&!Objects.equals(resource.getName(),creator.getName().trim())
+                ||creator.getLeaf()!=null&&resource.isLeaf()!=creator.getLeaf())throw catalogConflict();
+    }
+
+    @Transactional(readOnly=true)
+    public void confirmExistingEdit(BusiResourceEditor editor){
+        if(editor==null||editor.getId()==null)throw invalid();
+        ResourceEntity resource=StringUtils.isBlank(editor.getFlag())
+                ?findByAnyType(editor.getId()).orElseThrow(this::notFound)
+                :resources.findByResourceTypeAndResourceId(type(editor.getFlag()),editor.getId()).orElseThrow(this::notFound);
+        requireManage(resource);
+        if(StringUtils.isNotBlank(editor.getName())&&!Objects.equals(resource.getName(),editor.getName().trim()))
+            throw catalogConflict();
+        if(resource.getExtraFlag()!=editor.getExtraFlag()||resource.getExtraFlag1()!=editor.getExtraFlag1())
+            throw catalogConflict();
+    }
+
+    @Transactional(readOnly=true)
+    public void confirmExistingMove(BusiResourceMover mover){
+        if(mover==null||mover.getId()==null)throw invalid();
+        ResourceEntity resource=findByAnyType(mover.getId()).orElseThrow(this::notFound);
+        requireManage(resource);
+        Long parent=mover.getPid()==null||mover.getPid()==0?null:mover.getPid();
+        if(!Objects.equals(resource.getParentResourceId(),parent))throw catalogConflict();
+    }
+
+    @Transactional(readOnly=true)
+    public void confirmExistingDelete(Long id){
+        if(id==null||id<=0)throw invalid();
+        // Even an administrator cannot delete ACL metadata before the actual business resource.
+        for(BusiResourceEnum kind:BusiResourceEnum.values()){
+            if(resources.findByResourceTypeAndResourceId(type(kind),id).isPresent())throw catalogConflict();
+        }
+    }
+
+    private DEException catalogConflict(){
+        return DEException.of(ErrorCategory.CONFLICT,"i18n_error_version_conflict");
     }
 
     private void registerLocked(BusiResourceCreator creator){

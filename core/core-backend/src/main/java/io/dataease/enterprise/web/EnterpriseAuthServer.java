@@ -33,13 +33,13 @@ public class EnterpriseAuthServer implements AuthApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @PostMapping("/resource/create") public void create(@RequestBody BusiResourceCreator creator){authorization.registerExisting(creator);}
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
-    @PostMapping("/resource/edit") public void edit(@RequestBody BusiResourceEditor editor){authorization.edit(editor);}
+    @PostMapping("/resource/edit") public void edit(@RequestBody BusiResourceEditor editor){authorization.confirmExistingEdit(editor);}
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
-    @GetMapping("/resource/del/{id}") public void delete(@PathVariable Long id){authorization.delete(id);}
+    @GetMapping("/resource/del/{id}") public void delete(@PathVariable Long id){authorization.confirmExistingDelete(id);}
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @GetMapping("/resource/checkDel/{id}") public boolean checkDelete(@PathVariable Long id){return authorization.canDelete(id);}
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
-    @PostMapping("/moveResource") public void move(@RequestBody BusiResourceMover mover){authorization.move(mover);}
+    @PostMapping("/moveResource") public void move(@RequestBody BusiResourceMover mover){authorization.confirmExistingMove(mover);}
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @PostMapping("/checkAuth") public void check(@RequestBody BusiPerCheckDTO request){authorization.require(request);}
 }

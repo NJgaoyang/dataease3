@@ -370,6 +370,27 @@ class ResourceAuthorizationServiceTest {
         grant.setPermissionWeight(weight);return grant;
     }
 
+    @Test void publicCatalogSyncCannotReparentOrDeleteAnExistingBusinessResource(){
+        var resource=resource(200L,100L);
+        resource.setOwnerId(100L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(resource));
+        var request=new io.dataease.api.permissions.auth.dto.BusiResourceCreator();
+        request.setId(200L);
+        request.setFlag("dataset");
+        request.setName(resource.getName());
+        request.setPid(100L);
+        service.registerExisting(request);
+        request.setPid(201L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.registerExisting(request));
+        var move=new io.dataease.api.permissions.auth.dto.BusiResourceMover();
+        move.setId(200L);move.setPid(201L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.confirmExistingMove(move));
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.confirmExistingDelete(200L));
+        verify(resources,never()).save(any());
+        verify(resources,never()).delete(any());
+        verify(grants,never()).delete(any());
+    }
+
     @Test void publicCatalogSyncCannotClaimAnUnregisteredBusinessResource(){
         var request=new io.dataease.api.permissions.auth.dto.BusiResourceCreator();
         request.setId(200L);request.setFlag("dataset");
