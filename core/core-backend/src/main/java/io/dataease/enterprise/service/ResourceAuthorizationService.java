@@ -465,7 +465,7 @@ public class ResourceAuthorizationService {
 
     @Transactional
     public void saveSubjectPermission(SubjectPermissionEditor editor){
-        dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         if(editor==null||editor.getId()==null)throw invalid();
         String type=type(editor.getFlag());String subject=subjectType(editor.getType());Long org=scopeOrg(editor.getOid());
@@ -482,7 +482,7 @@ public class ResourceAuthorizationService {
 
     @Transactional
     public void saveResourcePermission(ResourcePermissionEditor editor){
-        dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         if(editor==null||editor.getResourceList()==null)throw invalid();
         String type=type(editor.getFlag());String subject=subjectType(editor.getType());
@@ -653,6 +653,12 @@ public class ResourceAuthorizationService {
         ResourceEntity resource=resources.findByResourceTypeAndResourceId(type,resourceId).orElseThrow(this::notFound);
         if(!inOrganization(resource,org))throw forbidden();
         var existing=grants.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndOrganizationId(type,resourceId,subject,subjectId,org);
+        if(weight<=0&&ext<=0&&existing.isEmpty())return;
+        if(existing.isPresent()&&existing.get().getPermissionWeight()==weight&&existing.get().getPermissionExt()==ext)return;
+        // Folder grants inherit into descendants. Only an actual dataset leaf
+        // mutation has a known dependency boundary; everything else stays broad.
+        if("dataset".equals(type)&&resource.isLeaf())dataPolicyRevision.bumpDataset(resourceId);
+        else dataPolicyRevision.bump();
         if(weight<=0&&ext<=0){existing.ifPresent(grants::delete);return;}ResourceGrantEntity grant=existing.orElseGet(ResourceGrantEntity::new);
         if(grant.getId()==null)grant.setId(IDUtils.snowID());grant.setResourceType(type);grant.setResourceId(resourceId);grant.setSubjectType(subject);grant.setSubjectId(subjectId);grant.setOrganizationId(org);grant.setPermissionWeight(weight);grant.setPermissionExt(ext);grant.setCreatedBy(EnterpriseIdentityContext.require().userId());grant.setUpdatedAt(System.currentTimeMillis());grants.save(grant);
     }
