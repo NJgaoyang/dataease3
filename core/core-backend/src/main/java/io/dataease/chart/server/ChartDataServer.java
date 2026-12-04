@@ -62,6 +62,7 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequestMapping("/chartData")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class ChartDataServer implements ChartDataApi {
     @Resource
     private io.dataease.share.manage.ShareVisitorPermissionManage shareVisitorPermissionManage;
@@ -93,6 +94,7 @@ public class ChartDataServer implements ChartDataApi {
 
 
     @DeLinkPermit("#p0.sceneId")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartViewDTO getData(ChartViewDTO chartViewDTO) throws Exception {
         var securitySnapshot = queryPolicy.capture();
@@ -125,6 +127,7 @@ public class ChartDataServer implements ChartDataApi {
         return null;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void validateCalcField(ChartCalcFieldValidateRequest request) throws Exception {
         try {
@@ -151,6 +154,7 @@ public class ChartDataServer implements ChartDataApi {
         return Math.toIntExact(viewLimit);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> getFieldData(ChartViewDTO view, Long fieldId, String fieldType) throws Exception {
         var securitySnapshot = queryPolicy.capture();
@@ -161,6 +165,7 @@ public class ChartDataServer implements ChartDataApi {
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> getDrillFieldData(ChartViewDTO view, Long fieldId) throws Exception {
         var securitySnapshot = queryPolicy.capture();
@@ -180,6 +185,7 @@ public class ChartDataServer implements ChartDataApi {
     }
 
     @DeLinkPermit("#p0.dvId")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void innerExportDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
         var securitySnapshot = queryPolicy.capture();
@@ -315,6 +321,7 @@ public class ChartDataServer implements ChartDataApi {
     }
 
     @DeLinkPermit("#p0.dvId")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void innerExportDataSetDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
         this.innerExportDetails(request, response);

@@ -21,17 +21,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EnterpriseEndpointAccessTest {
     @Test
     void everyHttpMethodOnMigratedControllersHasExplicitAccess() {
-        Map<Class<?>, Class<?>> contracts = Map.of(
-                io.dataease.api.ds.DatasourceApi.class, io.dataease.datasource.server.DatasourceServer.class,
-                io.dataease.api.dataset.DatasetTreeApi.class, io.dataease.dataset.server.DatasetTreeServer.class,
-                UserApi.class, EnterpriseUserServer.class,
-                RoleApi.class, EnterpriseRoleServer.class,
-                OrgApi.class, EnterpriseOrgServer.class,
-                SysOrgApi.class, EnterpriseSysOrgServer.class,
-                io.dataease.api.permissions.dataset.api.RowPermissionsApi.class, io.dataease.enterprise.web.EnterpriseRowPermissionsServer.class,
-                io.dataease.api.permissions.dataset.api.ColumnPermissionsApi.class, io.dataease.enterprise.web.EnterpriseColumnPermissionsServer.class,
-                io.dataease.api.dataset.DatasetDataApi.class, io.dataease.dataset.server.DatasetDataServer.class,
-                io.dataease.api.permissions.auth.api.ResourceAuthApi.class, io.dataease.enterprise.web.EnterpriseResourceAuthServer.class);
+        Map<Class<?>, Class<?>> contracts = Map.ofEntries(
+
+                Map.entry(io.dataease.api.ds.DatasourceApi.class, io.dataease.datasource.server.DatasourceServer.class),
+
+                Map.entry(io.dataease.api.dataset.DatasetTreeApi.class, io.dataease.dataset.server.DatasetTreeServer.class),
+
+                Map.entry(UserApi.class, EnterpriseUserServer.class),
+
+                Map.entry(RoleApi.class, EnterpriseRoleServer.class),
+
+                Map.entry(OrgApi.class, EnterpriseOrgServer.class),
+
+                Map.entry(SysOrgApi.class, EnterpriseSysOrgServer.class),
+
+                Map.entry(io.dataease.api.permissions.dataset.api.RowPermissionsApi.class, io.dataease.enterprise.web.EnterpriseRowPermissionsServer.class),
+
+                Map.entry(io.dataease.api.permissions.dataset.api.ColumnPermissionsApi.class, io.dataease.enterprise.web.EnterpriseColumnPermissionsServer.class),
+
+                Map.entry(io.dataease.api.dataset.DatasetDataApi.class, io.dataease.dataset.server.DatasetDataServer.class),
+
+                Map.entry(io.dataease.api.permissions.auth.api.ResourceAuthApi.class, io.dataease.enterprise.web.EnterpriseResourceAuthServer.class),
+                Map.entry(io.dataease.api.chart.ChartDataApi.class, io.dataease.chart.server.ChartDataServer.class),
+                Map.entry(io.dataease.api.chart.ChartViewApi.class, io.dataease.chart.server.ChartViewServer.class),
+                Map.entry(io.dataease.api.dataset.DatasetTableApi.class, io.dataease.dataset.server.DatasetFieldServer.class),
+                Map.entry(io.dataease.api.permissions.auth.api.AuthApi.class, io.dataease.enterprise.web.EnterpriseAuthServer.class));
         contracts.forEach((contract, controller) -> {
             assertThat(controller.isAnnotationPresent(EnterpriseEndpointAccess.class)).isTrue();
             for (Method method : contract.getMethods()) {
