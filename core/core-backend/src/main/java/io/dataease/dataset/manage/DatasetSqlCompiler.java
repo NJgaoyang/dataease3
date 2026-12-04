@@ -61,6 +61,8 @@ public class DatasetSqlCompiler {
     private CorePermissionManage corePermissionManage;
     @Resource
     private DatasetQueryManage datasetQueryManage;
+    @Resource
+    private io.dataease.enterprise.repository.ResourceRepository resourceCatalog;
     @Autowired(required = false)
     private PluginManageApi pluginManage;
     @Autowired(required = false)
@@ -153,7 +155,8 @@ public class DatasetSqlCompiler {
         if (ObjectUtils.isEmpty(union)) {
             return null;
         }
-        boolean isCross = dataTableInfoDTO.getIsCross();
+        validateSourceScope(dataTableInfoDTO, storedDataset);
+        boolean isCross = Boolean.TRUE.equals(dataTableInfoDTO.getIsCross());
         DatasetTableDTO currentDs = union.get(0).getCurrentDs();
         SQLObj tableName = null;
         for (int i = 0; i < union.size(); i++) {
@@ -427,23 +430,50 @@ public class DatasetSqlCompiler {
         }
     }
 
-    private Set<Long> getAllDs(List<UnionDTO> union) {
-        Set<Long> set = new HashSet<>();
-        for (UnionDTO unionDTO : union) {
-            Long datasourceId = unionDTO.getCurrentDs().getDatasourceId();
-            set.add(datasourceId);
-            getChildrenDs(unionDTO.getChildrenDs(), set);
+    private void validateSourceScope(DatasetGroupInfoDTO dataset, boolean persisted) {
+        Long org = null;
+        if (dataset.getId()!=null) {
+            var registration=resourceCatalog.findByResourceTypeAndResourceId("dataset",dataset.getId());
+            if(registration.isPresent()){
+                if(!registration.get().isLeaf())throw sourceDenied();
+                org=registration.get().getOrganizationId();
+            }else if(persisted)throw sourceDenied();
         }
-        return set;
+        if(org==null){
+            if(persisted)throw sourceDenied();
+            org=io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId();
+        }
+        if(org==null)throw sourceDenied();
+        for(Long sourceId:sourceIds(dataset.getUnion())){
+            var source=resourceCatalog.findByResourceTypeAndResourceId("datasource",sourceId).orElseThrow(DatasetSqlCompiler::sourceDenied);
+            if(!source.isLeaf()||!Objects.equals(org,source.getOrganizationId()))throw sourceDenied();
+        }
     }
 
-    private void getChildrenDs(List<UnionDTO> childrenDs, Set<Long> set) {
-        for (UnionDTO unionDTO : childrenDs) {
-            set.add(unionDTO.getCurrentDs().getDatasourceId());
-            if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getChildrenDs(unionDTO.getChildrenDs(), set);
+    static Set<Long> sourceIds(List<UnionDTO> union){
+        record Item(UnionDTO node,int depth){}
+        if(union==null||union.isEmpty())throw sourceDenied();
+        var queue=new ArrayDeque<Item>();
+        for(var node:union)queue.add(new Item(node,0));
+        Set<Long> sources=new LinkedHashSet<>();
+        int count=0;
+        while(!queue.isEmpty()){
+            var item=queue.removeFirst();
+            var node=item.node();
+            if(node==null||node.getCurrentDs()==null||item.depth()>32||++count>1000)throw sourceDenied();
+            Long id=node.getCurrentDs().getDatasourceId();
+            if(id==null||id<=0)throw sourceDenied();
+            sources.add(id);
+            if(node.getChildrenDs()!=null){
+                if(node.getChildrenDs().size()>1000||queue.size()+node.getChildrenDs().size()>1000)throw sourceDenied();
+                for(var child:node.getChildrenDs())queue.add(new Item(child,item.depth()+1));
             }
         }
+        return sources;
+    }
+
+    private static DEException sourceDenied(){
+        return DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_datasource_permission");
     }
 
     public DsTypeDTO getDatasourceType(Map<Long, DatasourceSchemaDTO> dsMap, Long datasourceId) {

@@ -195,6 +195,8 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerSave(DatasetGroupInfoDTO datasetGroupInfoDTO) {
+        if(datasetGroupInfoDTO==null||datasetGroupInfoDTO.getId()==null||coreDatasetGroupRepository.existsById(datasetGroupInfoDTO.getId()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
         checkName(datasetGroupInfoDTO);
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroupRepository.saveAndFlush(coreDatasetGroup);
@@ -523,7 +525,7 @@ public class DatasetGroupManage {
         DatasetGroupInfoDTO dto = datasetQueryManage.getDatasetGroupInfoDTO(id, type);
         if (dto != null && StringUtils.equalsIgnoreCase(dto.getNodeType(), "dataset") && "preview".equalsIgnoreCase(type)) {
             // 请求数据
-            Map<String, Object> map = datasetDataManage.previewDataWithLimit(dto, 0, 100, true, false);
+            Map<String, Object> map = datasetDataManage.previewStoredDataset(id, 0, 100);
             // 获取data,sql
             Map<String, List> data = (Map<String, List>) map.get("data");
             String sql = (String) map.get("sql");

@@ -235,16 +235,23 @@ public class DatasetDataManage {
     }
 
     public Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count, boolean checkPermission, boolean encode) throws Exception {
-        return previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode, null, 0);
+        return previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode, null, 0, false);
+    }
+
+    /** Only a server-loaded stored dataset can delegate access to its source. */
+    public Map<String,Object> previewStoredDataset(Long id,Integer start,Integer count) throws Exception {
+        var stored=datasetQueryManage.getForCount(id);
+        if(stored==null)throw DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_not_found");
+        return previewDataWithLimit(stored,start,count,true,false,null,0,true);
     }
 
     /** Runs the editor's actual query on an isolated draft. Only a finite verdict leaves this boundary. */
     public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
-        return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline).get("validation");
+        return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline, false).get("validation");
     }
 
     private Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count,
-                                                       boolean checkPermission, boolean encode, Long fieldId, long deadline) throws Exception {
+                                                       boolean checkPermission, boolean encode, Long fieldId, long deadline, boolean persisted) throws Exception {
         if (encode) {
             DatasetUtils.dsDecode(datasetGroupInfoDTO);
         }
@@ -255,7 +262,10 @@ public class DatasetDataManage {
             DEException.throwException(Translator.get("i18n_no_fields"));
         }
 
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
+        List<DatasetTableFieldDTO> allFields=fields;
+        Map<String, Object> sqlMap = persisted
+                ? datasetSQLManage.getUnionSQLForStoredDataset(datasetGroupInfoDTO.getId(),null)
+                : datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
         String sql = (String) sqlMap.get("sql");
 
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
@@ -302,7 +312,7 @@ public class DatasetDataManage {
         Long target = fieldId == null ? datasetGroupInfoDTO.getPreviewFieldId() : fieldId;
         boolean aggregatePlaceholder = Field2SQLObj.field2sqlObj(sqlMeta, fields, fields, crossDs, dsMap,
                 Utils.getParams(fields), null, pluginManage, false, target);
-        WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
+        WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
         Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
         String querySQL;
         if (start == null || count == null) {
@@ -337,7 +347,7 @@ public class DatasetDataManage {
         if (ObjectUtils.isEmpty(datasetGroupInfoDTO.getId())) {
             map.put("allFields", fields);
         } else {
-            List<DatasetTableFieldDTO> fieldList = datasetTableFieldManage.selectByDatasetGroupId(datasetGroupInfoDTO.getId());
+            List<DatasetTableFieldDTO> fieldList = checkPermission ? new ArrayList<>(fields) : datasetTableFieldManage.selectByDatasetGroupId(datasetGroupInfoDTO.getId());
             if (encode) {
                 DatasetUtils.listEncode(fieldList);
             }
@@ -784,6 +794,22 @@ public class DatasetDataManage {
         return request.getFieldIds().stream().distinct().toList();
     }
 
+    private List<DatasetTableFieldDTO> readableSelection(List<DatasetTableFieldDTO> selected,List<DatasetTableFieldDTO> candidates,
+                                                         Map<String,ColumnPermissionItem> masks,Long datasetId){
+        Map<Long,DatasetTableFieldDTO> unique=new LinkedHashMap<>();
+        for(var field:candidates)if(field!=null&&field.getId()!=null)unique.putIfAbsent(field.getId(),field);
+        Set<Long> allowed=permissionManage.filterColumnPermissions(new ArrayList<>(unique.values()),masks,datasetId,null)
+                .stream().map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        if(selected.isEmpty()||selected.stream().anyMatch(f->!allowed.contains(f.getId())))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+        return new ArrayList<>(selected);
+    }
+
+    private void requireFilterable(DatasetTableFieldDTO field,Set<Long> filterable){
+        if(field==null||!filterable.contains(field.getId()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+    }
+
     public List<String> getFieldEnum(MultFieldValuesRequest multFieldValuesRequest, boolean withPermissions) throws Exception {
         // 根据前端传的查询组件field ids，获取所有字段枚举值并去重合并
         List<List<String>> list = new ArrayList<>();
@@ -826,15 +852,8 @@ public class DatasetDataManage {
             // 获取allFields
             List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
             Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-            // AUTH permits policy administration, not unrestricted access to protected values.
-            {
-                var readable=permissionManage.filterColumnPermissions(allFields,desensitizationList,datasetGroupInfoDTO.getId(),null);
-                fields=readable.stream().filter(f->Objects.equals(f.getId(),id)).toList();
-                if (ObjectUtils.isEmpty(fields)) {
-                    DEException.throwException(Translator.get("i18n_no_column_permission"));
-                }
-
-            }
+            // AUTH permits configuring policies, not bypassing the caller's own data policy.
+            fields=readableSelection(fields,allFields,desensitizationList,datasetGroupInfoDTO.getId());
             buildFieldName(sqlMap, fields);
             List<String> dsList = new ArrayList<>();
             for (Map.Entry<Long, DatasourceSchemaDTO> next : dsMap.entrySet()) {
@@ -955,6 +974,7 @@ public class DatasetDataManage {
 
         List<DatasetTableFieldDTO> allFields = new ArrayList<>();
         Long expectedDatasetId = null;
+        Long expectedChartId = null;
 
         for (Long id : ids) {
             DatasetTableFieldDTO field = datasetTableFieldManage.selectById(id);
@@ -976,6 +996,11 @@ public class DatasetDataManage {
             }
 
             requireFieldChart(field);
+            if(field.getChartId()!=null){
+                if(expectedChartId!=null&&!Objects.equals(expectedChartId,field.getChartId()))
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+                expectedChartId=field.getChartId();
+            }
             if (field.getChartId() != null) {
                 allFields.addAll(datasetTableFieldManage.getChartCalcFields(field.getChartId()));
             }
@@ -999,10 +1024,15 @@ public class DatasetDataManage {
 
         // 获取allFields
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-        fields = permissionManage.filterColumnPermissions(fields, desensitizationList, datasetGroupInfoDTO.getId(), null);
-        if (ObjectUtils.isEmpty(fields)) {
-            DEException.throwException(Translator.get("i18n_no_column_permission"));
-        }
+        Map<Long,DatasetTableFieldDTO> uniqueFields=new LinkedHashMap<>();
+        for(var candidate:allFields)if(candidate!=null&&candidate.getId()!=null)uniqueFields.putIfAbsent(candidate.getId(),candidate);
+        // An enum filter transmits real values back as predicates. Masked fields
+        // must not be used as selectors, sort keys or search predicates.
+        Set<Long> filterable=permissionManage.filterColumnPermissions(new ArrayList<>(uniqueFields.values()),
+                        desensitizationList,datasetGroupInfoDTO.getId(),null).stream()
+                .filter(f->!desensitizationList.containsKey(f.getDataeaseName())).map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        if(fields.isEmpty()||fields.stream().anyMatch(f->!filterable.contains(f.getId())))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
         buildFieldName(sqlMap, fields);
 
         List<String> dsList = new ArrayList<>();
@@ -1053,6 +1083,7 @@ public class DatasetDataManage {
                                 continue;
                             }
                             if (Objects.equals(datasetTableField.getDatasetGroupId(), datasetGroupInfoDTO.getId())) {
+                                requireFilterable(datasetTableField,filterable);
                                 filterRequest.getDatasetTableFieldList().add(datasetTableField);
                             }
                         }
@@ -1071,6 +1102,7 @@ public class DatasetDataManage {
                             }
                             filterRequest.setDatasetTableField(datasetTableField);
                             if (Objects.equals(datasetTableField.getDatasetGroupId(), datasetGroupInfoDTO.getId())) {
+                                requireFilterable(datasetTableField,filterable);
                                 extFilterList.add(filterRequest);
                             }
                         }
@@ -1088,6 +1120,7 @@ public class DatasetDataManage {
             } else {
                 field = datasetTableFieldManage.selectById(ids.get(1));
             }
+            requireFilterable(field,filterable);
             dto.setDatasetTableField(field);
             dto.setFieldId(field.getId() + "");
             dto.setIsTree(false);
@@ -1103,6 +1136,7 @@ public class DatasetDataManage {
             if (field == null) {
                 DEException.throwException(Translator.get("i18n_no_field"));
             }
+            requireFilterable(field,filterable);
             DeSortField deSortField = new DeSortField();
             BeanUtils.copyBean(deSortField, field);
             deSortField.setOrderDirection(request.getSort().equalsIgnoreCase("asc") ? "asc" : "desc");
@@ -1245,10 +1279,11 @@ public class DatasetDataManage {
         }
 
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-        fields = permissionManage.filterColumnPermissions(fields, desensitizationList, datasetGroupInfoDTO.getId(), null);
-        if (ObjectUtils.isEmpty(fields)) {
-            DEException.throwException(Translator.get("i18n_no_column_permission"));
-        }
+        fields=readableSelection(fields,allFields,desensitizationList,datasetGroupInfoDTO.getId());
+        // Raw hierarchy keys encode the original values. Do not construct a
+        // hierarchy from a masked field, even if the visible label is masked.
+        if(fields.stream().anyMatch(f->desensitizationList.containsKey(f.getDataeaseName())))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
         buildFieldName(sqlMap, fields);
 
         List<String> dsList = new ArrayList<>();
