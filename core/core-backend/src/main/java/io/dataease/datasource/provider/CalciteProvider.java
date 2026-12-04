@@ -742,15 +742,18 @@ public class CalciteProvider extends Provider {
         List<TableField> fieldList = new ArrayList<>();
         List<String[]> dataList = new LinkedList<>();
 
-        // schema
-        ResultSet resultSet = null;
-
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
-
-            Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null);
+        long started = System.nanoTime();
+        long acquired = started, executed = started, read = started;
+        boolean success = false;
+        // Close the result and statement before returning the connection to the pool.
+        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
+             Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null)) {
+            acquired = System.nanoTime();
+            if ("StarRocks".equalsIgnoreCase(value.getType())) statement.setFetchSize(2000);
+            ResultSet resultSet;
 
             if (CollectionUtils.isNotEmpty(datasourceRequest.getTableFieldWithValues())) {
-                LogUtil.info("execWithPreparedStatement sql: " + datasourceRequest.getQuery());
+
                 for (int i = 0; i < datasourceRequest.getTableFieldWithValues().size(); i++) {
                     try {
                         TableFieldWithValue parameter = datasourceRequest.getTableFieldWithValues().get(i);
@@ -772,17 +775,22 @@ public class CalciteProvider extends Provider {
                         } else {
                             ((PreparedStatement) statement).setObject(i + 1, valueObject, jdbcType);
                         }
-                        LogUtil.info("execWithPreparedStatement param[" + (i + 1) + "](" + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName() + "): " + datasourceRequest.getTableFieldWithValues().get(i).getValue());
+
                     } catch (SQLException e) {
-                        throw new SQLException(e.getMessage() + ". VALUE: " + datasourceRequest.getTableFieldWithValues().get(i).getValue().toString() + " , TARGET TYPE: " + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName());
+                        throw new SQLException("Unable to bind JDBC parameter " + (i + 1), e);
                     }
                 }
                 resultSet = ((PreparedStatement) statement).executeQuery();
             } else {
                 resultSet = statement.executeQuery(datasourceRequest.getQuery());
             }
-            fieldList = getField(resultSet, datasourceRequest);
-            dataList = getData(resultSet, datasourceRequest);
+            executed = System.nanoTime();
+            try (ResultSet rows = resultSet) {
+                fieldList = getField(rows, datasourceRequest);
+                dataList = getData(rows, datasourceRequest);
+            }
+            read = System.nanoTime();
+            success = true;
         } catch (SQLException e) {
             if (datasourceRequest.getExecutionDeadline() != null)
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
@@ -791,12 +799,12 @@ public class CalciteProvider extends Provider {
         } catch (Exception e) {
             DEException.throwException("Datasource connection exception: " + e.getMessage());
         } finally {
-            if (resultSet != null) {
-                try {
-                    resultSet.close();
-                } catch (SQLException e) {
-                    LogUtil.error(e);
-                }
+            if ("StarRocks".equalsIgnoreCase(value.getType())) {
+                LogUtil.info("StarRocks JDBC source=" + value.getId() + " success=" + success
+                        + " pool_ms=" + (acquired - started) / 1_000_000
+                        + " execute_ms=" + (executed >= acquired ? (executed - acquired) / 1_000_000 : -1)
+                        + " read_ms=" + (read >= executed ? (read - executed) / 1_000_000 : -1)
+                        + " rows=" + dataList.size() + " total_ms=" + (System.nanoTime() - started) / 1_000_000);
             }
         }
 
@@ -1003,13 +1011,19 @@ public class CalciteProvider extends Provider {
                 targetCharset = jdbcConfiguration.getTargetCharset();
             }
         }
-        List<String[]> list = new LinkedList<>();
+        List<String[]> list = new ArrayList<>();
         ResultSetMetaData metaData = rs.getMetaData();
         int columnCount = metaData.getColumnCount();
+        int[] types = new int[columnCount];
+        String[] typeNames = new String[columnCount];
+        for (int i = 0; i < columnCount; i++) {
+            types[i] = metaData.getColumnType(i + 1);
+            typeNames[i] = metaData.getColumnTypeName(i + 1);
+        }
         while (rs.next()) {
             String[] row = new String[columnCount];
             for (int j = 0; j < columnCount; j++) {
-                int columnType = metaData.getColumnType(j + 1);
+                int columnType = types[j];
                 switch (columnType) {
                     case Types.DATE:
                         if (rs.getDate(j + 1) != null) {
@@ -1029,7 +1043,7 @@ public class CalciteProvider extends Provider {
                         row[j] = bigDecimal == null ? null : bigDecimal.toString();
                         break;
                     default:
-                        String columnTypeName = metaData.getColumnTypeName(j + 1);
+                        String columnTypeName = typeNames[j];
                         if ("blob".equalsIgnoreCase(columnTypeName) || "bytea".equalsIgnoreCase(columnTypeName) || "binary".equalsIgnoreCase(columnTypeName) || "varbinary".equalsIgnoreCase(columnTypeName)) {
                             row[j] = readBinaryValue(rs, j + 1, columnTypeName);
                         } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
@@ -1383,9 +1397,12 @@ public class CalciteProvider extends Provider {
     private JdbcSchema createSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema, BasicDataSource dataSource) throws Exception {
         dataSource.setMaxWaitMillis(5 * 1000);
         dataSource.setTestWhileIdle(true);
-        dataSource.setTestOnBorrow(true);
-        dataSource.setTestOnReturn(true);
-        dataSource.setTimeBetweenEvictionRunsMillis(60 * 1000);
+        // StarRocks uses a remote FE. Avoid two extra network round trips per
+        // successful query; retain idle validation and bounded borrow timeout.
+        boolean starRocks = "StarRocks".equalsIgnoreCase(ds.getType());
+        dataSource.setTestOnBorrow(!starRocks);
+        dataSource.setTestOnReturn(!starRocks);
+        dataSource.setTimeBetweenEvictionRunsMillis((starRocks ? 30 : 60) * 1000);
         dataSource.setValidationQuery("select 1");
         dataSource.setValidationQueryTimeout(5);
         String databaseSchema;

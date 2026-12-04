@@ -97,6 +97,7 @@ public class ChartDataServer implements ChartDataApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartViewDTO getData(ChartViewDTO chartViewDTO) throws Exception {
+        long started = System.nanoTime();
         var securitySnapshot = queryPolicy.capture();
         boolean template = CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(chartViewDTO.getDataFrom());
         if (template) {
@@ -105,6 +106,7 @@ public class ChartDataServer implements ChartDataApi {
             guard.checkChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId(), false);
         }
         if (chartViewDTO.getChartExtRequest() != null) chartViewDTO.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
+        long authorized = System.nanoTime();
         try {
             // 从模板数据获取
             if (template) {
@@ -114,9 +116,16 @@ public class ChartDataServer implements ChartDataApi {
             } else {
                 DatasetUtils.viewDecode(chartViewDTO);
                 ChartViewDTO dto = chartDataManage.calcData(chartViewDTO);
+                long calculated = System.nanoTime();
                 DatasetUtils.viewEncode(dto);
                 chartDataManage.encodeData(dto);
+                long encoded = System.nanoTime();
                 queryPolicy.requireCurrent(securitySnapshot);
+                LogUtil.info("Chart query id=" + chartViewDTO.getId()
+                        + " authorize_ms=" + (authorized - started) / 1_000_000
+                        + " calculate_ms=" + (calculated - authorized) / 1_000_000
+                        + " encode_ms=" + (encoded - calculated) / 1_000_000
+                        + " recheck_ms=" + (System.nanoTime() - encoded) / 1_000_000);
                 return dto;
             }
         }  catch (Exception e) {

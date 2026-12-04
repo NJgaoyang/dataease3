@@ -46,56 +46,66 @@ public class ResourceAuthorizationService {
                 && !io.dataease.permission.util.V3UserUtil.getProxy().isProxy() && checkFor(actor, request);
     }
 
-    public boolean checkFor(Long userId, Long organizationId, BusiPerCheckDTO request) {
-        if (userId == null || organizationId == null) return false;
+    private EnterpriseIdentityContext.Identity resolveSubject(Long userId, Long organizationId) {
+        if (userId == null || organizationId == null) return null;
         UserEntity subject = users.findById(userId).orElse(null);
-        if (subject == null || !subject.isEnabled() || subject.isLocked()) return false;
+        if (subject == null || !subject.isEnabled() || subject.isLocked()) return null;
         boolean administrator = access.isSystemAdmin(userId);
-        if (!administrator && !access.hasOrganization(userId, organizationId)) return false;
-        EnterpriseIdentityContext.Identity actor = new EnterpriseIdentityContext.Identity(
-                userId, organizationId, administrator,
-                access.isOrganizationAdmin(userId, organizationId), null, true);
-        return checkFor(actor, request);
+        if (!administrator && !access.hasOrganization(userId, organizationId)) return null;
+        return new EnterpriseIdentityContext.Identity(userId, organizationId, administrator,
+                false, null, true);
+    }
+
+    public boolean checkFor(Long userId, Long organizationId, BusiPerCheckDTO request) {
+        var actor=resolveSubject(userId,organizationId);
+        return actor!=null&&checkFor(actor,request);
     }
 
     public PermissionValVO permissionFor(Long userId, Long organizationId, Long resourceId, BusiResourceEnum type) {
-        int weight = 0;
-        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.AUTH))) {
-            weight = AuthEnum.AUTH.getWeight();
-        } else if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.MANAGE))) {
-            weight = AuthEnum.MANAGE.getWeight();
-        } else if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.USER))) {
-            weight = AuthEnum.USER.getWeight();
-        } else if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.READ))) {
-            weight = AuthEnum.READ.getWeight();
+        var actor=resolveSubject(userId,organizationId);
+        var allowed=effectivePermissions(actor,type,resourceId,EnumSet.allOf(AuthEnum.class));
+        int weight=0;
+        for(AuthEnum permission:List.of(AuthEnum.AUTH,AuthEnum.MANAGE,AuthEnum.USER,AuthEnum.READ)){
+            if(allowed.contains(permission)){weight=permission.getWeight();break;}
         }
-
-        int ext = 0;
-        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.EXPORT))) ext += 1;
-        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.EXPORT_VIEW))) ext += 10;
-        if (checkFor(userId, organizationId, new BusiPerCheckDTO(resourceId, type, AuthEnum.EXPORT_DETAIL))) ext += 100;
-        return new PermissionValVO(weight, ext);
+        int ext=(allowed.contains(AuthEnum.EXPORT)?1:0)+(allowed.contains(AuthEnum.EXPORT_VIEW)?10:0)
+                +(allowed.contains(AuthEnum.EXPORT_DETAIL)?100:0);
+        return new PermissionValVO(weight,ext);
     }
 
     private boolean checkFor(EnterpriseIdentityContext.Identity actor, BusiPerCheckDTO request) {
-        if(request==null||request.getId()==null||request.getBusiEnum()==null||request.getAuthEnum()==null)return false;
-        // Retired menu IDs cannot be authorized through stale grants.
-        if(isRetiredMenu(type(request.getBusiEnum()),request.getId()))return false;
-        if(actor.systemAdmin())return true;
-        String type=type(request.getBusiEnum());
-        ResourceEntity resource=resources.findByResourceTypeAndResourceId(type,request.getId()).orElse(null);
-        if(resource==null||!inOrganization(resource,actor.organizationId()))return false;
-        // Ownership is valid only within the resource's organization.
-        if(Objects.equals(resource.getOwnerId(),actor.userId()))return true;
+        if(request==null||request.getAuthEnum()==null)return false;
+        return effectivePermissions(actor,request.getBusiEnum(),request.getId(),EnumSet.of(request.getAuthEnum()))
+                .contains(request.getAuthEnum());
+    }
+
+    /** Compute the requested grants in one traversal; no cross-request authorization cache. */
+    private EnumSet<AuthEnum> effectivePermissions(EnterpriseIdentityContext.Identity actor,BusiResourceEnum kind,
+                                                    Long id,EnumSet<AuthEnum> wanted){
+        var result=EnumSet.noneOf(AuthEnum.class);
+        if(actor==null||id==null||kind==null||isRetiredMenu(type(kind),id))return result;
+        if(actor.systemAdmin())return EnumSet.copyOf(wanted);
+        String key=type(kind);
+        ResourceEntity resource=resources.findByResourceTypeAndResourceId(key,id).orElse(null);
+        if(resource==null||!inOrganization(resource,actor.organizationId()))return result;
+        if(Objects.equals(resource.getOwnerId(),actor.userId()))return EnumSet.copyOf(wanted);
+        Set<Long> roleIds=new HashSet<>(memberships.roleIds(actor.userId(),actor.organizationId()));
         Set<Long> visited=new HashSet<>();
         ResourceEntity candidate=resource;
         while(candidate!=null&&inOrganization(candidate,actor.organizationId())&&visited.add(candidate.getResourceId())){
-            if(isRetiredMenu(type,candidate.getResourceId()))return false;
-            if(granted(candidate.getResourceId(),type,actor,request.getAuthEnum()))return true;
+            if(isRetiredMenu(key,candidate.getResourceId()))break;
+            for(var grant:grants.findByResourceTypeAndResourceId(key,candidate.getResourceId())){
+                if(!Objects.equals(grant.getOrganizationId(),actor.organizationId())
+                        &&!("menu".equals(key)&&grant.getOrganizationId()==null))continue;
+                if(!("USER".equals(grant.getSubjectType())&&Objects.equals(grant.getSubjectId(),actor.userId())
+                        ||"ROLE".equals(grant.getSubjectType())&&roleIds.contains(grant.getSubjectId())))continue;
+                for(AuthEnum permission:wanted)if(covers(grant,permission))result.add(permission);
+            }
+            if(result.containsAll(wanted))break;
             Long parent=candidate.getParentResourceId();
-            candidate=parent==null?null:resources.findByResourceTypeAndResourceId(type,parent).orElse(null);
+            candidate=parent==null?null:resources.findByResourceTypeAndResourceId(key,parent).orElse(null);
         }
-        return false;
+        return result;
     }
 
     private boolean inOrganization(ResourceEntity resource, Long organizationId) {
@@ -563,13 +573,6 @@ public class ResourceAuthorizationService {
         return Objects.equals(grant.getOrganizationId(),org)||grant.getOrganizationId()==null;
     }
 
-    private boolean granted(Long resourceId,String type,EnterpriseIdentityContext.Identity actor,AuthEnum requested){
-        List<Long> roleIds=memberships.roleIds(actor.userId(),actor.organizationId());
-        return grants.findByResourceTypeAndResourceId(type,resourceId).stream()
-                .filter(g->Objects.equals(g.getOrganizationId(),actor.organizationId()) || ("menu".equals(type)&&g.getOrganizationId()==null))
-                .anyMatch(g->("USER".equals(g.getSubjectType())&&Objects.equals(g.getSubjectId(),actor.userId())
-                        ||"ROLE".equals(g.getSubjectType())&&roleIds.contains(g.getSubjectId()))&&covers(g,requested));
-    }
     private boolean hasAnyAccess(ResourceEntity r,String type){return Arrays.stream(AuthEnum.values()).anyMatch(a->check(new BusiPerCheckDTO(r.getResourceId(),BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT)),a)));}
     private boolean covers(ResourceGrantEntity grant,AuthEnum requested){
         int weight=grant.getPermissionWeight();
