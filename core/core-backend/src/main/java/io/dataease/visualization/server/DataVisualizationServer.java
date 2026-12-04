@@ -389,6 +389,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
                 //  app 数据源 excel 表名映射
                 appCoreDatasourceVO.forEach(datasourceOld -> {
+                    resourceAuthorization.requireReferenceOrganization(BusiResourceEnum.DATASOURCE,datasourceOld.getSystemDatasourceId(),io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId());
+                    resourceAuthorization.require(new BusiPerCheckDTO(datasourceOld.getSystemDatasourceId(),BusiResourceEnum.DATASOURCE,AuthEnum.USER));
                     newDatasourceId.add(datasourceOld.getSystemDatasourceId());
                     // Excel 数据表明映射
                     if (StringUtils.isNotEmpty(datasourceOld.getConfiguration())) {
@@ -988,6 +990,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         newDv.setPid(request.getPid());
         newDv.setCreateTime(System.currentTimeMillis());
         newDv.setStatus(CommonConstants.DV_STATUS.UNPUBLISHED);
+        newDv.setContentId(UUID.randomUUID().toString());
         // 复制图表 chart_view
         chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.CORE);
         chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.SNAPSHOT);
@@ -996,7 +999,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         List<Tuple> viewList = queryFactory
                 .select(coreChartView.id, coreChartView.copyFrom)
                 .from(coreChartView)
-                .where(coreChartView.copyId.eq(copyId))
+                .where(coreChartView.copyId.eq(copyId).and(coreChartView.sceneId.eq(newDvId)))
                 .fetch();
         if (!CollectionUtils.isEmpty(viewList)) {
             String componentData = newDv.getComponentData();
@@ -1298,7 +1301,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         // 校验请求数据集均具备 READ 权限
         if (CollectionUtils.isNotEmpty(dsIds)) {
             for (Long dsId : dsIds) {
-                if (!corePermissionManage.checkAuth(new BusiPerCheckDTO(dsId, BusiResourceEnum.DATASET, AuthEnum.READ))) {
+                if (!corePermissionManage.checkAuth(new BusiPerCheckDTO(dsId, BusiResourceEnum.DATASET, AuthEnum.MANAGE))) {
                     denyVisualizationRead();
                 }
             }

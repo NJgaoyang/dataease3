@@ -121,6 +121,7 @@ public class VisualizationResourceGuard {
                 if (!Objects.equals(resource.getCreateBy(), String.valueOf(actor.userId()))
                         || !Objects.equals(resource.getOrgId(), actor.organizationId())) throw denied();
             } else {
+                if((permission==AuthEnum.MANAGE||permission==AuthEnum.AUTH)&&!Objects.equals(resource.getOrgId(),actor.organizationId()))throw denied();
                 authorization.require(new BusiPerCheckDTO(id, type, permission));
             }
         }
@@ -244,7 +245,7 @@ public class VisualizationResourceGuard {
         var stored=charts.findById(view.getId()).orElseThrow(VisualizationResourceGuard::denied);
         if(!matchesExportIdentity(request,stored.getId(),stored.getSceneId(),stored.getTableId()))throw denied();
         var resource=canvas(stored.getSceneId(),AuthEnum.READ);
-        if(!VisualizationUtils.canvasViewIds(resource.getComponentData()).contains(stored.getId()))throw denied();
+        if(resource.getStatus()==null||resource.getStatus()==0||!VisualizationUtils.canvasViewIds(resource.getComponentData()).contains(stored.getId()))throw denied();
         boolean detail="dataset".equalsIgnoreCase(request.getDownloadType());
         AuthEnum mode=detail?AuthEnum.EXPORT_DETAIL:AuthEnum.EXPORT_VIEW;
         var link=V3UserUtil.getLink();

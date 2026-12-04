@@ -15,9 +15,9 @@ read-only StarRocks test datasource. Never point first-start schema initializati
 | Built-in JDBC inputs | 11 local vendor JARs in `drivers/`; Maven MySQL/H2/SQLite dependencies; `VerifyJdbcDrivers.java` during `package.sh` | All 14 driver classes load, dependency graph has no duplicate driver families, vendor redistribution terms reviewed and each supported datasource is tested |
 | Build inputs | `bash scripts/verify-standalone-source.sh --release` (also called by package.sh after preparation) | Exit 0; source and frontend lockfiles verified; Maven dependencies checked during build |
 | Repeatable initialization | Extract the same production TAR into a clean directory and start against another empty MySQL 8 database; restart | Successful initialization and subsequent validation, no unexpected DDL |
-| Community regression | Local login, password rotation, dashboards, screens, datasets, datasource, spreadsheet and sharing | Expected behavior and no browser/backend errors |
+| Community regression | Local login, password rotation, dashboards, screens, datasets, datasource, sharing (spreadsheet is removed) | Expected behavior and no browser/backend errors |
 | Permission regression | Ordinary user, org admin, system admin, cross-org denial, revoked session, row/column masks, export and share revocation | Allowed requests succeed; forbidden requests fail; no stale data |
-| Lineage regression | StarRocks direct table, SQL, recursive CTE, conditional predicate, cross-catalog, shared XLSX formula | Correct verified origins, explicit unsupported states, no data execution |
+| Lineage regression | StarRocks table/view, dataset, chart, dashboard and screen relationships | Correct authorized resource relationships, no field-lineage UI or endpoints, no data execution |
 | Removed features | Plugin management and removed external login endpoints | Not exposed; original community login and built-in drivers still work |
 | Dependency review | mvn -f core/core-backend/pom.xml dependency:tree and dependency:analyze | Review reflective, JDBC and Spring dependencies manually before removal |
 
@@ -30,3 +30,12 @@ For reproducible release debugging, preserve `SOURCE-REVISION` from the extracte
 The standalone cache regression is Ehcache-only. Do not provide Redis or use the removed Redis regression entry points. The existing AI regression runner now invokes the standalone admission constructor; this does not certify retained AI or chart features until they run in the actual environment.
 
 Before resolving or compiling dependencies, review the source-closeout inventory in `SOURCE-CLOSEOUT.md` and run the whole-checkout source scan. If a retained community compatibility contract still references a removed implementation, correct that reference and repeat the scan. Do not reinstate external authentication or Redis merely to make an obsolete fixture compile.
+
+## Multi-user and query acceptance gates
+
+- Edit a dashboard without saving. Wait through multiple permission heartbeats and token refreshes. No silent navigation; a permission change blocks old data and allows identity-bound local draft recovery after revalidation. Check another account cannot restore that draft.
+- In two organizations, use the same role name and distinct data sources/datasets. Test direct IDs, folder moves, chart binding, copy, publish, application import/export, permission authoring and download tickets. Administrator writes must use the selected organization; owner/role/whitelist grants cannot cross it.
+- Compare ordinary users and admin for identical dashboard filters, drill-down, field enum and detail exports. Masked values cannot be used as unrestricted selector/sort/search keys. Row and column policy authorization does not grant raw unrestricted query access.
+- Anonymous links must be created by a restricted non-system-admin user. Existing administrator-created links must be revoked or recreated by a properly scoped account. Test revocation, expiry and unpublish against open viewers and outstanding downloads.
+- Compare Datart and DataEase on the same StarRocks FE, SQL, row count, filter and hardware: record cold/warm p50/p95 at 1, 5 and 20 concurrent users, pool wait, execution, read/serialization time, FE query count and heap. Do not certify a speed-up without measurements. Browser cancellation must discard obsolete results; check whether the JDBC driver actually stops the server query. Never share cached results between different permission identities.
+- Re-run package.sh and all backend/frontend tests locally, then inspect the above acceptance evidence before production rollout. No tests or benchmark are claimed passed by this checklist.

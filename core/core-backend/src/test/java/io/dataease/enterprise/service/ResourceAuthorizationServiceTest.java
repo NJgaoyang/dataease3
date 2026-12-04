@@ -141,6 +141,18 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void referenceCannotTargetOtherOrganizationOrFolderEvenForAdministrator(){
+        var dataset=resource(200L,null);
+        dataset.setLeaf(true);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,true,true,"s",true));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(()->service.requireReferenceOrganization(BusiResourceEnum.DATASET,200L,10L));
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.requireReferenceOrganization(BusiResourceEnum.DATASET,200L,11L));
+        dataset.setLeaf(false);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,()->service.requireReferenceOrganization(BusiResourceEnum.DATASET,200L,10L));
+    }
+
+    @Test
     void ownerCannotAccessResourceFromAnotherOrganization(){
         var dataset=resource(200L,null);
         dataset.setOwnerId(100L);

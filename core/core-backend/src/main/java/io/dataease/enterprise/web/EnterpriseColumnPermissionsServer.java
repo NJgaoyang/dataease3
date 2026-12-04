@@ -115,8 +115,8 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
         }
     }
 
-    private void requireManage(Long datasetId){authorization.require(new BusiPerCheckDTO(datasetId,BusiResourceEnum.DATASET,AuthEnum.AUTH));}
-    private void validateSubject(String type,Long id){String t=normalize(type);if(id==null)throw new IllegalArgumentException("授权对象不能为空");if("user".equals(t))users.form(id);else if("role".equals(t)){var role=roles.findById(id).orElseThrow();if(role.getOrganizationId()!=null)access.requireOrganizationAccess(role.getOrganizationId(),false);}else if("dept".equals(t))access.requireOrganizationAccess(id,false);else throw new IllegalArgumentException("未知授权对象类型");}
+    private void requireManage(Long datasetId){authorization.require(new BusiPerCheckDTO(datasetId,BusiResourceEnum.DATASET,AuthEnum.AUTH));authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,datasetId,io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId());}
+    private void validateSubject(String type,Long id){String t=normalize(type);if(id==null)throw new IllegalArgumentException("授权对象不能为空");Long org=io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId();if("user".equals(t)){access.requireUser(id);if(!access.hasOrganization(id,org))throw access.forbidden();}else if("role".equals(t)){var role=roles.findById(id).orElseThrow();if(role.getOrganizationId()!=null&&!Objects.equals(role.getOrganizationId(),org))throw access.forbidden();}else if("dept".equals(t)){if(!access.isDescendantOrSelf(org,id))throw access.forbidden();}else throw new IllegalArgumentException("未知授权对象类型");}
     private String subjectName(String type,Long id){if(id==null)return "";if("role".equals(type))return roles.findById(id).map(RoleEntity::getName).orElse("");if("user".equals(type))return users.form(id).getName();return organizations.findById(id).map(OrganizationEntity::getName).orElse("");}
     private String normalize(String value){String v=StringUtils.defaultString(value).trim().toLowerCase(Locale.ROOT);return "organization".equals(v)||"org".equals(v)?"dept":v;}
 }

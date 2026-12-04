@@ -127,6 +127,7 @@ public class EnterpriseExportSecurityService {
         switch(type){
             case "dataset" -> {
                 var request=JsonUtil.parseObject(task.getParams(),io.dataease.api.dataset.dto.DataSetExportRequest.class);
+                if(request!=null&&java.util.Objects.equals(task.getExportFrom(),request.getId()))authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,request.getId(),organizationId);
                 allowed=request!=null&&java.util.Objects.equals(task.getExportFrom(),request.getId())
                     &&authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(task.getExportFrom(), BusiResourceEnum.DATASET, AuthEnum.EXPORT));
             }
@@ -142,11 +143,13 @@ public class EnterpriseExportSecurityService {
                         ||!java.util.Objects.equals(chart.getSceneId(),parseLong(request.getDvId()))
                         ||!java.util.Objects.equals(chart.getTableId(),request.getViewInfo().getTableId()))break;
                 var canvas=canvases.findById(chart.getSceneId()).orElse(null);
-                if(canvas==null||Boolean.TRUE.equals(canvas.getDeleteFlag())
+                if(canvas==null||Boolean.TRUE.equals(canvas.getDeleteFlag())||canvas.getStatus()==null||canvas.getStatus()==0
+                        ||!java.util.Objects.equals(canvas.getOrgId(),organizationId)
                         ||!io.dataease.visualization.utils.VisualizationUtils.canvasViewIds(canvas.getComponentData()).contains(chartId))break;
                 BusiResourceEnum resourceType="dashboard".equals(canvas.getType())?BusiResourceEnum.PANEL:
                         "dataV".equals(canvas.getType())?BusiResourceEnum.SCREEN:null;
                 if(resourceType==null)break;
+                authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,chart.getTableId(),organizationId);
                 boolean detail="dataset".equalsIgnoreCase(request.getDownloadType());
                 AuthEnum required=detail?AuthEnum.EXPORT_DETAIL:AuthEnum.EXPORT_VIEW;
                 allowed=authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getSceneId(),resourceType,required))
