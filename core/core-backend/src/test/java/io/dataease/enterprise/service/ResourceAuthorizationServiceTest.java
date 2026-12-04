@@ -204,6 +204,56 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void systemAdminCannotQueryOrRegisterRetiredMenu() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
+        var request = new io.dataease.api.permissions.auth.dto.ResourcePermissionRequest();
+        request.setResourceType(BusiResourceEnum.MENU.getFlag());
+        request.setResourceIds(List.of(100L));
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.queryResourcePermission(request));
+        verify(grants, never()).findByResourceTypeAndResourceId("menu", 100L);
+
+        var creator = new io.dataease.api.permissions.auth.dto.BusiResourceCreator();
+        creator.setId(100L);
+        creator.setFlag("menu");
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.register(creator));
+        verify(resources, never()).save(any());
+
+        request.setResourceType(BusiResourceEnum.DATASET.getFlag());
+        assertThat(service.queryResourcePermission(request)).isEmpty();
+        verify(grants).findByResourceTypeAndResourceId("dataset", 100L);
+    }
+
+    @Test
+    void systemAdminCannotEditOrGrantRetiredMenu() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
+        var retired = resource(100L, null);
+        retired.setResourceType("menu");
+        when(resources.findByResourceTypeAndResourceId("menu", 100L)).thenReturn(Optional.of(retired));
+        var edit = new io.dataease.api.permissions.auth.dto.BusiResourceEditor();
+        edit.setId(100L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.edit(edit));
+        verify(resources, never()).save(any());
+
+        when(access.hasOrganization(301L, 10L)).thenReturn(true);
+        var item = new io.dataease.api.permissions.auth.vo.PermissionItem();
+        item.setId(100L);
+        item.setWeight(AuthEnum.MANAGE.getWeight());
+        item.setExt(0);
+        var editor = new io.dataease.api.permissions.auth.dto.SubjectPermissionEditor();
+        editor.setId(301L);
+        editor.setType(0);
+        editor.setFlag("menu");
+        editor.setOid(10L);
+        editor.setPermissions(List.of(item));
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.saveSubjectPermission(editor));
+        verify(grants, never()).save(any());
+    }
+
+    @Test
     void subjectPermissionDeltaRevokesOnlyExplicitlySubmittedGrant() {
         EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
         when(access.hasOrganization(301L, 10L)).thenReturn(true);

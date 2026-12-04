@@ -80,7 +80,7 @@ public class ResourceAuthorizationService {
     private boolean checkFor(EnterpriseIdentityContext.Identity actor, BusiPerCheckDTO request) {
         if(request==null||request.getId()==null||request.getBusiEnum()==null||request.getAuthEnum()==null)return false;
         // Retired menu IDs cannot be authorized through stale grants.
-        if(request.getBusiEnum()==BusiResourceEnum.MENU && Objects.equals(request.getId(),100L))return false;
+        if(isRetiredMenu(type(request.getBusiEnum()),request.getId()))return false;
         if(actor.systemAdmin())return true;
         String type=type(request.getBusiEnum());
         ResourceEntity resource=resources.findByResourceTypeAndResourceId(type,request.getId()).orElse(null);
@@ -129,6 +129,7 @@ public class ResourceAuthorizationService {
         String type=type(creator.getFlag());
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
         access.requireFreshActor(actor);
+        if(isRetiredMenu(type,creator.getId()))throw forbidden();
         if("menu".equals(type)&&!actor.systemAdmin())throw forbidden();
         ResourceEntity entity=resources.findByResourceTypeAndResourceId(type,creator.getId()).orElseGet(ResourceEntity::new);
         boolean existing=entity.getId()!=null;
@@ -509,14 +510,27 @@ public class ResourceAuthorizationService {
         }
         return weight>=requested.getWeight();
     }
-    private void requireManage(ResourceEntity resource){if(EnterpriseIdentityContext.require().systemAdmin())return;require(new BusiPerCheckDTO(resource.getResourceId(),BusiResourceEnum.valueOf(resource.getResourceType().toUpperCase(Locale.ROOT)),AuthEnum.MANAGE));}
+    private static boolean isRetiredMenu(String type, Long resourceId) {
+        return "menu".equals(type) && Objects.equals(resourceId, EnterpriseMenuBootstrap.REMOVED_SPREADSHEET_MENU);
+    }
+
+    private void requireManage(ResourceEntity resource){
+        BusiResourceEnum resourceType;
+        try { resourceType=BusiResourceEnum.valueOf(resource.getResourceType().toUpperCase(Locale.ROOT)); }
+        catch(IllegalArgumentException | NullPointerException e){throw forbidden();}
+        if(isRetiredMenu(type(resourceType),resource.getResourceId()))throw forbidden();
+        if(EnterpriseIdentityContext.require().systemAdmin())return;
+        require(new BusiPerCheckDTO(resource.getResourceId(),resourceType,AuthEnum.MANAGE));
+    }
 
     private boolean canAuthorize(String type,Long resourceId){
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
-        if(actor.systemAdmin())return true;
+        if(resourceId==null)return false;
         BusiResourceEnum resourceType;
         try{resourceType=BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT));}
-        catch(IllegalArgumentException e){return false;}
+        catch(IllegalArgumentException | NullPointerException e){return false;}
+        if(isRetiredMenu(type(resourceType),resourceId))return false;
+        if(actor.systemAdmin())return true;
         return check(new BusiPerCheckDTO(resourceId,resourceType,AuthEnum.AUTH));
     }
 
