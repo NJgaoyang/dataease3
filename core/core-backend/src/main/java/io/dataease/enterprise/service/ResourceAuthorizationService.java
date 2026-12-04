@@ -498,6 +498,7 @@ public class ResourceAuthorizationService {
     private boolean hasAnyAccess(ResourceEntity r,String type){return Arrays.stream(AuthEnum.values()).anyMatch(a->check(new BusiPerCheckDTO(r.getResourceId(),BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT)),a)));}
     private boolean covers(ResourceGrantEntity grant,AuthEnum requested){
         int weight=grant.getPermissionWeight();
+        if (!validWeight(weight) || !validExt(grant.getPermissionExt())) return false;
         if(requested==AuthEnum.EXPORT||requested==AuthEnum.EXPORT_VIEW||requested==AuthEnum.EXPORT_DETAIL){
             if(weight>=AuthEnum.AUTH.getWeight())return true;
             if(weight<=AuthEnum.READ.getWeight())return false;
@@ -530,7 +531,21 @@ public class ResourceAuthorizationService {
     }
     private Long scopeOrg(Long requested){Long org=requested==null?EnterpriseIdentityContext.require().organizationId():requested;access.requireOrganizationAccess(org,false);return org;}
     private void validateSubject(String subject,Long id,Long org){if("USER".equals(subject)){access.requireUser(id);if(!access.hasOrganization(id,org))throw forbidden();}else{RoleEntity role=access.requireRole(id);if(role.getOrganizationId()!=null&&!Objects.equals(role.getOrganizationId(),org))throw forbidden();}}
+    static boolean validWeight(int weight) {
+        return weight == 0 || Arrays.stream(AuthEnum.values()).anyMatch(a -> a.getWeight() == weight);
+    }
+    static boolean validExt(int ext) {
+        return ext >= 0 && ext <= 111 && ext % 10 <= 1 && ext / 10 % 10 <= 1 && ext / 100 <= 1;
+    }
     private void upsert(String type,Long resourceId,String subject,Long subjectId,Long org,int weight,int ext){
+        if (!validWeight(weight) || !validExt(ext)) throw invalid();
+        // Zero and read-only cannot carry an independent export grant.
+        if (weight <= AuthEnum.READ.getWeight()) ext = 0;
+        // The UI uses the same AUTH control across resource types.
+        if ("menu".equals(type) || "datasource".equals(type)) {
+            if (weight >= AuthEnum.EXPORT.getWeight() && weight < AuthEnum.MANAGE.getWeight()) throw invalid();
+            ext = 0;
+        }
         ResourceEntity resource=resources.findByResourceTypeAndResourceId(type,resourceId).orElseThrow(this::notFound);
         if(!inOrganization(resource,org))throw forbidden();
         var existing=grants.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndOrganizationId(type,resourceId,subject,subjectId,org);
@@ -546,7 +561,7 @@ public class ResourceAuthorizationService {
     private Set<Long> membershipsForRole(Long roleId,Long org){return new HashSet<>(users.findAll().stream().filter(u->(org==null||access.hasOrganization(u.getId(),org))&&memberships.roleIds(u.getId(),org).contains(roleId)).map(UserEntity::getId).toList());}
     private Optional<ResourceEntity> findByAnyType(Long id){for(BusiResourceEnum type:BusiResourceEnum.values()){Optional<ResourceEntity> r=resources.findByResourceTypeAndResourceId(type.name().toLowerCase(Locale.ROOT),id);if(r.isPresent())return r;}return Optional.empty();}
     private boolean isDescendant(ResourceEntity candidate,Long ancestor){Set<Long> seen=new HashSet<>();ResourceEntity current=candidate;while(current!=null&&seen.add(current.getResourceId())){if(Objects.equals(current.getResourceId(),ancestor))return true;Long parent=current.getParentResourceId();current=parent==null?null:resources.findByResourceTypeAndResourceId(current.getResourceType(),parent).orElse(null);}return false;}
-    private String subjectType(Integer type){return type!=null&&type==1?"ROLE":"USER";}
+    private String subjectType(Integer type){if(type==null||type<0||type>1)throw invalid();return type==1?"ROLE":"USER";}
     private String type(BusiResourceEnum type){return type.name().toLowerCase(Locale.ROOT);}
     private String type(String flag){if(StringUtils.isBlank(flag))throw invalid();try{return type(Integer.valueOf(flag));}catch(NumberFormatException e){try{return BusiResourceEnum.valueOf(flag.toUpperCase(Locale.ROOT)).name().toLowerCase(Locale.ROOT);}catch(Exception ex){throw invalid();}}}
     private String type(Integer flag){if(flag==null)throw invalid();return Arrays.stream(BusiResourceEnum.values()).filter(v->v.getFlag()==flag).findFirst().orElseThrow(this::invalid).name().toLowerCase(Locale.ROOT);}

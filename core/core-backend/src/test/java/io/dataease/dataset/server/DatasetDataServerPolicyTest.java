@@ -54,7 +54,7 @@ class DatasetDataServerPolicyTest {
         assertEquals(Map.of("data",List.of("result")),server.previewSql(request));
         var ordered=inOrder(policy,authorization,data);
         ordered.verify(policy).capture();
-        ordered.verify(authorization).require(any());
+        ordered.verify(authorization).require(argThat(p -> p.getId().equals(7L) && p.getBusiEnum() == io.dataease.constant.BusiResourceEnum.DATASOURCE && p.getAuthEnum() == io.dataease.constant.AuthEnum.USER));
         ordered.verify(data).previewSqlWithLog(request);
         ordered.verify(policy).requireCurrent(snapshot);
     }

@@ -74,6 +74,7 @@ public class MembershipService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireUser(userId);
         access.requireOrganization(orgId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         ensureOrgMember(userId, orgId);
         List<Long> roleIds = requestedRoleIds == null || requestedRoleIds.isEmpty()
@@ -92,6 +93,7 @@ public class MembershipService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireUser(userId);
         access.requireOrganization(orgId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         ensureOrgMember(userId, orgId);
         List<Long> next = requestedRoleIds == null ? List.of()
@@ -111,6 +113,8 @@ public class MembershipService {
     public void removeUserFromOrg(Long userId, Long orgId) {
         dataPolicyRevision.bump();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        access.requireUser(userId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         roleAssignments.findByUserId(userId).stream()
                 .filter(m -> Objects.equals(m.getOrganizationId(), orgId))
@@ -126,6 +130,7 @@ public class MembershipService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireUser(userId);
         access.requireOrganization(orgId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         ensureOrgMember(userId, orgId);
         ensureRoleAssignment(userId, orgId, roleId, false);

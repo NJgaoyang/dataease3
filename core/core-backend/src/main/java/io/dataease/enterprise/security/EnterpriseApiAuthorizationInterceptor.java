@@ -36,6 +36,9 @@ public class EnterpriseApiAuthorizationInterceptor implements HandlerInterceptor
             return true;
         }
         if(WhitelistUtils.match(request.getRequestURI()))return true;
+        if(V3UserUtil.getProxy().isProxy()){
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);return false;
+        }
         boolean explicitController = AnnotatedElementUtils.hasAnnotation(controllerType, EnterpriseEndpointAccess.class);
         DeApiPath apiPath=findApiPath(method);
         if(apiPath==null||apiPath.rt().getMenuId()<=0){

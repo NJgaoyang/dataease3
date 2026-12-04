@@ -39,6 +39,14 @@ class ResourceAuthorizationServiceTest {
     void clear(){EnterpriseIdentityContext.clear();}
 
     @Test
+    void grantEncodingAcceptsOnlyDeclaredWeightsAndDecimalBits(){
+        for(int weight : new int[]{0,1,2,4,5,6,7,9}) assertThat(ResourceAuthorizationService.validWeight(weight)).isTrue();
+        for(int weight : new int[]{-1,3,8,10,999}) assertThat(ResourceAuthorizationService.validWeight(weight)).isFalse();
+        for(int ext : new int[]{0,1,10,11,100,101,110,111}) assertThat(ResourceAuthorizationService.validExt(ext)).isTrue();
+        for(int ext : new int[]{-1,2,20,112,1000}) assertThat(ResourceAuthorizationService.validExt(ext)).isFalse();
+    }
+
+    @Test
     void parentRoleGrantIsInheritedWithinActiveOrganization(){
         ResourceEntity child=resource(200L,100L);
         ResourceEntity parent=resource(100L,null);
