@@ -52,7 +52,7 @@ public class VisualizationUtils {
                     }
                 }
                 case "Group" -> collectViewIds(component.path("propValue"), ids, includeQuery);
-                case "DeTabs" -> {
+                case "DeTabs", "DeScreen" -> {
                     JsonNode tabs = component.path("propValue");
                     if (tabs.isArray()) {
                         tabs.forEach(tab -> collectViewIds(tab.path("componentData"), ids, includeQuery));
@@ -132,7 +132,7 @@ public class VisualizationUtils {
                     }
                 }
                 case "Group" -> remapComponents(component.path("propValue"), ids);
-                case "DeTabs" -> {
+                case "DeTabs", "DeScreen" -> {
                     JsonNode tabs = component.path("propValue");
                     if (tabs.isArray()) tabs.forEach(tab -> remapComponents(tab.path("componentData"), ids));
                 }

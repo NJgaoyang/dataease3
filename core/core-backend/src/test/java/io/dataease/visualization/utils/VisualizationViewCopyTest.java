@@ -46,4 +46,19 @@ class VisualizationViewCopyTest {
         assertEquals("12", condition.path("valueSource").get(0).asText());
         assertEquals("12 120", root.get(1).path("propValue").asText());
     }
+    @Test void screenPagesAreIncludedInBothAuthorizationInventoryAndCopy() throws Exception {
+        String source = """
+                [{"component":"DeScreen","propValue":[{"componentData":[
+                    {"component":"UserView","id":"12"},
+                    {"component":"VQuery","id":"56","propValue":[{"checkedFields":["12"]}]}
+                ]}]}]
+                """;
+        assertEquals(java.util.Set.of(12L), VisualizationUtils.activeChartIds(source));
+        assertEquals(java.util.Set.of(12L,56L), VisualizationUtils.canvasViewIds(source));
+        String copied = VisualizationUtils.remapCanvasViewIds(source, Map.of(12L,99L,56L,77L));
+        assertEquals(java.util.Set.of(99L), VisualizationUtils.activeChartIds(copied));
+        assertEquals(java.util.Set.of(99L,77L), VisualizationUtils.canvasViewIds(copied));
+        var children = new ObjectMapper().readTree(copied).get(0).path("propValue").get(0).path("componentData");
+        assertEquals("99", children.get(1).path("propValue").get(0).path("checkedFields").get(0).asText());
+    }
 }
