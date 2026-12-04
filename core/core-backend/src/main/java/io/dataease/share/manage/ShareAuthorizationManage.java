@@ -25,6 +25,13 @@ public class ShareAuthorizationManage {
     private io.dataease.enterprise.repository.ResourceRepository communityResources;
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService communityAuthorization;
+    @Resource
+    private io.dataease.enterprise.security.EnterpriseAccessService access;
+
+    /** Anonymous links must use a restricted non-administrator account. */
+    public void requirePublicCreator(Long uid){
+        if(uid==null||access.isSystemAdmin(uid))deny();
+    }
 
     /** Management operations require a login identity, never a public-link identity. */
     public Long requireManage(Long resourceId) {
@@ -38,6 +45,7 @@ public class ShareAuthorizationManage {
     /** Recheck the stored creator, without changing the caller's authentication context. */
     public Long requireValidShare(XpackShare share) {
         if (share == null || share.getCreator() == null) deny();
+        requirePublicCreator(share.getCreator());
         DataVisualizationInfo resource = resource(share.getResourceId());
         int type = "dashboard".equals(resource.getType()) ? 1 : 2;
         if (!Objects.equals(share.getType(), type)) deny();

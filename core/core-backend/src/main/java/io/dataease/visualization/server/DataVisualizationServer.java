@@ -109,6 +109,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Resource
     private CoreChartViewRepository coreChartViewRepository;
     @Resource
+    private SnapshotCoreChartViewRepository snapshotCoreChartViewRepository;
+    @Resource
     private DataVisualizationInfoRepository dataVisualizationInfoRepository;
 
     @Resource
@@ -303,6 +305,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     private DataVisualizationInfo requireVisualizationPermission(Long id, AuthEnum permission) {
         return resourceGuard.canvas(id, permission);
+    }
+
+    private void requireCanvasDatasetReferences(Long scene,Long org,boolean draft){
+        Set<Long> datasets=new HashSet<>();
+        if(draft)snapshotCoreChartViewRepository.findBySceneId(scene).forEach(chart->{if(chart.getTableId()!=null&&chart.getTableId()>0)datasets.add(chart.getTableId());});
+        else coreChartViewRepository.findBySceneId(scene).forEach(chart->{if(chart.getTableId()!=null&&chart.getTableId()>0)datasets.add(chart.getTableId());});
+        for(Long id:datasets){
+            resourceGuard.dataset(id,AuthEnum.READ);
+            resourceAuthorization.requireReferenceOrganization(BusiResourceEnum.DATASET,id,org);
+        }
     }
 
     private DataVisualizationInfo requireVisualizationDraftAccess(Long id) {
@@ -771,7 +783,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void updatePublishStatus(DataVisualizationBaseRequest request) {
-        requireVisualizationDraftAccess(request.getId());
+        if(request==null)throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var stored=requireVisualizationDraftAccess(request.getId());
         if (request == null || request.getId() == null || StringUtils.isBlank(request.getName())
                 || request.getStatus() == null || request.getStatus() < CommonConstants.DV_STATUS.UNPUBLISHED
                 || request.getStatus() > CommonConstants.DV_STATUS.SAVED_UNPUBLISHED) {
@@ -780,6 +793,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
         visualizationDraftManage.lockAndCheck(request);
         Long dvId = request.getId();
         Integer status = request.getStatus();
+        if(status==CommonConstants.DV_STATUS.PUBLISHED)
+            requireCanvasDatasetReferences(dvId,stored.getOrgId(),true);
         if (status == CommonConstants.DV_STATUS.PUBLISHED
                 && snapshotDataVisualizationInfoRepository.findSnapshotDvInfoEntity(dvId, null).isEmpty()) {
             throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
@@ -952,7 +967,14 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String copy(DataVisualizationBaseRequest request) {
+        if(request==null||StringUtils.isBlank(request.getName()))
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DataVisualizationInfo original = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
+        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.require();
+        if(!Objects.equals(original.getOrgId(),actor.organizationId())||!"leaf".equals(original.getNodeType()))
+            throw DEException.of(ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        requireCanvasDatasetReferences(original.getId(),actor.organizationId(),false);
+        requireCanvasDatasetReferences(original.getId(),actor.organizationId(),true);
         rootFolderCreatePermissionManage.check(request.getPid(), destinationType(original.getType()));
         Long sourceDvId = request.getId(); //源仪表板ID
         Long newDvId = IDUtils.snowID(); //目标仪表板ID
@@ -965,6 +987,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         newDv.setId(newDvId);
         newDv.setPid(request.getPid());
         newDv.setCreateTime(System.currentTimeMillis());
+        newDv.setStatus(CommonConstants.DV_STATUS.UNPUBLISHED);
         // 复制图表 chart_view
         chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.CORE);
         chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.SNAPSHOT);

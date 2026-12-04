@@ -155,6 +155,8 @@ public class XpackShareManage {
             exists.forEach(item -> shareTicketManage.deleteByShare(item.getUuid()));
             return;
         }
+        // Existing links may always be closed; new anonymous links require a restricted creator.
+        shareAuthorizationManage.requirePublicCreator(userId);
         XpackShare xpackShare = new XpackShare();
         xpackShare.setId(IDUtils.snowID());
         xpackShare.setVisitorPermissions(0);

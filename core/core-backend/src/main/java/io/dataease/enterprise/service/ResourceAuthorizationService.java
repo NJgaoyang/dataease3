@@ -115,6 +115,12 @@ public class ResourceAuthorizationService {
 
     public void require(BusiPerCheckDTO request){if(!check(request))throw forbidden();}
 
+    public void requireReferenceOrganization(BusiResourceEnum kind,Long id,Long organizationId){
+        if(kind==null||kind==BusiResourceEnum.MENU||id==null||id<=0||organizationId==null)throw forbidden();
+        var resource=resources.findByResourceTypeAndResourceId(type(kind),id).orElseThrow(this::notFound);
+        if(!resource.isLeaf()||!Objects.equals(resource.getOrganizationId(),organizationId))throw forbidden();
+    }
+
     @Transactional
     public void register(BusiResourceCreator creator) {
         dataPolicyRevision.bump();
