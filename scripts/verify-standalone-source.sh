@@ -32,6 +32,8 @@ assert_absent "Removed Redis implementation is still referenced by Java sources"
 assert_absent "Removed external identity persistence is still referenced" -n -E 'UserIdentityEntity|UserIdentityRepository|core_user_identity' -- ':(glob)**/src/main/**/*.java'
 # Keep removed spreadsheet functionality out without rejecting ordinary Excel import/export.
 assert_absent "Removed spreadsheet implementation is still referenced" -n -E 'CommunitySpreadsheet(Content)?(Entity|Repository|Service|Server)|@univerjs/|/community/spreadsheet' -- '*.java' '*.ts' '*.vue' ':(glob)**/package.json' ':(glob)**/package-lock.json'
+# Field-level lineage was retired; preserve SQL authorization and resource-level lineage.
+assert_absent "Removed field lineage implementation is still referenced" -n -E 'ChartFieldLineage|ExcelFormulaLineageService|ExcelFormulaReferences|ExcelWorkbookLineage|PhysicalLineageService|SqlFieldLineageService|SqlProjectionIndex|SqlProjectionLineage|LineageProjectionIndexEntity|StarRocksColumnCatalog|core_lineage_projection_index' -- '*.java' '*.ts' '*.vue' '*.sql' 'scripts/test-standalone-lineage.sh'
 # Reject fixed legacy roots in production sources and runtime configuration.
 assert_absent "Legacy fixed DataEase runtime path is still referenced" -n -E '/opt/dataease3[.]0|"dataease3[.]0"' -- ':(glob)**/src/main/**/*.java' ':(glob)**/src/main/**/application*.yml' ':(glob)**/src/main/**/logback*.xml' 'distribution/conf/*.yml' 'distribution/bin/*.sh'
 for file in distribution/conf/application.yml distribution/conf/jvm.options distribution/conf/logback-spring.xml; do

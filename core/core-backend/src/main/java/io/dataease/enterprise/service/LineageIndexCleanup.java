@@ -25,14 +25,6 @@ public class LineageIndexCleanup {
                 LIMIT 500
                 """,before);
         jdbc.update("""
-                DELETE FROM core_lineage_projection_index
-                WHERE updated_at<? OR NOT EXISTS (
-                  SELECT 1 FROM core_dataset_table t WHERE t.id=core_lineage_projection_index.input_id
-                    AND t.dataset_group_id=core_lineage_projection_index.dataset_id
-                    AND t.datasource_id=core_lineage_projection_index.datasource_id AND t.type='sql')
-                LIMIT 500
-                """,before);
-        jdbc.update("""
                 DELETE FROM core_lineage_input_index
                 WHERE updated_at<? OR NOT EXISTS (
                   SELECT 1 FROM core_dataset_table t WHERE t.id=core_lineage_input_index.input_id

@@ -44,3 +44,7 @@
 
 不使用虚构的依赖锁或手写占位 DDL；不得指向生产数据库进行首次初始化。
 仅以实际构建、启动及验收结果作为正式发布的判断依据。
+
+## Retired field-level lineage
+
+The standalone implementation retains resource relationships (physical tables/views, datasets, charts, dashboards and screens), not SQL projections or workbook formula lineage. The old derived projection index is no longer created or updated. Existing databases are not automatically modified to drop that unused table; removing it is an explicit database maintenance decision. Preserve SQL expression validation and ordinary Excel datasource import/export.

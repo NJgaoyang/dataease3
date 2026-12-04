@@ -6,7 +6,7 @@ read-only StarRocks test datasource. Never point first-start schema initializati
 | Step | Procedure | Required evidence |
 | --- | --- | --- |
 | Source scope | bash scripts/verify-standalone-source.sh | Exit 0; inspect any missing-input notices |
-| Offline lineage smoke | bash scripts/test-standalone-lineage.sh | JDK 21; 8 SQL-template and 15 Excel checks pass; no external dependencies |
+| Offline lineage smoke | bash scripts/test-standalone-lineage.sh | JDK 21; 8 SQL-template checks pass; no external dependencies |
 | Resolve frontend locks | `package.sh` prepares missing locks automatically; `bash scripts/generate-frontend-locks.sh --check` | Both locks match package manifests; review and commit for reproducibility |
 | Check locks | bash scripts/generate-frontend-locks.sh --check | Exit 0 |
 | Build and test | `bash package.sh` | SDK/backend test reports, frontend build, production tar and checksum; no metadata database needed during build |
@@ -58,3 +58,5 @@ Additional gates:
 - Copy dashboard and screen with nested groups/tabs, multiple filter bindings and literal text that happens to equal a chart ID; validate linkage, jump, filter values and destination permissions.
 - During the undo/redo suppression window, edit a dashboard and trigger security recovery; confirm the draft is durable before navigation and a failed write prevents navigation.
 - With reuse enabled, compare different users/orgs/sessions/revisions and parameter types; verify the actual SQL and independently returned results. Cancel a leading query with a concurrent follower, cancel before pool acquisition, and ensure the follower either completes independently or observes its own cancellation.
+
+Field-level lineage services, projection cache entity, workbook/formula scanners and their tests have been removed. Fresh schemas do not create the old derived projection table. Existing installations may retain an unused old table; no automatic destructive DDL is executed. Ordinary Excel datasource import/export and SQL field authorization are not removed.

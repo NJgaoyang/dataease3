@@ -81,7 +81,6 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureResourceOrganizationColumn(lockConnection);
                 ensureVariableScopeColumn(lockConnection);
                 ensureLineageInputIndex(lockConnection);
-                ensureLineageProjectionIndex(lockConnection);
                 ensureLineageGraphIndex(lockConnection);
                 ensureDataPolicyRevision(lockConnection);
                 ensureSecurityColumn(lockConnection,"core_mfa_challenge","failed_attempts","INT NOT NULL DEFAULT 0");
@@ -188,22 +187,6 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                       references_json LONGTEXT NOT NULL,
                       updated_at BIGINT NOT NULL,
                       INDEX idx_lineage_input_dataset(dataset_id)
-                    )
-                    """);
-        }
-    }
-
-    private static void ensureLineageProjectionIndex(Connection connection)throws SQLException{
-        try(Statement statement=connection.createStatement()){
-            statement.executeUpdate("""
-                    CREATE TABLE IF NOT EXISTS core_lineage_projection_index (
-                      input_id BIGINT NOT NULL PRIMARY KEY,
-                      dataset_id BIGINT NOT NULL,
-                      datasource_id BIGINT NOT NULL,
-                      sql_digest VARCHAR(64) NOT NULL,
-                      snapshot_json LONGTEXT NOT NULL,
-                      updated_at BIGINT NOT NULL,
-                      INDEX idx_lineage_projection_dataset(dataset_id)
                     )
                     """);
         }
