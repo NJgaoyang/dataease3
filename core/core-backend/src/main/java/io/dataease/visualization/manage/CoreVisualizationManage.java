@@ -186,18 +186,24 @@ public class CoreVisualizationManage {
 
     @XpackInteract(value = "visualizationResourceTree", before = false)
     public void move(DataVisualizationBaseRequest request) {
-        if (!request.getMoveFromUpdate()) {
-            DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
-            BeanUtils.copyBean(visualizationInfo, request);
-            if (ObjectUtils.isEmpty(visualizationInfo.getId())) {
-                DEException.throwException("resource not exist");
+        if (!Boolean.TRUE.equals(request.getMoveFromUpdate())) {
+            var core = dataVisualizationInfoRepository.lockForSave(request.getId()).orElseThrow(CoreVisualizationManage::missingResource);
+            var snapshot = snapshotDataVisualizationInfoRepository.findById(core.getId()).orElseThrow(CoreVisualizationManage::missingResource);
+            if(request.getPid()==null)throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            core.setPid(request.getPid());
+            snapshot.setPid(request.getPid());
+            if(StringUtils.isNotBlank(request.getName())){
+                core.setName(request.getName());
+                snapshot.setName(request.getName());
             }
-            visualizationInfo.setUpdateTime(System.currentTimeMillis());
-            SnapshotDataVisualizationInfo snapshotVisualizationInfo = new SnapshotDataVisualizationInfo();
-            BeanUtils.copyBean(snapshotVisualizationInfo, visualizationInfo);
-            coreOptRecentManage.saveOpt(visualizationInfo.getId(), OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION, OptConstants.OPT_TYPE.UPDATE);
-            dataVisualizationInfoRepository.saveAndFlush(visualizationInfo);
-            snapshotDataVisualizationInfoRepository.saveAndFlush(snapshotVisualizationInfo);
+            long now=System.currentTimeMillis();
+            String editor=String.valueOf(V3UserUtil.getUid());
+            core.setUpdateTime(now);core.setUpdateBy(editor);
+            snapshot.setUpdateTime(now);snapshot.setUpdateBy(editor);
+            syncCatalog(core);
+            dataVisualizationInfoRepository.saveAndFlush(core);
+            snapshotDataVisualizationInfoRepository.saveAndFlush(snapshot);
+            coreOptRecentManage.saveOpt(core.getId(), OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION, OptConstants.OPT_TYPE.UPDATE);
         }
     }
 
@@ -242,22 +248,53 @@ public class CoreVisualizationManage {
         visualizationInfo.setUpdateTime(System.currentTimeMillis());
         visualizationInfo.setUpdateBy(uid.toString());
         visualizationInfo.setVersion(3);
-        // 更新镜像
-        SnapshotDataVisualizationInfo snapshotVisualizationInfo = new SnapshotDataVisualizationInfo();
-        BeanUtils.copyBean(snapshotVisualizationInfo, visualizationInfo);
-        snapshotDataVisualizationInfoRepository.saveAndFlush(snapshotVisualizationInfo);
-        // 更新主表名称
-        DataVisualizationInfo coreVisualizationInfo = new DataVisualizationInfo();
-        coreVisualizationInfo.setId(visualizationInfo.getId());
-        coreVisualizationInfo.setStatus(visualizationInfo.getStatus());
-        coreVisualizationInfo.setPid(visualizationInfo.getPid());
-        coreVisualizationInfo.setContentId(visualizationInfo.getContentId());
-        coreVisualizationInfo.setName(visualizationInfo.getName());
+        // Patch the stored draft and published metadata. Never merge a sparse
+        // client entity over the published canvas or overwrite its identity.
+        DataVisualizationInfo coreVisualizationInfo = dataVisualizationInfoRepository.lockForSave(visualizationInfo.getId())
+                .orElseThrow(CoreVisualizationManage::missingResource);
+        SnapshotDataVisualizationInfo snapshotVisualizationInfo = snapshotDataVisualizationInfoRepository
+                .findById(visualizationInfo.getId()).orElseThrow(CoreVisualizationManage::missingResource);
+        patchDraft(snapshotVisualizationInfo, visualizationInfo);
+        if(visualizationInfo.getStatus()!=null)coreVisualizationInfo.setStatus(visualizationInfo.getStatus());
+        if(visualizationInfo.getPid()!=null)coreVisualizationInfo.setPid(visualizationInfo.getPid());
+        if(visualizationInfo.getContentId()!=null)coreVisualizationInfo.setContentId(visualizationInfo.getContentId());
+        if(visualizationInfo.getName()!=null)coreVisualizationInfo.setName(visualizationInfo.getName());
         coreVisualizationInfo.setUpdateTime(System.currentTimeMillis());
         coreVisualizationInfo.setUpdateBy(uid.toString());
         coreVisualizationInfo.setVersion(3);
+        syncCatalog(coreVisualizationInfo);
+        snapshotDataVisualizationInfoRepository.saveAndFlush(snapshotVisualizationInfo);
         dataVisualizationInfoRepository.saveAndFlush(coreVisualizationInfo);
         coreOptRecentManage.saveOpt(visualizationInfo.getId(), OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION, OptConstants.OPT_TYPE.UPDATE);
+    }
+
+    static void patchDraft(SnapshotDataVisualizationInfo target, DataVisualizationInfo patch) {
+        if(patch.getName()!=null)target.setName(patch.getName());
+        if(patch.getPid()!=null)target.setPid(patch.getPid());
+        if(patch.getLevel()!=null)target.setLevel(patch.getLevel());
+        if(patch.getCanvasStyleData()!=null)target.setCanvasStyleData(patch.getCanvasStyleData());
+        if(patch.getComponentData()!=null)target.setComponentData(patch.getComponentData());
+        if(patch.getMobileLayout()!=null)target.setMobileLayout(patch.getMobileLayout());
+        if(patch.getStatus()!=null)target.setStatus(patch.getStatus());
+        if(patch.getSelfWatermarkStatus()!=null)target.setSelfWatermarkStatus(patch.getSelfWatermarkStatus());
+        if(patch.getSort()!=null)target.setSort(patch.getSort());
+        if(patch.getRemark()!=null)target.setRemark(patch.getRemark());
+        if(patch.getContentId()!=null)target.setContentId(patch.getContentId());
+        target.setUpdateBy(patch.getUpdateBy());
+        target.setUpdateTime(patch.getUpdateTime());
+        target.setVersion(3);
+    }
+
+    private void syncCatalog(DataVisualizationInfo stored) {
+        BusiResourceEnum type;
+        if("dashboard".equals(stored.getType()))type=BusiResourceEnum.PANEL;
+        else if("dataV".equals(stored.getType()))type=BusiResourceEnum.SCREEN;
+        else throw missingResource();
+        communityCatalog.recordPersisted(type,stored.getId(),stored.getPid(),stored.getName(),"leaf".equals(stored.getNodeType()),false);
+    }
+
+    private static DEException missingResource(){
+        return DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
     }
 
     private boolean isTopNode(Long pid) {

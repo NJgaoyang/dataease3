@@ -65,9 +65,17 @@ public class LineageService {
         if(term.length()>128)throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         String scope="datasets:"+term;
         long after=decodeCursor(cursor,scope);
-        // Scan bounded keyset pages; the cursor advances past inaccessible rows as well.
-        var candidates=jdbc.query("SELECT id,name FROM core_dataset_group WHERE node_type='dataset' AND id>? AND LOCATE(?,COALESCE(name,''))>0 ORDER BY id LIMIT 301",
-                (r,i)->new Option(r.getString(1),r.getString(2)),after,term.isEmpty()?"":term);
+        // Apply the active organization boundary before pagination; still check
+        // individual ACLs because membership alone does not grant dataset access.
+        var actor=EnterpriseIdentityContext.require();
+        String query="SELECT g.id,g.name FROM core_dataset_group g WHERE g.node_type='dataset' AND g.id>? AND LOCATE(?,COALESCE(g.name,''))>0";
+        var args=new ArrayList<Object>(List.of(after,term));
+        if(!actor.systemAdmin()){
+            query+=" AND EXISTS (SELECT 1 FROM core_resource r WHERE r.resource_type='dataset' AND r.resource_id=g.id AND r.org_id=?)";
+            args.add(actor.organizationId());
+        }
+        var candidates=jdbc.query(query+" ORDER BY g.id LIMIT 301",
+                (r,i)->new Option(r.getString(1),r.getString(2)),args.toArray());
         var visible=new ArrayList<Option>();
         int count=Math.min(300,candidates.size());
         for(int i=0;i<count;i++){

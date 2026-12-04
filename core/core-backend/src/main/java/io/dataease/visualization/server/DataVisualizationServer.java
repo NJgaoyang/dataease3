@@ -803,8 +803,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
     public void updateBase(DataVisualizationBaseRequest request) {
         requireVisualizationDraftAccess(request.getId());
         if (request.getId() != null) {
-            visualizationDraftManage.lock(request.getId());
-            coreVisualizationManage.innerEdit(BeanUtils.copyBean(new DataVisualizationInfo(), request));
+            var saved=visualizationDraftManage.lock(request.getId());
+            if(request.getPid()!=null&&!Objects.equals(saved.getPid(),request.getPid()))
+                rootFolderCreatePermissionManage.check(request.getPid(),destinationType(saved.getType()));
+            // Base metadata updates must not publish drafts or replace canvas data.
+            DataVisualizationInfo patch=new DataVisualizationInfo();
+            patch.setId(saved.getId());
+            patch.setName(request.getName());
+            patch.setPid(request.getPid());
+            patch.setRemark(request.getRemark());
+            coreVisualizationManage.innerEdit(patch);
         } else {
             DEException.throwException("Id can not be null");
         }
