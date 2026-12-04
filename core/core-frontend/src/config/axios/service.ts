@@ -574,8 +574,12 @@ const showMsg = (msg: string, id: string) => {
     autofocus: false,
     showClose: false
   })
-    .then(() => {
-      window['cross-permission-' + id]
+    .then(async () => {
+      const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+      if (!(await preserveEditorDraft())) {
+        ElMessage.error('本地草稿保存失败，当前编辑内容仍保留，请重试。')
+        return
+      }
       window.location.reload()
     })
     .catch(() => {
