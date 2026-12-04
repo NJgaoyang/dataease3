@@ -116,7 +116,7 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
                 .filter(p->request.getEnable()==null||p.isEnabled()==request.getEnable())
                 .filter(p->StringUtils.isBlank(request.getAuthTargetType())||p.getSubjectType().equals(normalize(request.getAuthTargetType())))
                 .filter(p->request.getAuthTargetIds()==null||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
-                .map(this::toDto).toList();
+                .map(policy -> toDto(policy, false)).toList();
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
@@ -140,11 +140,15 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
     }
 
     private DataSetRowPermissionsTreeDTO toDto(RowPolicyEntity entity){
+        return toDto(entity, true);
+    }
+
+    private DataSetRowPermissionsTreeDTO toDto(RowPolicyEntity entity, boolean includeSubjectName){
         DataSetRowPermissionsTreeDTO dto=new DataSetRowPermissionsTreeDTO();dto.setId(entity.getId());dto.setDatasetId(entity.getDatasetId());dto.setEnable(entity.isEnabled());
         dto.setAuthTargetType(entity.getSubjectType());dto.setAuthTargetId(entity.getSubjectId());dto.setExpressionTree(entity.getExpressionTree());
         dto.setWhiteListUser(entity.getWhitelistUser());dto.setWhiteListRole(entity.getWhitelistRole());dto.setWhiteListDept(entity.getWhitelistOrg());
         dto.setExportData(entity.isExportData());dto.setUpdateTime(entity.getUpdatedAt());dto.setTree(JsonUtil.parseObject(entity.getExpressionTree(),DatasetRowPermissionsTreeObj.class));
-        dto.setAuthTargetName(subjectName(entity.getSubjectType(),entity.getSubjectId()));return dto;
+        if(includeSubjectName)dto.setAuthTargetName(subjectName(entity.getSubjectType(),entity.getSubjectId()));return dto;
     }
     private void validateWhitelist(String type, String json) {
         if (StringUtils.isBlank(json)) return;

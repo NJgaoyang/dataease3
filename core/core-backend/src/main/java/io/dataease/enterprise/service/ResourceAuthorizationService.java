@@ -584,6 +584,7 @@ public class ResourceAuthorizationService {
     private void flatten(ResourceVO node,List<ResourceItemVO> out){ResourceItemVO item=new ResourceItemVO();item.setId(node.getId());item.setName(node.getName());out.add(item);if(node.getChildren()!=null)node.getChildren().forEach(c->flatten(c,out));}
     private Set<Long> membershipsForRole(Long roleId,Long org){return new HashSet<>(users.findAll().stream().filter(u->(org==null||access.hasOrganization(u.getId(),org))&&memberships.roleIds(u.getId(),org).contains(roleId)).map(UserEntity::getId).toList());}
     private Optional<ResourceEntity> findByAnyType(Long id){
+        if(id==null)return Optional.empty();
         ResourceEntity match=null;
         for(BusiResourceEnum kind:BusiResourceEnum.values()){
             String key=type(kind);

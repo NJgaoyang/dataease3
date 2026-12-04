@@ -88,6 +88,7 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
 
     @Override
     public PermissionValVO queryAuth(Long id){
+        if(id==null)return new PermissionValVO(0,0);
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.get();
         Long userId=null;
         Long organizationId=null;

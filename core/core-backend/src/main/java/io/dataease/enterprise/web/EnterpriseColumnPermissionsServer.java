@@ -76,13 +76,17 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
                 .filter(p->request.getEnable()==null||p.isEnabled()==request.getEnable())
                 .filter(p->StringUtils.isBlank(request.getAuthTargetType())||p.getSubjectType().equals(normalize(request.getAuthTargetType())))
                 .filter(p->request.getAuthTargetIds()==null||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
-                .map(this::toDto).toList();
+                .map(policy -> toDto(policy, false)).toList();
     }
 
     private DataSetColumnPermissionsDTO toDto(ColumnPolicyEntity entity){
+        return toDto(entity, true);
+    }
+
+    private DataSetColumnPermissionsDTO toDto(ColumnPolicyEntity entity, boolean includeSubjectName){
         DataSetColumnPermissionsDTO dto=new DataSetColumnPermissionsDTO();dto.setId(entity.getId());dto.setDatasetId(entity.getDatasetId());dto.setEnable(entity.isEnabled());
         dto.setAuthTargetType(entity.getSubjectType());dto.setAuthTargetId(entity.getSubjectId());dto.setPermissions(entity.getPermissions());dto.setWhiteListUser(entity.getWhitelistUser());
-        dto.setUpdateTime(entity.getUpdatedAt());dto.setAuthTargetName(subjectName(entity.getSubjectType(),entity.getSubjectId()));return dto;
+        dto.setUpdateTime(entity.getUpdatedAt());if(includeSubjectName)dto.setAuthTargetName(subjectName(entity.getSubjectType(),entity.getSubjectId()));return dto;
     }
     private void validatePolicy(DataSetColumnPermissionsDTO dto) {
         if (dto.getPermissions().length() > 1048576) throw new IllegalArgumentException("列权限配置过大");

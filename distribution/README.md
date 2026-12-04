@@ -145,7 +145,7 @@ target/
 
 ### 可复现构建及本地验证
 
-首次生成依赖锁：在仓库根目录执行 `bash scripts/generate-frontend-locks.sh`，审核并提交两个 package-lock.json。锁文件缺失时 package.sh 默认先生成缺失锁，再通过 npm ci 安装；设置 DATAEASE_REQUIRE_LOCKS=1 可禁止临时解析依赖。已存在的锁文件不会被自动改写。生成或更新依赖锁后建议提交审核过的锁文件，以便其他构建机器复现相同依赖。
+首次生成依赖锁：在仓库根目录执行 `bash scripts/generate-frontend-locks.sh`，审核并提交两个 package-lock.json。生产打包要求两个锁文件均已存在且与依赖清单一致；缺失时 package.sh 会直接失败，不在打包过程中临时解析依赖。生成或更新依赖锁后必须提交审核过的锁文件，以便其他构建机器复现相同依赖。
 
 完整生命周期验证仍需在独立 MySQL 8 测试库与 StarRocks 只读测试环境中进行，包括首次安装、登录、权限隔离、查询及导出、重启与数据库断开恢复。不要使用生产库进行破坏性测试。
 
