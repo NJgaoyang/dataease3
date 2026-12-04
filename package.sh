@@ -80,12 +80,8 @@ for name in "${BUILTIN_DRIVER_NAMES[@]}"; do
 done
 echo "[1/6] prepare frontend dependencies"
 if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
-  if [[ "${DATAEASE_REQUIRE_LOCKS:-0}" == 1 ]]; then
-    echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
-    exit 1
-  fi
-  echo "Warning: creating missing frontend lockfiles; commit both files to reproduce this dependency set" >&2
-  bash "$ROOT/scripts/generate-frontend-locks.sh" --missing-only
+  echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
+  exit 1
 fi
 bash "$ROOT/scripts/verify-standalone-source.sh" --release
 (cd "$FRONT" && npm ci --include=dev --no-audit --no-fund)

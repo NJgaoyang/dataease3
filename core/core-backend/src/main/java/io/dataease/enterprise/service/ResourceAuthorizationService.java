@@ -90,6 +90,7 @@ public class ResourceAuthorizationService {
         Set<Long> visited=new HashSet<>();
         ResourceEntity candidate=resource;
         while(candidate!=null&&inOrganization(candidate,actor.organizationId())&&visited.add(candidate.getResourceId())){
+            if(isRetiredMenu(type,candidate.getResourceId()))return false;
             if(granted(candidate.getResourceId(),type,actor,request.getAuthEnum()))return true;
             Long parent=candidate.getParentResourceId();
             candidate=parent==null?null:resources.findByResourceTypeAndResourceId(type,parent).orElse(null);
@@ -511,7 +512,7 @@ public class ResourceAuthorizationService {
         return weight>=requested.getWeight();
     }
     private static boolean isRetiredMenu(String type, Long resourceId) {
-        return "menu".equals(type) && Objects.equals(resourceId, EnterpriseMenuBootstrap.REMOVED_SPREADSHEET_MENU);
+        return "menu".equals(type) && resourceId != null && EnterpriseMenuBootstrap.RETIRED_MENUS.contains(resourceId);
     }
 
     private void requireManage(ResourceEntity resource){

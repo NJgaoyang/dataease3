@@ -30,6 +30,8 @@ assert_absent "Removed external authentication implementation is still reference
 assert_absent "Removed SAML runtime is still referenced" -n -E 'org\.opensaml|<artifactId>opensaml-' -- ':(glob)**/src/main/**/*.java' ':(glob)**/pom.xml'
 assert_absent "Removed Redis implementation is still referenced by Java sources" -n -E 'org\.springframework\.data\.redis|io\.lettuce\.core|redis\.clients\.jedis|RedisCacheImpl|RedisCacheListener' -- '*.java'
 assert_absent "Removed external identity persistence is still referenced" -n -E 'UserIdentityEntity|UserIdentityRepository|core_user_identity' -- ':(glob)**/src/main/**/*.java'
+# Keep removed spreadsheet functionality out without rejecting ordinary Excel import/export.
+assert_absent "Removed spreadsheet implementation is still referenced" -n -E 'CommunitySpreadsheet(Content)?(Entity|Repository|Service|Server)|@univerjs/|/community/spreadsheet' -- '*.java' '*.ts' '*.vue' ':(glob)**/package.json' ':(glob)**/package-lock.json'
 # Reject fixed legacy roots in production sources and runtime configuration.
 assert_absent "Legacy fixed DataEase runtime path is still referenced" -n -E '/opt/dataease3[.]0|"dataease3[.]0"' -- ':(glob)**/src/main/**/*.java' ':(glob)**/src/main/**/application*.yml' ':(glob)**/src/main/**/logback*.xml' 'distribution/conf/*.yml' 'distribution/bin/*.sh'
 for file in distribution/conf/application.yml distribution/conf/jvm.options distribution/conf/logback-spring.xml; do

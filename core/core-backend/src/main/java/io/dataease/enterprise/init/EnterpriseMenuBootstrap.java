@@ -30,8 +30,9 @@ public class EnterpriseMenuBootstrap implements ApplicationRunner {
     public static final long EMAIL = 920009L;
     public static final long AUTHENTICATION = 920010L;
     public static final long LINEAGE = 920012L;
-    private static final long REMOVED_PLUGIN_MENU = 28L;
+    public static final long REMOVED_PLUGIN_MENU = 28L;
     public static final long REMOVED_SPREADSHEET_MENU = 100L;
+    public static final java.util.Set<Long> RETIRED_MENUS = java.util.Set.of(REMOVED_PLUGIN_MENU, REMOVED_SPREADSHEET_MENU);
     public static final java.util.Set<Long> EXCLUDED_EXTENSION_MENUS = java.util.Set.of(AUDIT, SECURITY, SESSION, EMAIL, AUTHENTICATION, REMOVED_PLUGIN_MENU, REMOVED_SPREADSHEET_MENU);
 
     private final CoreMenuRepository menus;

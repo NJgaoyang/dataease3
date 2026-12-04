@@ -38,6 +38,11 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments args){
         List<CoreMenu> all=menus.findAll();
         Map<Long,CoreMenu> byId=new HashMap<>();all.forEach(m->byId.put(m.getId(),m));
+        // Retired product menus must never be recreated by startup seeding.
+        for (Long id : RETIRED_MENUS) {
+            grants.findByResourceTypeAndResourceId("menu", id).forEach(grants::delete);
+            resources.findByResourceTypeAndResourceId("menu", id).ifPresent(resources::delete);
+        }
         for(CoreMenu menu:all)register(menu);
         for(OrganizationEntity org:organizations.findAll()) initializeOrganization(org.getId());
     }
@@ -91,6 +96,7 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
     }
 
     private void register(CoreMenu menu){
+        if (RETIRED_MENUS.contains(menu.getId())) return;
         ResourceEntity resource=resources.findByResourceTypeAndResourceId("menu",menu.getId()).orElseGet(ResourceEntity::new);
         if(resource.getId()==null){resource.setId(IDUtils.snowID());resource.setCreatedAt(System.currentTimeMillis());}
         resource.setResourceType("menu");resource.setResourceId(menu.getId());resource.setParentResourceId(menu.getPid()==null||menu.getPid()==0?null:menu.getPid());
@@ -109,6 +115,7 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
     }
 
     private void grant(RoleEntity role,Long orgId,Long menuId,int permission){
+        if (RETIRED_MENUS.contains(menuId)) return;
         Optional<ResourceGrantEntity> current=grants.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndOrganizationId("menu",menuId,"ROLE",role.getId(),orgId);
         if(current.isPresent())return;
         ResourceGrantEntity grant=new ResourceGrantEntity();

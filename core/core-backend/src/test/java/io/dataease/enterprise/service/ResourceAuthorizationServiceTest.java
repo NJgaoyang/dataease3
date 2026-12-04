@@ -204,6 +204,38 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void retiredPluginMenuCannotBeAuthorizedOrRegistered() {
+        var request = new BusiPerCheckDTO(28L, BusiResourceEnum.MENU, AuthEnum.AUTH);
+        assertThat(service.check(request)).isFalse();
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
+        assertThat(service.check(request)).isFalse();
+        var query = new io.dataease.api.permissions.auth.dto.ResourcePermissionRequest();
+        query.setResourceType(BusiResourceEnum.MENU.getFlag());
+        query.setResourceIds(List.of(28L));
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.queryResourcePermission(query));
+        var creator = new io.dataease.api.permissions.auth.dto.BusiResourceCreator();
+        creator.setId(28L);
+        creator.setFlag("menu");
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.register(creator));
+        verify(resources, never()).save(any());
+        verify(grants, never()).findByResourceTypeAndResourceId("menu", 28L);
+    }
+
+    @Test
+    void retiredMenuCannotSupplyInheritedGrants() {
+        var child = resource(201L, 28L);
+        child.setResourceType("menu");
+        var parent = resource(28L, null);
+        parent.setResourceType("menu");
+        when(resources.findByResourceTypeAndResourceId("menu", 201L)).thenReturn(Optional.of(child));
+        when(resources.findByResourceTypeAndResourceId("menu", 28L)).thenReturn(Optional.of(parent));
+        assertThat(service.check(new BusiPerCheckDTO(201L, BusiResourceEnum.MENU, AuthEnum.READ))).isFalse();
+        verify(grants, never()).findByResourceTypeAndResourceId("menu", 28L);
+    }
+
+    @Test
     void systemAdminCannotQueryOrRegisterRetiredMenu() {
         EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
         var request = new io.dataease.api.permissions.auth.dto.ResourcePermissionRequest();
