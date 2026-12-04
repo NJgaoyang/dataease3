@@ -357,7 +357,7 @@ public class DatasetDataManage {
     public Long getDatasetCountWithWhere(Long datasetGroupId) {
         try {
             DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getForCount(datasetGroupId);
-            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
+            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(datasetGroupInfoDTO.getId(), null);
             String sql = (String) sqlMap.get("sql");
 
             // 获取allFields
@@ -400,7 +400,7 @@ public class DatasetDataManage {
             WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
             Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
             String replaceSql = provider.rebuildSQL(SQLProvider.createQuerySQL(sqlMeta, false, false, false), sqlMeta, crossDs, dsMap);
-            return getDatasetTotal(datasetGroupInfoDTO, replaceSql, null);
+            return countQuery(datasetGroupInfoDTO, replaceSql, sqlMap);
         } catch (DEException e) {
             throw e;
         } catch (Exception e) {
@@ -410,6 +410,10 @@ public class DatasetDataManage {
 
     public Long getDatasetTotal(DatasetGroupInfoDTO datasetGroupInfoDTO, String s, ChartExtRequest request) throws Exception {
         Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, request);
+        return countQuery(datasetGroupInfoDTO, s, sqlMap);
+    }
+
+    private Long countQuery(DatasetGroupInfoDTO datasetGroupInfoDTO, String s, Map<String, Object> sqlMap) throws Exception {
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         boolean crossDs = datasetGroupInfoDTO.getIsCross();
         String sql;
@@ -787,7 +791,7 @@ public class DatasetDataManage {
             }
             DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getDatasetGroupInfoDTO(datasetGroupId, null);
 
-            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, new ChartExtRequest());
+            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(datasetGroupInfoDTO.getId(), new ChartExtRequest());
             String sql = (String) sqlMap.get("sql");
 
             allFields.addAll(datasetGroupInfoDTO.getAllFields());
@@ -959,7 +963,7 @@ public class DatasetDataManage {
             }
             datasetGroupInfoDTO = datasetQueryManage.getDatasetGroupInfoDTO(datasetGroupId, null);
 
-            sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, new ChartExtRequest());
+            sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(datasetGroupInfoDTO.getId(), new ChartExtRequest());
             String sql = (String) sqlMap.get("sql");
 
             allFields.addAll(datasetGroupInfoDTO.getAllFields());
@@ -1194,7 +1198,7 @@ public class DatasetDataManage {
         }
         DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getDatasetGroupInfoDTO(datasetGroupId, null);
 
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, new ChartExtRequest());
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(datasetGroupInfoDTO.getId(), new ChartExtRequest());
         String sql = (String) sqlMap.get("sql");
 
         allFields.addAll(datasetGroupInfoDTO.getAllFields());

@@ -381,7 +381,7 @@ public class DatasetGroupManage {
             for (UnionDTO unionDTO : union) {
                 DatasetTableDTO currentDs = unionDTO.getCurrentDs();
                 CoreDatasetTable coreDatasetTable = datasetTableManage.selectById(currentDs.getId());
-                if (coreDatasetTable != null && isCreate) {
+                if (tableIds.contains(currentDs.getId()) || (coreDatasetTable != null && (isCreate || !Objects.equals(coreDatasetTable.getDatasetGroupId(), datasetGroupId)))) {
                     DEException.throwException(Translator.get("i18n_table_duplicate"));
                 }
                 currentDs.setDatasetGroupId(datasetGroupId);
@@ -408,6 +408,9 @@ public class DatasetGroupManage {
 
             for (DatasetTableFieldDTO datasetTableFieldDTO : allFields) {
                 DatasetTableFieldDTO dto = datasetTableFieldManage.selectById(datasetTableFieldDTO.getId());
+                if (datasetTableFieldDTO.getChartId() != null || fieldIds.contains(datasetTableFieldDTO.getId()) || (dto != null && (dto.getChartId() != null || !Objects.equals(dto.getDatasetGroupId(), datasetGroupId)))) {
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_no_dataset_permission");
+                }
                 if (ObjectUtils.isEmpty(dto)) {
                     if (Objects.equals(datasetTableFieldDTO.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                         for (DatasetTableFieldDTO fieldDTO : unionFields) {
@@ -438,6 +441,7 @@ public class DatasetGroupManage {
                     datasetTableFieldDTO.setDataeaseName(dto.getDataeaseName());
                     datasetTableFieldDTO.setFieldShortName(dto.getFieldShortName());
                 }
+                datasetTableFieldDTO.setDatasetGroupId(datasetGroupId);
                 datasetTableFieldDTO = datasetTableFieldManage.save(datasetTableFieldDTO);
                 fieldIds.add(datasetTableFieldDTO.getId());
             }

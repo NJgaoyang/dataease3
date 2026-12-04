@@ -36,7 +36,7 @@ public class DatasetDataServer implements DatasetDataApi {
     }
 
     private void requireDatasource(Long id) {
-        requireResource(id, io.dataease.constant.BusiResourceEnum.DATASOURCE, io.dataease.constant.AuthEnum.READ);
+        requireResource(id, io.dataease.constant.BusiResourceEnum.DATASOURCE, io.dataease.constant.AuthEnum.USER);
     }
 
     private void requireDataset(Long id, io.dataease.constant.AuthEnum mode) {

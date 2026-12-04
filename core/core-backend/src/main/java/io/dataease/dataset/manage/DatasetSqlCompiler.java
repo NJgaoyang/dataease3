@@ -59,6 +59,8 @@ public class DatasetSqlCompiler {
     private EngineConfigManage engineConfigManage;
     @Resource
     private CorePermissionManage corePermissionManage;
+    @Resource
+    private DatasetQueryManage datasetQueryManage;
     @Autowired(required = false)
     private PluginManageApi pluginManage;
     @Autowired(required = false)
@@ -122,6 +124,22 @@ public class DatasetSqlCompiler {
     }
 
     public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource, boolean isFromDataSet) throws Exception {
+        return compileUnion(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet, false);
+    }
+
+    // Only a persisted dataset loaded by the server may use delegated datasource access.
+    public Map<String, Object> getUnionSQLForStoredDataset(Long datasetId, ChartExtRequest request) throws Exception {
+        if (datasetId == null || !corePermissionManage.checkAuth(new BusiPerCheckDTO(datasetId, BusiResourceEnum.DATASET, AuthEnum.READ))) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_no_dataset_permission");
+        }
+        DatasetGroupInfoDTO stored = datasetQueryManage.getForCount(datasetId);
+        if (stored == null || !"dataset".equalsIgnoreCase(stored.getNodeType())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_no_dataset_permission");
+        }
+        return compileUnion(stored, request, null, request == null, true);
+    }
+
+    private Map<String, Object> compileUnion(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource, boolean isFromDataSet, boolean storedDataset) throws Exception {
         Map<Long, DatasourceSchemaDTO> dsMap = new LinkedHashMap<>();
         // 获取所有字段，将dataeaseName赋值给currentField中的dataeaseName
         List<DatasetTableFieldDTO> allFields = dataTableInfoDTO.getAllFields();
@@ -155,7 +173,7 @@ public class DatasetSqlCompiler {
             if (dsMap.containsKey(datasetTable.getDatasourceId())) {
                 schema = dsMap.get(datasetTable.getDatasourceId()).getSchemaAlias();
             } else {
-                schema = putObj2Map(dsMap, datasetTable, isCross, coreDatasource);
+                schema = putObj2Map(dsMap, datasetTable, isCross, coreDatasource, storedDataset);
             }
             SQLObj table = getUnionTable(datasetTable, tableInfo, schema, i, filterParameters(chartExtRequest, currentDs.getId()), isFromDataSet, isCross, dsMap, tableFieldWithValues);
             if (i == 0) {
@@ -210,7 +228,7 @@ public class DatasetSqlCompiler {
             checkedFields.addAll(fields);
             // 获取child的fields和union
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues, storedDataset);
             }
         }
         // build sql
@@ -340,7 +358,7 @@ public class DatasetSqlCompiler {
                                  List<UnionParamDTO> unionList, List<DatasetTableFieldDTO> checkedFields,
                                  Map<Long, DatasourceSchemaDTO> dsMap, ChartExtRequest chartExtRequest,
                                  boolean isCross, List<DatasetTableFieldDTO> allFields,
-                                 List<TableFieldWithValue> tableFieldWithValues) throws Exception {
+                                 List<TableFieldWithValue> tableFieldWithValues, boolean storedDataset) throws Exception {
         for (int i = 0; i < childrenDs.size(); i++) {
             int index = unionList.size() + 1;
 
@@ -352,7 +370,7 @@ public class DatasetSqlCompiler {
             if (dsMap.containsKey(datasetTable.getDatasourceId())) {
                 schema = dsMap.get(datasetTable.getDatasourceId()).getSchemaAlias();
             } else {
-                schema = putObj2Map(dsMap, datasetTable, isCross);
+                schema = putObj2Map(dsMap, datasetTable, isCross, null, storedDataset);
             }
             SQLObj table = getUnionTable(datasetTable, tableInfo, schema, index, filterParameters(chartExtRequest, datasetTable.getId()), chartExtRequest == null, isCross, dsMap, tableFieldWithValues);
 
@@ -404,7 +422,7 @@ public class DatasetSqlCompiler {
             unionToParent.setCurrentSQLObj(table);
             unionList.add(unionToParent);
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues, storedDataset);
             }
         }
     }
@@ -534,10 +552,13 @@ public class DatasetSqlCompiler {
     }
 
     public String putObj2Map(Map<Long, DatasourceSchemaDTO> dsMap, DatasetTableDTO ds, boolean isCross, CoreDatasource coreDatasource) {
-        // 通过datasource id校验数据源权限
-        BusiPerCheckDTO dto = new BusiPerCheckDTO(ds.getDatasourceId(), BusiResourceEnum.DATASOURCE, AuthEnum.READ);
-        boolean checked = corePermissionManage.checkAuth(dto);
-        if (!checked) {
+        return putObj2Map(dsMap, ds, isCross, coreDatasource, false);
+    }
+
+    private String putObj2Map(Map<Long, DatasourceSchemaDTO> dsMap, DatasetTableDTO ds, boolean isCross, CoreDatasource coreDatasource, boolean storedDataset) {
+        // Draft SQL requires explicit datasource use; saved datasets delegate only their own SQL.
+        BusiPerCheckDTO dto = new BusiPerCheckDTO(ds.getDatasourceId(), BusiResourceEnum.DATASOURCE, AuthEnum.USER);
+        if (!storedDataset && !corePermissionManage.checkAuth(dto)) {
             DEException.throwException(Translator.get("i18n_no_datasource_permission"));
         }
 

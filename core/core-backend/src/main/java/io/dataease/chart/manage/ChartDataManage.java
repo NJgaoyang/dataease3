@@ -117,7 +117,7 @@ public class ChartDataManage {
 
         ChartExtRequest chartExtRequest = new ChartExtRequest();
         chartExtRequest.setUser(userId);
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(dataset, chartExtRequest);
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(dataset.getId(), chartExtRequest);
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         DatasourceUtils.checkDsStatus(dsMap);
         boolean crossDs = dataset.getIsCross();
@@ -471,7 +471,7 @@ public class ChartDataManage {
         chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);
         fieldCustomFilter = chartFilterTreeService.charReplace(fieldCustomFilter);
         // 获取dsMap,union sql
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(table, chartExtRequest);
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(table.getId(), chartExtRequest);
         String sql = (String) sqlMap.get("sql");
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         boolean crossDs = table.getIsCross();
@@ -868,7 +868,7 @@ public class ChartDataManage {
         }
 
         // 获取dsMap,union sql
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(table, null);
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(table.getId(), null);
         String sql = (String) sqlMap.get("sql");
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         List<String> dsList = new ArrayList<>();

@@ -55,7 +55,7 @@ public class TemplatePreviewRegistry {
         var row = new TemplatePreviewEntity();
         row.setSceneId(sceneId); row.setUserId(owner.uid()); row.setOrganizationId(owner.org());
         row.setSessionFamily(owner.family()); row.setExpiresAt(now + LIFETIME);
-        row.setChartIds(JsonUtil.toJSONString(chartIds)); row.setConsumed(false);
+        row.setChartIds(Objects.requireNonNull(JsonUtil.toJSONString(chartIds)).toString()); row.setConsumed(false);
         previews.saveAndFlush(row);
     }
 

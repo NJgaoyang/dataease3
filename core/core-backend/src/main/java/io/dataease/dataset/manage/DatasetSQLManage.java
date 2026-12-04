@@ -20,6 +20,10 @@ public class DatasetSQLManage {
     @Resource
     private DatasetSqlCompiler datasetSqlCompiler;
 
+    public Map<String, Object> getUnionSQLForStoredDataset(Long datasetId, ChartExtRequest request) throws Exception {
+        return datasetSqlCompiler.getUnionSQLForStoredDataset(datasetId, request);
+    }
+
     public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest) throws Exception {
         return datasetSqlCompiler.getUnionSQLForEdit(dataTableInfoDTO, chartExtRequest);
     }
