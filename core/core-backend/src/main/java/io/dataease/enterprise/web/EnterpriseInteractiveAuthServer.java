@@ -40,13 +40,16 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
         this.organizations=organizations;this.menus=menus;this.menuPermissions=menuPermissions;this.access=access;
     }
 
-    @Override public List<Long> menuIds(){return menus.findAll().stream().filter(m->!Boolean.TRUE.equals(m.getAuth())||menuPermissions.canRead(m.getId())).map(CoreMenu::getId).toList();}
+    @Override public List<Long> menuIds(){return menus.findAll().stream()
+            .filter(m->!io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(m.getId()))
+            .filter(m->!Boolean.TRUE.equals(m.getAuth())||menuPermissions.canRead(m.getId())).map(CoreMenu::getId).toList();}
 
     @Override
     public List<BusiNodeVO> resource(BusiNodeRequest request){
         BusiResourceEnum type=resourceType(request==null?null:request.getBusiFlag());
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
         List<ResourceEntity> visible=resources.findByResourceTypeOrderByNameAsc(type.name().toLowerCase(Locale.ROOT)).stream()
+                .filter(r->type!=BusiResourceEnum.MENU||!io.dataease.enterprise.init.EnterpriseMenuBootstrap.RETIRED_MENUS.contains(r.getResourceId()))
                 .filter(r->actor.systemAdmin()||authorization.check(new BusiPerCheckDTO(r.getResourceId(),type,AuthEnum.READ))).toList();
         Map<Long,BusiNodeVO> mapped=new LinkedHashMap<>();
         for(ResourceEntity r:visible)mapped.put(r.getResourceId(),node(r,authorization.permissionFor(actor.userId(),actor.organizationId(),r.getResourceId(),type)));
@@ -97,12 +100,15 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
             organizationId=V3UserUtil.getLink().orgId();
         }
         if(userId==null||organizationId==null)return new PermissionValVO(0,0);
+        BusiResourceEnum match=null;
         for(BusiResourceEnum type:BusiResourceEnum.values()){
+            if(type==BusiResourceEnum.MENU&&io.dataease.enterprise.init.EnterpriseMenuBootstrap.RETIRED_MENUS.contains(id))continue;
             if(resources.findByResourceTypeAndResourceId(type.name().toLowerCase(Locale.ROOT),id).isPresent()){
-                return authorization.permissionFor(userId,organizationId,id,type);
+                if(match!=null)return new PermissionValVO(0,0);
+                match=type;
             }
         }
-        return new PermissionValVO(0,0);
+        return match==null?new PermissionValVO(0,0):authorization.permissionFor(userId,organizationId,id,match);
     }
 
     @Override
@@ -136,6 +142,8 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
         dataPolicyRevision.bump();
         access.requireFreshActor(EnterpriseIdentityContext.require());
         if(request==null||request.getOid()==null)return;
+        var actor=EnterpriseIdentityContext.require();
+        if(!actor.systemAdmin()&&!Objects.equals(actor.organizationId(),request.getOid()))throw access.forbidden();
         access.requireOrganizationAccess(request.getOid(),true);
         RoleEntity admin=roles.findByOrganizationIdOrderByBuiltInDescNameAsc(request.getOid()).stream()
                 .filter(r->r.getTypeCode()==EnterpriseRoles.ORG_ADMIN).findFirst().orElseThrow();

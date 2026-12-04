@@ -531,7 +531,7 @@ public class ResourceAuthorizationService {
         try{resourceType=BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT));}
         catch(IllegalArgumentException | NullPointerException e){return false;}
         if(isRetiredMenu(type(resourceType),resourceId))return false;
-        if(actor.systemAdmin())return true;
+        if(actor.systemAdmin())return resources.findByResourceTypeAndResourceId(type(resourceType),resourceId).isPresent();
         return check(new BusiPerCheckDTO(resourceId,resourceType,AuthEnum.AUTH));
     }
 
@@ -546,7 +546,14 @@ public class ResourceAuthorizationService {
                 .anyMatch(r->!"menu".equals(r.getResourceType())&&canAuthorize(r.getResourceType(),r.getResourceId()));
         if(!canDelegate)throw forbidden();
     }
-    private Long scopeOrg(Long requested){Long org=requested==null?EnterpriseIdentityContext.require().organizationId():requested;access.requireOrganizationAccess(org,false);return org;}
+    private Long scopeOrg(Long requested){
+        var actor=EnterpriseIdentityContext.require();
+        Long org=requested==null?actor.organizationId():requested;
+        // A menu grant in the active organization is not delegation authority in another organization.
+        if(org==null||(!actor.systemAdmin()&&!Objects.equals(org,actor.organizationId())))throw forbidden();
+        access.requireOrganizationAccess(org,false);
+        return org;
+    }
     private void validateSubject(String subject,Long id,Long org){if("USER".equals(subject)){access.requireUser(id);if(!access.hasOrganization(id,org))throw forbidden();}else{RoleEntity role=access.requireRole(id);if(role.getOrganizationId()!=null&&!Objects.equals(role.getOrganizationId(),org))throw forbidden();}}
     static boolean validWeight(int weight) {
         return weight == 0 || Arrays.stream(AuthEnum.values()).anyMatch(a -> a.getWeight() == weight);
@@ -576,7 +583,19 @@ public class ResourceAuthorizationService {
     private ResourceVO resource(ResourceEntity entity,boolean disabled){ResourceVO vo=new ResourceVO();vo.setId(entity.getResourceId());vo.setName(entity.getName());vo.setLeaf(entity.isLeaf());vo.setExtraFlag(entity.getExtraFlag());vo.setDisabled(disabled);vo.setChildren(new ArrayList<>());return vo;}
     private void flatten(ResourceVO node,List<ResourceItemVO> out){ResourceItemVO item=new ResourceItemVO();item.setId(node.getId());item.setName(node.getName());out.add(item);if(node.getChildren()!=null)node.getChildren().forEach(c->flatten(c,out));}
     private Set<Long> membershipsForRole(Long roleId,Long org){return new HashSet<>(users.findAll().stream().filter(u->(org==null||access.hasOrganization(u.getId(),org))&&memberships.roleIds(u.getId(),org).contains(roleId)).map(UserEntity::getId).toList());}
-    private Optional<ResourceEntity> findByAnyType(Long id){for(BusiResourceEnum type:BusiResourceEnum.values()){Optional<ResourceEntity> r=resources.findByResourceTypeAndResourceId(type.name().toLowerCase(Locale.ROOT),id);if(r.isPresent())return r;}return Optional.empty();}
+    private Optional<ResourceEntity> findByAnyType(Long id){
+        ResourceEntity match=null;
+        for(BusiResourceEnum kind:BusiResourceEnum.values()){
+            String key=type(kind);
+            if(isRetiredMenu(key,id))continue;
+            var candidate=resources.findByResourceTypeAndResourceId(key,id);
+            if(candidate.isEmpty())continue;
+            // ID-only legacy operations must not guess which type to mutate.
+            if(match!=null)return Optional.empty();
+            match=candidate.get();
+        }
+        return Optional.ofNullable(match);
+    }
     private boolean isDescendant(ResourceEntity candidate,Long ancestor){Set<Long> seen=new HashSet<>();ResourceEntity current=candidate;while(current!=null&&seen.add(current.getResourceId())){if(Objects.equals(current.getResourceId(),ancestor))return true;Long parent=current.getParentResourceId();current=parent==null?null:resources.findByResourceTypeAndResourceId(current.getResourceType(),parent).orElse(null);}return false;}
     private String subjectType(Integer type){if(type==null||type<0||type>1)throw invalid();return type==1?"ROLE":"USER";}
     private String type(BusiResourceEnum type){return type.name().toLowerCase(Locale.ROOT);}

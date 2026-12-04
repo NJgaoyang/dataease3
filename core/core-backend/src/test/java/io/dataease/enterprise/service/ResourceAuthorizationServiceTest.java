@@ -253,6 +253,7 @@ class ResourceAuthorizationServiceTest {
         verify(resources, never()).save(any());
 
         request.setResourceType(BusiResourceEnum.DATASET.getFlag());
+        when(resources.findByResourceTypeAndResourceId("dataset", 100L)).thenReturn(Optional.of(resource(100L, null)));
         assertThat(service.queryResourcePermission(request)).isEmpty();
         verify(grants).findByResourceTypeAndResourceId("dataset", 100L);
     }
@@ -260,9 +261,6 @@ class ResourceAuthorizationServiceTest {
     @Test
     void systemAdminCannotEditOrGrantRetiredMenu() {
         EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
-        var retired = resource(100L, null);
-        retired.setResourceType("menu");
-        when(resources.findByResourceTypeAndResourceId("menu", 100L)).thenReturn(Optional.of(retired));
         var edit = new io.dataease.api.permissions.auth.dto.BusiResourceEditor();
         edit.setId(100L);
         org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
@@ -283,6 +281,45 @@ class ResourceAuthorizationServiceTest {
         org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
                 () -> service.saveSubjectPermission(editor));
         verify(grants, never()).save(any());
+    }
+
+    @Test
+    void subjectGrantCannotTargetAnotherActiveOrganization() {
+        var editor = new io.dataease.api.permissions.auth.dto.SubjectPermissionEditor();
+        editor.setId(301L);
+        editor.setType(0);
+        editor.setFlag("menu");
+        editor.setOid(11L);
+        editor.setPermissions(List.of());
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.saveSubjectPermission(editor));
+        verify(grants, never()).save(any());
+    }
+
+    @Test
+    void systemAdminCannotAuthorizeMissingResource() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
+        var request = new io.dataease.api.permissions.auth.dto.ResourcePermissionRequest();
+        request.setResourceType(BusiResourceEnum.DATASET.getFlag());
+        request.setResourceIds(List.of(999L));
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class,
+                () -> service.queryResourcePermission(request));
+        verify(grants, never()).findByResourceTypeAndResourceId("dataset", 999L);
+    }
+
+    @Test
+    void ambiguousIdCannotMutateEitherResource() {
+        var dataset = resource(201L, null);
+        var menu = resource(201L, null);
+        menu.setResourceType("menu");
+        when(resources.findByResourceTypeAndResourceId("dataset", 201L)).thenReturn(Optional.of(dataset));
+        when(resources.findByResourceTypeAndResourceId("menu", 201L)).thenReturn(Optional.of(menu));
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
+        var edit = new io.dataease.api.permissions.auth.dto.BusiResourceEditor();
+        edit.setId(201L);
+        org.junit.jupiter.api.Assertions.assertThrows(io.dataease.exception.DEException.class, () -> service.edit(edit));
+        assertThat(service.canDelete(201L)).isFalse();
+        verify(resources, never()).save(any());
     }
 
     @Test
