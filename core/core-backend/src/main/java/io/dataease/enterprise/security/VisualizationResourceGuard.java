@@ -122,6 +122,31 @@ public class VisualizationResourceGuard {
         if (tableId != null && tableId > 0) dataset(tableId, AuthEnum.READ);
     }
 
+    /** Initial creation must never overwrite a normal resource. A copy is finalized
+     * only from its server-created, private pid=-1 placeholder. */
+    public void checkInitialCanvas(Long id, String type, boolean copy, boolean snapshotExists) {
+        if (V3UserUtil.getLink() != null) throw denied();
+        var actor = EnterpriseIdentityContext.require();
+        if (id == null) {
+            if (copy || snapshotExists) throw denied();
+            return;
+        }
+        if (id <= 0) throw denied();
+        var stored = canvases.findById(id);
+        if (!copy) {
+            if (stored.isPresent() || snapshotExists) throw denied();
+            checkTemplatePreviewSave(id);
+            return;
+        }
+        var resource = stored.orElseThrow(VisualizationResourceGuard::denied);
+        if (!snapshotExists || !Objects.equals(resource.getPid(), -1L)
+                || !Objects.equals(resource.getType(), type)
+                || !Objects.equals(resource.getCreateBy(), String.valueOf(actor.userId()))
+                || !Objects.equals(resource.getOrgId(), actor.organizationId())
+                || Boolean.TRUE.equals(resource.getDeleteFlag())) throw denied();
+        canvas(id, AuthEnum.MANAGE);
+    }
+
     public DataVisualizationInfo canvas(Long id, AuthEnum permission) {
         if (id == null || id <= 0) throw denied();
         DataVisualizationInfo resource = canvases.findById(id).filter(r -> !Boolean.TRUE.equals(r.getDeleteFlag())).orElseThrow(VisualizationResourceGuard::denied);
@@ -244,11 +269,11 @@ public class VisualizationResourceGuard {
                     if (!Objects.equals(storedScene, sceneId)) throw denied();
                     canvas(storedScene, write || core.isEmpty() || !Objects.equals(storedTable, tableId) ? AuthEnum.MANAGE : AuthEnum.READ);
                     if (draft.isPresent() && !Objects.equals(draft.get().getSceneId(), sceneId)) throw denied();
-                } else if (write) {
+                } else if (sceneId != null && sceneId > 0) {
                     canvas(sceneId, AuthEnum.MANAGE);
                 }
             }
-            if (write && (sceneId == null || sceneId <= 0)) throw denied();
+            if (write && (id == null || id <= 0 || sceneId == null || sceneId <= 0)) throw denied();
         }
         if (tableId != null && tableId > 0) dataset(tableId, AuthEnum.READ);
     }

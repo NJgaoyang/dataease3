@@ -305,7 +305,15 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Override
     public DataVisualizationVO findNameById(DataVisualizationBaseRequest request) {
-        return coreVisualizationManage.findDvInfo(request.getId(), request.getBusiFlag(), request.getResourceTable());
+        String table = StringUtils.defaultIfBlank(request.getResourceTable(), CommonConstants.RESOURCE_TABLE.CORE);
+        if (!CommonConstants.RESOURCE_TABLE.CORE.equals(table) && !CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(table))
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        var resource = requireVisualizationPermission(request.getId(),
+                CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(table) ? AuthEnum.MANAGE : AuthEnum.READ);
+        if (CommonConstants.RESOURCE_TABLE.CORE.equals(table)
+                && Objects.equals(resource.getStatus(), CommonConstants.DV_STATUS.UNPUBLISHED))
+            requireVisualizationDraftAccess(request.getId());
+        return coreVisualizationManage.findDvInfo(resource.getId(), resource.getType(), table);
     }
 
     public void checkSaveDestination(DataVisualizationBaseRequest request) {
@@ -320,8 +328,11 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @Transactional
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
+        if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         checkSaveDestination(request);
-        resourceGuard.checkTemplatePreviewSave(request.getId());
+        resourceGuard.checkInitialCanvas(request.getId(), request.getType(),
+                DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType()),
+                request.getId() != null && snapshotDataVisualizationInfoRepository.existsById(request.getId()));
         /*
          * 发布兼容逻辑
          * saveCanvas 为初次保存 包括 模板 应用 普通创建 所有变更操作都走snapshot表

@@ -66,6 +66,10 @@ public class ChartViewQueryManage {
     private CoreDatasetTableFieldRepository coreDatasetTableFieldRepository;
     @Resource
     private PermissionManage permissionManage;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
+    @Resource
+    private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
     @Autowired(required = false)
     private PluginManageApi pluginManage;
 
@@ -73,6 +77,9 @@ public class ChartViewQueryManage {
 
     @Transactional
     public ChartViewDTO save(ChartViewDTO chartViewDTO) throws Exception {
+        dataPolicyRevision.bump();
+        if (chartViewDTO == null) throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        resourceGuard.checkChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId(), true);
         if (chartViewDTO.getTitle().length() > 100) {
             DEException.throwException(Translator.get("i18n_name_limit_100"));
         }

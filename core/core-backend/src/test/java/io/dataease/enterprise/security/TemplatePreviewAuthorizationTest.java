@@ -69,6 +69,37 @@ class TemplatePreviewAuthorizationTest {
         assertThrows(DEException.class, () -> guard.checkChartInput(20L, 10L, 30L, true));
     }
 
+    @Test void initialSaveCannotOverwriteExistingCanvasOrOrphanedDraft() {
+        login(2L, 1L, "owner", false);
+        assertDoesNotThrow(() -> guard.checkInitialCanvas(10L, "dashboard", false, false));
+        assertThrows(DEException.class, () -> guard.checkInitialCanvas(10L, "dashboard", false, true));
+        var resource = new DataVisualizationInfo();
+        resource.setId(10L);
+        resource.setType("dashboard");
+        resource.setPid(5L);
+        resource.setCreateBy("2");
+        resource.setOrgId(1L);
+        when(canvases.findById(10L)).thenReturn(Optional.of(resource));
+        assertThrows(DEException.class, () -> guard.checkInitialCanvas(10L, "dashboard", false, true));
+        assertThrows(DEException.class, () -> guard.checkInitialCanvas(10L, "dashboard", true, true));
+        resource.setPid(-1L);
+        assertDoesNotThrow(() -> guard.checkInitialCanvas(10L, "dashboard", true, true));
+        login(1L, 1L, "other", true);
+        assertThrows(DEException.class, () -> guard.checkInitialCanvas(10L, "dashboard", true, true));
+    }
+
+    @Test void chartCannotBeReassignedToAnotherCanvasOnSave() {
+        login(1L, 1L, "admin", true);
+        var resource = new DataVisualizationInfo();
+        resource.setId(10L);
+        resource.setType("dashboard");
+        when(canvases.findById(10L)).thenReturn(Optional.of(resource));
+        var chart = new CoreChartView();
+        chart.setSceneId(11L);
+        when(charts.findById(20L)).thenReturn(Optional.of(chart));
+        assertThrows(DEException.class, () -> guard.checkChartInput(20L, 10L, null, true));
+    }
+
     @Test void onlyOwnerMayFinalizePreviewAndCommittedSaveRevokesIt() {
         login(2L, 1L, "owner", false);
         guard.registerTemplatePreview(10L, Set.of(20L));
