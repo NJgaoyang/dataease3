@@ -324,8 +324,8 @@ class MaterialSnapshotPersistenceTest {
             var recent = mock(CoreOptRecentManage.class);
             communityCatalog = mock(ResourceAuthorizationService.class);
             var charts = mock(CoreChartViewRepository.class);
-            var guard = new VisualizationResourceGuard(resources, charts,
-                    mock(SnapshotCoreChartViewRepository.class), communityCatalog);
+            var draftCharts = mock(SnapshotCoreChartViewRepository.class);
+            var guard = new VisualizationResourceGuard(resources, charts, draftCharts, communityCatalog);
             ReflectionTestUtils.setField(guard, "templatePreviews",
                     mock(io.dataease.enterprise.security.TemplatePreviewRegistry.class));
             var manage = new CoreVisualizationManage();
@@ -344,6 +344,8 @@ class MaterialSnapshotPersistenceTest {
             ReflectionTestUtils.setField(target, "chartViewManege", mock(ChartViewManege.class));
             ReflectionTestUtils.setField(target, "chartDataManage", mock(ChartDataManage.class));
             ReflectionTestUtils.setField(target, "coreChartViewRepository", charts);
+            ReflectionTestUtils.setField(target, "snapshotCoreChartViewRepository", draftCharts);
+            ReflectionTestUtils.setField(target, "resourceAuthorization", communityCatalog);
             ReflectionTestUtils.setField(target, "visualizationLinkageManage", mock(VisualizationLinkageManage.class));
             ReflectionTestUtils.setField(target, "visualizationLinkJumpManage", mock(VisualizationLinkJumpManage.class));
             ReflectionTestUtils.setField(target, "staticResourceServer", mock(StaticResourceServer.class));
@@ -392,10 +394,15 @@ class MaterialSnapshotPersistenceTest {
         }
 
         private void seedResource(String type) {
+            seedResource(type, ORGANIZATION_ID);
+        }
+
+        private void seedResource(String type, long organizationId) {
             var source = new DataVisualizationInfo();
             source.setId(SOURCE_ID);
             source.setName("Source canvas");
             source.setPid(10L);
+            source.setOrgId(organizationId);
             source.setType(type);
             source.setNodeType("leaf");
             source.setDeleteFlag(false);
@@ -477,6 +484,20 @@ class MaterialSnapshotPersistenceTest {
 
             assertThrows(DEException.class, () -> server.copy(request));
             verifyNoInteractions(lifecycle);
+            assertFalse(resources.existsById(COPY_ID));
+            assertFalse(snapshots.existsById(COPY_ID));
+        }
+
+        @Test
+        void crossOrganizationSourceCannotBeCopiedEvenWhenLegacyAuthAllowsIt() {
+            seedResource("dashboard", ORGANIZATION_ID + 1);
+            var request = canvas("dashboard");
+            request.setId(SOURCE_ID);
+
+            var failure = assertThrows(DEException.class, () -> server.copy(request));
+            assertEquals(io.dataease.exception.ErrorCategory.FORBIDDEN, failure.getCategory());
+            verify(communityCatalog, never()).recordPersisted(any(), any(), any(), any(), any(), anyBoolean());
+            verify(lifecycle, never()).reconcile(anyString(), anyString(), anySet());
             assertFalse(resources.existsById(COPY_ID));
             assertFalse(snapshots.existsById(COPY_ID));
         }

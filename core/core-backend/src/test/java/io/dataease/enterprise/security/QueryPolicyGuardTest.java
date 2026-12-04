@@ -21,7 +21,11 @@ class QueryPolicyGuardTest {
         var revision=mock(DataPolicyRevision.class);
         when(revision.current()).thenReturn(2L);
         var guard=new QueryPolicyGuard(revision,mock(EnterpriseJwtService.class),mock(EnterpriseAccessService.class),mock(LinkTokenVerifier.class));
-        assertThrows(DEException.class,()->guard.requireCurrent(new QueryPolicyGuard.Snapshot(1L,null,null)));
+        var snapshot=new QueryPolicyGuard.Snapshot(1L,null,null);
+        assertThrows(DEException.class,()->guard.requireCurrent(snapshot));
+        assertThrows(DEException.class,()->guard.requireCurrent(snapshot,7L));
+        assertThrows(DEException.class,()->guard.requireCurrentScoped(snapshot,java.util.Set.of(7L,8L)));
+        assertThrows(DEException.class,()->guard.requireCurrentScoped(snapshot,java.util.Set.of()));
     }
     @Test void revokedSessionRejectsResultEvenWithoutPolicyRevisionChange(){
         var revision=mock(DataPolicyRevision.class);
@@ -40,6 +44,8 @@ class QueryPolicyGuardTest {
         assertDoesNotThrow(()->guard.requireCurrent(snapshot));
         when(jwt.verify("test-token")).thenThrow(new SecurityException("revoked"));
         assertThrows(DEException.class,()->guard.requireCurrent(snapshot));
+        assertThrows(DEException.class,()->guard.requireCurrent(snapshot,7L));
+        assertThrows(DEException.class,()->guard.requireCurrentScoped(snapshot,java.util.Set.of(7L,8L)));
     }
 
     @Test void shareCreatorLockedDuringQueryCannotReleaseResult(){

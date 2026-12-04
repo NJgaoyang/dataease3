@@ -14,6 +14,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -31,15 +32,19 @@ class DatasetDataServerPolicyTest {
         when(policy.capture()).thenReturn(snapshot);
     }
     @Test void enumerationRejectsStaleResultInsteadOfReturningNull()throws Exception{
-        var request=mock(MultFieldValuesRequest.class);
+        var request=new MultFieldValuesRequest();
+        request.setFieldIds(List.of(11L,12L));
+        var scopes=Set.of(21L,22L);
         when(data.getFieldEnum(request,true)).thenReturn(List.of("restricted"));
+        when(data.policyDatasetIds(request.getFieldIds())).thenReturn(scopes);
         var stale=DEException.of(ErrorCategory.CONFLICT,"i18n_error_version_conflict");
-        doThrow(stale).when(policy).requireCurrent(snapshot);
+        doThrow(stale).when(policy).requireCurrentScoped(snapshot,scopes);
         assertSame(stale,assertThrows(DEException.class,()->server.getFieldEnum(request)));
         var ordered=inOrder(policy,data);
         ordered.verify(policy).capture();
         ordered.verify(data).getFieldEnum(request,true);
-        ordered.verify(policy).requireCurrent(snapshot);
+        ordered.verify(data).policyDatasetIds(request.getFieldIds());
+        ordered.verify(policy).requireCurrentScoped(snapshot,scopes);
     }
     @Test void permissionDenialIsNotSwallowed()throws Exception{
         var request=mock(MultFieldValuesRequest.class);
@@ -63,6 +68,9 @@ class DatasetDataServerPolicyTest {
         when(request.getId()).thenReturn(7L);
         when(data.getDatasetCountWithWhere(7L)).thenReturn(9L);
         assertEquals(9L,server.getDatasetTotal(request));
-        verify(policy).requireCurrent(snapshot);
+        var ordered=inOrder(policy,data);
+        ordered.verify(policy).capture();
+        ordered.verify(data).getDatasetCountWithWhere(7L);
+        ordered.verify(policy).requireCurrent(snapshot,7L);
     }
 }
