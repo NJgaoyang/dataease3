@@ -85,6 +85,75 @@ public class VisualizationUtils {
         return null;
     }
 
+    /** Remap only canvas view identities and persisted filter bindings, never display text or field IDs. */
+    public static String remapCanvasViewIds(String componentData, Map<Long, Long> ids) {
+        if (componentData == null || componentData.isBlank() || ids.isEmpty()) return componentData;
+        JsonNode components = JsonUtil.parseObject(componentData, JsonNode.class);
+        if (components == null || !components.isArray()) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        remapComponents(components, ids);
+        return components.toString();
+    }
+
+    private static void remapComponents(JsonNode components, Map<Long, Long> ids) {
+        if (!components.isArray()) return;
+        for (JsonNode node : components) {
+            if (!(node instanceof com.fasterxml.jackson.databind.node.ObjectNode component)) continue;
+            switch (component.path("component").asText()) {
+                case "UserView", "VQuery" -> {
+                    remapProperty(component, "id", ids);
+                    if ("VQuery".equals(component.path("component").asText())
+                            || "VQuery".equals(component.path("innerType").asText())) {
+                        JsonNode conditions = component.path("propValue");
+                        if (conditions.isArray()) conditions.forEach(condition -> {
+                            if (condition instanceof com.fasterxml.jackson.databind.node.ObjectNode obj) {
+                                if (obj.path("checkedFields") instanceof com.fasterxml.jackson.databind.node.ArrayNode array) {
+                                    for (int i = 0; i < array.size(); i++) array.set(i, remappedId(array.get(i), ids));
+                                }
+                                for (String field : java.util.List.of("checkedFieldsMap", "checkedFieldsMapArr",
+                                        "checkedFieldsMapStart", "checkedFieldsMapEnd", "checkedFieldsMapArrNum",
+                                        "checkedFieldsMapStartNum", "checkedFieldsMapEndNum", "parametersArr")) {
+                                    if (obj.path(field) instanceof com.fasterxml.jackson.databind.node.ObjectNode map) {
+                                        var replacement = map.objectNode();
+                                        map.fields().forEachRemaining(entry -> {
+                                            Long old = chartId(com.fasterxml.jackson.databind.node.TextNode.valueOf(entry.getKey()));
+                                            Long target = old == null ? null : ids.get(old);
+                                            replacement.set(target == null ? entry.getKey() : target.toString(), entry.getValue());
+                                        });
+                                        obj.set(field, replacement);
+                                    }
+                                }
+                                if (obj.path("field") instanceof com.fasterxml.jackson.databind.node.ObjectNode field) {
+                                    remapProperty(field, "chartId", ids);
+                                }
+                            }
+                        });
+                    }
+                }
+                case "Group" -> remapComponents(component.path("propValue"), ids);
+                case "DeTabs" -> {
+                    JsonNode tabs = component.path("propValue");
+                    if (tabs.isArray()) tabs.forEach(tab -> remapComponents(tab.path("componentData"), ids));
+                }
+                default -> { }
+            }
+        }
+    }
+
+    private static void remapProperty(com.fasterxml.jackson.databind.node.ObjectNode node,
+                                      String property, Map<Long, Long> ids) {
+        if (node.has(property)) node.set(property, remappedId(node.get(property), ids));
+    }
+
+    private static JsonNode remappedId(JsonNode node, Map<Long, Long> ids) {
+        Long source = chartId(node);
+        Long target = source == null ? null : ids.get(source);
+        if (target == null) return node;
+        return node.isTextual() ? com.fasterxml.jackson.databind.node.TextNode.valueOf(target.toString())
+                : com.fasterxml.jackson.databind.node.LongNode.valueOf(target);
+    }
+
     public static Map<Long, String> viewTransToStr(Map<Long, ChartViewDTO> source) {
         Map<Long, String> result = new HashMap<>();
         source.forEach((key, value) -> {

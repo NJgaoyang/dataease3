@@ -1002,14 +1002,13 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 .where(coreChartView.copyId.eq(copyId).and(coreChartView.sceneId.eq(newDvId)))
                 .fetch();
         if (!CollectionUtils.isEmpty(viewList)) {
-            String componentData = newDv.getComponentData();
-            // componentData viewId 数据  并保存
+            Map<Long, Long> viewIdMap = new HashMap<>();
             for (Tuple viewInfo : viewList) {
                 Long sourceViewId = viewInfo.get(coreChartView.copyFrom);
                 Long targetViewId = viewInfo.get(coreChartView.id);
-                componentData = componentData.replace(String.valueOf(sourceViewId), String.valueOf(targetViewId));
+                if (sourceViewId != null && targetViewId != null) viewIdMap.put(sourceViewId, targetViewId);
             }
-            newDv.setComponentData(componentData);
+            newDv.setComponentData(VisualizationUtils.remapCanvasViewIds(newDv.getComponentData(), viewIdMap));
         }
         // 复制图表联动信息
         visualizationLinkageManage.copyLinkage(copyId);
