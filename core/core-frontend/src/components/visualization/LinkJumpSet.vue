@@ -139,10 +139,7 @@
                 </el-form-item>
               </el-header>
 
-              <el-main
-                class="settings-main"
-                :class="{ 'has-target-warning': targetLoadError }"
-              >
+              <el-main class="settings-main" :class="{ 'has-target-warning': targetLoadError }">
                 <template v-if="state.linkJumpInfo">
                   <template v-if="isInternalTarget">
                     <el-form label-position="top" class="main-form" v-loading="targetLoading">
@@ -234,7 +231,6 @@
                             >
                             </el-tab-pane>
                             <el-tab-pane
-
                               :label="t('visualization.with_filter_params')"
                               name="filter"
                             >
@@ -246,9 +242,7 @@
                             <el-col :span="7"> {{ t('visualization.source_field') }} </el-col>
                             <el-col :span="2"></el-col>
                             <el-col :span="7" style="margin-left: -2.9%">
-                              {{
-                                t('visualization.link_view_field')
-                              }}
+                              {{ t('visualization.link_view_field') }}
                             </el-col>
                             <el-col :span="8"></el-col>
                           </el-row>
@@ -314,9 +308,7 @@
                                   <el-select
                                     v-model="targetViewInfo.targetViewId"
                                     :disabled="!targetViewInfo.sourceFieldActiveId"
-                                    :placeholder="
-                                      t('visualization.select_view')
-                                    "
+                                    :placeholder="t('visualization.select_view')"
                                     style="width: 100%"
                                     @change="viewInfoOnChange(targetViewInfo)"
                                   >
@@ -916,7 +908,13 @@ const init = viewItem => {
       state.linkJump.linkJumpInfoArray.forEach(linkJumpInfo => {
         // Old saved links to the removed module are disabled before editing.
         if (linkJumpInfo.linkType === 'spreadsheet') {
-          Object.assign(linkJumpInfo, { linkType: 'outer', checked: false, targetDvId: null, targetViewInfoList: [], content: '' })
+          Object.assign(linkJumpInfo, {
+            linkType: 'outer',
+            checked: false,
+            targetDvId: null,
+            targetViewInfoList: [],
+            content: ''
+          })
         }
         if (checkJumpStr.indexOf(linkJumpInfo.sourceFieldId) > -1) {
           state.mapJumpInfoArray[linkJumpInfo.sourceFieldId] = linkJumpInfo
@@ -1136,7 +1134,8 @@ const loadTargetDetails = async targetId => {
     })
   } catch (error) {
     if (isCurrent()) {
-      targetLoadError.value = error instanceof Error ? error.message : t('visualization.jump_load_failed')
+      targetLoadError.value =
+        error instanceof Error ? error.message : t('visualization.jump_load_failed')
     }
   } finally {
     if (isCurrent()) targetLoading.value = false
