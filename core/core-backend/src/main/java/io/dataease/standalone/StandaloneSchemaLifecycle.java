@@ -253,20 +253,26 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='de_schema_sql_history'");
              ResultSet result = statement.executeQuery()) {
-            return result.next() && result.getLong(1)>0;
+            if(!result.next())throw new SQLException("Cannot inspect schema migration history");
+            long count=result.getLong(1);
+            if(result.wasNull()||count<0)throw new SQLException("Invalid schema migration history count");
+            return count>0;
         }
     }
 
     static List<Path> migrationFiles(Path root) throws IOException {
-        if (!Files.isDirectory(root)) return List.of();
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return List.of();
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) || !Files.isReadable(root))
+            throw new IllegalStateException("Invalid schema migration directory: " + root);
         try (Stream<Path> stream = Files.list(root)) {
-            List<Path> files = stream.filter(Files::isRegularFile)
-                    .filter(p -> p.getFileName().toString().endsWith(".sql"))
+            List<Path> files = stream.filter(p -> p.getFileName().toString().endsWith(".sql"))
                     .filter(p -> !p.getFileName().toString().equals("baseline.sql"))
                     .sorted(Comparator.comparing(p -> p.getFileName().toString())).toList();
             Set<String> versions = new HashSet<>();
             for (Path path : files) {
                 String name = path.getFileName().toString();
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !Files.isReadable(path) || Files.size(path)==0)
+                    throw new IllegalStateException("Invalid schema migration file: " + name);
                 if (!name.matches("V[0-9]{8}__[A-Za-z0-9_-]+\\.sql") || !versions.add(name.substring(1,9)))
                     throw new IllegalStateException("Invalid or duplicate schema migration version: " + name);
             }
@@ -287,6 +293,7 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
         Map<String, String> present = new LinkedHashMap<>();
         for (Path file : files) present.put(file.getFileName().toString().substring(1,9), file.getFileName().toString());
         String highest = "";
+        Set<String> applied = new HashSet<>();
         try (Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery("SELECT version,script,checksum,success FROM de_schema_sql_history ORDER BY version")) {
             while (result.next()) {
@@ -297,15 +304,18 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 Path file = files.stream().filter(p -> p.getFileName().toString().equals(script)).findFirst().orElseThrow();
                 if (!checksum(file).equals(result.getString("checksum"))) throw new IllegalStateException("Applied SQL migration changed: " + script);
                 highest = version;
+                applied.add(version);
             }
+        }
+        // Validate the complete migration order before applying any new DDL.
+        for (Path file : files) {
+            String script=file.getFileName().toString(), version=script.substring(1,9);
+            if(!applied.contains(version)&&version.compareTo(highest)<=0)
+                throw new IllegalStateException("Out-of-order SQL migration: " + script);
         }
         for (Path file : files) {
             String script = file.getFileName().toString(), version = script.substring(1,9);
-            try (PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM de_schema_sql_history WHERE version=?")) {
-                statement.setString(1,version);
-                try (ResultSet result=statement.executeQuery()) { if (result.next() && result.getInt(1)>0) continue; }
-            }
-            if (version.compareTo(highest)<=0) throw new IllegalStateException("Out-of-order SQL migration: " + script);
+            if (applied.contains(version)) continue;
             try (PreparedStatement statement=connection.prepareStatement("INSERT INTO de_schema_sql_history(version,script,checksum,success) VALUES(?,?,?,false)")) {
                 statement.setString(1,version); statement.setString(2,script); statement.setString(3,checksum(file)); statement.executeUpdate();
             }

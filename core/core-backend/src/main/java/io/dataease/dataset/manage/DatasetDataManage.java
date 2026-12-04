@@ -91,6 +91,8 @@ public class DatasetDataManage {
     private PluginManageApi pluginManage;
     @Resource
     private CorePermissionManage corePermissionManage;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard visualizationGuard;
     @Autowired(required = false)
     private RowPermissionsApi rowPermissionsApi;
     @Resource
@@ -768,10 +770,24 @@ public class DatasetDataManage {
         return previewData;
     }
 
+    private void requireFieldChart(DatasetTableFieldDTO field) {
+        if(field.getChartId()!=null && visualizationGuard.authorizeFieldLookup(
+                field.getChartId(), null, field.getDatasetGroupId())==null)
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+    }
+
+    private static List<Long> validatedFieldIds(MultFieldValuesRequest request) {
+        if(request==null||request.getFieldIds()==null||request.getFieldIds().isEmpty()
+                ||request.getFieldIds().size()>200
+                ||request.getFieldIds().stream().anyMatch(id->id==null||id<=0))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        return request.getFieldIds().stream().distinct().toList();
+    }
+
     public List<String> getFieldEnum(MultFieldValuesRequest multFieldValuesRequest, boolean withPermissions) throws Exception {
         // 根据前端传的查询组件field ids，获取所有字段枚举值并去重合并
         List<List<String>> list = new ArrayList<>();
-        for (Long id : multFieldValuesRequest.getFieldIds()) {
+        for (Long id : validatedFieldIds(multFieldValuesRequest)) {
             DatasetTableFieldDTO field = datasetTableFieldManage.selectById(id);
             if (field == null) {
                 DEException.throwException(Translator.get("i18n_no_field"));
@@ -786,6 +802,7 @@ public class DatasetDataManage {
             if (!checked) {
                 DEException.throwException(Translator.get("i18n_no_dataset_permission"));
             }
+            requireFieldChart(field);
             if (field.getChartId() != null) {
                 allFields.addAll(datasetTableFieldManage.getChartCalcFields(field.getChartId()));
             }
@@ -958,6 +975,7 @@ public class DatasetDataManage {
                 DEException.throwException(Translator.get("i18n_no_dataset_permission"));
             }
 
+            requireFieldChart(field);
             if (field.getChartId() != null) {
                 allFields.addAll(datasetTableFieldManage.getChartCalcFields(field.getChartId()));
             }
@@ -1176,10 +1194,7 @@ public class DatasetDataManage {
     }
 
     public List<BaseTreeNodeDTO> getFieldValueTree(MultFieldValuesRequest multFieldValuesRequest) throws Exception {
-        List<Long> ids = multFieldValuesRequest.getFieldIds();
-        if (ids.isEmpty()) {
-            DEException.throwException("no field selected.");
-        }
+        List<Long> ids = validatedFieldIds(multFieldValuesRequest);
         // 根据前端传的查询组件field ids，获取所有字段枚举值并去重合并
         List<List<String>> list = new ArrayList<>();
         List<DatasetTableFieldDTO> fields = new ArrayList<>();
@@ -1193,6 +1208,7 @@ public class DatasetDataManage {
                 new BusiPerCheckDTO(datasetGroupId, BusiResourceEnum.DATASET, AuthEnum.READ))) {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         }
+        requireFieldChart(field);
         if (field.getChartId() != null) {
             allFields.addAll(datasetTableFieldManage.getChartCalcFields(field.getChartId()));
         }
@@ -1221,6 +1237,9 @@ public class DatasetDataManage {
             if (!Objects.equals(f.getDatasetGroupId(), datasetGroupId)) {
                 throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
             }
+            requireFieldChart(f);
+            if(!Objects.equals(f.getChartId(),field.getChartId()) && f.getChartId()!=null)
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
             // 获取allFields
             fields.add(f);
         }

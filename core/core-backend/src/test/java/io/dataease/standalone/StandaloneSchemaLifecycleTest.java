@@ -22,6 +22,20 @@ class StandaloneSchemaLifecycleTest {
         assertThrows(IllegalStateException.class,()->StandaloneSchemaLifecycle.migrationFiles(dir));
     }
 
+    @Test void emptyOrLinkedMigrationIsRejected() throws Exception {
+        Path empty=Files.createFile(dir.resolve("V00000001__empty.sql"));
+        assertThrows(IllegalStateException.class,()->StandaloneSchemaLifecycle.migrationFiles(dir));
+        Files.delete(empty);
+        Path target=Files.writeString(dir.resolve("external.txt"), "select 1;");
+        Path linked=dir.resolve("V00000002__linked.sql");
+        try {
+            Files.createSymbolicLink(linked,target);
+        } catch (UnsupportedOperationException | java.io.IOException | SecurityException e) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false,"Symbolic links unavailable");
+        }
+        assertThrows(IllegalStateException.class,()->StandaloneSchemaLifecycle.migrationFiles(dir));
+    }
+
     @Test void freshSchemaExplicitlyCreatesDatabaseAndScriptWithoutDropping(){
         java.util.Map<String,Object> properties=new java.util.HashMap<>();
         properties.put("javax.persistence.schema-generation.database.action","drop-and-create");

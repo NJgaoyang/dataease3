@@ -130,11 +130,18 @@ public class ChartDataServer implements ChartDataApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void validateCalcField(ChartCalcFieldValidateRequest request) throws Exception {
+        var snapshot=queryPolicy.capture();
+        if(request==null||request.getDatasetId()==null||request.getChartId()==null)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        guard.authorizeFieldLookup(request.getChartId(),null,request.getDatasetId());
         try {
             if (StringUtils.isNotBlank(request.getOriginName())) {
                 request.setOriginName(DatasetUtils.getDecode(request.getOriginName()));
             }
             chartDataManage.validateCalcField(request);
+            queryPolicy.requireCurrent(snapshot);
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             // 校验失败使用普通业务异常，避免图表取数错误码被前端当作成功响应。
             DEException.throwException(e.getMessage());
