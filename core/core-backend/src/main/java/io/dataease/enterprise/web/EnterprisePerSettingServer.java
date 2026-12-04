@@ -19,6 +19,7 @@ import java.util.*;
 
 @RestController("perSettingServer")
 @RequestMapping("/perSetting")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class EnterprisePerSettingServer {
     @jakarta.annotation.Resource
     private DataPolicyRevision dataPolicyRevision;
@@ -32,10 +33,12 @@ public class EnterprisePerSettingServer {
     }
 
     @GetMapping("/basic/query")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<PerSettingItemVO> basicSetting(){access.requireSystemAdmin();return settings.items(SecuritySettingService.BASIC_KEYS);}
 
     @PostMapping({"/baisc/save", "/basic/save"})
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void saveBasic(@RequestBody List<Object> values){
         dataPolicyRevision.bump();
         access.requireFreshActor(EnterpriseIdentityContext.require());
@@ -51,16 +54,21 @@ public class EnterprisePerSettingServer {
     }
 
     @GetMapping("/baisc/single/{key}")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String singleValue(@PathVariable String key){access.requireSystemAdmin();if(!SecuritySettingService.BASIC_KEYS.contains(key))return "";return settings.value(key,"");}
     @GetMapping("/mfa/query")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<PerSettingItemVO> mfaSetting(){access.requireSystemAdmin();return settings.items(SecuritySettingService.MFA_KEYS);}
     @PostMapping("/mfa/save")
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void saveMfa(@RequestBody List<PerSettingItemVO> values){dataPolicyRevision.bump();access.requireFreshActor(EnterpriseIdentityContext.require());access.requireSystemAdmin();int sort=0;for(PerSettingItemVO item:values==null?List.<PerSettingItemVO>of():values)if(SecuritySettingService.MFA_KEYS.contains(item.getPkey()))settings.save(item.getPkey(),item.getPval(),"MFA",sort++);}
     @GetMapping("/mfaStatus")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public Integer mfaStatus(){return settings.boolValue("security.mfa.required",false)?1:0;}
 
     @GetMapping("/hmac/query")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<PerSettingItemVO> hmacSetting(){
         access.requireSystemAdmin();
         PerSettingItemVO enabled=new PerSettingItemVO();enabled.setPkey(SecuritySettingService.HMAC_ENABLED);enabled.setPval(settings.value(SecuritySettingService.HMAC_ENABLED,"false"));enabled.setType("HMAC");enabled.setSort(0);
@@ -68,11 +76,14 @@ public class EnterprisePerSettingServer {
     }
     @PostMapping("/hmac/save")
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void saveHmac(@RequestBody List<PerSettingItemVO> values){dataPolicyRevision.bump();access.requireFreshActor(EnterpriseIdentityContext.require());access.requireSystemAdmin();for(PerSettingItemVO item:values==null?List.<PerSettingItemVO>of():values)if(SecuritySettingService.HMAC_ENABLED.equals(item.getPkey()))settings.save(item.getPkey(),item.getPval(),"HMAC",0);}
     @GetMapping("/hmac/info")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public HmacInfoVO hmacInfo(){HmacInfoVO vo=new HmacInfoVO();vo.setEnabled(settings.boolValue(SecuritySettingService.HMAC_ENABLED,false));return vo;}
 
     @PostMapping("/hmac/exchange")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public HmacExchangeVO exchangeHmac(@Valid @RequestBody HmacExchangeRequest request){
         if(request==null||request.getVersion()!=2||!settings.boolValue(SecuritySettingService.HMAC_ENABLED,false))throw new IllegalArgumentException("HMAC交换未启用");
         String secret=ensureHmacSecret();
@@ -90,6 +101,7 @@ public class EnterprisePerSettingServer {
 
     @PostMapping("/hmac/refresh")
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String refreshHmacSecret(){dataPolicyRevision.bump();access.requireFreshActor(EnterpriseIdentityContext.require());access.requireSystemAdmin();byte[] bytes=new byte[48];random.nextBytes(bytes);String value=Base64.getEncoder().encodeToString(bytes);settings.save(SecuritySettingService.HMAC_SECRET,value,"HMAC",1);return "success";}
 
     private String ensureHmacSecret(){String secret=settings.value(SecuritySettingService.HMAC_SECRET,"");if(StringUtils.isBlank(secret)){byte[] bytes=new byte[48];random.nextBytes(bytes);secret=Base64.getEncoder().encodeToString(bytes);settings.save(SecuritySettingService.HMAC_SECRET,secret,"HMAC",1);}return secret;}

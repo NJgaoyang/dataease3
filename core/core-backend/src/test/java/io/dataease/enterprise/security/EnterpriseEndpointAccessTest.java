@@ -45,7 +45,13 @@ class EnterpriseEndpointAccessTest {
                 Map.entry(io.dataease.api.chart.ChartDataApi.class, io.dataease.chart.server.ChartDataServer.class),
                 Map.entry(io.dataease.api.chart.ChartViewApi.class, io.dataease.chart.server.ChartViewServer.class),
                 Map.entry(io.dataease.api.dataset.DatasetTableApi.class, io.dataease.dataset.server.DatasetFieldServer.class),
-                Map.entry(io.dataease.api.permissions.auth.api.AuthApi.class, io.dataease.enterprise.web.EnterpriseAuthServer.class));
+                Map.entry(io.dataease.api.permissions.auth.api.AuthApi.class, io.dataease.enterprise.web.EnterpriseAuthServer.class),
+                Map.entry(io.dataease.api.xpack.share.XpackShareApi.class, io.dataease.share.server.XpackShareServer.class),
+                Map.entry(io.dataease.api.xpack.share.ShareTicketApi.class, io.dataease.share.server.ShareTicketServer.class),
+                Map.entry(io.dataease.api.exportCenter.ExportCenterApi.class, io.dataease.exportCenter.server.ExportCenterServer.class),
+                Map.entry(io.dataease.api.permissions.variable.api.SysVariablesApi.class, io.dataease.enterprise.web.EnterpriseSysVariableServer.class),
+                Map.entry(io.dataease.api.log.LogApi.class, io.dataease.enterprise.web.EnterpriseLogServer.class),
+                Map.entry(io.dataease.api.email.EmailApi.class, io.dataease.enterprise.web.EnterpriseEmailServer.class));
         contracts.forEach((contract, controller) -> {
             assertThat(controller.isAnnotationPresent(EnterpriseEndpointAccess.class)).isTrue();
             for (Method method : contract.getMethods()) {
@@ -55,6 +61,23 @@ class EnterpriseEndpointAccessTest {
                         .isNotEqualTo(UNCLASSIFIED);
             }
         });
+    }
+
+    @Test
+    void directHttpMappingsDeclareAccess(){
+        for(Class<?> controller: java.util.List.of(
+                io.dataease.enterprise.web.LineageServer.class,
+                io.dataease.enterprise.web.QueryPolicyServer.class,
+                io.dataease.enterprise.web.ResourceOwnershipServer.class,
+                io.dataease.enterprise.web.EnterpriseSessionServer.class,
+                io.dataease.enterprise.web.EnterprisePerSettingServer.class)){
+            assertThat(controller.isAnnotationPresent(EnterpriseEndpointAccess.class)).isTrue();
+            for(Method method:controller.getDeclaredMethods()){
+                if(!AnnotatedElementUtils.hasAnnotation(method,RequestMapping.class))continue;
+                assertThat(EnterpriseApiAuthorizationInterceptor.explicitMode(controller,method))
+                        .as(controller.getSimpleName()+"."+method.getName()).isNotEqualTo(UNCLASSIFIED);
+            }
+        }
     }
 
     @Test

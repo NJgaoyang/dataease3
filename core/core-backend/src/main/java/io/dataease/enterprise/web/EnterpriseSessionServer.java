@@ -12,6 +12,7 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/enterprise/session")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class EnterpriseSessionServer {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.service.AuthenticationService authentication;
@@ -31,6 +32,7 @@ public class EnterpriseSessionServer {
     }
 
     @GetMapping("/page/{page}/{size}")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public PageResult<SessionView> page(@PathVariable int page,@PathVariable int size){
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
         int p=Math.max(1,page),z=Math.max(1,Math.min(size,500));
@@ -58,6 +60,7 @@ public class EnterpriseSessionServer {
 
     @DeleteMapping("/{sessionId}")
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void revoke(@PathVariable String sessionId){
         dataPolicyRevision.bump();
         access.requireFreshActor(EnterpriseIdentityContext.require());
@@ -69,6 +72,7 @@ public class EnterpriseSessionServer {
     }
 
     @GetMapping("/organizations")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<OrganizationView> organizations(){
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
         java.util.stream.Stream<OrganizationEntity> stream;
@@ -84,6 +88,7 @@ public class EnterpriseSessionServer {
     }
 
     @PostMapping("/switch-org/{orgId}")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public TokenVO switchOrganization(@PathVariable Long orgId){
         EnterpriseJwtService.IssuedToken issued=authentication.switchOrganization(orgId);
         return new TokenVO(issued.token(),issued.expiresAt());
@@ -91,6 +96,7 @@ public class EnterpriseSessionServer {
 
     @PostMapping("/user/{userId}/revoke-all")
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void revokeUser(@PathVariable Long userId){
         dataPolicyRevision.bump();
         access.requireFreshActor(EnterpriseIdentityContext.require());

@@ -10,11 +10,15 @@ import java.util.List;
 
 @RestController("emailServer")
 @RequestMapping("/email")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class EnterpriseEmailServer implements EmailApi {
     private final EmailSettingService service;
     public EnterpriseEmailServer(EmailSettingService service) { this.service = service; }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override public List<SettingItemVO> queryEmailSetting() { return service.query(); }
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override public void saveEmailSetting(List<SettingItemVO> settings) { service.save(settings); }
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override public void validate(List<SettingItemVO> settings) { service.validate(settings); }
 }

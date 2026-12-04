@@ -243,7 +243,10 @@ public class XpackShareManage {
 
 
     public Page<XpackSharePO> querySharePage(int goPage, int pageSize, VisualizationWorkbranchQueryRequest request) {
-        Long uid = V3UserUtil.getUid();
+        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.require();
+        Long uid = actor.userId();
+        if(request==null||goPage<1||pageSize<1||pageSize>200)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         QXpackShare xpackShare = QXpackShare.xpackShare;
         QDataVisualizationInfo dataVisualizationInfo = QDataVisualizationInfo.dataVisualizationInfo;
         JPAQuery<XpackSharePO> query = queryFactory.select(
@@ -261,7 +264,10 @@ public class XpackShareManage {
 
                 ).from(xpackShare)
                 .join(dataVisualizationInfo).on(dataVisualizationInfo.id.eq(xpackShare.resourceId))
-                .where(xpackShare.creator.eq(uid));
+                .where(xpackShare.creator.eq(uid)
+                        .and(dataVisualizationInfo.orgId.eq(actor.organizationId()))
+                        .and(xpackShare.oid.eq(actor.organizationId()).or(xpackShare.oid.isNull()))
+                        .and(dataVisualizationInfo.deleteFlag.isFalse().or(dataVisualizationInfo.deleteFlag.isNull())));
         if (StringUtils.isNotBlank(request.getType())) {
             BusiResourceEnum busiResourceEnum = BusiResourceEnum.valueOf(request.getType().toUpperCase());
             if (ObjectUtils.isEmpty(busiResourceEnum)) {
@@ -288,10 +294,20 @@ public class XpackShareManage {
                 );
             }
         }
-        query.orderBy(request.isAsc() ? xpackShare.time.asc() : xpackShare.time.desc());
+        query.orderBy(request.isAsc() ? xpackShare.time.asc() : xpackShare.time.desc(),xpackShare.id.asc());
         Pageable pageable = PageRequest.of(goPage - 1, pageSize);
-        long total = query.fetchCount();
-        return new PageImpl<>(query.offset(pageable.getOffset()).limit(pageable.getPageSize()).fetch(), pageable, total);
+        // Filter revoked permissions before counting or returning share metadata.
+        // Bound the candidate set rather than silently returning an inaccurate total.
+        var candidates=query.limit(10001).fetch();
+        if(candidates.size()>10000)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var allowed=candidates.stream().filter(row->{
+            try{return Objects.equals(shareAuthorizationManage.requireManage(row.getResourceId()),actor.organizationId());}
+            catch(DEException denied){return false;}
+        }).toList();
+        int from=(int)Math.min(pageable.getOffset(),allowed.size());
+        int to=Math.min(from+pageSize,allowed.size());
+        return new PageImpl<>(allowed.subList(from,to),pageable,allowed.size());
     }
 
     private String convertResourceType(String busiFlag) {
