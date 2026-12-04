@@ -28,6 +28,8 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
     private final ResourceAuthorizationService authorization;
     @jakarta.annotation.Resource
     private io.dataease.enterprise.security.EnterpriseAccessService access;
+    @jakarta.annotation.Resource
+    private io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository policyFields;
 
     public EnterpriseColumnPermissionsServer(ColumnPolicyRepository policies,UserService users,RoleRepository roles,
                                              OrganizationRepository organizations,ResourceAuthorizationService authorization){
@@ -47,6 +49,7 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         if(dto==null||dto.getDatasetId()==null||StringUtils.isBlank(dto.getAuthTargetType())||StringUtils.isBlank(dto.getPermissions()))throw new IllegalArgumentException("列权限参数不完整");
         requireManage(dto.getDatasetId());validateSubject(dto.getAuthTargetType(),dto.getAuthTargetId());
+        validatePolicy(dto);
         ColumnPolicyEntity entity=dto.getId()==null?new ColumnPolicyEntity():policies.findById(dto.getId()).orElseThrow();
         if(entity.getId()!=null && !Objects.equals(entity.getDatasetId(),dto.getDatasetId()))
             throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
@@ -67,7 +70,7 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
         return policies.findByDatasetIdOrderByUpdatedAtDesc(request.getDatasetId()).stream()
                 .filter(p->request.getEnable()==null||p.isEnabled()==request.getEnable())
                 .filter(p->StringUtils.isBlank(request.getAuthTargetType())||p.getSubjectType().equals(normalize(request.getAuthTargetType())))
-                .filter(p->request.getAuthTargetIds()==null||request.getAuthTargetIds().isEmpty()||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
+                .filter(p->request.getAuthTargetIds()==null||p.getSubjectId()!=null&&request.getAuthTargetIds().contains(p.getSubjectId()))
                 .map(this::toDto).toList();
     }
 
@@ -76,6 +79,30 @@ public class EnterpriseColumnPermissionsServer implements ColumnPermissionsApi {
         dto.setAuthTargetType(entity.getSubjectType());dto.setAuthTargetId(entity.getSubjectId());dto.setPermissions(entity.getPermissions());dto.setWhiteListUser(entity.getWhitelistUser());
         dto.setUpdateTime(entity.getUpdatedAt());dto.setAuthTargetName(subjectName(entity.getSubjectType(),entity.getSubjectId()));return dto;
     }
+    private void validatePolicy(DataSetColumnPermissionsDTO dto) {
+        if (dto.getPermissions().length() > 1048576) throw new IllegalArgumentException("列权限配置过大");
+        var rule = io.dataease.utils.JsonUtil.parseObject(dto.getPermissions(), io.dataease.extensions.view.dto.ColumnPermissions.class);
+        if (rule == null || rule.getEnable() == null || rule.getColumns() == null || rule.getColumns().size() > 10000)
+            throw new IllegalArgumentException("列权限配置无效");
+        Set<Long> seen = new HashSet<>();
+        for (var item : rule.getColumns()) {
+            if (item == null || item.getId() == null || item.getSelected() == null || !seen.add(item.getId()))
+                throw new IllegalArgumentException("列权限字段无效或重复");
+            if (!item.getSelected()) continue;
+            var field = policyFields.findById(item.getId()).orElseThrow(() -> new IllegalArgumentException("列权限字段不存在"));
+            if (!Objects.equals(field.getDatasetGroupId(), dto.getDatasetId()) || field.getChartId() != null)
+                throw new IllegalArgumentException("列权限字段不属于当前数据集");
+            io.dataease.dataset.manage.PermissionManage.validateColumnRestriction(item);
+        }
+        if (StringUtils.isNotBlank(dto.getWhiteListUser())) {
+            if (dto.getWhiteListUser().length() > 65536) throw new IllegalArgumentException("列权限白名单过大");
+            List<Long> ids = io.dataease.utils.JsonUtil.parseList(dto.getWhiteListUser(),
+                    new com.fasterxml.jackson.core.type.TypeReference<List<Long>>() {});
+            if (ids == null || ids.size() > 1000) throw new IllegalArgumentException("列权限白名单无效");
+            for (Long id : new HashSet<>(ids)) validateSubject("user", id);
+        }
+    }
+
     private void requireManage(Long datasetId){authorization.require(new BusiPerCheckDTO(datasetId,BusiResourceEnum.DATASET,AuthEnum.AUTH));}
     private void validateSubject(String type,Long id){String t=normalize(type);if(id==null)throw new IllegalArgumentException("授权对象不能为空");if("user".equals(t))users.form(id);else if("role".equals(t)){var role=roles.findById(id).orElseThrow();if(role.getOrganizationId()!=null)access.requireOrganizationAccess(role.getOrganizationId(),false);}else if("dept".equals(t))access.requireOrganizationAccess(id,false);else throw new IllegalArgumentException("未知授权对象类型");}
     private String subjectName(String type,Long id){if(id==null)return "";if("role".equals(type))return roles.findById(id).map(RoleEntity::getName).orElse("");if("user".equals(type))return users.form(id).getName();return organizations.findById(id).map(OrganizationEntity::getName).orElse("");}

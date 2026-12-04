@@ -15,6 +15,7 @@ import io.dataease.constant.ColumnPermissionConstants;
 import io.dataease.dao.auto.entity.CoreDatasetTableField;
 import io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository;
 import io.dataease.engine.constant.ExtFieldConstant;
+import io.dataease.enterprise.security.DataPolicySubject;
 import io.dataease.engine.trans.WhereTree2Str;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
@@ -72,34 +73,25 @@ public class PermissionManage {
     public List<DatasetTableFieldDTO> filterColumnPermissions(List<DatasetTableFieldDTO> fields, Map<String, ColumnPermissionItem> desensitizationList, Long datasetTableId, Long user) {
         List<DatasetTableFieldDTO> result = new ArrayList<>();
 
-        List<ColumnPermissionItem> userColumnPermissionItems = new ArrayList<>();
-        List<ColumnPermissionItem> inheritedColumnPermissionItems = new ArrayList<>();
+        List<ColumnPermissionItem> restrictions = new ArrayList<>();
 
         for (DataSetColumnPermissionsDTO dataSetColumnPermissionsDTO : columnPermissions(datasetTableId, user)) {
             ColumnPermissions columnPermissions = JsonUtil.parseObject(dataSetColumnPermissionsDTO.getPermissions(), ColumnPermissions.class);
-            if (columnPermissions == null || !Boolean.TRUE.equals(columnPermissions.getEnable())
-                    || CollectionUtils.isEmpty(columnPermissions.getColumns())) {
-                continue;
-            }
-            List<ColumnPermissionItem> selected = columnPermissions.getColumns().stream()
-                    .filter(item -> Boolean.TRUE.equals(item.getSelected()))
-                    .collect(Collectors.toList());
-            if (dataSetColumnPermissionsDTO.getAuthTargetType().equalsIgnoreCase("user")) {
-                userColumnPermissionItems.addAll(selected);
-            } else if (dataSetColumnPermissionsDTO.getAuthTargetType().equalsIgnoreCase("role")
-                    || dataSetColumnPermissionsDTO.getAuthTargetType().equalsIgnoreCase("dept")) {
-                inheritedColumnPermissionItems.addAll(selected);
+            if (columnPermissions == null || columnPermissions.getEnable() == null) throw invalidPolicy();
+            if (!columnPermissions.getEnable()) continue;
+            if (columnPermissions.getColumns() == null) throw invalidPolicy();
+            for (ColumnPermissionItem item : columnPermissions.getColumns()) {
+                if (item == null || item.getId() == null || item.getSelected() == null) throw invalidPolicy();
+                if (!item.getSelected()) continue;
+                validateColumnRestriction(item);
+                restrictions.add(item);
             }
         }
 
         fields.forEach(field -> {
-            List<ColumnPermissionItem> userItems = userColumnPermissionItems.stream()
-                    .filter(item -> Objects.equals(item.getId(), field.getId())).collect(Collectors.toList());
-            List<ColumnPermissionItem> inheritedItems = inheritedColumnPermissionItems.stream()
-                    .filter(item -> Objects.equals(item.getId(), field.getId())).collect(Collectors.toList());
-
-            // A user-specific rule overrides role/organization rules for the same field.
-            List<ColumnPermissionItem> effective = CollectionUtils.isNotEmpty(userItems) ? userItems : inheritedItems;
+            // User rules must not weaken organization or role restrictions.
+            List<ColumnPermissionItem> effective = restrictions.stream()
+                    .filter(item -> Objects.equals(item.getId(), field.getId())).toList();
             if (CollectionUtils.isEmpty(effective)) {
                 result.add(field);
                 return;
@@ -112,7 +104,14 @@ public class PermissionManage {
 
             ColumnPermissionItem mask = effective.stream()
                     .filter(item -> ColumnPermissionConstants.Desensitization.equals(item.getOpt()))
+                    .filter(item -> item.getDesensitizationRule().getBuiltInRule() == ColumnPermissionItem.BuiltInRule.CompleteDesensitization)
                     .findFirst().orElse(null);
+            if (mask == null) {
+                mask = effective.getFirst();
+                var rule = mask.getDesensitizationRule();
+                // Incomparable masks must not reveal more than either policy permits.
+                if (effective.stream().anyMatch(item -> !Objects.equals(rule, item.getDesensitizationRule()))) return;
+            }
             if (mask != null) {
                 desensitizationList.put(field.getDataeaseName(), mask);
                 result.add(field);
@@ -121,7 +120,7 @@ public class PermissionManage {
         Map<String, DatasetTableFieldDTO> readableFields = new HashMap<>();
         result.forEach(field -> readableFields.put(String.valueOf(field.getId()), field));
         // 单字段引用副本沿来源继承权限，防止新字段 ID 绕过禁用或脱敏。
-        boolean restricted = result.size()!=fields.size() || !desensitizationList.isEmpty();
+        boolean restricted = !restrictions.isEmpty() || result.size()!=fields.size() || !desensitizationList.isEmpty();
         result.removeIf(field -> !inheritCopiedFieldPermissions(field, readableFields,
                 desensitizationList, new HashSet<>()));
         if(restricted) {
@@ -130,6 +129,25 @@ public class PermissionManage {
             result.removeIf(field -> !safeDerivedField(field,readableFields,desensitizationList,new HashSet<>()));
         }
         return result;
+    }
+
+    public static void validateColumnRestriction(ColumnPermissionItem item) {
+        if (item == null || item.getId() == null || item.getId() <= 0
+                || (!ColumnPermissionConstants.Prohibit.equals(item.getOpt())
+                    && !ColumnPermissionConstants.Desensitization.equals(item.getOpt()))) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), "列权限规则无效");
+        }
+        if (ColumnPermissionConstants.Prohibit.equals(item.getOpt())) return;
+        var rule = item.getDesensitizationRule();
+        if (rule == null || rule.getBuiltInRule() == null)
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), "列脱敏规则无效");
+        if (rule.getBuiltInRule() == ColumnPermissionItem.BuiltInRule.custom
+                && (rule.getCustomBuiltInRule() == null || rule.getM() == null || rule.getN() == null
+                    || rule.getM() < 1 || rule.getN() < 1 || rule.getM() > 10000 || rule.getN() > 10000
+                    || (rule.getCustomBuiltInRule() == ColumnPermissionItem.CustomBuiltInRule.RetainMToN
+                        && rule.getM() > rule.getN()))) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), "列脱敏范围无效");
+        }
     }
 
     static boolean safeDerivedField(DatasetTableFieldDTO field,
@@ -216,66 +234,37 @@ public class PermissionManage {
     }
 
     private List<DataSetColumnPermissionsDTO> columnPermissions(Long datasetId, Long userId) {
-        List<DataSetColumnPermissionsDTO> datasetColumnPermissions = new ArrayList<>();
-        userId = userId != null ? userId : V3UserUtil.getUid();
+        if (datasetId == null || datasetId <= 0) throw invalidPolicy();
+        var subject = DataPolicySubject.resolve(userId);
+        if (subject.systemAdmin()) return List.of();
+        if (getRowPermissionsApi() == null || getColumnPermissionsApi() == null) throw invalidPolicy();
+        UserFormVO user = getRowPermissionsApi().getUserById(subject.userId());
+        if (user == null || user.getRoleIds() == null) throw invalidPolicy();
 
-        if (getRowPermissionsApi() == null || getColumnPermissionsApi() == null) {
-            return new ArrayList<>();
+        var rules = new ArrayList<DataSetColumnPermissionsDTO>();
+        var request = new DataSetColumnPermissionsDTO();
+        request.setDatasetId(datasetId);
+        request.setEnable(true);
+        request.setAuthTargetIds(List.of(subject.userId()));
+        request.setAuthTargetType("user");
+        rules.addAll(Objects.requireNonNull(getColumnPermissionsApi().list(request)));
+        List<Long> roleIds = user.getRoleIds().stream().map(Long::valueOf).toList();
+        if (!roleIds.isEmpty()) {
+            request.setAuthTargetIds(roleIds);
+            request.setAuthTargetType("role");
+            rules.addAll(Objects.requireNonNull(getColumnPermissionsApi().list(request)));
         }
-        if (V3UserUtil.isSysAdmin(userId)) {
-            return new ArrayList<>();
-        }
-
-        DataSetColumnPermissionsDTO dataSetColumnPermissionsDTO = new DataSetColumnPermissionsDTO();
-        dataSetColumnPermissionsDTO.setDatasetId(datasetId);
-        dataSetColumnPermissionsDTO.setEnable(true);
-        dataSetColumnPermissionsDTO.setAuthTargetIds(Collections.singletonList(userId));
-        dataSetColumnPermissionsDTO.setAuthTargetType("user");
-        List<DataSetColumnPermissionsDTO> dataSetColumnPermissionsDTOS = getColumnPermissionsApi().list(dataSetColumnPermissionsDTO);
-        if (dataSetColumnPermissionsDTOS != null && CollectionUtils.isNotEmpty(dataSetColumnPermissionsDTOS)) {
-            datasetColumnPermissions.addAll(dataSetColumnPermissionsDTOS);
-        }
-
-        List<Long> roleIds = getRowPermissionsApi().getUserById(userId).getRoleIds().stream().map(x -> Long.valueOf(x)).collect(Collectors.toList());
-        if (CollectionUtils.isNotEmpty(roleIds)) {
-            // Role column policies are independent of row policies.
-            // Only the user's actual role IDs determine the query scope.
-            if (CollectionUtils.isNotEmpty(roleIds)) {
-                dataSetColumnPermissionsDTO.setAuthTargetIds(roleIds);
-                dataSetColumnPermissionsDTO.setAuthTargetType("role");
-                List<DataSetColumnPermissionsDTO> roleColumnPermissionsDTOS = new ArrayList<>();
-                for (DataSetColumnPermissionsDTO columnPermissionsDTO : getColumnPermissionsApi().list(dataSetColumnPermissionsDTO)) {
-                    TypeReference<List<Long>> listTypeReference = new TypeReference<List<Long>>() {
-                    };
-                    List<Long> userIdList = JsonUtil.parseList(columnPermissionsDTO.getWhiteListUser(), listTypeReference);
-                    if (CollectionUtils.isEmpty(userIdList) || !userIdList.contains(userId)) {
-                        roleColumnPermissionsDTOS.add(columnPermissionsDTO);
-                    }
-                }
-                datasetColumnPermissions.addAll(roleColumnPermissionsDTOS);
-            }
-        }
-
-        // Organization-level column policies apply to the user's current/default organization.
-        UserFormVO columnUser = getRowPermissionsApi().getUserById(userId);
-        Long activeColumnOid = Optional.ofNullable(V3UserUtil.getUser(userId))
-                .map(io.dataease.permission.model.V3BaseUser::getOid)
-                .orElse(columnUser == null ? null : columnUser.getDefaultOid());
-        if (activeColumnOid != null) {
-            dataSetColumnPermissionsDTO.setAuthTargetIds(Collections.singletonList(activeColumnOid));
-            dataSetColumnPermissionsDTO.setAuthTargetType("dept");
-            List<DataSetColumnPermissionsDTO> orgColumnPermissions = getColumnPermissionsApi().list(dataSetColumnPermissionsDTO);
-            if (CollectionUtils.isNotEmpty(orgColumnPermissions)) {
-                TypeReference<List<Long>> listTypeReference = new TypeReference<>() {};
-                for (DataSetColumnPermissionsDTO columnPermissionsDTO : orgColumnPermissions) {
-                    List<Long> whiteUsers = JsonUtil.parseList(columnPermissionsDTO.getWhiteListUser(), listTypeReference);
-                    if (CollectionUtils.isEmpty(whiteUsers) || !whiteUsers.contains(userId)) {
-                        datasetColumnPermissions.add(columnPermissionsDTO);
-                    }
-                }
-            }
-        }
-        return datasetColumnPermissions;
+        request.setAuthTargetIds(organizationAncestors(subject.organizationId()));
+        request.setAuthTargetType("dept");
+        if (!request.getAuthTargetIds().isEmpty())
+            rules.addAll(Objects.requireNonNull(getColumnPermissionsApi().list(request)));
+        TypeReference<List<Long>> type = new TypeReference<>() {};
+        return rules.stream().filter(rule -> {
+            // User-specific policies are not exempted by an inherited-rule whitelist.
+            if ("user".equalsIgnoreCase(rule.getAuthTargetType())) return true;
+            List<Long> whiteUsers = JsonUtil.parseList(rule.getWhiteListUser(), type);
+            return whiteUsers == null || !whiteUsers.contains(subject.userId());
+        }).toList();
     }
 
     public List<DataSetRowPermissionsTreeDTO> getRowPermissionsTree(Long datasetId, Long user) {
@@ -324,23 +313,11 @@ public class PermissionManage {
 
     private List<DataSetRowPermissionsTreeDTO> rowPermissionsTree(Long datasetId, Long userId) {
         List<DataSetRowPermissionsTreeDTO> datasetRowPermissions = new ArrayList<>();
-        Long currentUid = V3UserUtil.getUid();
-        userId = userId != null ? userId : currentUid;
-        var identity = io.dataease.enterprise.security.EnterpriseIdentityContext.get();
-        var link = V3UserUtil.getLink();
-        if (datasetId == null || currentUid == null || !Objects.equals(userId, currentUid)
-                || (link == null && (identity == null || !Objects.equals(identity.userId(), currentUid)))
-                || (link != null && !Objects.equals(link.creator(), currentUid))) {
-            throw invalidPolicy();
-        }
-        // Only an authenticated system administrator, never a share or proxy, is exempt.
-        if (link == null && identity.systemAdmin() && !V3UserUtil.getProxy().isProxy()) {
-            return datasetRowPermissions;
-        }
-        Long trustedOrg = link == null ? identity.organizationId() : link.orgId();
-        var scoped = V3UserUtil.getUser(userId);
-        if (trustedOrg == null || scoped == null || !Objects.equals(scoped.getOid(), trustedOrg))
-            throw invalidPolicy();
+        if (datasetId == null || datasetId <= 0) throw invalidPolicy();
+        var subject = DataPolicySubject.resolve(userId);
+        userId = subject.userId();
+        if (subject.systemAdmin()) return datasetRowPermissions;
+        Long trustedOrg = subject.organizationId();
         if (getRowPermissionsApi() == null) throw invalidPolicy();
         UserFormVO userEntity = getRowPermissionsApi().getUserById(userId);
         if (userEntity == null || userEntity.getRoleIds() == null) throw invalidPolicy();

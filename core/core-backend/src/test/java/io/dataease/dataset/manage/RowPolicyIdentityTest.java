@@ -23,6 +23,18 @@ class RowPolicyIdentityTest {
         assertTrue(permissions.getRowPermissionsTree(7L, 1L).isEmpty());
     }
 
+    @Test void columnsUseSameAdministratorIdentityAndFailClosedWithoutIdentity() {
+        var field = new io.dataease.extensions.datasource.dto.DatasetTableFieldDTO();
+        field.setId(9L);
+        field.setDataeaseName("f9");
+        var fields = java.util.List.of(field);
+        assertThrows(DEException.class, () -> permissions.filterColumnPermissions(fields, new java.util.HashMap<>(), 7L, null));
+        V3UserUtil.setUid(1L);
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L, 1L, true, true, "session", true));
+        assertEquals(fields, permissions.filterColumnPermissions(fields, new java.util.HashMap<>(), 7L, 1L));
+        assertThrows(DEException.class, () -> permissions.filterColumnPermissions(fields, new java.util.HashMap<>(), 7L, 2L));
+    }
+
     @Test void userCannotSelectAnotherIdentity() {
         V3UserUtil.setUid(2L);
         EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(2L, 1L, false, false, "session", true));

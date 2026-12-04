@@ -42,7 +42,8 @@ public class ResourceAuthorizationService {
 
     public boolean check(BusiPerCheckDTO request) {
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.get();
-        return actor != null && checkFor(actor, request);
+        return actor != null && io.dataease.permission.util.V3UserUtil.getLink() == null
+                && !io.dataease.permission.util.V3UserUtil.getProxy().isProxy() && checkFor(actor, request);
     }
 
     public boolean checkFor(Long userId, Long organizationId, BusiPerCheckDTO request) {
