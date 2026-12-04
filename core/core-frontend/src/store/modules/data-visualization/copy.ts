@@ -59,7 +59,10 @@ export const copyStore = defineStore('copy', {
           outerIdMap[comp.id] = generateID()
         }
         // VQuery 的 propValue 中每个查询条件项都有独立ID，一并预生成映射，避免复用后条件项ID冲突
-        if ((comp.component === 'VQuery' || comp.innerType === 'VQuery') && Array.isArray(comp.propValue)) {
+        if (
+          (comp.component === 'VQuery' || comp.innerType === 'VQuery') &&
+          Array.isArray(comp.propValue)
+        ) {
           comp.propValue.forEach(function (item) {
             if (item && item.id) {
               outerIdMap[item.id] = generateID()
@@ -272,7 +275,10 @@ function allocateCopyIds(component, ids) {
     }
   }
   allocate(component.id)
-  if ((component.component === 'VQuery' || component.innerType === 'VQuery') && Array.isArray(component.propValue)) {
+  if (
+    (component.component === 'VQuery' || component.innerType === 'VQuery') &&
+    Array.isArray(component.propValue)
+  ) {
     component.propValue.forEach(item => allocate(item?.id))
   }
   if (component.component === 'Group' && Array.isArray(component.propValue)) {
@@ -280,7 +286,8 @@ function allocateCopyIds(component, ids) {
   }
   if (['DeTabs', 'DeScreen'].includes(component.component) && Array.isArray(component.propValue)) {
     component.propValue.forEach(tab => {
-      if (Array.isArray(tab?.componentData)) tab.componentData.forEach(child => allocateCopyIds(child, ids))
+      if (Array.isArray(tab?.componentData))
+        tab.componentData.forEach(child => allocateCopyIds(child, ids))
     })
   }
 }

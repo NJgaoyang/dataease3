@@ -47,8 +47,6 @@ const labels: Record<string, string> = {
   INPUT: '其他输入',
   DATASET: '数据集',
 
-
-
   CHART: '图表',
   DASHBOARD: '仪表板',
   SCREEN: '数据大屏',
@@ -57,11 +55,7 @@ const labels: Record<string, string> = {
   DRAFT_SCREEN: '大屏草稿'
 }
 const warnings: Record<string, string> = {
-
   DRAFT_LIMIT: '已达到草稿图表展示上限。',
-
-
-
 
   SQL_UNRESOLVED: '部分自定义 SQL 未能解析，保留已确认的输入关系。',
   SQL_TABLE_LIMIT: '部分 SQL 引用表达到展示上限。',
@@ -98,13 +92,8 @@ const relationLabels: Record<string, string> = {
   INPUT: '输入依赖',
   SQL_REFERENCE: 'SQL 引用',
 
-
-
-
   USES_DATASET: '使用数据集',
   CONTAINS_CHART: '包含图表'
-
-
 }
 const links = computed(() =>
   displayEdges.value.map(edge => ({

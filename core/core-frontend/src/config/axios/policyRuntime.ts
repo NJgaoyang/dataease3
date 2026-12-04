@@ -9,8 +9,7 @@ const datasets = new Map<string, string>()
 
 const validRevision = (value: unknown): value is string =>
   typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
-const older = (a: string, b: string) =>
-  a.length < b.length || (a.length === b.length && a < b)
+const older = (a: string, b: string) => a.length < b.length || (a.length === b.length && a < b)
 const heartbeatPath = '/community/query-policy/'
 let blocked = false
 let timer: ReturnType<typeof setInterval> | undefined
@@ -52,7 +51,8 @@ const hideRenderedData = () => {
     try {
       const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
       if (!(await preserveEditorDraft())) {
-        if (noticeMessage) noticeMessage.textContent = '本地草稿尚未写入成功，请重试，当前编辑内容仍保留在内存中。'
+        if (noticeMessage)
+          noticeMessage.textContent = '本地草稿尚未写入成功，请重试，当前编辑内容仍保留在内存中。'
         return
       }
       window.location.reload()
@@ -63,9 +63,13 @@ const hideRenderedData = () => {
   cover.append(noticeMessage, retryButton, reload)
   const conceal = () => {
     for (const child of Array.from(body.children)) {
-      if (child === cover || !(child instanceof HTMLElement || child instanceof SVGElement)) continue
+      if (child === cover || !(child instanceof HTMLElement || child instanceof SVGElement))
+        continue
       if (!hidden.has(child)) {
-        hidden.set(child, { display: child.style.display, inert: child instanceof HTMLElement ? child.inert : undefined })
+        hidden.set(child, {
+          display: child.style.display,
+          inert: child instanceof HTMLElement ? child.inert : undefined
+        })
       }
       child.style.display = 'none'
       if (child instanceof HTMLElement) child.inert = true
@@ -97,7 +101,9 @@ const resumeEditor = () => {
 const checkpoint = () => {
   void import('@/utils/preserveEditorDraft')
     .then(({ preserveEditorDraft }) => preserveEditorDraft())
-    .catch(() => {})
+    .catch(() => {
+      // Explicit recovery retries draft persistence before any navigation.
+    })
 }
 
 const invalidate = () => {
@@ -113,7 +119,8 @@ const invalidate = () => {
   }
   hideRenderedData()
   if (retryButton) retryButton.hidden = true
-  if (noticeMessage) noticeMessage.textContent = '权限或会话需要重新验证。编辑内容仍保留，确认草稿写入后可安全刷新。'
+  if (noticeMessage)
+    noticeMessage.textContent = '权限或会话需要重新验证。编辑内容仍保留，确认草稿写入后可安全刷新。'
   checkpoint()
 }
 
@@ -128,7 +135,9 @@ const suspendEditor = () => {
   suspendedIdentity = identity()
   suspended = true
   hideRenderedData()
-  if (noticeMessage) noticeMessage.textContent = '暂时无法验证权限，数据已隐藏。验证成功且权限未变化时，将原地恢复编辑。'
+  if (noticeMessage)
+    noticeMessage.textContent =
+      '暂时无法验证权限，数据已隐藏。验证成功且权限未变化时，将原地恢复编辑。'
   checkpoint()
 }
 
@@ -145,7 +154,10 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
       !validRevision(broad) ||
       extra.length ||
       !entries.length ||
-      entries.some(([id, version, ...rest]) => !validRevision(id) || id === '0' || !validRevision(version) || rest.length)
+      entries.some(
+        ([id, version, ...rest]) =>
+          !validRevision(id) || id === '0' || !validRevision(version) || rest.length
+      )
     ) {
       invalidate()
       return false
@@ -208,10 +220,7 @@ const poll = async () => {
       const versions = response.data?.datasets
       if (!validRevision(broad) || !versions || ids.some(id => !validRevision(versions[id])))
         throw new Error('Invalid scoped policy revision')
-      if (
-        broadRevision !== broad ||
-        ids.some(id => datasets.get(id) !== versions[id])
-      ) {
+      if (broadRevision !== broad || ids.some(id => datasets.get(id) !== versions[id])) {
         invalidate()
         return
       }

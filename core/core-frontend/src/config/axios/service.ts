@@ -251,7 +251,9 @@ service.interceptors.request.use(
             url: '/community/query-policy/cancel?requestId=' + encodeURIComponent(requestId),
             timeout: 3000,
             handleErrorLocally: true
-          }).catch(() => {})
+          }).catch(() => {
+            // Cancellation is best-effort; obsolete responses are still discarded.
+          })
         }
         signal.addEventListener('abort', cancel, { once: true })
         config.releaseCancellation = () => signal.removeEventListener('abort', cancel)
@@ -297,10 +299,15 @@ service.interceptors.response.use(
     ) {
       const scope = response.headers['x-de-data-policy-scope']
       if (!observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined)) {
-        return Promise.reject(new axios.CanceledError('Obsolete data permission revision', response.config))
+        return Promise.reject(
+          new axios.CanceledError('Obsolete data permission revision', response.config)
+        )
       }
     }
-    if (policyRuntimeBlocked() && !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(response.config.url || '')) {
+    if (
+      policyRuntimeBlocked() &&
+      !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(response.config.url || '')
+    ) {
       return Promise.reject(new axios.CanceledError('Data permissions changed', response.config))
     }
     if (response.headers['x-de-error-contract'] === '2') markErrorContractResponse(response.data)

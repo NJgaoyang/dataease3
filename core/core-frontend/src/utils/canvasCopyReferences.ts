@@ -6,8 +6,14 @@ export function remapCopiedQueryReferences(component: any, ids: CopyIdMap) {
   const mapped = (id: any) =>
     id != null && Object.prototype.hasOwnProperty.call(ids, String(id)) ? ids[String(id)] : id
   const keys = [
-    'checkedFieldsMap', 'checkedFieldsMapArr', 'checkedFieldsMapStart', 'checkedFieldsMapEnd',
-    'checkedFieldsMapArrNum', 'checkedFieldsMapStartNum', 'checkedFieldsMapEndNum', 'parametersArr'
+    'checkedFieldsMap',
+    'checkedFieldsMapArr',
+    'checkedFieldsMapStart',
+    'checkedFieldsMapEnd',
+    'checkedFieldsMapArrNum',
+    'checkedFieldsMapStartNum',
+    'checkedFieldsMapEndNum',
+    'parametersArr'
   ]
   if (!component) return
   if (component.component === 'VQuery' || component.innerType === 'VQuery') {
