@@ -9,6 +9,7 @@ import { adaptCurThemeCommonStyle } from '@/utils/canvasStyle'
 import { composeStoreWithOut } from '@/store/modules/data-visualization/compose'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { maxYComponentCount } from '@/utils/canvasUtils'
+import { remapCopiedQueryReferences } from '@/utils/canvasCopyReferences'
 
 const dvMainStore = dvMainStoreWithOut()
 const composeStore = composeStoreWithOut()
@@ -48,7 +49,7 @@ export const copyStore = defineStore('copy', {
       const { scale } = canvasStyleData.value
       const componentIds = Object.keys(outerMultiplexingComponents)
       // 预生成 旧-新ID 全局映射，保证 VQuery.propValue 中引用的其他组件ID能被同步替换为新ID
-      const outerIdMap = {}
+      const outerIdMap = Object.create(null)
       // 递归收集组件及其嵌套子组件的旧ID，DeTabs/Group 内层组件也需一并预生成映射
       const collectOuterIds = function (comp) {
         if (!comp) {
@@ -58,7 +59,7 @@ export const copyStore = defineStore('copy', {
           outerIdMap[comp.id] = generateID()
         }
         // VQuery 的 propValue 中每个查询条件项都有独立ID，一并预生成映射，避免复用后条件项ID冲突
-        if (comp.component === 'VQuery' && Array.isArray(comp.propValue)) {
+        if ((comp.component === 'VQuery' || comp.innerType === 'VQuery') && Array.isArray(comp.propValue)) {
           comp.propValue.forEach(function (item) {
             if (item && item.id) {
               outerIdMap[item.id] = generateID()
@@ -72,7 +73,7 @@ export const copyStore = defineStore('copy', {
           })
         }
         // DeTabs 的 propValue 为多个 Tab，每个 Tab 的 componentData 为该页内的组件数组，逐个递归收集
-        if (comp.component === 'DeTabs' && Array.isArray(comp.propValue)) {
+        if (['DeTabs', 'DeScreen'].includes(comp.component) && Array.isArray(comp.propValue)) {
           comp.propValue.forEach(function (tabItem) {
             if (tabItem && Array.isArray(tabItem.componentData)) {
               tabItem.componentData.forEach(function (child) {
@@ -120,49 +121,7 @@ export const copyStore = defineStore('copy', {
         const bIsQuery = b.component !== 'VQuery' ? 0 : 1
         return aIsQuery - bIsQuery
       })
-      const oldIds = Object.keys(outerIdMap)
-      // 匹配任意旧组件ID，单次替换，避免链式替换污染
-      const idReplaceReg = oldIds.length ? new RegExp(oldIds.join('|'), 'g') : null
-      // VQuery.propValue/cascade 内引用了其他组件的旧ID，转字符串批量替换为新ID后还原
-      const replaceQueryRefs = function (comp) {
-        if (!comp || !idReplaceReg) {
-          return
-        }
-        if (comp.component === 'VQuery' && comp.propValue) {
-          const propValueStr = JSON.stringify(comp.propValue)
-          comp.propValue = JSON.parse(
-            propValueStr.replace(idReplaceReg, function (matched) {
-              return outerIdMap[matched] || matched
-            })
-          )
-          if (comp.cascade) {
-            const cascadeStr = JSON.stringify(comp.cascade)
-            comp.cascade = JSON.parse(
-              cascadeStr.replace(idReplaceReg, function (matched) {
-                return outerIdMap[matched] || matched
-              })
-            )
-          }
-        }
-        // Group 内层组件递归处理
-        if (comp.component === 'Group' && Array.isArray(comp.propValue)) {
-          comp.propValue.forEach(function (child) {
-            replaceQueryRefs(child)
-          })
-        }
-        // DeTabs 每个 Tab 的 componentData 内层组件递归处理
-        if (comp.component === 'DeTabs' && Array.isArray(comp.propValue)) {
-          comp.propValue.forEach(function (tabItem) {
-            if (tabItem && Array.isArray(tabItem.componentData)) {
-              tabItem.componentData.forEach(function (child) {
-                replaceQueryRefs(child)
-              })
-            }
-          })
-        }
-      }
       pendingComponents.forEach(function (newComponent, index) {
-        replaceQueryRefs(newComponent)
         _this.copyData = {
           data: [newComponent],
           copyCanvasViewInfo: canvasViewInfoPreview,
@@ -189,6 +148,8 @@ export const copyStore = defineStore('copy', {
       const copyDataTemp = this.copyData
       const dataArray = copyDataTemp.data
       const canvasType = dvInfo.value.type
+      const copyIds = Object.assign(Object.create(null), copyDataTemp.outerIdMap || {})
+      dataArray.forEach(data => allocateCopyIds(data, copyIds))
       const pasteComponent = (data, index: number) => {
         if (canvasType === 'dataV') {
           if (isMouse) {
@@ -203,8 +164,9 @@ export const copyStore = defineStore('copy', {
           data.y = data.y + data.sizeY
         }
         // 旧-新ID映射关系
-        const idMap = deepCopy(copyDataTemp.outerIdMap || {})
+        const idMap = copyIds
         const newComponent = deepCopyHelper(data, idMap)
+        remapCopiedQueryReferences(newComponent, idMap)
         newComponent['category'] = 'base'
         if (newComponent.canvasId.includes('Group')) {
           newComponent.canvasId = 'canvas-main'
@@ -292,12 +254,35 @@ export const copyStore = defineStore('copy', {
 
 export function deepCopyTabItemHelper(newCanvasId, tabComponentData, idMap) {
   const resultComponentData = []
+  tabComponentData.forEach(item => allocateCopyIds(item, idMap))
   tabComponentData.forEach(item => {
     const newItem = deepCopyHelper(item, idMap)
+    remapCopiedQueryReferences(newItem, idMap)
     newItem.canvasId = newCanvasId
     resultComponentData.push(newItem)
   })
   return resultComponentData
+}
+
+function allocateCopyIds(component, ids) {
+  if (!component) return
+  const allocate = id => {
+    if (id != null && !Object.prototype.hasOwnProperty.call(ids, String(id))) {
+      ids[id] = generateID()
+    }
+  }
+  allocate(component.id)
+  if ((component.component === 'VQuery' || component.innerType === 'VQuery') && Array.isArray(component.propValue)) {
+    component.propValue.forEach(item => allocate(item?.id))
+  }
+  if (component.component === 'Group' && Array.isArray(component.propValue)) {
+    component.propValue.forEach(child => allocateCopyIds(child, ids))
+  }
+  if (['DeTabs', 'DeScreen'].includes(component.component) && Array.isArray(component.propValue)) {
+    component.propValue.forEach(tab => {
+      if (Array.isArray(tab?.componentData)) tab.componentData.forEach(child => allocateCopyIds(child, ids))
+    })
+  }
 }
 
 function deepCopyHelper(data, idMap) {
@@ -315,26 +300,13 @@ function deepCopyHelper(data, idMap) {
   delete result.mEvents
   delete result.mCommonBackground
   delete result.linkageFilters
-  if (result.component === 'VQuery') {
-    const idMapValues = new Set(Object.values(idMap))
-    result.propValue?.forEach(queryItem => {
-      if (idMap[queryItem.id]) {
-        // 命中映射，替换为预生成的新ID
-        queryItem.id = idMap[queryItem.id]
-      } else if (!idMapValues.has(queryItem.id)) {
-        // 既不是旧ID也不是已生成的新ID，才需要生成
-        queryItem.id = generateID()
-      }
-      // 否则 queryItem.id 已是新ID，保持不变
-    })
-  }
   if (result.component === 'Group') {
     result.propValue?.forEach((component, i) => {
       result.propValue[i] = deepCopyHelper(component, idMap)
     })
   }
   // 深度拷贝Tab
-  if (result.component === 'DeTabs') {
+  if (['DeTabs', 'DeScreen'].includes(result.component)) {
     result.propValue?.forEach(tabItem => {
       tabItem.componentData?.forEach((tabComponent, i) => {
         tabItem.componentData[i] = deepCopyHelper(tabComponent, idMap)
