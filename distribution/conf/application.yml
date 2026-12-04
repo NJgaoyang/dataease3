@@ -58,6 +58,11 @@ spring:
 
 dataease:
   login_timeout: 2880
+  # Opt in only after the isolated StarRocks and multi-user regression passes.
+  query:
+    reuse:
+      enabled: false
+      ttl-ms: 0 # 0 = concurrent reuse only; maximum 3000 ms
   sqlbot:
     encrypt: false
     log: false

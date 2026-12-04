@@ -39,3 +39,22 @@ Before resolving or compiling dependencies, review the source-closeout inventory
 - Anonymous links must be created by a restricted non-system-admin user. Existing administrator-created links must be revoked or recreated by a properly scoped account. Test revocation, expiry and unpublish against open viewers and outstanding downloads.
 - Compare Datart and DataEase on the same StarRocks FE, SQL, row count, filter and hardware: record cold/warm p50/p95 at 1, 5 and 20 concurrent users, pool wait, execution, read/serialization time, FE query count and heap. Do not certify a speed-up without measurements. Browser cancellation must discard obsolete results; check whether the JDBC driver actually stops the server query. Never share cached results between different permission identities.
 - Re-run package.sh and all backend/frontend tests locally, then inspect the above acceptance evidence before production rollout. No tests or benchmark are claimed passed by this checklist.
+
+## Optional StarRocks SQL reuse
+
+In the installed `conf/application.yml`, leave `dataease.query.reuse.enabled: false`
+until the local build and permission regression pass. Then benchmark with
+`enabled: true`, `ttl-ms: 0` (only in-flight reuse); separately evaluate a short
+TTL, at most 3000 ms, if the freshness requirement permits it. Restart after changing
+configuration. Only eligible direct SELECT queries in authenticated chart requests
+participate. Each caller must still compile its own authorized SQL and recheck the
+policy/session before returning the result. Links, proxy sessions, preview deadlines,
+Excel exports and multi-source queries do not participate. A coalesced caller falls
+back to its own execution if the leader fails, is cancelled, exceeds the result cap
+or does not complete within two seconds. Check raw SQL count in StarRocks and never
+enable reuse to conceal a correctness or authorization problem.
+
+Additional gates:
+- Copy dashboard and screen with nested groups/tabs, multiple filter bindings and literal text that happens to equal a chart ID; validate linkage, jump, filter values and destination permissions.
+- During the undo/redo suppression window, edit a dashboard and trigger security recovery; confirm the draft is durable before navigation and a failed write prevents navigation.
+- With reuse enabled, compare different users/orgs/sessions/revisions and parameter types; verify the actual SQL and independently returned results. Cancel a leading query with a concurrent follower, cancel before pool acquisition, and ensure the follower either completes independently or observes its own cancellation.

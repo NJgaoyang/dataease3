@@ -65,4 +65,27 @@ class QueryResultReuseTest {
         enabled.fetch(request("select 1"), () -> result(calls));
         assertEquals(4,calls.get());
     }
+    @Test void typedBindingsAndResourceScopesDoNotCollide() {
+        var reuse = new QueryResultReuse(new ObjectMapper(), true, 3000);
+        var calls = new AtomicInteger();
+        EnterpriseIdentityContext.set(owner);
+        try {
+            try (var scope = QueryResultReuse.open(new QueryPolicyGuard.Snapshot(1,owner,null),20L,30L,40L)) {
+                var a = request("select ?");
+                a.setTableFieldWithValues(List.of(new TableFieldWithValue().setValue(1).setType(java.sql.Types.INTEGER)));
+                var b = request("select ?");
+                b.setTableFieldWithValues(List.of(new TableFieldWithValue().setValue("1").setType(java.sql.Types.VARCHAR)));
+                reuse.fetch(a, () -> result(calls));
+                reuse.fetch(b, () -> result(calls));
+                reuse.fetch(a, () -> result(calls));
+                assertEquals(2,calls.get());
+            }
+            try (var scope = QueryResultReuse.open(new QueryPolicyGuard.Snapshot(1,owner,null),20L,31L,40L)) {
+                var a = request("select ?");
+                a.setTableFieldWithValues(List.of(new TableFieldWithValue().setValue(1).setType(java.sql.Types.INTEGER)));
+                reuse.fetch(a, () -> result(calls));
+                assertEquals(3,calls.get());
+            }
+        } finally { EnterpriseIdentityContext.clear(); }
+    }
 }
