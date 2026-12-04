@@ -20,6 +20,28 @@ public class QueryPolicyServer {
         io.dataease.enterprise.security.JdbcQueryCancellation.cancel(requestId);
     }
 
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resources;
+
+    @org.springframework.web.bind.annotation.PostMapping("/scoped-revision")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
+    public java.util.Map<String,Object> scopedRevision(@org.springframework.web.bind.annotation.RequestBody java.util.List<String> datasetIds){
+        if(datasetIds==null||datasetIds.size()>256||io.dataease.permission.util.V3UserUtil.getLink()!=null)
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        var snapshot=guard.capture();
+        var ids=new java.util.LinkedHashSet<Long>();
+        for(String value:datasetIds){
+            Long id;
+            try{id=Long.valueOf(value);}catch(RuntimeException e){throw new IllegalArgumentException("Invalid dataset id");}
+            if(ids.add(id))resources.dataset(id,io.dataease.constant.AuthEnum.READ);
+        }
+        var versions=guard.versions(snapshot,ids);
+        guard.requireCurrent(snapshot);
+        var scoped=new java.util.LinkedHashMap<String,String>();
+        versions.datasets().forEach((id,value)->scoped.put(id.toString(),value.toString()));
+        return java.util.Map.of("revision",Long.toString(versions.global()),"broad",Long.toString(versions.broad()),"datasets",scoped);
+    }
+
     @GetMapping("/revision")
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public java.util.Map<String,String> revision(){return java.util.Map.of("revision",Long.toString(guard.capture().revision()));}

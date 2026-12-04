@@ -128,7 +128,7 @@ public class ChartDataServer implements ChartDataApi {
                 DatasetUtils.viewEncode(dto);
                 chartDataManage.encodeData(dto);
                 long encoded = System.nanoTime();
-                queryPolicy.requireCurrent(securitySnapshot);
+                queryPolicy.requireCurrent(securitySnapshot, chartViewDTO.getTableId());
                 LogUtil.info("Chart query id=" + chartViewDTO.getId()
                         + " authorize_ms=" + (authorized - started) / 1_000_000
                         + " calculate_ms=" + (calculated - authorized) / 1_000_000
@@ -156,7 +156,7 @@ public class ChartDataServer implements ChartDataApi {
                 request.setOriginName(DatasetUtils.getDecode(request.getOriginName()));
             }
             chartDataManage.validateCalcField(request);
-            queryPolicy.requireCurrent(snapshot);
+            queryPolicy.requireCurrent(snapshot, request.getDatasetId());
         } catch (DEException e) {
             throw e;
         } catch (Exception e) {
@@ -185,7 +185,7 @@ public class ChartDataServer implements ChartDataApi {
         guard.checkChartInput(view.getId(), view.getSceneId(), view.getTableId(), false);
         if (view.getChartExtRequest() != null) view.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
         var result = chartDataManage.getFieldData(view, fieldId, fieldType);
-        queryPolicy.requireCurrent(securitySnapshot);
+        queryPolicy.requireCurrent(securitySnapshot, view.getTableId());
         return result;
     }
 
@@ -196,7 +196,7 @@ public class ChartDataServer implements ChartDataApi {
         guard.checkChartInput(view.getId(), view.getSceneId(), view.getTableId(), false);
         if (view.getChartExtRequest() != null) view.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
         var result = chartDataManage.getDrillFieldData(view, fieldId);
-        queryPolicy.requireCurrent(securitySnapshot);
+        queryPolicy.requireCurrent(securitySnapshot, view.getTableId());
         return result;
     }
 

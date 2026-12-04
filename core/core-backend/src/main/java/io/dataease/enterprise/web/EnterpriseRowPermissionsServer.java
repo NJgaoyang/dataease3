@@ -58,10 +58,10 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     @Override @Transactional
     public void save(DataSetRowPermissionsTreeDTO dto){
-        dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         if(dto==null||dto.getDatasetId()==null||StringUtils.isBlank(dto.getAuthTargetType()))throw new IllegalArgumentException("行权限参数不完整");
-        requireManage(dto.getDatasetId());validateSubject(dto.getAuthTargetType(),dto.getAuthTargetId());
+        requireManage(dto.getDatasetId());dataPolicyRevision.bumpDataset(dto.getDatasetId());validateSubject(dto.getAuthTargetType(),dto.getAuthTargetId());
         RowPolicyEntity entity=dto.getId()==null?new RowPolicyEntity():policies.findById(dto.getId()).orElseThrow();
         if(entity.getId()!=null && !Objects.equals(entity.getDatasetId(),dto.getDatasetId()))
             throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
@@ -85,9 +85,9 @@ public class EnterpriseRowPermissionsServer implements RowPermissionsApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     @Override @Transactional
     public void delete(DataSetRowPermissionsTreeDTO dto){
-        dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
-        if(dto==null||dto.getId()==null)return;RowPolicyEntity entity=policies.findById(dto.getId()).orElseThrow();requireManage(entity.getDatasetId());policies.delete(entity);
+        if(dto==null||dto.getId()==null)return;RowPolicyEntity entity=policies.findById(dto.getId()).orElseThrow();requireManage(entity.getDatasetId());dataPolicyRevision.bumpDataset(entity.getDatasetId());policies.delete(entity);
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)

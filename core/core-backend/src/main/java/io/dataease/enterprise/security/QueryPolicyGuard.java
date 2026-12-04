@@ -61,6 +61,26 @@ public class QueryPolicyGuard {
         if(response!=null)response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.revision()));
     }
 
+    /** A scoped response is published only after the same global generation is rechecked.
+     * The global guard remains authoritative for SQL and exports. */
+    public void requireCurrent(Snapshot snapshot, Long datasetId){
+        requireCurrent(snapshot);
+        if(datasetId==null||datasetId<=0||snapshot.link()!=null)return;
+        var versions=revision.versions(java.util.List.of(datasetId));
+        if(versions.global()!=snapshot.revision())throw stale();
+        var attrs=RequestContextHolder.getRequestAttributes();
+        if(attrs instanceof ServletRequestAttributes servlet && servlet.getResponse()!=null){
+            servlet.getResponse().setHeader("X-DE-Data-Policy-Scope",
+                    versions.broad()+":"+datasetId+":"+versions.datasets().get(datasetId));
+        }
+    }
+
+    public DataPolicyRevision.Versions versions(Snapshot snapshot, java.util.Collection<Long> datasets){
+        var versions=revision.versions(datasets);
+        if(versions.global()!=snapshot.revision())throw stale();
+        return versions;
+    }
+
     private static DEException stale(){return DEException.of(ErrorCategory.CONFLICT,"i18n_error_version_conflict");}
     private static DEException denied(){return DEException.of(ErrorCategory.UNAUTHENTICATED,"i18n_user_not_logged_in");}
 }
