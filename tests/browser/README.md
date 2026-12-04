@@ -115,14 +115,6 @@ npm --prefix tests/browser test -- --config=playwright.threshold-tags.config.mjs
 
 CLI 可先运行 `node tests/browser/fixtures/threshold-tags/server.mjs`，再从 `tests/browser` 使用独立会话打开上述地址。测试启动器默认要求端口未被占用；确需复用手动启动的本夹具时设置 `THRESHOLD_TAGS_SERVER=1`。
 
-## 预览工作表标签右键回归
-
-```sh
-npm --prefix tests/browser test -- --config=playwright.preview-sheet-tab.config.mjs
-```
-
-独立配置启动 `127.0.0.1:4192` 的 Vite 夹具，复用主前端已安装的 Univer 和真实预览右键控制器，使用合成工作簿，不连接业务后端。覆盖非标签区域右键不进入控制器、预览标签右键禁用菜单、编辑模式保留菜单、左键切表及销毁重建后的监听清理。该回归验证事件范围与交互行为，不代表完整大屏回归或大数据量性能基准。
-
 ## 水印间距回归
 
 ```sh
