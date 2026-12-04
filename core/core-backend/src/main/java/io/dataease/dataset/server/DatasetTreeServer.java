@@ -38,6 +38,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     private DatasetGroupManage datasetGroupManage;
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
 
     private void requireDataset(Long id, io.dataease.constant.AuthEnum permission) {
         resourceAuthorization.require(new io.dataease.api.permissions.auth.dto.BusiPerCheckDTO(id,
@@ -141,22 +143,35 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public DatasetGroupInfoDTO get(Long id) throws Exception {
+        var snapshot=queryPolicy.capture();
         requireDataset(id, io.dataease.constant.AuthEnum.READ);
-        return datasetGroupManage.getDatasetGroupInfoDTO(id, "preview");
+        var result=datasetGroupManage.getDatasetGroupInfoDTO(id, "preview");
+        if(result!=null&&!resourceAuthorization.check(new io.dataease.api.permissions.auth.dto.BusiPerCheckDTO(
+                id,BusiResourceEnum.DATASET,io.dataease.constant.AuthEnum.MANAGE))){
+            result.setInfo(null);
+            result.setUnion(null);
+            result.setUnionSql(null);
+            result.setSql(null);
+        }
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public DatasetGroupInfoDTO details(Long id) throws Exception {
-        requireDataset(id, io.dataease.constant.AuthEnum.READ);
+        requireDataset(id, io.dataease.constant.AuthEnum.MANAGE);
         return datasetGroupManage.getDetail(id);
     }
 
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> panelGetDsDetails(List<Long> ids) throws Exception {
-        if (ids != null) ids.forEach(id -> requireDataset(id, io.dataease.constant.AuthEnum.READ));
-        return datasetGroupManage.getDetail(ids);
+        requireDatasetBatch(ids);
+        var snapshot=queryPolicy.capture();
+        var result=datasetGroupManage.getDetail(ids);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
@@ -169,7 +184,17 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> detailWithPerm(List<Long> ids) throws Exception {
-        return datasetGroupManage.getDetailWithPerm(ids);
+        requireDatasetBatch(ids);
+        var snapshot=queryPolicy.capture();
+        var result=datasetGroupManage.getDetailWithPerm(ids);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
+    }
+
+    private void requireDatasetBatch(List<Long> ids){
+        if(ids==null||ids.size()>200||ids.stream().anyMatch(id->id==null||id<=0))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        ids.stream().distinct().forEach(id->requireDataset(id,io.dataease.constant.AuthEnum.READ));
     }
 
     @Override

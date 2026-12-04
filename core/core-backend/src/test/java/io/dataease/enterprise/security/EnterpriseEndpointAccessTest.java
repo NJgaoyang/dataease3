@@ -51,7 +51,8 @@ class EnterpriseEndpointAccessTest {
                 Map.entry(io.dataease.api.exportCenter.ExportCenterApi.class, io.dataease.exportCenter.server.ExportCenterServer.class),
                 Map.entry(io.dataease.api.permissions.variable.api.SysVariablesApi.class, io.dataease.enterprise.web.EnterpriseSysVariableServer.class),
                 Map.entry(io.dataease.api.log.LogApi.class, io.dataease.enterprise.web.EnterpriseLogServer.class),
-                Map.entry(io.dataease.api.email.EmailApi.class, io.dataease.enterprise.web.EnterpriseEmailServer.class));
+                Map.entry(io.dataease.api.email.EmailApi.class, io.dataease.enterprise.web.EnterpriseEmailServer.class),
+                Map.entry(io.dataease.api.visualization.DataVisualizationApi.class,io.dataease.visualization.server.DataVisualizationServer.class));
         contracts.forEach((contract, controller) -> {
             assertThat(controller.isAnnotationPresent(EnterpriseEndpointAccess.class)).isTrue();
             for (Method method : contract.getMethods()) {

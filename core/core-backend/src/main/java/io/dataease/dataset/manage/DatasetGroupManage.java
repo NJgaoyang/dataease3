@@ -531,6 +531,7 @@ public class DatasetGroupManage {
             dto.setData(data);
             dto.setSql(Base64.getEncoder().encodeToString(sql.getBytes()));
             dto.setTotal(total);
+            dto.setAllFields(datasetTableFieldManage.listFieldsWithPermissions(id));
         }
         return dto;
     }
@@ -547,8 +548,9 @@ public class DatasetGroupManage {
             } else {
                 DatasetTableDTO dto = new DatasetTableDTO();
                 BeanUtils.copyBean(dto, coreDatasetGroup);
-                Map<String, List<DatasetTableFieldDTO>> listByDQ = datasetTableFieldManage.listByDQ(id);
+                Map<String, List<DatasetTableFieldDTO>> listByDQ = datasetTableFieldManage.listByDQWithPermissions(id);
                 dto.setFields(listByDQ);
+                dto.setInfo(null);
                 list.add(dto);
             }
         }
@@ -594,6 +596,7 @@ public class DatasetGroupManage {
                 dsList.forEach(ds -> {
                     DatasetTableDTO dto = new DatasetTableDTO();
                     BeanUtils.copyBean(dto, ds);
+                    dto.setInfo(null);
                     var fields = datasetTableFieldManage.listFieldsWithPermissions(ds.getId());
                     var p_fields = fields.stream().filter(ele -> {
                         boolean flag = true;

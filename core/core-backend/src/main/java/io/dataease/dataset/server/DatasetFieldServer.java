@@ -102,8 +102,11 @@ public class DatasetFieldServer implements DatasetTableApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, List<DatasetTableFieldDTO>> listByDQ(Long id) {
+        var snapshot=queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.READ);
-        return datasetTableFieldManage.listByDQ(id);
+        var result=datasetTableFieldManage.listByDQWithPermissions(id);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)

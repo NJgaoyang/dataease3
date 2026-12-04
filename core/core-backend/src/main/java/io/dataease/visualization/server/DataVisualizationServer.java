@@ -92,6 +92,7 @@ import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/dataVisualization")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class DataVisualizationServer implements DataVisualizationApi {
     @Resource
     private RootFolderCreatePermissionManage rootFolderCreatePermissionManage;
@@ -173,6 +174,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
     @Resource
+    private io.dataease.dataset.manage.DatasetTableFieldManage datasetTableFieldManage;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
+    @Resource
     private DatasourceServer datasourceServer;
 
     @Resource
@@ -189,6 +194,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private VisualizationLinkageManage visualizationLinkageManage;
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO findCopyResource(Long dvId, String busiFlag) {
         DataVisualizationInfo resource = requireVisualizationDraftAccess(dvId);
         if (!Objects.equals(resource.getPid(), -1L)) {
@@ -206,6 +212,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @DeLog(id = "#p0.id", ot = LogOT.READ, stExp = "#p0.busiFlag")
     @Override
     @XpackInteract(value = "dataVisualizationServer", original = true)
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO findById(DataVisualizationBaseRequest request) {
         Long dvId = request.getId();
         String busiFlag = request.getBusiFlag();
@@ -287,6 +294,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public VisualizationNameVO findResourceName(DataVisualizationBaseRequest request) {
         DataVisualizationInfo resource = requireVisualizationPermission(request.getId(), AuthEnum.READ);
         // Always use the published resource identity, never the caller-selected snapshot.
@@ -329,6 +337,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.CREATE, stExp = "#p0.type")
     @Override
     @Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
         if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         checkSaveDestination(request);
@@ -659,6 +668,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String appCanvasNameCheck(DataVisualizationBaseRequest request) throws Exception {
         if(request==null||StringUtils.isBlank(request.getDatasetFolderName()))
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
@@ -686,6 +696,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String checkCanvasChange(DataVisualizationBaseRequest request) {
         requireVisualizationDraftAccess(request.getId());
         Long dvId = request.getId();
@@ -709,6 +720,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, stExp = "#p0.type")
     @Override
     @Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO updateCanvas(DataVisualizationBaseRequest request) {
         requireVisualizationDraftAccess(request.getId());
         DataVisualizationInfo saved = visualizationDraftManage.lockAndCheck(request);
@@ -757,6 +769,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Override
     @Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void updatePublishStatus(DataVisualizationBaseRequest request) {
         requireVisualizationDraftAccess(request.getId());
         if (request == null || request.getId() == null || StringUtils.isBlank(request.getName())
@@ -788,6 +801,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Override
     @Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void recoverToPublished(DataVisualizationBaseRequest request) {
         requireVisualizationDraftAccess(request.getId());
         DataVisualizationInfo current = visualizationDraftManage.lockAndCheck(request);
@@ -811,6 +825,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, stExp = "#p0.type")
     @Override
     @Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void updateBase(DataVisualizationBaseRequest request) {
         requireVisualizationDraftAccess(request.getId());
         if (request.getId() != null) {
@@ -835,6 +850,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @DeLog(id = "#p0.id", ot = LogOT.DELETE, stExp = "#p0.busiFlag")
     @Transactional
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void deleteLogic(ResourceDeleteRequest request) {
         if (request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode())) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         var stored=requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
@@ -852,6 +868,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         if (StringUtils.isEmpty(request.getResourceTable())) {
             request.setResourceTable(CommonConstants.RESOURCE_TABLE.SNAPSHOT);
@@ -896,6 +913,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public Map<String, List<BusiNodeVO>> interactiveTree(Map<String, BusiNodeRequest> requestMap) {
         return coreBusiManage.interactiveTree(requestMap);
     }
@@ -903,6 +921,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.MODIFY, stExp = "#p0.type")
     @Transactional
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void move(DataVisualizationBaseRequest request) {
         DataVisualizationInfo resource = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
         request.setType(resource.getType());
@@ -911,6 +930,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<VisualizationResourceVO> findRecent(@RequestBody VisualizationWorkbranchQueryRequest request) {
         request.setQueryFrom("recent");
         PageResult<VisualizationResourceVO> result = coreVisualizationManage.query(1, 20, request);
@@ -930,6 +950,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
      */
     @Transactional
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String copy(DataVisualizationBaseRequest request) {
         DataVisualizationInfo original = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
         rootFolderCreatePermissionManage.check(request.getPid(), destinationType(original.getType()));
@@ -979,6 +1000,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String findDvType(Long dvId) {
         requireVisualizationPermission(dvId, AuthEnum.READ);
         DataVisualizationInfo dataVisualizationInfo = dataVisualizationInfoRepository.findById(dvId).orElse(null);
@@ -990,6 +1012,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String updateCheckVersion(Long dvId) {
         requireVisualizationDraftAccess(dvId);
         dataVisualizationInfoRepository.updateCheckVersionById(dvId, coreLicManage.getVersion());
@@ -998,6 +1021,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO decompression(DataVisualizationBaseRequest request) throws Exception {
         // Public links must not create private template-preview identities.
         if (V3UserUtil.getLink() != null) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
@@ -1136,13 +1160,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO decompressionLocalFile(MultipartFile file) {
         return null;
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<VisualizationViewTableDTO> detailList(Long dvId) {
-        // This editor-only endpoint exposes draft charts and dataset field metadata.
+        // Canvas editing permission does not grant access to every underlying dataset.
+        var securitySnapshot=queryPolicy.capture();
         requireVisualizationPermission(dvId, AuthEnum.MANAGE);
         QSnapshotCoreChartView snapshotCoreChartView = QSnapshotCoreChartView.snapshotCoreChartView;
         QCoreDatasetTableField coreDatasetTableField = QCoreDatasetTableField.coreDatasetTableField;
@@ -1168,6 +1195,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
                         .and(snapshotCoreChartView.type.ne("VQuery"))).fetch();
 
 
+        Map<Long,Set<Long>> permittedFields=new HashMap<>();
+        result=result.stream().filter(row->{
+            if(row.getTableId()==null||!resourceAuthorization.check(new BusiPerCheckDTO(row.getTableId(),BusiResourceEnum.DATASET,AuthEnum.READ)))return false;
+            return permittedFields.computeIfAbsent(row.getTableId(),id->datasetTableFieldManage.listFieldsWithPermissions(id)
+                    .stream().map(DatasetTableFieldDTO::getId).collect(Collectors.toSet())).contains(row.getFieldId());
+        }).toList();
         List<VisualizationViewTableDTO> aggregatedResult = result.stream()
                 .collect(Collectors.groupingBy(dto -> Arrays.asList(
                         dto.getId(),
@@ -1213,16 +1246,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
 
         SnapshotDataVisualizationInfo dvInfo = snapshotDataVisualizationInfoRepository.findById(dvId).orElse(null);
+        queryPolicy.requireCurrent(securitySnapshot);
         if (dvInfo != null && !CollectionUtils.isEmpty(result)) {
             Set<Long> activeChartIds = VisualizationUtils.activeChartIds(dvInfo.getComponentData());
             return aggregatedResult.stream().filter(item -> activeChartIds.contains(item.getId())).toList();
-        } else {
-            return aggregatedResult;
-
         }
+        return List.of();
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public VisualizationExport2AppVO export2AppCheck(VisualizationAppExportRequest appExportRequest) {
         requireVisualizationPermission(appExportRequest.getDvId(), AuthEnum.MANAGE);
         List<Long> viewIds = appExportRequest.getViewIds();
@@ -1350,8 +1383,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void nameCheck(DataVisualizationBaseRequest request) {
-        if(request==null||StringUtils.isBlank(request.getName())||StringUtils.isBlank(request.getType()))
+        if(request==null||StringUtils.isBlank(request.getName()))
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.require();
         boolean existingOperation=Set.of("move","rename","edit","copy").contains(StringUtils.defaultString(request.getOpt()));
@@ -1468,21 +1502,25 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void exportLogApp(DataVisualizationBaseRequest request) throws Exception {
 
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void exportLogTemplate(DataVisualizationBaseRequest request) throws Exception {
 
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void exportLogPDF(DataVisualizationBaseRequest request) throws Exception {
 
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void exportLogImg(DataVisualizationBaseRequest request) throws Exception {
 
     }
