@@ -115,7 +115,15 @@ public class ChartDataServer implements ChartDataApi {
                 return dto;
             } else {
                 DatasetUtils.viewDecode(chartViewDTO);
-                ChartViewDTO dto = chartDataManage.calcData(chartViewDTO);
+                ChartViewDTO dto;
+                if (Boolean.TRUE.equals(chartViewDTO.getIsExcelExport()) || Boolean.TRUE.equals(chartViewDTO.getIsPlugin())) {
+                    dto = chartDataManage.calcData(chartViewDTO);
+                } else {
+                    try (var reuse = io.dataease.enterprise.security.QueryResultReuse.open(securitySnapshot,
+                            chartViewDTO.getSceneId(), chartViewDTO.getId(), chartViewDTO.getTableId())) {
+                        dto = chartDataManage.calcData(chartViewDTO);
+                    }
+                }
                 long calculated = System.nanoTime();
                 DatasetUtils.viewEncode(dto);
                 chartDataManage.encodeData(dto);

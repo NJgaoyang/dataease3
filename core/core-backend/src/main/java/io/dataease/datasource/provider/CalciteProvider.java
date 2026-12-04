@@ -65,6 +65,8 @@ public class CalciteProvider extends Provider {
     private CoreDatasourceRepository coreDatasourceRepository;
     @Resource
     private EngineConfigManage engineConfigManage;
+    @Resource
+    private io.dataease.enterprise.security.QueryResultReuse queryResultReuse;
     protected ExtendedJdbcClassLoader extendedJdbcClassLoader;
     // Only registry lookups and mutations hold this monitor. Never wait for a source or run SQL under it.
     private final Object schemaMonitor = new Object();
@@ -297,6 +299,11 @@ public class CalciteProvider extends Provider {
     public Map<String, Object> fetchResultField(DatasourceRequest datasourceRequest) throws DEException {
         // 不跨数据源
         if (datasourceRequest.getIsCross() == null || !datasourceRequest.getIsCross()) {
+            if (queryResultReuse != null && datasourceRequest.getDsList() != null
+                    && datasourceRequest.getDsList().size() == 1) {
+                datasourceRequest.setDatasource(datasourceRequest.getDsList().values().iterator().next());
+                return queryResultReuse.fetch(datasourceRequest, () -> jdbcFetchResultField(datasourceRequest));
+            }
             return jdbcFetchResultField(datasourceRequest);
         }
 
