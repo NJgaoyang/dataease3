@@ -1,5 +1,6 @@
 import { useCache } from '@/hooks/web/useCache'
 import { refreshApi } from '@/api/login'
+import { onPolicyTokenRotated } from './policyRuntime'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useRequestStoreWithOut } from '@/store/modules/request'
 
@@ -111,6 +112,7 @@ export const configHandler = config => {
             }
             if (res?.data?.token) {
               userStore.setToken(res.data.token)
+              onPolicyTokenRotated(flight.token, res.data.token)
               userStore.setExp(res.data.exp)
               userStore.setTime(Date.now())
               config.headers['X-DE-TOKEN'] = res.data.token

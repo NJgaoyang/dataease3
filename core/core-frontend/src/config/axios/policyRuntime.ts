@@ -18,6 +18,7 @@ let generation = 0
 
 let suspended = false
 let suspendedIdentity: unknown[] | undefined
+let runtimeIdentity: unknown[] | undefined
 let notice: HTMLDivElement | undefined
 let noticeMessage: HTMLParagraphElement | undefined
 let retryButton: HTMLButtonElement | undefined
@@ -28,8 +29,23 @@ const identity = () => {
   const { wsCache } = useCache()
   return [wsCache.get('user.uid'), wsCache.get('user.oid'), wsCache.get('user.token')]
 }
-const sameIdentity = (before: unknown[] | undefined) =>
-  !!before && !!before[2] && before.every((value, index) => value === identity()[index])
+const sameIdentity = (before: unknown[] | undefined, current = identity()) =>
+  !!before && !!before[2] && before.every((value, index) => value === current[index])
+
+// Only the successful, owned refresh flight may advance the tracked credential.
+// A new login, organization switch or token from another tab is not a refresh.
+export const onPolicyTokenRotated = (previous: string, next: string) => {
+  const current = identity()
+  const advance = (tracked: unknown[] | undefined) =>
+    tracked?.[2] === previous &&
+    current[2] === next &&
+    tracked[0] === current[0] &&
+    tracked[1] === current[1]
+      ? current
+      : tracked
+  runtimeIdentity = advance(runtimeIdentity)
+  suspendedIdentity = advance(suspendedIdentity)
+}
 
 export const policyRuntimeBlocked = () => blocked || suspended
 
@@ -39,13 +55,27 @@ const hideRenderedData = () => {
   const cover = document.createElement('div')
   notice = cover
   cover.style.cssText =
-    'position:fixed;inset:0;z-index:2147483647;background:white;color:#303133;display:grid;place-content:center;text-align:center;visibility:visible;pointer-events:auto'
+    'position:fixed;inset:0;z-index:2147483647;background:#f5f7fa;color:#303133;display:grid;place-items:center;visibility:visible;pointer-events:auto;font-family:inherit'
+  const panel = document.createElement('div')
+  panel.style.cssText =
+    'box-sizing:border-box;width:min(460px,calc(100vw - 32px));padding:32px;background:#fff;border:1px solid #e4e7ed;border-radius:12px;box-shadow:0 8px 32px #172b4d12;text-align:left'
+  const title = document.createElement('h2')
+  title.textContent = '权限与会话验证'
+  title.style.cssText = 'font-size:18px;font-weight:600;margin:0 0 12px'
   noticeMessage = document.createElement('p')
+  noticeMessage.setAttribute('role', 'status')
+  noticeMessage.style.cssText = 'font-size:14px;line-height:1.7;color:#606266;margin:0 0 24px'
+  const actions = document.createElement('div')
+  actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px'
+  const buttonStyle =
+    'padding:9px 16px;border:1px solid #dcdfe6;border-radius:6px;font-size:14px;cursor:pointer'
   retryButton = document.createElement('button')
-  retryButton.textContent = '重试权限验证'
+  retryButton.textContent = '立即重试'
+  retryButton.style.cssText = buttonStyle + ';background:#fff;color:#303133'
   retryButton.onclick = () => void poll()
   const reload = document.createElement('button')
-  reload.textContent = '保存本地草稿并重新验证'
+  reload.textContent = '保存草稿并重新验证'
+  reload.style.cssText = buttonStyle + ';background:#3370ff;border-color:#3370ff;color:#fff'
   reload.onclick = async () => {
     reload.disabled = true
     try {
@@ -60,7 +90,9 @@ const hideRenderedData = () => {
       reload.disabled = false
     }
   }
-  cover.append(noticeMessage, retryButton, reload)
+  actions.append(retryButton, reload)
+  panel.append(title, noticeMessage, actions)
+  cover.append(panel)
   const conceal = () => {
     for (const child of Array.from(body.children)) {
       if (child === cover || !(child instanceof HTMLElement || child instanceof SVGElement))
@@ -128,16 +160,19 @@ const invalidate = () => {
 // reject in-flight responses until the SAME session and policy are verified.
 const suspendEditor = () => {
   if (blocked || suspended) return
-  if (revision === undefined || !identity()[2]) {
+  const current = identity()
+  // A missing initial heartbeat is not a permission change. Keep the data
+  // quarantined and retry instead of permanently blocking a healthy login.
+  if (!current[2] || (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity, current))) {
     invalidate()
     return
   }
-  suspendedIdentity = identity()
+  suspendedIdentity = current
   suspended = true
   hideRenderedData()
   if (noticeMessage)
     noticeMessage.textContent =
-      '暂时无法验证权限，数据已隐藏。验证成功且权限未变化时，将原地恢复编辑。'
+      '暂时无法验证权限，数据已隐藏。系统会自动重试；权限未变化时将原地恢复，无需刷新页面。'
   checkpoint()
 }
 
@@ -146,6 +181,10 @@ const suspendEditor = () => {
 export const observePolicyRevision = (value: string, scope?: string): boolean => {
   if (policyRuntimeBlocked()) return false
   if (!listeners.size || !validRevision(value)) return true
+  if (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity)) {
+    invalidate()
+    return false
+  }
   if (revision !== undefined && older(value, revision)) return false
   if (scope) {
     const [broad, encoded, ...extra] = scope.split(';')
@@ -188,6 +227,8 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
 const poll = async () => {
   if (!listeners.size || pendingGeneration === generation || blocked) return
   const started = generation
+  const requestIdentity = identity()
+  let retryRotatedSession = false
   pendingGeneration = started
   try {
     const { service } = await import('./service')
@@ -206,7 +247,10 @@ const poll = async () => {
     const value = response.data?.revision
     if (!validRevision(value)) throw new Error('Invalid policy revision')
     if (revision !== undefined && older(value, revision)) return
-    if (suspended && !sameIdentity(suspendedIdentity)) {
+    if (
+      (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity)) ||
+      (suspended && !sameIdentity(suspendedIdentity))
+    ) {
       invalidate()
       return
     }
@@ -234,10 +278,35 @@ const poll = async () => {
       revision = value
     }
     if (suspended) resumeEditor()
-  } catch {
-    if (started === generation && listeners.size) suspendEditor()
+  } catch (error) {
+    if (started !== generation || !listeners.size || blocked) return
+    const current = identity()
+    // A heartbeat sent with a consumed token can be canceled by the response
+    // interceptor. A verified same-session rotation just needs a fresh poll.
+    if (
+      requestIdentity[2] &&
+      requestIdentity[2] !== current[2] &&
+      requestIdentity[0] === current[0] &&
+      requestIdentity[1] === current[1] &&
+      sameIdentity(runtimeIdentity, current)
+    ) {
+      retryRotatedSession = true
+    } else {
+      const failure = error as { httpStatus?: number; category?: string } | undefined
+      if (
+        failure?.httpStatus === 401 ||
+        failure?.httpStatus === 403 ||
+        failure?.category === 'UNAUTHENTICATED' ||
+        failure?.category === 'FORBIDDEN'
+      ) {
+        invalidate()
+      } else {
+        suspendEditor()
+      }
+    }
   } finally {
     if (pendingGeneration === started) pendingGeneration = undefined
+    if (retryRotatedSession) void poll()
   }
 }
 
@@ -253,6 +322,7 @@ export const retainPolicyRuntime = (clear: () => void) => {
   listeners.add(clear)
   if (blocked) clear()
   if (listeners.size === 1) {
+    runtimeIdentity = identity()
     generation++
     timer = setInterval(() => {
       void poll()
@@ -270,6 +340,7 @@ export const retainPolicyRuntime = (clear: () => void) => {
     if (suspended) invalidate()
     generation++
     revision = undefined
+    runtimeIdentity = undefined
     broadRevision = undefined
     unscoped = false
     datasets.clear()
