@@ -38,7 +38,12 @@ public class CommunitySpreadsheetService {
         this.sheets=sheets;this.content=content;this.authorization=authorization;this.access=access;this.policy=policy;this.json=json;
     }
 
-    private EnterpriseIdentityContext.Identity actor(){return EnterpriseIdentityContext.require();}
+    private EnterpriseIdentityContext.Identity actor(){
+        var identity = EnterpriseIdentityContext.require();
+        if (!identity.mfaVerified() || io.dataease.permission.util.V3UserUtil.getLink() != null
+                || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()) throw access.forbidden();
+        return identity;
+    }
     private void write(){policy.bump();access.requireFreshActor(actor());}
     private void require(Long id,AuthEnum permission){
         authorization.require(new BusiPerCheckDTO(id,BusiResourceEnum.SPREADSHEET,permission));
