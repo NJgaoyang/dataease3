@@ -98,8 +98,7 @@ const resourceList = [
   { id: 'screen', name: t('auth.screen') },
   { id: 'dataset', name: t('auth.dataset') },
   { id: 'datasource', name: t('auth.datasource') },
-  { id: 'data_filling', name: t('data_fill.data_fill') },
-  { id: 'spreadsheet', name: t('spreadsheet.title') }
+  { id: 'data_filling', name: t('data_fill.data_fill') }
 ]
 const defaultProps = {
   children: 'children',
@@ -150,7 +149,7 @@ onUnmounted(() => {
 
 state.globalColumn = [
   {
-    type: 'dataset, menu, data_filling, spreadsheet',
+    type: 'dataset, menu, data_filling',
     label: t('auth.use'),
     weightLevel: 1
   },
@@ -168,7 +167,7 @@ state.globalColumn = [
   },
   { type: 'dataset', label: t('auth.export'), weightLevel: 4 },
   {
-    type: 'datasource, dataset, panel, screen, data_filling, spreadsheet',
+    type: 'datasource, dataset, panel, screen, data_filling',
     label: t('auth.manage'),
     weightLevel: 7
   },

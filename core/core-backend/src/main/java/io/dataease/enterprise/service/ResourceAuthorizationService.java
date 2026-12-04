@@ -79,6 +79,8 @@ public class ResourceAuthorizationService {
 
     private boolean checkFor(EnterpriseIdentityContext.Identity actor, BusiPerCheckDTO request) {
         if(request==null||request.getId()==null||request.getBusiEnum()==null||request.getAuthEnum()==null)return false;
+        // Retired menu IDs cannot be authorized through stale grants.
+        if(request.getBusiEnum()==BusiResourceEnum.MENU && Objects.equals(request.getId(),100L))return false;
         if(actor.systemAdmin())return true;
         String type=type(request.getBusiEnum());
         ResourceEntity resource=resources.findByResourceTypeAndResourceId(type,request.getId()).orElse(null);

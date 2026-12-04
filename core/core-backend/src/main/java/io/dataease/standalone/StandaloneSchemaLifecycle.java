@@ -92,7 +92,6 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureSecurityColumn(lockConnection,"core_user_session","session_family","VARCHAR(64) NULL");
                 ensureSecurityColumn(lockConnection,"core_export_task","session_family","VARCHAR(64) NULL");
                 ensureTemplatePreviewTable(lockConnection);
-                ensureCommunitySpreadsheetTables(lockConnection);
                 configureActions(properties,null);
             }
         } catch (Exception e) {
@@ -148,29 +147,6 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                         session_family VARCHAR(64) NOT NULL, chart_ids LONGTEXT NOT NULL,
                         expires_at BIGINT NOT NULL, consumed BIT NOT NULL,
                         KEY idx_template_preview_expiry(expires_at)
-                    )
-                    """);
-        }
-    }
-
-    private static void ensureCommunitySpreadsheetTables(Connection connection) throws SQLException {
-        try(Statement statement=connection.createStatement()){
-            statement.executeUpdate("""
-                    CREATE TABLE IF NOT EXISTS community_spreadsheet (
-                        id BIGINT NOT NULL PRIMARY KEY, org_id BIGINT NOT NULL, parent_id BIGINT NOT NULL,
-                        name VARCHAR(128) NOT NULL, folder BIT NOT NULL, status INT NOT NULL,
-                        revision INT NOT NULL, created_by BIGINT NOT NULL, updated_by BIGINT NOT NULL,
-                        created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL,
-                        UNIQUE KEY uk_community_sheet_name (org_id,parent_id,name),
-                        KEY idx_community_sheet_org_parent (org_id,parent_id)
-                    )
-                    """);
-            statement.executeUpdate("""
-                    CREATE TABLE IF NOT EXISTS community_spreadsheet_content (
-                        id BIGINT NOT NULL PRIMARY KEY, draft_data LONGTEXT NOT NULL,
-                        published_data LONGTEXT NOT NULL, draft_params LONGTEXT NOT NULL,
-                        published_params LONGTEXT NOT NULL, draft_remark VARCHAR(1024) NOT NULL,
-                        published_remark VARCHAR(1024) NOT NULL
                     )
                     """);
         }

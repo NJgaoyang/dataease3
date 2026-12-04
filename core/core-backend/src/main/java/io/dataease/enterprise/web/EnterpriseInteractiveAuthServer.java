@@ -71,7 +71,6 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
                 case SCREEN->AuthResourceEnum.SCREEN.getMenuId();
                 case DATASET->AuthResourceEnum.DATASET.getMenuId();
                 case DATASOURCE->AuthResourceEnum.DATASOURCE.getMenuId();
-                case SPREADSHEET->AuthResourceEnum.SPREADSHEET.getMenuId();
                 default->throw access.forbidden();
             };
             authorization.require(new BusiPerCheckDTO(menuId,BusiResourceEnum.MENU,AuthEnum.MANAGE));

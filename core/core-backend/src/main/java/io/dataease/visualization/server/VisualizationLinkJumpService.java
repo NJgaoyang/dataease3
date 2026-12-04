@@ -4,9 +4,6 @@ import com.querydsl.core.Tuple;
 import com.querydsl.core.types.Projections;
 import com.querydsl.jpa.impl.JPAQuery;
 import com.querydsl.jpa.impl.JPAQueryFactory;
-import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
-import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
-import io.dataease.api.spreadsheet.SpreadsheetLinkJumpService;
 import io.dataease.api.visualization.VisualizationLinkJumpApi;
 import io.dataease.api.visualization.dto.VisualizationComponentDTO;
 import io.dataease.api.visualization.dto.VisualizationLinkJumpDTO;
@@ -17,8 +14,6 @@ import io.dataease.api.visualization.vo.VisualizationLinkJumpTargetViewInfoVO;
 import io.dataease.api.visualization.vo.VisualizationOutParamsJumpVO;
 import io.dataease.api.visualization.vo.VisualizationViewTableVO;
 import io.dataease.auth.DeLinkPermit;
-import io.dataease.constant.AuthEnum;
-import io.dataease.constant.BusiResourceEnum;
 import io.dataease.constant.CommonConstants;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.dao.auto.entity.QCoreChartView;
@@ -28,7 +23,6 @@ import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.IDUtils;
@@ -39,7 +33,6 @@ import io.dataease.visualization.manage.VisualizationDraftManage;
 import io.dataease.visualization.manage.VisualizationLinkJumpManage;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.Assert;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -79,12 +72,6 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     @Resource
     private VisualizationDraftManage visualizationDraftManage;
 
-    @Resource
-    private ObjectProvider<SpreadsheetLinkJumpService> spreadsheetLinkJumpServices;
-
-    @Resource
-    private ObjectProvider<InteractiveAuthApi> interactiveAuthApis;
-
     @Override
     public List<DatasetTableFieldDTO> getTableFieldWithViewId(Long viewId) {
         return datasetTableFieldManage.queryTableFieldWithViewId(viewId);
@@ -107,9 +94,9 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
                 Optional.ofNullable(resultLinkJump.getLinkJumpInfoArray()).orElse(new ArrayList<>()).forEach(linkJumpInfo -> {
                     if (linkJumpInfo.getChecked()) {
                         String sourceJumpInfo = sourceViewId + "#" + linkJumpInfo.getSourceFieldId();
-                        // 内部资源跳转必须存在目标 ID，电子表格保留独立的关联类型。
-                        if ("inner".equals(linkJumpInfo.getLinkType())
-                                || "spreadsheet".equals(linkJumpInfo.getLinkType())) {
+                        // Ignore retired target types in legacy saved jump configurations.
+                        if ("spreadsheet".equals(linkJumpInfo.getLinkType())) return;
+                        if ("inner".equals(linkJumpInfo.getLinkType())) {
                             if (linkJumpInfo.getTargetDvId() != null) {
                                 resultBase.put(sourceJumpInfo, linkJumpInfo);
                             }
@@ -136,35 +123,8 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
         Long viewId = jumpDTO.getSourceViewId();
         Assert.notNull(viewId, "viewId cannot be null");
         visualizationDraftManage.lockForAssociation(dvId, jumpDTO.getRevision());
-        // 先校验所有生效的电子表格目标，再替换快照，避免失效映射落库或删除旧配置。
-        Map<Long, List<VisualizationLinkJumpTargetViewInfoVO>> spreadsheetTargets = new LinkedHashMap<>();
         for (VisualizationLinkJumpInfoDTO info : Optional.ofNullable(jumpDTO.getLinkJumpInfoArray()).orElse(List.of())) {
-            if (info == null) {
-                throw invalidJump();
-            }
-            // 字段配置可以先于图表跳转开关保存，勾选的电子表格目标都必须校验。
-            if ("spreadsheet".equals(info.getLinkType()) && Boolean.TRUE.equals(info.getChecked())) {
-                if (info.getTargetDvId() == null) {
-                    throw invalidJump();
-                }
-                for (var target : Optional.ofNullable(info.getTargetViewInfoList()).orElse(List.of())) {
-                    if (target == null || target.getSourceFieldActiveId() == null) {
-                        throw invalidJump();
-                    }
-                }
-                spreadsheetTargets.computeIfAbsent(info.getTargetDvId(), key -> new ArrayList<>())
-                        .addAll(Optional.ofNullable(info.getTargetViewInfoList()).orElse(List.of()));
-            }
-        }
-        if (!spreadsheetTargets.isEmpty()) {
-            authorizeSpreadsheetJumpSource(dvId, AuthEnum.MANAGE);
-            QSnapshotCoreChartView sourceView = QSnapshotCoreChartView.snapshotCoreChartView;
-            if (queryFactory.selectOne().from(sourceView)
-                    .where(sourceView.id.eq(viewId), sourceView.sceneId.eq(dvId)).fetchFirst() == null) {
-                throw invalidJump();
-            }
-            SpreadsheetLinkJumpService service = requireSpreadsheetLinkJumpService();
-            spreadsheetTargets.forEach(service::validateTargets);
+            if (info == null || "spreadsheet".equals(info.getLinkType())) throw invalidJump();
         }
         //清理原有数据
         visualizationLinkJumpManage.deleteJumpTargetViewInfoSnapshot(dvId, viewId);
@@ -198,23 +158,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     @DeLinkPermit("#p0.targetDvId")
     @Override
     public VisualizationLinkJumpBaseResponse queryTargetVisualizationJumpInfo(VisualizationLinkJumpBaseRequest request) {
-        boolean spreadsheet = "spreadsheet".equals(request.getTargetResourceType());
-        if (spreadsheet) {
-            if (request.getSourceViewId() == null || request.getSourceFieldId() == null || request.getTargetDvId() == null
-                    || request.getResourceTable() == null
-                    || !Set.of(CommonConstants.RESOURCE_TABLE.CORE, CommonConstants.RESOURCE_TABLE.SNAPSHOT)
-                    .contains(request.getResourceTable())) {
-                throw invalidJump();
-            }
-            // 跳转信息只读取映射，数据集权限和过滤字段有效性由各实例取数时校验。
-            InteractiveAuthApi auth = interactiveAuthApis.getIfAvailable();
-            if (!LicenseUtil.licenseValid() || auth == null) {
-                throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-            }
-            authorizeSpreadsheetJumpSource(request.getSourceDvId(),
-                    CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable()) ? AuthEnum.MANAGE : AuthEnum.READ);
-            auth.checkAuth(new BusiPerCheckDTO(request.getTargetDvId(), BusiResourceEnum.SPREADSHEET, AuthEnum.READ));
-        }
+        if ("spreadsheet".equals(request.getTargetResourceType())) throw invalidJump();
         List<VisualizationLinkJumpDTO> result = null;
         if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable())) {
             QSnapshotVisualizationLinkJumpTargetViewInfo jtvi = QSnapshotVisualizationLinkJumpTargetViewInfo.snapshotVisualizationLinkJumpTargetViewInfo;
@@ -237,11 +181,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
             if (request.getSourceFieldId() != null) {
                 jpaQuery.where(lji.sourceFieldId.eq(request.getSourceFieldId()));
             }
-            if (spreadsheet) {
-                jpaQuery.where(lji.linkType.eq("spreadsheet"), jtvi.targetType.eq("view"));
-            } else {
-                jpaQuery.where(lji.linkType.ne("spreadsheet").or(lji.linkType.isNull()));
-            }
+            jpaQuery.where(lji.linkType.ne("spreadsheet").or(lji.linkType.isNull()));
             result = jpaQuery.fetch();
 
 
@@ -266,11 +206,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
             if (request.getSourceFieldId() != null) {
                 jpaQuery.where(lji.sourceFieldId.eq(request.getSourceFieldId()));
             }
-            if (spreadsheet) {
-                jpaQuery.where(lji.linkType.eq("spreadsheet"), jtvi.targetType.eq("view"));
-            } else {
-                jpaQuery.where(lji.linkType.ne("spreadsheet").or(lji.linkType.isNull()));
-            }
+            jpaQuery.where(lji.linkType.ne("spreadsheet").or(lji.linkType.isNull()));
             result = jpaQuery.fetch();
 
         }
@@ -295,31 +231,6 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
                 .collect(Collectors.toList());
 
         return new VisualizationLinkJumpBaseResponse(null, Optional.ofNullable(aggregatedResult).orElse(new ArrayList<>()).stream().filter(item -> StringUtils.isNotEmpty(item.getSourceInfo())).collect(Collectors.toMap(VisualizationLinkJumpDTO::getSourceInfo, VisualizationLinkJumpDTO::getTargetInfoList)));
-    }
-
-    private void authorizeSpreadsheetJumpSource(Long dvId, AuthEnum permission) {
-        if (dvId == null) {
-            throw invalidJump();
-        }
-        DataVisualizationInfo source = dataVisualizationInfoMapper.findById(dvId).orElseThrow(this::invalidJump);
-        if (Boolean.TRUE.equals(source.getDeleteFlag()) || !"leaf".equals(source.getNodeType())
-                || !("dashboard".equals(source.getType()) || "dataV".equals(source.getType()))) {
-            throw invalidJump();
-        }
-        InteractiveAuthApi auth = interactiveAuthApis.getIfAvailable();
-        if (auth == null) {
-            throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-        }
-        BusiResourceEnum resource = "dataV".equals(source.getType()) ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL;
-        auth.checkAuth(new BusiPerCheckDTO(dvId, resource, permission));
-    }
-
-    private SpreadsheetLinkJumpService requireSpreadsheetLinkJumpService() {
-        SpreadsheetLinkJumpService service = spreadsheetLinkJumpServices.getIfAvailable();
-        if (service == null) {
-            throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-        }
-        return service;
     }
 
     private DEException invalidJump() {

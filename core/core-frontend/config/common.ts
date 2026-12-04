@@ -87,9 +87,7 @@ export default {
     }
   },
   resolve: {
-    // 画布关闭区域与 Univer 弹窗必须共用同一份 Radix Context。
     dedupe: [
-      '@radix-ui/react-dismissable-layer',
       'vue',
       'pinia',
       'element-plus-secondary',

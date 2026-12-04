@@ -98,20 +98,10 @@
                   >
                     <el-radio value="outer">{{ t('visualization.link_outer') }}</el-radio>
                     <el-radio value="inner">{{ t('visualization.dashboard_dataV') }}</el-radio>
-                    <el-radio
-                      v-if="appStore.getXpackValid"
-                      value="spreadsheet"
-                      :disabled="isIndicator"
-                    >
-                      {{ t('spreadsheet.title') }}
-                    </el-radio>
                   </el-radio-group>
                   <el-radio-group class="larger-radio" v-if="!state.linkJumpInfo" disabled>
                     <el-radio value="outer">{{ t('visualization.link_outer') }}</el-radio>
                     <el-radio value="inner">{{ resourceType }}</el-radio>
-                    <el-radio v-if="appStore.getXpackValid" value="spreadsheet">
-                      {{ t('spreadsheet.title') }}
-                    </el-radio>
                   </el-radio-group>
                 </el-form-item>
                 <el-form-item class="radio-group-box">
@@ -151,7 +141,7 @@
 
               <el-main
                 class="settings-main"
-                :class="{ 'has-target-warning': targetLoadError || hasInvalidSpreadsheetBinding }"
+                :class="{ 'has-target-warning': targetLoadError }"
               >
                 <template v-if="state.linkJumpInfo">
                   <template v-if="isInternalTarget">
@@ -209,10 +199,7 @@
                                         v-if="data.type === 'dashboard'"
                                         class="svg-icon"
                                       />
-                                      <iconSpreadsheet
-                                        v-else-if="isSpreadsheetTarget"
-                                        class="svg-icon"
-                                      />
+
                                       <dvScreenSpine v-else class="svg-icon"> </dvScreenSpine>
                                     </Icon>
                                   </el-icon>
@@ -231,9 +218,9 @@
                         </div>
                       </div>
                       <el-alert
-                        v-if="targetLoadError || hasInvalidSpreadsheetBinding"
+                        v-if="targetLoadError"
                         class="jump-target-alert"
-                        :title="targetLoadError || t('spreadsheet.outer_params_invalid_target')"
+                        :title="targetLoadError"
                         type="warning"
                         :closable="false"
                       />
@@ -241,13 +228,13 @@
                         <div class="jump-com-list">
                           <el-tabs size="small" v-model="state.activeCollapse">
                             <el-tab-pane
-                              v-if="!isIndicator || isSpreadsheetTarget"
+                              v-if="!isIndicator"
                               :label="t('visualization.linkage_view')"
                               name="view"
                             >
                             </el-tab-pane>
                             <el-tab-pane
-                              v-if="!isSpreadsheetTarget"
+
                               :label="t('visualization.with_filter_params')"
                               name="filter"
                             >
@@ -260,9 +247,7 @@
                             <el-col :span="2"></el-col>
                             <el-col :span="7" style="margin-left: -2.9%">
                               {{
-                                isSpreadsheetTarget
-                                  ? t('visualization.link_spreadsheet_field')
-                                  : t('visualization.link_view_field')
+                                t('visualization.link_view_field')
                               }}
                             </el-col>
                             <el-col :span="8"></el-col>
@@ -330,9 +315,7 @@
                                     v-model="targetViewInfo.targetViewId"
                                     :disabled="!targetViewInfo.sourceFieldActiveId"
                                     :placeholder="
-                                      isSpreadsheetTarget
-                                        ? t('visualization.select_spreadsheet_target')
-                                        : t('visualization.select_view')
+                                      t('visualization.select_view')
                                     "
                                     style="width: 100%"
                                     @change="viewInfoOnChange(targetViewInfo)"
@@ -420,7 +403,7 @@
                             </el-button>
                           </div>
                         </template>
-                        <template v-if="!isSpreadsheetTarget && state.activeCollapse === 'filter'">
+                        <template v-if="state.activeCollapse === 'filter'">
                           <template v-if="state.currentOutParams.length === 0">
                             <span
                               >{{ t('visualization.link_target_tips1')
@@ -669,12 +652,6 @@ import dvFolder from '@/assets/svg/dv-folder.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
 import dvScreenSpine from '@/assets/svg/dv-screen-spine.svg'
-import iconSpreadsheet from '@/assets/svg/icon_spreadsheet.svg'
-import {
-  loadSpreadsheetJumpTree,
-  loadSpreadsheetJumpTargets,
-  type SpreadsheetJumpTarget
-} from './spreadsheet-jump-targets'
 import {
   queryVisualizationJumpInfo,
   queryWithViewId,
@@ -727,31 +704,12 @@ const resourceType = computed(() =>
 
 const selectSourceTips = t('visualization.select_target_resource')
 
-const isSpreadsheetTarget = computed(() => state.linkJumpInfo?.linkType === 'spreadsheet')
-const isInternalTarget = computed(() =>
-  ['inner', 'spreadsheet'].includes(state.linkJumpInfo?.linkType)
-)
-const targetSource = computed(() =>
-  isSpreadsheetTarget.value
-    ? t('visualization.target_spreadsheet')
-    : t('visualization.target_dashboard_dataV')
-)
-const sourceFields = computed(() =>
-  isSpreadsheetTarget.value ? state.spreadsheetSourceFields : state.linkJumpCurViewFieldArray
-)
+const isInternalTarget = computed(() => state.linkJumpInfo?.linkType === 'inner')
+const targetSource = computed(() => t('visualization.target_dashboard_dataV'))
+const sourceFields = computed(() => state.linkJumpCurViewFieldArray)
 const targetLoading = ref(false)
 const targetTreeLoading = ref(false)
 const targetLoadError = ref('')
-const targetDetailsLoaded = ref(false)
-const hasInvalidSpreadsheetBinding = computed(
-  () =>
-    isSpreadsheetTarget.value &&
-    targetDetailsLoaded.value &&
-    state.linkJumpInfo?.targetViewInfoList.some(
-      binding =>
-        binding.targetViewId && !isSpreadsheetBindingValid(binding, state.currentLinkPanelViewArray)
-    )
-)
 let dialogVersion = 0
 let targetRequestVersion = 0
 let treeRequestVersion = 0
@@ -798,7 +756,7 @@ const state = reactive({
   linkJumpInfoArray: [],
   linkJumpInfoXArray: [],
   linkJumpCurViewFieldArray: [],
-  spreadsheetSourceFields: [],
+
   linkJumpCurFilterFieldArray: [], //当前过滤条件明细
   mapJumpInfoArray: {},
   panelList: [],
@@ -840,7 +798,7 @@ const resetParams = () => {
   state.linkJumpInfoArray = []
   state.linkJumpInfoXArray = []
   state.linkJumpCurViewFieldArray = []
-  state.spreadsheetSourceFields = []
+
   state.linkJumpCurFilterFieldArray = []
   state.mapJumpInfoArray = {}
   state.linkJumpInfo = null
@@ -940,14 +898,11 @@ const init = viewItem => {
     listFieldByDatasetGroup(chartDetails.tableId).then(rsp => {
       if (!isCurrent()) return
       state.linkJumpCurViewFieldArray = []
-      state.spreadsheetSourceFields = []
+
       const sourceCurViewFieldArray = rsp.data
       sourceCurViewFieldArray.forEach(fieldItem => {
         if (checkAllAxisStr.indexOf(fieldItem.id) > -1) {
           state.linkJumpCurViewFieldArray.push(fieldItem)
-        }
-        if (checkAllAxisStr.includes(fieldItem.id) || checkJumpStr.includes(fieldItem.id)) {
-          state.spreadsheetSourceFields.push(fieldItem)
         }
       })
     })
@@ -959,6 +914,10 @@ const init = viewItem => {
       state.linkJumpInfoArray = []
       state.linkJumpInfoXArray = []
       state.linkJump.linkJumpInfoArray.forEach(linkJumpInfo => {
+        // Old saved links to the removed module are disabled before editing.
+        if (linkJumpInfo.linkType === 'spreadsheet') {
+          Object.assign(linkJumpInfo, { linkType: 'outer', checked: false, targetDvId: null, targetViewInfoList: [], content: '' })
+        }
         if (checkJumpStr.indexOf(linkJumpInfo.sourceFieldId) > -1) {
           state.mapJumpInfoArray[linkJumpInfo.sourceFieldId] = linkJumpInfo
           state.linkJumpInfoArray.push(linkJumpInfo)
@@ -978,19 +937,6 @@ const init = viewItem => {
   }
 }
 
-const isSpreadsheetBindingValid = (
-  binding: { targetType: string; targetViewId: string; targetFieldId: string },
-  targets: SpreadsheetJumpTarget[]
-) => {
-  const target = targets.find(item => item.id === String(binding.targetViewId))
-  if (binding.targetType !== 'view' || !target || target.disabled) return false
-  // 尚未选择字段不代表绑定失效，已选择的字段才需要核对是否仍然可用。
-  return (
-    !binding.targetFieldId ||
-    target.fields.some(field => field.id === String(binding.targetFieldId))
-  )
-}
-
 const save = async () => {
   if (state.loading) return
   outerContentEditor.value?.syncContent?.()
@@ -999,23 +945,14 @@ const save = async () => {
   state.linkJump.linkJumpInfoArray.forEach(linkJumpInfo => {
     if (linkJumpInfo.checked) {
       let subCheckCount = 0
-      if (['inner', 'spreadsheet'].includes(linkJumpInfo.linkType)) {
+      if (linkJumpInfo.linkType === 'inner') {
         if (!linkJumpInfo.targetDvId) {
           subCheckCount++
           subCheckCountAll++
         }
         linkJumpInfo.targetViewInfoList &&
           linkJumpInfo.targetViewInfoList.forEach(function (link) {
-            const invalidSpreadsheetSource =
-              linkJumpInfo.linkType === 'spreadsheet' &&
-              (link.targetType !== 'view' ||
-                !state.spreadsheetSourceFields.some(
-                  field => String(field.id) === String(link.sourceFieldActiveId)
-                ))
-            if (
-              !(link.sourceFieldActiveId && link.targetFieldId && link.targetViewId) ||
-              invalidSpreadsheetSource
-            ) {
+            if (!(link.sourceFieldActiveId && link.targetFieldId && link.targetViewId)) {
               subCheckCount++
               subCheckCountAll++
             }
@@ -1036,34 +973,10 @@ const save = async () => {
     return
   }
   const jumpToSave = JSON.parse(JSON.stringify(state.linkJump))
-  const spreadsheetLinks = jumpToSave.linkJumpInfoArray.filter(
-    info => info.checked && info.linkType === 'spreadsheet'
-  )
-  if (spreadsheetLinks.length && !appStore.getXpackValid) {
-    ElMessage.error(t('common.no_auth_tips'))
-    return
-  }
   const revision = dialogVersion
   const isCurrent = () => dialogShow.value && revision === dialogVersion
   state.loading = true
   try {
-    // 保存时重新核对所有电子表格目标，不能只校验当前源字段的候选缓存。
-    const targetIds = [...new Set<string>(spreadsheetLinks.map(info => String(info.targetDvId)))]
-    const entries = await Promise.all(
-      targetIds.map(async id => [id, await loadSpreadsheetJumpTargets(id)] as const)
-    )
-    if (!isCurrent()) return
-    const targetsById = new Map(entries)
-    const invalid = spreadsheetLinks.some(info =>
-      (info.targetViewInfoList || []).some(
-        binding =>
-          !isSpreadsheetBindingValid(binding, targetsById.get(String(info.targetDvId)) || [])
-      )
-    )
-    if (invalid) {
-      ElMessage.error(t('spreadsheet.outer_params_invalid_target'))
-      return
-    }
     await updateJumpSet(jumpToSave)
     if (!isCurrent()) return
     snapshotStore.recordSnapshotCache('updateJumpSet')
@@ -1073,7 +986,7 @@ const save = async () => {
     dvMainStore.setNowPanelJumpInfo(rsp.data)
     cancel()
   } catch (error) {
-    if (isCurrent()) presentError(error, t('spreadsheet.load_error'))
+    if (isCurrent()) presentError(error, t('visualization.jump_load_failed'))
   } finally {
     if (revision === dialogVersion) state.loading = false
   }
@@ -1103,7 +1016,7 @@ const nodeClick = data => {
   }
   selectedTargetId =
     state.linkJumpInfo.targetDvId == null ? undefined : String(state.linkJumpInfo.targetDvId)
-  state.activeCollapse = isSpreadsheetTarget.value || !isIndicator.value ? 'view' : 'filter'
+  state.activeCollapse = !isIndicator.value ? 'view' : 'filter'
   if (isInternalTarget.value) {
     void loadTargetTree()
     if (state.linkJumpInfo.targetDvId) {
@@ -1123,7 +1036,7 @@ const clearTargetContext = () => {
   targetRequestVersion++
   targetLoading.value = false
   targetLoadError.value = ''
-  targetDetailsLoaded.value = false
+
   state.currentOutParams = []
   state.currentLinkPanelViewArray = []
   state.viewIdFieldArrayMap = {}
@@ -1158,14 +1071,12 @@ const loadTargetTree = async () => {
   loadedTreeType = undefined
   state.panelList = []
   try {
-    if (linkType === 'spreadsheet' && !appStore.getXpackValid) return
     const request = { busiFlag: 'dashboard-dataV' } as BusiTreeRequest
-    const result =
-      linkType === 'spreadsheet' ? await loadSpreadsheetJumpTree() : await queryTreeApi(request)
+    const result = await queryTreeApi(request)
     if (!isCurrent()) return
     const nodes =
       result?.[0] && String(result[0].id) === '0' ? result[0].children || [] : result || []
-    const sortType = linkType === 'spreadsheet' ? 'spreadsheet' : dvInfo.value.type
+    const sortType = dvInfo.value.type
     state.panelList = treeSort(
       filterEmptyFolderTree(nodes),
       wsCache.get(`TreeSort-${sortType}`) || 'time_asc'
@@ -1173,7 +1084,7 @@ const loadTargetTree = async () => {
     loadedTreeType = linkType
     state.curDataVWeight = findTargetNode(state.linkJumpInfo?.targetDvId)?.weight || 0
   } catch (error) {
-    if (isCurrent()) presentError(error, t('spreadsheet.load_error'))
+    if (isCurrent()) presentError(error, t('visualization.jump_load_failed'))
   } finally {
     if (isCurrent()) targetTreeLoading.value = false
   }
@@ -1195,17 +1106,6 @@ const loadTargetDetails = async targetId => {
   targetLoading.value = true
   state.curDataVWeight = findTargetNode(targetId)?.weight || 0
   try {
-    if (linkType === 'spreadsheet') {
-      if (!appStore.getXpackValid) throw new Error(t('common.no_auth_tips'))
-      const targets = await loadSpreadsheetJumpTargets(targetId)
-      if (!isCurrent()) return
-      state.currentLinkPanelViewArray = targets
-      state.viewIdFieldArrayMap = Object.fromEntries(
-        targets.map(target => [target.id, target.fields])
-      )
-      targetDetailsLoaded.value = true
-      return
-    }
     const rsp = await viewTableDetailList(targetId)
     if (!isCurrent()) return
     state.currentLinkPanelViewArray = rsp.data.visualizationViewTables || []
@@ -1236,7 +1136,7 @@ const loadTargetDetails = async targetId => {
     })
   } catch (error) {
     if (isCurrent()) {
-      targetLoadError.value = error instanceof Error ? error.message : t('spreadsheet.load_error')
+      targetLoadError.value = error instanceof Error ? error.message : t('visualization.jump_load_failed')
     }
   } finally {
     if (isCurrent()) targetLoading.value = false
@@ -1253,7 +1153,7 @@ const handleLinkTypeChange = () => {
   targetTreeLoading.value = false
   state.linkJumpInfo.targetDvId = null
   state.linkJumpInfo.targetViewInfoList = []
-  state.activeCollapse = isSpreadsheetTarget.value || !isIndicator.value ? 'view' : 'filter'
+  state.activeCollapse = !isIndicator.value ? 'view' : 'filter'
   if (isInternalTarget.value) void loadTargetTree()
 }
 
@@ -1263,7 +1163,7 @@ const targetResourceChange = targetId => {
   clearTargetContext()
   state.linkJumpInfo.targetViewInfoList = []
   if (!targetId) return
-  if (!isIndicator.value || isSpreadsheetTarget.value) addLinkJumpField()
+  if (!isIndicator.value) addLinkJumpField()
   void loadTargetDetails(targetId)
 }
 const addLinkJumpField = (type = 'view') => {
@@ -1338,25 +1238,6 @@ const openType = '_blank'
 const resourceEdit = async resourceId => {
   if (state.curDataVWeight && state.curDataVWeight < 7) {
     ElMessage.error(t('visualization.no_edit_auth'))
-    return
-  }
-  if (isSpreadsheetTarget.value) {
-    if (!appStore.getXpackValid || state.curDataVWeight < 7) {
-      ElMessage.error(t('visualization.no_edit_auth'))
-      return
-    }
-    if (isEmbedded.value) {
-      embeddedStore.clearState()
-      embeddedStore.setResourceId(String(resourceId))
-      embeddedStore.setOpt('edit')
-      useEmitt().emitter.emit('changeCurrentComponent', 'SpreadsheetEditor')
-      return
-    }
-    const newWindow = window.open(
-      `#/spreadsheet-editor?id=${encodeURIComponent(resourceId)}&opt=edit`,
-      openType
-    )
-    initOpenHandler(newWindow)
     return
   }
   let busiFlagResult

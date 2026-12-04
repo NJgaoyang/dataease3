@@ -69,7 +69,7 @@ const isInIframe = () => {
   }
 }
 onBeforeMount(async () => {
-  const previewPage = ['#/preview?dvId=', '#/spreadsheet-preview?'].some(path =>
+  const previewPage = ['#/preview?dvId='].some(path =>
     window.location.href.includes(path)
   )
   if (previewPage && (wsCache.get('user.token') || !isInIframe())) {

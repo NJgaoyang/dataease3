@@ -58,7 +58,7 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
 
                     Set<Long> delegable=new LinkedHashSet<>();
                     // Community BI capabilities.
-                    delegable.addAll(subtreeMenus(all,byId,Set.of(2L,3L,5L,6L,100L)));
+                    delegable.addAll(subtreeMenus(all,byId,Set.of(2L,3L,5L,6L)));
                     // Organization-local administration implemented by this branch.
                     delegable.addAll(Set.of(ORG,MEMBER,AUTH,LINEAGE));
 
@@ -68,8 +68,8 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
                     continue;
                 }
                 Set<Long> targets=switch(role.getTypeCode()){
-                    case EnterpriseRoles.ANALYST -> subtreeMenus(all,byId,Set.of(2L,3L,5L,6L,100L,LINEAGE));
-                    case EnterpriseRoles.USER -> subtreeMenus(all,byId,Set.of(2L,3L,100L));
+                    case EnterpriseRoles.ANALYST -> subtreeMenus(all,byId,Set.of(2L,3L,5L,6L,LINEAGE));
+                    case EnterpriseRoles.USER -> subtreeMenus(all,byId,Set.of(2L,3L));
                     default -> Set.of();
                 };
                 int permission=role.getTypeCode()==EnterpriseRoles.USER?AuthEnum.READ.getWeight():AuthEnum.MANAGE.getWeight();
