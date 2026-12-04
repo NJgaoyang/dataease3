@@ -105,7 +105,7 @@ public class DatasetFieldServer implements DatasetTableApi {
         var snapshot=queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.READ);
         var result=datasetTableFieldManage.listByDQWithPermissions(id);
-        queryPolicy.requireCurrent(snapshot);
+        queryPolicy.requireCurrent(snapshot,id);
         return result;
     }
 
@@ -128,7 +128,7 @@ public class DatasetFieldServer implements DatasetTableApi {
     public List<String> multFieldValuesForPermissions(@RequestBody MultFieldValuesRequest multFieldValuesRequest) throws Exception {
         var snapshot = queryPolicy.capture();
         var result = datasetDataManage.getFieldEnum(multFieldValuesRequest, true);
-        queryPolicy.requireCurrent(snapshot);
+        queryPolicy.requireCurrentScoped(snapshot,datasetDataManage.policyDatasetIds(multFieldValuesRequest.getFieldIds()));
         return result;
     }
 
@@ -137,7 +137,7 @@ public class DatasetFieldServer implements DatasetTableApi {
     public List<String> multFieldValues(@RequestBody MultFieldValuesRequest multFieldValuesRequest) throws Exception {
         var snapshot = queryPolicy.capture();
         var result = datasetDataManage.getFieldEnum(multFieldValuesRequest, false);
-        queryPolicy.requireCurrent(snapshot);
+        queryPolicy.requireCurrentScoped(snapshot,datasetDataManage.policyDatasetIds(multFieldValuesRequest.getFieldIds()));
         return result;
     }
 

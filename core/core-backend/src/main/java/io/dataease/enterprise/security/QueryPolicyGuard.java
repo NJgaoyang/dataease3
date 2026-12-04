@@ -63,15 +63,23 @@ public class QueryPolicyGuard {
 
     /** A scoped response is published only after the same global generation is rechecked.
      * The global guard remains authoritative for SQL and exports. */
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireCurrent(Snapshot snapshot, Long datasetId){
+        requireCurrentScoped(snapshot,datasetId==null||datasetId<=0?java.util.List.of():java.util.List.of(datasetId));
+    }
+
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void requireCurrentScoped(Snapshot snapshot, java.util.Collection<Long> datasetIds){
         requireCurrent(snapshot);
-        if(datasetId==null||datasetId<=0||snapshot.link()!=null)return;
-        var versions=revision.versions(java.util.List.of(datasetId));
+        if(datasetIds==null||datasetIds.isEmpty()||datasetIds.size()>256||snapshot.link()!=null)return;
+        var versions=revision.versions(datasetIds);
         if(versions.global()!=snapshot.revision())throw stale();
         var attrs=RequestContextHolder.getRequestAttributes();
         if(attrs instanceof ServletRequestAttributes servlet && servlet.getResponse()!=null){
-            servlet.getResponse().setHeader("X-DE-Data-Policy-Scope",
-                    versions.broad()+":"+datasetId+":"+versions.datasets().get(datasetId));
+            String scopes=versions.datasets().entrySet().stream()
+                    .map(entry->entry.getKey()+":"+entry.getValue())
+                    .collect(java.util.stream.Collectors.joining(","));
+            servlet.getResponse().setHeader("X-DE-Data-Policy-Scope",versions.broad()+";"+scopes);
         }
     }
 

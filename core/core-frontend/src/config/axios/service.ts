@@ -293,9 +293,12 @@ service.interceptors.response.use(
     const revision = response.headers['x-de-data-policy-revision']
     if (
       typeof revision === 'string' &&
-      !response.config.url?.includes('/community/query-policy/revision')
+      !response.config.url?.includes('/community/query-policy/')
     ) {
-      observePolicyRevision(revision)
+      const scope = response.headers['x-de-data-policy-scope']
+      if (!observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined)) {
+        return Promise.reject(new axios.CanceledError('Obsolete data permission revision', response.config))
+      }
     }
     if (policyRuntimeBlocked()) {
       return Promise.reject(new axios.CanceledError('Data permissions changed', response.config))

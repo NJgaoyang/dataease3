@@ -16,4 +16,11 @@ class DataPolicyRevisionTest {
         org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.argThat(
                 (String sql)->sql.contains("VALUES(1,0)")&&sql.contains("revision=revision")&&!sql.contains("revision+1")));
     }
+    @Test void datasetChangeDoesNotAdvanceBroadGeneration(){
+        var jdbc=org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        new DataPolicyRevision(jdbc).bumpDataset(42L);
+        org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(1L));
+        org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(-42L));
+        org.mockito.Mockito.verify(jdbc,org.mockito.Mockito.never()).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(0L));
+    }
 }

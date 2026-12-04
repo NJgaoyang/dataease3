@@ -1,6 +1,15 @@
 // Shared by mounted built-in chart runtimes, not by persisted draft data.
 const listeners = new Set<() => void>()
 let revision: string | undefined
+let broadRevision: string | undefined
+let unscoped = false
+const datasets = new Map<string, string>()
+
+const validRevision = (value: unknown): value is string =>
+  typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
+const older = (a: string, b: string) =>
+  a.length < b.length || (a.length === b.length && a < b)
+const heartbeatPath = '/community/query-policy/'
 let blocked = false
 let timer: ReturnType<typeof setInterval> | undefined
 let pendingGeneration: number | undefined
@@ -48,18 +57,54 @@ const invalidate = () => {
     }
     notice.append(message, reload)
     body.append(notice)
+    // Persist independently of navigation; the user can retry a failed write.
+    void import('@/utils/preserveEditorDraft')
+      .then(({ preserveEditorDraft }) => preserveEditorDraft())
+      .catch(() => {})
   }
   // Never navigate from a timer or a query response. Keep stale data hidden
   // until the user explicitly revalidates, preserving the in-memory editor.
 }
 
-export const observePolicyRevision = (value: string) => {
-  if (!listeners.size || blocked || !/^[0-9]+$/.test(value)) return
-  if (revision !== undefined && revision !== value) {
-    invalidate()
-    return
+// Return false for obsolete responses; a delayed response must never reset a
+// newer observation or resurrect previously authorized data.
+export const observePolicyRevision = (value: string, scope?: string): boolean => {
+  if (blocked) return false
+  if (!listeners.size || !validRevision(value)) return true
+  if (revision !== undefined && older(value, revision)) return false
+  if (scope) {
+    const [broad, encoded, ...extra] = scope.split(';')
+    const entries = encoded?.split(',').map(item => item.split(':')) || []
+    if (
+      !validRevision(broad) ||
+      extra.length ||
+      !entries.length ||
+      entries.some(([id, version, ...rest]) => !validRevision(id) || id === '0' || !validRevision(version) || rest.length)
+    ) {
+      invalidate()
+      return false
+    }
+    if (
+      (broadRevision !== undefined && broadRevision !== broad) ||
+      entries.some(([id, version]) => datasets.has(id) && datasets.get(id) !== version) ||
+      (unscoped && revision !== undefined && revision !== value)
+    ) {
+      invalidate()
+      return false
+    }
+    broadRevision = broad
+    entries.forEach(([id, version]) => datasets.set(id, version))
+    if (datasets.size > 256) unscoped = true
+  } else {
+    // Unknown data dependencies (legacy APIs, links, previews) retain the global guard.
+    if (revision !== undefined && revision !== value) {
+      invalidate()
+      return false
+    }
+    unscoped = true
   }
   revision = value
+  return true
 }
 
 const poll = async () => {
@@ -69,21 +114,42 @@ const poll = async () => {
   try {
     const { service } = await import('./service')
     if (started !== generation || !listeners.size || blocked) return
-    const response = await service<{ data: { revision: string } }, { data: { revision: string } }>({
-      url: '/community/query-policy/revision',
-      method: 'get',
+    const ids = [...datasets.keys()]
+    const scoped = !unscoped && ids.length > 0 && ids.length <= 256
+    type Heartbeat = { revision: string; broad?: string; datasets?: Record<string, string> }
+    const response = await service<{ data: Heartbeat }, { data: Heartbeat }>({
+      url: heartbeatPath + (scoped ? 'scoped-revision' : 'revision'),
+      method: scoped ? 'post' : 'get',
+      ...(scoped ? { data: ids } : {}),
       timeout: 8000,
       handleErrorLocally: true
     })
-    if (started === generation && listeners.size) {
-      const value = response.data?.revision
-      if (typeof value !== 'string' || !/^[0-9]+$/.test(value))
-        throw new Error('Invalid policy revision')
-      observePolicyRevision(value)
+    if (started !== generation || !listeners.size || blocked) return
+    const value = response.data?.revision
+    if (!validRevision(value)) throw new Error('Invalid policy revision')
+    if (revision !== undefined && older(value, revision)) return
+    if (scoped && !unscoped) {
+      const broad = response.data?.broad
+      const versions = response.data?.datasets
+      if (!validRevision(broad) || !versions || ids.some(id => !validRevision(versions[id])))
+        throw new Error('Invalid scoped policy revision')
+      if (
+        broadRevision !== broad ||
+        ids.some(id => datasets.get(id) !== versions[id])
+      ) {
+        invalidate()
+        return
+      }
+      // A scope added while the heartbeat was in flight was validated by its
+      // own response. Never replace or discard its observation here.
+      revision = value
+    } else if (revision !== undefined && revision !== value) {
+      // The first heartbeat is only a baseline, not an unscoped data response.
+      invalidate()
+    } else {
+      revision = value
     }
-  } catch (error) {
-    // This standalone distribution ships the heartbeat with the frontend.
-    // Even the first failed verification cannot establish authorization.
+  } catch {
     if (started === generation && listeners.size) invalidate()
   } finally {
     if (pendingGeneration === started) pendingGeneration = undefined
@@ -116,6 +182,9 @@ export const retainPolicyRuntime = (clear: () => void) => {
     if (listeners.size) return
     generation++
     revision = undefined
+    broadRevision = undefined
+    unscoped = false
+    datasets.clear()
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
     document.removeEventListener('visibilitychange', onVisibility)

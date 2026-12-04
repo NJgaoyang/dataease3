@@ -810,6 +810,19 @@ public class DatasetDataManage {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
     }
 
+    /** Resolve the revision scope from stored field metadata, never from a client dataset id. */
+    public Set<Long> policyDatasetIds(Collection<Long> fieldIds) {
+        Set<Long> datasets=new LinkedHashSet<>();
+        if(fieldIds==null||fieldIds.isEmpty()||fieldIds.size()>256)return Set.of();
+        for(Long id:fieldIds){
+            if(id==null)continue;
+            DatasetTableFieldDTO field=datasetTableFieldManage.selectById(id);
+            if(field==null||field.getDatasetGroupId()==null||field.getDatasetGroupId()<=0)return Set.of();
+            datasets.add(field.getDatasetGroupId());
+        }
+        return datasets;
+    }
+
     public List<String> getFieldEnum(MultFieldValuesRequest multFieldValuesRequest, boolean withPermissions) throws Exception {
         // 根据前端传的查询组件field ids，获取所有字段枚举值并去重合并
         List<List<String>> list = new ArrayList<>();
