@@ -173,22 +173,34 @@ class ResourceAuthorizationServiceTest {
 
     @Test
     void menuEditorExcludesHiddenRoutesAndExcludedExtensionSubtrees() {
-        var parent = menu(100L, 0L, false);
-        var visible = menu(101L, 100L, false);
-        var hidden = menu(102L, 100L, true);
+        // Use synthetic IDs that do not collide with retired production menu IDs.
+        var parent = menu(1000L, 0L, false);
+        var visible = menu(101L, parent.getId(), false);
+        var hidden = menu(102L, parent.getId(), true);
         var hiddenChild = menu(103L, 102L, false);
         var excluded = menu(io.dataease.enterprise.init.EnterpriseMenuBootstrap.AUDIT, 0L, false);
         var excludedChild = menu(104L, excluded.getId(), false);
         var orphan = menu(105L, 999L, false);
         var cycle = menu(106L, 106L, false);
+        var retired = menu(100L, 0L, false);
+        var retiredChild = menu(107L, retired.getId(), false);
         var definitions = Map.of(parent.getId(), parent, visible.getId(), visible,
                 hidden.getId(), hidden, hiddenChild.getId(), hiddenChild,
                 excluded.getId(), excluded, excludedChild.getId(), excludedChild,
-                orphan.getId(), orphan, cycle.getId(), cycle);
+                orphan.getId(), orphan, cycle.getId(), cycle,
+                retired.getId(), retired, retiredChild.getId(), retiredChild);
         assertThat(ResourceAuthorizationService.isDisplayedMenu(visible, definitions)).isTrue();
-        for (var item : List.of(hidden, hiddenChild, excluded, excludedChild, orphan, cycle)) {
+        for (var item : List.of(hidden, hiddenChild, excluded, excludedChild, orphan, cycle, retired, retiredChild)) {
             assertThat(ResourceAuthorizationService.isDisplayedMenu(item, definitions)).isFalse();
         }
+    }
+
+    @Test
+    void retiredSpreadsheetMenuCannotBeAuthorizedEvenBySystemAdmin() {
+        var request = new BusiPerCheckDTO(100L, BusiResourceEnum.MENU, AuthEnum.AUTH);
+        assertThat(service.check(request)).isFalse();
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", true));
+        assertThat(service.check(request)).isFalse();
     }
 
     @Test
