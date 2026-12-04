@@ -338,8 +338,11 @@ public class CalciteProvider extends Provider {
                 if (deadline != null) {
                     statement.setQueryTimeout(previewQueryTimeout(statement.getQueryTimeout(), deadline));
                 }
+                cancellation.checkCancelled();
                 try (var rows = statement.executeQuery()) {
-                    return reader.read(rows);
+                    T result = reader.read(rows);
+                    cancellation.checkCancelled();
+                    return result;
                 }
             }
         }
@@ -782,8 +785,10 @@ public class CalciteProvider extends Provider {
                         throw new SQLException("Unable to bind JDBC parameter " + (i + 1), e);
                     }
                 }
+                cancellation.checkCancelled();
                 resultSet = ((PreparedStatement) statement).executeQuery();
             } else {
+                cancellation.checkCancelled();
                 resultSet = statement.executeQuery(datasourceRequest.getQuery());
             }
             executed = System.nanoTime();
@@ -791,6 +796,7 @@ public class CalciteProvider extends Provider {
                 fieldList = getField(rows, datasourceRequest);
                 dataList = getData(rows, datasourceRequest);
             }
+            cancellation.checkCancelled();
             read = System.nanoTime();
             success = true;
         } catch (SQLException e) {
