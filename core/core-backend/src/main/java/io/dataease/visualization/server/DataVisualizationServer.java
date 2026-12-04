@@ -660,13 +660,22 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Override
     public String appCanvasNameCheck(DataVisualizationBaseRequest request) throws Exception {
-        Long datasetFolderPid = request.getDatasetFolderPid();
+        if(request==null||StringUtils.isBlank(request.getDatasetFolderName()))
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        Long datasetFolderPid = request.getDatasetFolderPid()==null?0L:request.getDatasetFolderPid();
+        rootFolderCreatePermissionManage.check(datasetFolderPid,BusiResourceEnum.DATASET);
+        Long organizationId=io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId();
         String datasetFolderName = request.getDatasetFolderName();
         Specification<CoreDatasetGroup> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("pid"), datasetFolderPid));
             predicates.add(cb.equal(root.get("name"), datasetFolderName));
             predicates.add(cb.equal(root.get("nodeType"), DataVisualizationConstants.NODE_TYPE.FOLDER));
+            var catalog=query.subquery(Long.class);
+            var entry=catalog.from(io.dataease.enterprise.domain.ResourceEntity.class);
+            catalog.select(entry.get("id")).where(cb.equal(entry.get("resourceType"),"dataset"),
+                    cb.equal(entry.get("resourceId"),root.get("id")),cb.equal(entry.get("organizationId"),organizationId));
+            predicates.add(cb.exists(catalog));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
         if (coreDatasetGroupRepository.exists(spec)) {
@@ -1342,6 +1351,21 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Override
     public void nameCheck(DataVisualizationBaseRequest request) {
+        if(request==null||StringUtils.isBlank(request.getName())||StringUtils.isBlank(request.getType()))
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.require();
+        boolean existingOperation=Set.of("move","rename","edit","copy").contains(StringUtils.defaultString(request.getOpt()));
+        var stored=existingOperation?requireVisualizationPermission(request.getId(),AuthEnum.MANAGE):null;
+        if(stored!=null){
+            request.setType(stored.getType());
+            request.setNodeType(stored.getNodeType());
+            if(request.getPid()==null)request.setPid(stored.getPid());
+        }
+        if(request.getPid()==null)request.setPid(0L);
+        if(stored==null||!Objects.equals(request.getPid(),stored.getPid())||"copy".equals(request.getOpt()))
+            rootFolderCreatePermissionManage.check(request.getPid(),destinationType(request.getType()));
+        Long organizationId=stored==null||"copy".equals(request.getOpt())?actor.organizationId():stored.getOrgId();
+        if(organizationId==null)throw DEException.of(ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
 
         if (DataVisualizationConstants.RESOURCE_OPT_TYPE.MOVE.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.RENAME.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.EDIT.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOpt())) {
             if (request.getPid() == null) {
@@ -1359,6 +1383,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         Specification<DataVisualizationInfo> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("deleteFlag"), DataVisualizationConstants.DELETE_FLAG.AVAILABLE));
+            predicates.add(cb.equal(root.get("orgId"),organizationId));
             predicates.add(cb.equal(root.get("pid"), request.getPid()));
             predicates.add(cb.notEqual(root.get("pid"), -1L));
             if (DataVisualizationConstants.RESOURCE_OPT_TYPE.MOVE.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.RENAME.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.EDIT.equals(request.getOpt())) {

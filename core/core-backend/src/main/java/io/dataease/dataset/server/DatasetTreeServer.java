@@ -78,16 +78,17 @@ public class DatasetTreeServer implements DatasetTreeApi {
     public DatasetNodeDTO rename(DatasetGroupInfoDTO dto) throws Exception {
         requireDataset(dto.getId(), io.dataease.constant.AuthEnum.MANAGE);
         if (Boolean.TRUE.equals(dto.getOrgRoot())) {
-            datasetGroupManage.innerEdit(dto);
-            return dto;
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         }
-        return datasetGroupManage.save(dto, true, false);
+        return datasetGroupManage.renamePersisted(dto);
     }
 
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.CREATE, st = LogST.DATASET)
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasetNodeDTO create(DatasetGroupInfoDTO dto) throws Exception {
+        if(dto==null||dto.getId()!=null||Boolean.TRUE.equals(dto.getOrgRoot()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
         return datasetGroupManage.save(dto, false, true);
     }

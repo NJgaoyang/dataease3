@@ -166,6 +166,8 @@ public class DatasetGroupManage {
                 datasetGroupInfoDTO.setUnionSql(DatasetUtils.getEncode(datasetGroupInfoDTO.getUnionSql()));
             }
             return datasetGroupInfoDTO;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             DEException.throwException(e.getMessage());
         }
@@ -177,6 +179,12 @@ public class DatasetGroupManage {
         if (Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())) {
             return;
         }
+        CoreDatasetGroup stored=coreDatasetGroupRepository.findById(datasetGroupInfoDTO.getId())
+                .orElseThrow(DatasetGroupManage::missingDataset);
+        if(!Objects.equals(stored.getNodeType(),datasetGroupInfoDTO.getNodeType()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        datasetGroupInfoDTO.setCreateBy(stored.getCreateBy());
+        datasetGroupInfoDTO.setCreateTime(stored.getCreateTime());
         checkName(datasetGroupInfoDTO);
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroup.setLastUpdateTime(System.currentTimeMillis());
@@ -196,20 +204,41 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public DatasetGroupInfoDTO move(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        checkName(datasetGroupInfoDTO);
-        if (datasetGroupInfoDTO.getPid() != 0) {
-            checkMove(datasetGroupInfoDTO);
+        return patchMetadata(datasetGroupInfoDTO,true);
+    }
+
+    public DatasetGroupInfoDTO renamePersisted(DatasetGroupInfoDTO request){
+        return patchMetadata(request,false);
+    }
+
+    private DatasetGroupInfoDTO patchMetadata(DatasetGroupInfoDTO request,boolean move){
+        if(request==null||request.getId()==null)throw missingDataset();
+        var stored=coreDatasetGroupRepository.findById(request.getId()).orElseThrow(DatasetGroupManage::missingDataset);
+        var candidate=BeanUtils.copyBean(new DatasetGroupInfoDTO(),stored);
+        if(move){
+            if(request.getPid()==null||request.getPid()<0)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            candidate.setPid(request.getPid());
+            if(request.getLevel()!=null)candidate.setLevel(request.getLevel());
+            checkMove(candidate);
         }
-        // save dataset/group
-        long time = System.currentTimeMillis();
-        CoreDatasetGroup coreDatasetGroup = new CoreDatasetGroup();
-        BeanUtils.copyBean(coreDatasetGroup, datasetGroupInfoDTO);
-        datasetGroupInfoDTO.setUpdateBy(V3UserUtil.getUid() + "");
-        coreDatasetGroup.setLastUpdateTime(time);
-        coreDatasetGroupRepository.saveAndFlush(coreDatasetGroup);
-        communityCatalog.recordPersisted(BusiResourceEnum.DATASET,coreDatasetGroup.getId(),coreDatasetGroup.getPid(),coreDatasetGroup.getName(),"dataset".equals(coreDatasetGroup.getNodeType()),false);
-        coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.UPDATE);
-        return datasetGroupInfoDTO;
+        if(request.getName()!=null)candidate.setName(request.getName().trim());
+        if(StringUtils.isBlank(candidate.getName()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        checkName(candidate);
+        stored.setName(candidate.getName());
+        stored.setPid(candidate.getPid());
+        stored.setLevel(candidate.getLevel());
+        stored.setUpdateBy(String.valueOf(V3UserUtil.getUid()));
+        stored.setLastUpdateTime(System.currentTimeMillis());
+        communityCatalog.recordPersisted(BusiResourceEnum.DATASET,stored.getId(),stored.getPid(),stored.getName(),"dataset".equals(stored.getNodeType()),false);
+        coreDatasetGroupRepository.saveAndFlush(stored);
+        coreOptRecentManage.saveOpt(stored.getId(),OptConstants.OPT_RESOURCE_TYPE.DATASET,OptConstants.OPT_TYPE.UPDATE);
+        return BeanUtils.copyBean(candidate,stored);
+    }
+
+    private static DEException missingDataset(){
+        return DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_not_found");
     }
 
     public boolean perDelete(Long id) {
@@ -534,18 +563,20 @@ public class DatasetGroupManage {
         if (Objects.equals(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid())) {
             DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
         }
-        List<Long> ids = new ArrayList<>();
-        getParents(datasetGroupInfoDTO.getPid(), ids);
-        if (ids.contains(datasetGroupInfoDTO.getId())) {
-            DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
-        }
-    }
-
-    private void getParents(Long pid, List<Long> ids) {
-        CoreDatasetGroup parent = coreDatasetGroupRepository.findById(pid).orElse(null);// 查找父级folder
-        ids.add(parent.getId());
-        if (parent.getPid() != null && parent.getPid() != 0) {
-            getParents(parent.getPid(), ids);
+        Set<Long> seen=new HashSet<>();
+        Long parentId=datasetGroupInfoDTO.getPid();
+        while(parentId!=null&&parentId!=0L){
+            if(Objects.equals(parentId,datasetGroupInfoDTO.getId())||!seen.add(parentId)||seen.size()>10000)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            var parent=coreDatasetGroupRepository.findById(parentId).orElse(null);
+            if(parent==null){
+                // The organization root has no business row.
+                if(Objects.equals(parentId,io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId()))break;
+                throw missingDataset();
+            }
+            if(!"folder".equals(parent.getNodeType()))
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            parentId=parent.getPid();
         }
     }
 
