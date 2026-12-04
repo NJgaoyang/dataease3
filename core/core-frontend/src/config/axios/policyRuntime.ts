@@ -8,7 +8,7 @@ let generation = 0
 
 export const policyRuntimeBlocked = () => blocked
 
-const invalidate = (autoReload = true) => {
+const invalidate = () => {
   if (blocked) return
   blocked = true
   for (const clear of listeners) {
@@ -30,16 +30,27 @@ const invalidate = (autoReload = true) => {
     notice.style.cssText =
       'position:fixed;inset:0;z-index:2147483647;background:white;color:#303133;display:grid;place-content:center;text-align:center;visibility:visible;pointer-events:auto'
     const message = document.createElement('p')
-    message.textContent = '数据访问权限或登录会话已变化，请刷新页面重新验证。'
+    message.textContent = '权限或会话需要重新验证。编辑内容仍保留，确认草稿写入后可安全刷新。'
     const reload = document.createElement('button')
-    reload.textContent = '刷新页面'
-    reload.onclick = () => window.location.reload()
+    reload.textContent = '保存本地草稿并重新验证'
+    reload.onclick = async () => {
+      reload.disabled = true
+      try {
+        const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+        if (!(await preserveEditorDraft())) {
+          message.textContent = '本地草稿尚未写入成功，请重试，当前编辑内容仍保留在内存中。'
+          return
+        }
+        window.location.reload()
+      } finally {
+        reload.disabled = false
+      }
+    }
     notice.append(message, reload)
     body.append(notice)
   }
-  // Network failures may persist across reloads. Keep the blocking notice and
-  // allow the user to retry explicitly instead of creating an automatic loop.
-  if (autoReload) window.location.reload()
+  // Never navigate from a timer or a query response. Keep stale data hidden
+  // until the user explicitly revalidates, preserving the in-memory editor.
 }
 
 export const observePolicyRevision = (value: string) => {
@@ -73,7 +84,7 @@ const poll = async () => {
   } catch (error) {
     // This standalone distribution ships the heartbeat with the frontend.
     // Even the first failed verification cannot establish authorization.
-    if (started === generation && listeners.size) invalidate(false)
+    if (started === generation && listeners.size) invalidate()
   } finally {
     if (pendingGeneration === started) pendingGeneration = undefined
   }

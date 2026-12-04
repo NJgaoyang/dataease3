@@ -323,7 +323,7 @@ service.interceptors.response.use(
   }
 )
 
-const rejectBusinessResponse = (
+const rejectBusinessResponse = async (
   response: AxiosResponse & {
     config: InternalAxiosRequestConfig & {
       handleErrorLocally?: boolean | ((error: DataEaseError) => boolean)
@@ -361,6 +361,9 @@ const rejectBusinessResponse = (
       failure.presented = true
     }
     if (legacySessionFailure) {
+      const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+      if (!(await preserveEditorDraft())) return Promise.reject(failure)
+      if (obsoleteUserRequest(response.config)) return Promise.reject(failure)
       clearCache()
       let queryRedirectPath = '/workbranch/index'
       if (router.currentRoute.value.fullPath) {
@@ -513,6 +516,9 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     }
     const userToken = wsCache.get('user.token')
     const inPlatformClient = !!wsCache.get('de-platform-client')
+    const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+    if (!(await preserveEditorDraft())) return Promise.reject(normalized)
+    if (obsoleteUserRequest(error.config)) return Promise.reject(normalized)
     clearCache()
     if (!(userToken && inPlatformClient)) {
       const flag = header.get('DE-GATEWAY-FLAG') || 'Invalid%20token'
