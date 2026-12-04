@@ -375,13 +375,14 @@ public class DataVisualizationServer implements DataVisualizationApi {
         List<CoreDatasetTableField> dsTableFieldsList = new ArrayList();
         Map<Long, Long> datasourceIdMap = new HashMap<>();
         Map<Long, Map<String, String>> dsTableNamesMap = new HashMap<>();
+        Map<Long, Map<String, String>> systemTableNamesMap = new HashMap<>();
         List<Long> newDatasourceId = new ArrayList<>();
         List<Long> excelDatasourceId = new ArrayList<>();
         Map<Long, Long> linkageIdMap = new HashMap<>();
         Map<Long, Long> linkageFieldIdMap = new HashMap<>();
         Map<Long, Long> linkJumpIdMap = new HashMap<>();
         Map<Long, Long> linkJumpInfoIdMap = new HashMap<>();
-        Map<String, String> excelTableNamesMap = new HashMap<>();
+        Map<Long, Map<String, String>> excelTableNamesMap = new HashMap<>();
         if (appData != null) {
             isAppSave = true;
             try {
@@ -409,9 +410,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     // Excel 数据表明映射
                     if (StringUtils.isNotEmpty(datasourceNew.getConfiguration())) {
                         if (datasourceNew.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name()) || datasourceNew.getType().equals(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
-                            dsTableNamesMap.put(datasourceNew.getId(), ExcelUtils.getTableNamesMap(datasourceNew.getType(), datasourceNew.getConfiguration()));
+                            systemTableNamesMap.put(datasourceNew.getId(), ExcelUtils.getTableNamesMap(datasourceNew.getType(), datasourceNew.getConfiguration()));
                         } else if (datasourceNew.getType().contains(DatasourceConfiguration.DatasourceType.API.name())) {
-                            dsTableNamesMap.put(datasourceNew.getId(), (Map<String, String>) datasourceServer.invokeMethod(datasourceNew.getType(), "getTableNamesMap", String.class, datasourceNew.getConfiguration()));
+                            systemTableNamesMap.put(datasourceNew.getId(), (Map<String, String>) datasourceServer.invokeMethod(datasourceNew.getType(), "getTableNamesMap", String.class, datasourceNew.getConfiguration()));
                         }
                     }
                 });
@@ -450,13 +451,13 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 // Resolve physical Excel table identities separately from numeric IDs.
                 datasourceIdMap.forEach((key,value) -> {
                     Map<String,String> oldNames=dsTableNamesMap.get(key);
-                    Map<String,String> newNames=dsTableNamesMap.get(value);
+                    Map<String,String> newNames=systemTableNamesMap.get(value);
                     if(MapUtils.isNotEmpty(oldNames))oldNames.forEach((name,physical) -> {
                         String mapped=MapUtils.isNotEmpty(newNames)
                                 ? oldNames.size()==1&&newNames.size()==1?newNames.values().iterator().next():newNames.get(name)
                                 : null;
                         if(StringUtils.isBlank(mapped))throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
-                        String previous=excelTableNamesMap.putIfAbsent(physical,mapped);
+                        String previous=excelTableNamesMap.computeIfAbsent(key,ignored->new HashMap<>()).putIfAbsent(physical,mapped);
                         if(previous!=null&&!previous.equals(mapped))throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
                     });
                 });
@@ -468,10 +469,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     BeanUtils.copyBean(datasetTable, appCoreDatasetTableVO);
                     datasetTable.setDatasetGroupId(dsGroupIdMap.get(datasetTable.getDatasetGroupId()));
                     datasetTable.setId(newId);
-                    datasetTable.setDatasourceId(datasourceIdMap.get(datasetTable.getDatasourceId()));
-                    if (excelTableNamesMap.containsKey(datasetTable.getTableName()))
-                        datasetTable.setTableName(excelTableNamesMap.get(datasetTable.getTableName()));
-                    datasetTable.setInfo(ImportReferenceRemapper.tableInfo(datasetTable.getInfo(),excelTableNamesMap));
+                    Long originalSource=datasetTable.getDatasourceId();
+                    Map<String,String> sourceNames=excelTableNamesMap.getOrDefault(originalSource,Map.of());
+                    datasetTable.setDatasourceId(datasourceIdMap.get(originalSource));
+                    if (sourceNames.containsKey(datasetTable.getTableName()))
+                        datasetTable.setTableName(sourceNames.get(datasetTable.getTableName()));
+                    datasetTable.setInfo(ImportReferenceRemapper.tableInfo(datasetTable.getInfo(),sourceNames));
                     coreDatasetTableRepository.saveAndFlush(datasetTable);
                     dsTableIdMap.put(oldId, newId);
 

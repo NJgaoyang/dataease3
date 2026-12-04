@@ -16,7 +16,7 @@ class ImportReferenceRemapperTest {
                   "currentDsField":["56"],"currentDsFields":[{"id":"56","originName":"56","name":"56"}],
                   "childrenDs":[]}]
                 """;
-        var root=new ObjectMapper().readTree(ImportReferenceRemapper.datasetTree(source,ids,Map.of("old_table","new_table"))).get(0);
+        var root=new ObjectMapper().readTree(ImportReferenceRemapper.datasetTree(source,ids,Map.of(78L,Map.of("old_table","new_table")))).get(0);
         var table=root.path("currentDs");
         assertEquals("43",table.path("id").asText());
         assertEquals("87",table.path("datasourceId").asText());
@@ -27,6 +27,19 @@ class ImportReferenceRemapperTest {
         assertEquals("65",root.path("currentDsField").get(0).asText());
         assertEquals("65",root.path("currentDsFields").get(0).path("id").asText());
         assertEquals("56",root.path("currentDsFields").get(0).path("originName").asText());
+    }
+
+    @Test void physicalNamesAreScopedToTheirOriginalDatasource() throws Exception {
+        String source="""
+                [{"currentDs":{"id":"34","datasourceId":"78","tableName":"same"}},
+                 {"currentDs":{"id":"35","datasourceId":"79","tableName":"same"}},
+                 {"currentDs":{"id":"36","datasourceId":"80","tableName":"same"}}]
+                """;
+        var root=new ObjectMapper().readTree(ImportReferenceRemapper.datasetTree(source,ids,
+                Map.of(78L,Map.of("same","excel_a"),79L,Map.of("same","excel_b"))));
+        assertEquals("excel_a",root.get(0).path("currentDs").path("tableName").asText());
+        assertEquals("excel_b",root.get(1).path("currentDs").path("tableName").asText());
+        assertEquals("same",root.get(2).path("currentDs").path("tableName").asText());
     }
 
     @Test void filterDefaultsAndUnrelatedTextRemainUnchanged() throws Exception {

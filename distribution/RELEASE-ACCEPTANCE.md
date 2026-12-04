@@ -60,3 +60,10 @@ Additional gates:
 - With reuse enabled, compare different users/orgs/sessions/revisions and parameter types; verify the actual SQL and independently returned results. Cancel a leading query with a concurrent follower, cancel before pool acquisition, and ensure the follower either completes independently or observes its own cancellation.
 
 Field-level lineage services, projection cache entity, workbook/formula scanners and their tests have been removed. Fresh schemas do not create the old derived projection table. Existing installations may retain an unused old table; no automatic destructive DDL is executed. Ordinary Excel datasource import/export and SQL field authorization are not removed.
+
+## Scoped policy and structural copy regression
+
+- Keep an unsaved canvas on dataset A open while modifying row/column policies or leaf ACLs on unrelated dataset B. Verify that scoped chart responses and heartbeats keep the editor mounted. Repeat with an actual A policy change, folder/role changes, or a revoked session: old rendered data must be hidden and never accepted again.
+- Disconnect the network during a heartbeat and reconnect without a session or scoped policy change. The editor must resume without reload. Repeat while revoking access or rotating the session: no automatic unhide. Verify that pending local draft writes survive recovery.
+- Paste multiple charts and filters in a single batch, including nested tabs and screens; verify query binding map keys and cascade query IDs are mapped exactly once, while field/dataset IDs, filter values and labels remain unchanged.
+- Import an app/template using overlapping numeric identifiers, quoted calculation literals and Excel tables with the same physical name in two different source data sources. Verify only the intended identity fields and each source's own table name change.

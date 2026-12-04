@@ -62,7 +62,7 @@ public final class ImportReferenceRemapper {
         return result.toString();
     }
 
-    public static String datasetTree(String json,Ids ids,Map<String,String> physicalNames){
+    public static String datasetTree(String json,Ids ids,Map<Long,Map<String,String>> physicalNames){
         if(json==null||json.isBlank())return json;
         JsonNode root=parse(json);
         if(!root.isArray())throw invalid();
@@ -137,7 +137,7 @@ public final class ImportReferenceRemapper {
         return node;
     }
 
-    private static void rewrite(JsonNode node,String context,Ids ids,Map<String,String> physicalNames){
+    private static void rewrite(JsonNode node,String context,Ids ids,Map<Long,Map<String,String>> physicalNames){
         if(node instanceof ArrayNode array){
             for(JsonNode element:array)rewrite(element,context,ids,physicalNames);
             return;
@@ -149,6 +149,7 @@ public final class ImportReferenceRemapper {
             case "dataset" -> ids.groups();
             default -> FIELD_OBJECTS.contains(context)?ids.fields():Map.of();
         };
+        Long originalSource=id(object.path("datasourceId"));
         property(object,"id",identity);
         property(object,"datasetGroupId",ids.groups());
         property(object,"datasetTableId",ids.tables());
@@ -163,11 +164,12 @@ public final class ImportReferenceRemapper {
         if(FIELD_OBJECTS.contains(context)&&object.path("extField").asInt(-1)==2&&object.path("originName").isTextual())
             object.put("originName",expression(object.path("originName").asText(),ids.fields()));
         if(Set.of("currentDs","parentDs").contains(context)){
+            Map<String,String> sourceNames=originalSource==null?Map.of():physicalNames.getOrDefault(originalSource,Map.of());
             if(object.path("tableName").isTextual()){
                 String old=object.path("tableName").asText();
-                if(physicalNames.containsKey(old))object.put("tableName",physicalNames.get(old));
+                if(sourceNames.containsKey(old))object.put("tableName",sourceNames.get(old));
             }
-            if(object.path("info").isTextual())object.put("info",tableInfo(object.path("info").asText(),physicalNames));
+            if(object.path("info").isTextual())object.put("info",tableInfo(object.path("info").asText(),sourceNames));
         }
         var names=new ArrayList<String>();
         object.fieldNames().forEachRemaining(names::add);
