@@ -496,6 +496,96 @@ public class CalciteProvider extends Provider {
         return fetchFields(datasourceRequest);
     }
 
+    /** Enrich SQL dataset display names only at the field metadata endpoint. */
+    public List<TableField> fetchSqlTableField(DatasourceRequest request, String originalSql) {
+        var fields = fetchTableField(request);
+        if (request.getDsList() == null || request.getDsList().size() != 1 || fields.isEmpty()) return fields;
+        var source = request.getDsList().values().iterator().next();
+        String type = source.getType().toLowerCase(Locale.ROOT);
+        boolean mysqlFamily = Set.of("mysql", "mariadb", "tidb", "starrocks", "doris").contains(type);
+        if (!mysqlFamily && !Set.of("pg", "oracle", "sqlserver", "db2", "kingbase", "gaussdb", "redshift", "h2").contains(type))
+            return fields;
+        try (Connection connection = getConnectionFromPool(source.getId())) {
+            String database = mysqlFamily ? mysqlDatabase(JsonUtil.parseObject(source.getConfiguration(), Mysql.class)) : null;
+            if (mysqlFamily && StringUtils.contains(database, ".")) return fields; // external catalog: no safe default mapping
+            SqlFieldDisplayNames.apply(originalSql, fields, table -> mysqlFamily
+                    ? mysqlColumnComments(connection, database, table)
+                    : jdbcColumnComments(connection, source, table));
+        } catch (Exception unavailable) {
+            // Comment lookup is optional; the already executed SQL and its valid metadata remain usable.
+            LogUtil.debug("SQL dataset column comment lookup unavailable: " + unavailable.getClass().getSimpleName());
+        }
+        return fields;
+    }
+
+    static List<SqlFieldDisplayNames.Field> mysqlColumnComments(Connection connection, String database,
+                                                                 SqlFieldDisplayNames.TableRef table) throws SQLException {
+        if (table.catalog() != null) return List.of();
+        String schema = StringUtils.defaultIfBlank(table.schema(), database);
+        if (StringUtils.isBlank(schema)) schema = connection.getCatalog();
+        if (StringUtils.isBlank(schema)) return List.of();
+        var fields = new ArrayList<SqlFieldDisplayNames.Field>();
+        String actualTable = null;
+        String actualSchema = null;
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT TABLE_SCHEMA,TABLE_NAME,COLUMN_NAME,COLUMN_COMMENT FROM INFORMATION_SCHEMA.COLUMNS "
+                        + "WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION")) {
+            statement.setQueryTimeout(5);
+            statement.setMaxRows(4097);
+            statement.setString(1, schema);
+            statement.setString(2, table.name());
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    if (actualTable != null && (!Objects.equals(actualTable, rows.getString(2))
+                            || !Objects.equals(actualSchema, rows.getString(1)))) return List.of();
+                    actualSchema = rows.getString(1);
+                    actualTable = rows.getString(2);
+                    fields.add(new SqlFieldDisplayNames.Field(rows.getString(3), rows.getString(4)));
+                }
+            }
+        }
+        return fields.size() > 4096 ? List.of() : fields;
+    }
+
+    static List<SqlFieldDisplayNames.Field> jdbcColumnComments(Connection connection, DatasourceSchemaDTO source,
+                                                                SqlFieldDisplayNames.TableRef table) throws SQLException {
+        var metadata = connection.getMetaData();
+        String catalog = table.catalog() != null ? table.catalog() : connection.getCatalog();
+        String schema = table.schema();
+        if (StringUtils.isBlank(schema)) {
+            // Prefer the active connection's actual default schema over a stored hint.
+            try {
+                schema = connection.getSchema();
+            } catch (SQLFeatureNotSupportedException | AbstractMethodError unsupported) {
+                // Drivers that do not implement getSchema can use the configured schema.
+            }
+            if (StringUtils.isBlank(schema)) {
+                var configuration = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
+                schema = configuration.getSchema();
+            }
+        }
+        if (StringUtils.isBlank(schema)) return List.of();
+        String name = table.name();
+        String escape = metadata.getSearchStringEscape();
+        var fields = new TreeMap<Integer, SqlFieldDisplayNames.Field>();
+        try (ResultSet rows = metadata.getColumns(catalog, metadataPattern(schema, escape), metadataPattern(name, escape), null)) {
+            while (rows.next()) {
+                if (!schema.equals(rows.getString("TABLE_SCHEM")) || !name.equals(rows.getString("TABLE_NAME"))
+                        || (catalog != null && !catalog.equals(rows.getString("TABLE_CAT")))) continue;
+                int ordinal = rows.getInt("ORDINAL_POSITION");
+                if (ordinal <= 0 || fields.put(ordinal, new SqlFieldDisplayNames.Field(
+                        rows.getString("COLUMN_NAME"), rows.getString("REMARKS"))) != null || fields.size() > 4096)
+                    return List.of();
+            }
+        }
+        return new ArrayList<>(fields.values());
+    }
+
+    private static String metadataPattern(String value, String escape) {
+        if (StringUtils.isEmpty(escape)) return value;
+        return value.replace(escape, escape + escape).replace("%", escape + "%").replace("_", escape + "_");
+    }
+
     private List<TableField> fetchFields(DatasourceRequest datasourceRequest) {
         if (datasourceRequest.getIsCross() != null && datasourceRequest.getIsCross()) {
             try {

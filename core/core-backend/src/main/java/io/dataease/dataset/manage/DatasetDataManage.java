@@ -134,6 +134,7 @@ public class DatasetDataManage {
             datasourceRequest.setIsCross(datasetTableDTO.getIsCross());
             datasourceRequest.setDsList(Map.of(datasourceSchemaDTO.getId(), datasourceSchemaDTO));
             String sql;
+            String metadataSql = null;
             if (StringUtils.equalsIgnoreCase(type, DatasetTableType.DB)) {
                 // add table schema
                 sql = TableUtils.tableName2Sql(datasourceSchemaDTO, tableInfoDTO.getTable()) + " LIMIT 0 OFFSET 0";
@@ -157,6 +158,7 @@ public class DatasetDataManage {
                 s = provider.replaceComment(s);
                 SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, datasetTableDTO.getSqlVariableDetails(), true, false, null, datasourceRequest.getIsCross(), datasourceRequest.getDsList(), pluginManage, getUserEntity());
                 String originSql = sqlResult.getSql();
+                metadataSql = originSql;
                 datasourceRequest.setTableFieldWithValues(sqlResult.getTableFieldWithValues());
                 // add sql table schema
 
@@ -177,7 +179,9 @@ public class DatasetDataManage {
                 datasourceRequest.setTable(tableInfoDTO.getTable());
             }
 
-            tableFields = provider.fetchTableField(datasourceRequest);
+            tableFields = metadataSql != null && provider instanceof io.dataease.datasource.provider.CalciteProvider calcite
+                    ? calcite.fetchSqlTableField(datasourceRequest, metadataSql)
+                    : provider.fetchTableField(datasourceRequest);
         } else if (StringUtils.equalsIgnoreCase(type, DatasetTableType.Es)) {
             CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
             Provider provider = ProviderFactory.getProvider(type);
