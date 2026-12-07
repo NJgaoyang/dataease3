@@ -2,7 +2,7 @@
 import icon_down_outlined1 from '@/assets/svg/icon_down_outlined-1.svg'
 import icon_down_outlined from '@/assets/svg/icon_down_outlined.svg'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
-import { ref, reactive, defineAsyncComponent, computed } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { ElMessage, ElLoading } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
@@ -14,9 +14,6 @@ import { Base64 } from 'js-base64'
 import { parseConfigurationJson } from '@/utils/encryption'
 import { Icon } from '@/components/icon-custom'
 import { useAppStoreWithOut } from '@/store/modules/app'
-const DatasourceEnableDataFilling = defineAsyncComponent(
-  () => import('@/views/component/data-filling/DatasourceEnableDataFilling.vue')
-)
 const { t } = useI18n()
 const appStore = useAppStoreWithOut()
 const dialogVisible = ref(false)
@@ -621,7 +618,6 @@ defineExpose({
         </el-row>
       </template>
       <!--    数据填报      -->
-      <DatasourceEnableDataFilling v-if="appStore.getXpackValid" :form="nodeInfo" />
     </el-form>
     <template #footer>
       <span class="dialog-footer">

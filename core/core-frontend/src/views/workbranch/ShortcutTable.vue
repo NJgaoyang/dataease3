@@ -11,7 +11,7 @@ import dvDashboardSpineMobile from '@/assets/svg/dv-dashboard-spine-mobile.svg'
 import icon_pc_outlined from '@/assets/svg/icon_pc_outlined.svg'
 import dvDashboardSpineMobileDisabled from '@/assets/svg/dv-dashboard-spine-mobile-disabled.svg'
 import { useI18n } from '@/hooks/web/useI18n'
-import { ref, reactive, onMounted, computed, watch, defineAsyncComponent } from 'vue'
+import { ref, reactive, onMounted, computed, watch } from 'vue'
 import type { TabsPaneContext } from 'element-plus-secondary'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
 import { useRouter } from 'vue-router_2'
@@ -35,12 +35,6 @@ const embeddedStore = useEmbedded()
 
 import { useShareStoreWithOut } from '@/store/modules/share'
 import { cloneDeep } from 'lodash-es'
-const TabPaneTable = defineAsyncComponent(
-  () => import('@/views/menu/data/data-filling/fill/TabPaneTable.vue')
-)
-const TabPane = defineAsyncComponent(
-  () => import('@/views/menu/data/data-filling/fill/TabPane.vue')
-)
 const shareStore = useShareStoreWithOut()
 const { push } = useRouter()
 defineProps({
@@ -180,12 +174,6 @@ const baseTablePaneList = ref([
   { title: t('visualization.share_out'), name: 'share', disabled: false }
 ])
 
-const dfTablePaneList = ref([])
-
-const loadedDataFilling = data => {
-  dfTablePaneList.value.push(data)
-}
-
 const busiAuthList = computed(getBusiListWithPermission)
 
 watch(
@@ -212,9 +200,6 @@ watch(
 
 const tablePaneList = computed(() => {
   const list = cloneDeep(!!busiAuthList.value.length ? baseTablePaneList.value : [])
-  for (const valueElement of dfTablePaneList.value) {
-    list.push(valueElement)
-  }
   return list
 })
 
@@ -583,14 +568,12 @@ const getEmptyDesc = (): string => {
         />
       </div>
     </template>
-    <TabPaneTable v-if="appStore.getXpackValid && activeName === 'data-filling'" />
   </div>
   <el-empty
     class="dashboard-type"
     v-else
     :description="t('work_branch.administrator_for_authorization')"
   />
-  <TabPane v-if="appStore.getXpackValid" @loaded="loadedDataFilling" />
 </template>
 
 <style lang="less" scoped>

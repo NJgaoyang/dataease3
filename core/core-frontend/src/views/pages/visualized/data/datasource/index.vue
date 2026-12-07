@@ -106,9 +106,6 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import { iconDatasourceMap } from '@/components/icon-group/datasource-list'
 import { getHighlightSegments, isFreeFolder } from '@/utils/utils'
 import { AnyColumns } from 'element-plus-secondary/es/components/table-v2/src/types'
-const DatasourceDataFillingInfo = defineAsyncComponent(
-  () => import('@/views/component/data-filling/DatasourceDataFillingInfo.vue')
-)
 const DsCategoryHandler = defineAsyncComponent(
   () => import('@/views/component/plugins-handler/DsCategoryHandler.vue')
 )
@@ -1851,7 +1848,6 @@ const getMenuList = (val: boolean, data?: any) => {
                 </template>
 
                 <!--    数据填报      -->
-                <DatasourceDataFillingInfo v-if="appStore.getXpackValid" :nodeInfo="nodeInfo" />
               </template>
               <template v-if="['es'].includes(nodeInfo.type) && nodeInfo.weight >= 7">
                 <el-row :gutter="24">

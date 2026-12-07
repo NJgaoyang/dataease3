@@ -1,6 +1,5 @@
 package io.dataease.listener;
 
-import io.dataease.job.schedule.DeDataFillingTaskExecutor;
 import io.dataease.job.schedule.DeTaskExecutor;
 import io.dataease.job.schedule.DeXpackDataSyncTaskExecutor;
 import io.dataease.license.utils.LicenseUtil;
@@ -19,9 +18,6 @@ public class XpackTaskStarter implements ApplicationRunner {
     private DeTaskExecutor deTaskExecutor;
 
     @Resource
-    private DeDataFillingTaskExecutor deDataFillingTaskExecutor;
-
-    @Resource
     private DeXpackDataSyncTaskExecutor deXpackDataSyncTaskExecutor;
 
     @Override
@@ -29,12 +25,6 @@ public class XpackTaskStarter implements ApplicationRunner {
         try {
             LicenseUtil.validate();
             deTaskExecutor.init();
-        } catch (Exception e) {
-            LogUtil.error(e.getMessage(), e.getCause());
-        }
-        try {
-            LicenseUtil.validate();
-            deDataFillingTaskExecutor.init();
         } catch (Exception e) {
             LogUtil.error(e.getMessage(), e.getCause());
         }

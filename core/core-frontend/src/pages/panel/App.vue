@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef, defineAsyncComponent, ref, onMounted, nextTick } from 'vue'
+import { shallowRef, defineAsyncComponent, onMounted, nextTick } from 'vue'
 import { propTypes } from '@/utils/propTypes'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import ExportCenterWindow from '@/pages/panel/ExportCenterWindow.vue'
@@ -32,15 +32,6 @@ const TemplateManage = defineAsyncComponent(() => import('@/views/template/index
 
 const Preview = defineAsyncComponent(() => import('@/views/data-visualization/PreviewCanvas.vue'))
 const DashboardEmpty = defineAsyncComponent(() => import('@/views/mobile/panel/DashboardEmpty.vue'))
-const DataFillingManage = defineAsyncComponent(
-  () => import('@/views/pages/menu/data/data-filling/manage/index.vue')
-)
-const DataFillingForm = defineAsyncComponent(
-  () => import('@/views/pages/menu/data/data-filling/manage/form/index.vue')
-)
-const DataFillingTabPaneTable = defineAsyncComponent(
-  () => import('@/views/menu/data/data-filling/fill/TabPaneTable.vue')
-)
 
 const props = defineProps({
   componentName: propTypes.string.def('Iframe')
@@ -64,29 +55,11 @@ const componentMap = {
   ExportExcel
 }
 
-const isDataFilling = ref(false)
-const showComponent = ref(false)
-const dataFillingComponentMap = {
-  DataFilling: DataFillingManage,
-  DataFillingEditor: DataFillingForm,
-  DataFillingHandler: DataFillingTabPaneTable
-}
-
 const changeCurrentComponent = val => {
-  isDataFilling.value = false
-  showComponent.value = true
   currentComponent.value = undefined
-  if (val && val.includes('DataFilling')) {
-    nextTick(() => {
-      currentComponent.value = dataFillingComponentMap[val] || DataFillingManage
-      isDataFilling.value = true
-    })
-  } else {
-    nextTick(() => {
-      currentComponent.value = componentMap[val]
-      showComponent.value = false
-    })
-  }
+  nextTick(() => {
+    currentComponent.value = componentMap[val]
+  })
 }
 
 useEmitt({
@@ -99,9 +72,6 @@ onMounted(() => {
 })
 </script>
 <template>
-  <component :is="currentComponent" v-if="!isDataFilling && !showComponent"></component>
-  <template v-else>
-    <component :is="currentComponent"></component>
-  </template>
+  <component :is="currentComponent" />
   <ExportCenterWindow></ExportCenterWindow>
 </template>

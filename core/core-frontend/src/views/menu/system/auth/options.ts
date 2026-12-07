@@ -127,8 +127,7 @@ export const customSort = (data, busiFlag) => {
     'panel': 'dashboard',
     'screen': 'dataV',
     'dataset': 'dataset',
-    'datasource': 'datasource',
-    'data_filling': 'dataFillingForm'
+    'datasource': 'datasource'
   }
   const sortBusi = busiMapping[busiFlag]
   if (!sortBusi) {

@@ -9,7 +9,7 @@ import deDelete from '@/assets/svg/de-delete.svg'
 import icon_warning_filled from '@/assets/svg/icon_warning_filled.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
-import { ref, reactive, h, computed, toRefs, nextTick, watch, defineAsyncComponent } from 'vue'
+import { ref, reactive, h, computed, toRefs, nextTick, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { FormInstance, FormRules } from 'element-plus-secondary'
 import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
@@ -29,12 +29,7 @@ import { PluginComponent } from '@/components/plugin'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 import { boolean } from 'mathjs'
 import dayjs from 'dayjs'
-import { useAppStoreWithOut } from '@/store/modules/app'
-const DatasourceEnableDataFilling = defineAsyncComponent(
-  () => import('@/views/component/data-filling/DatasourceEnableDataFilling.vue')
-)
 const { t } = useI18n()
-const appStore = useAppStoreWithOut()
 const prop = defineProps({
   form: {
     required: false,
@@ -1594,7 +1589,6 @@ defineExpose({
           </template>
 
           <!--    数据填报      -->
-          <DatasourceEnableDataFilling v-if="appStore.getXpackValid" :form="form" />
         </template>
       </el-form>
       <el-form

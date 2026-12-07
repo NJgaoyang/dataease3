@@ -166,7 +166,6 @@ const resourceTypeList = [
   { id: "screen", name: t("auth.screen") },
   { id: "dataset", name: t("auth.dataset") },
   { id: "datasource", name: t("auth.datasource") },
-  { id: "data_filling", name: t("data_fill.data_fill") },
 ];
 const state = reactive({
   treeData: [] as any[],
@@ -209,7 +208,7 @@ onUnmounted(() => {
 
 state.globalColumn = [
   {
-    type: "dataset, menu, data_filling",
+    type: "dataset, menu",
     label: t("auth.use"),
     weightLevel: 1,
   },
@@ -228,7 +227,7 @@ state.globalColumn = [
 
   { type: "dataset", label: t("auth.export"), weightLevel: 4 },
   {
-    type: "datasource, dataset, panel, screen, data_filling",
+    type: "datasource, dataset, panel, screen",
     label: t("auth.manage"),
     weightLevel: 7,
   },

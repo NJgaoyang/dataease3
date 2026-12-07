@@ -43,15 +43,6 @@ const DashboardPanel = defineAsyncComponent(
   () => import('@/views/dashboard/DashboardPreviewShow.vue')
 )
 const TemplateManage = defineAsyncComponent(() => import('@/views/template/indexInject.vue'))
-const DataFillingManage = defineAsyncComponent(
-  () => import('@/views/pages/menu/data/data-filling/manage/index.vue')
-)
-const DataFillingForm = defineAsyncComponent(
-  () => import('@/views/pages/menu/data/data-filling/manage/form/index.vue')
-)
-const DataFillingTabPaneTable = defineAsyncComponent(
-  () => import('@/views/menu/data/data-filling/fill/TabPaneTable.vue')
-)
 
 const componentMap = {
   DashboardEditor,
@@ -65,11 +56,6 @@ const componentMap = {
   DashboardPanel,
   TemplateManage,
   ExportExcel
-}
-const dataFillingComponentMap = {
-  DataFilling: DataFillingManage,
-  DataFillingEditor: DataFillingForm,
-  DataFillingHandler: DataFillingTabPaneTable
 }
 const iframeStyle = ref(null)
 const setStyle = debounce(() => {
@@ -95,17 +81,10 @@ const showComponent = ref(false)
 
 const initIframe = (name: string) => {
   showComponent.value = false
-  if (name && name.includes('DataFilling')) {
-    nextTick(() => {
-      currentComponent.value = dataFillingComponentMap[name] || DataFillingManage
-      showComponent.value = true
-    })
-  } else {
-    nextTick(() => {
-      currentComponent.value = componentMap[name || 'ViewWrapper']
-      showComponent.value = true
-    })
-  }
+  nextTick(() => {
+    currentComponent.value = componentMap[name || 'ViewWrapper']
+    showComponent.value = true
+  })
 }
 useEmitt({
   name: 'changeCurrentComponent',

@@ -117,6 +117,15 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void retiredFillingResourceCannotBeGrantedEvenToSystemAdministrator(){
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,true,false,"s",true));
+        Assertions.assertFalse(service.check(new io.dataease.api.permissions.auth.dto.BusiPerCheckDTO(
+                401L,BusiResourceEnum.DATA_FILLING,AuthEnum.MANAGE)));
+        Assertions.assertTrue(service.currentBusinessPermissions(BusiResourceEnum.DATA_FILLING,List.of(401L)).isEmpty());
+        verifyNoInteractions(resources);
+    }
+
+    @Test
     void exportScopeAllowsOnlySystemAdministratorAcrossOrganizations() {
         var foreign = resource(203L, null);
         foreign.setOrganizationId(11L);

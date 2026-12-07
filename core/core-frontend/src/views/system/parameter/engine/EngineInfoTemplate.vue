@@ -30,19 +30,12 @@
     hide-head
     :setting-data="templateListTime"
   />
-  <!--    数据填报      -->
-  <DatasourceDataFillingInfo
-    v-if="appStore.getXpackValid"
-    style="max-width: 100%; padding: 0 24px 8px"
-    :nodeInfo="xPackInfo"
-  >
-  </DatasourceDataFillingInfo>
 </template>
 
 <script lang="ts" setup>
 import icon_down_outlined1 from '@/assets/svg/icon_down_outlined-1.svg'
 import icon_down_outlined from '@/assets/svg/icon_down_outlined.svg'
-import { ref, nextTick, defineAsyncComponent } from 'vue'
+import { ref, nextTick } from 'vue'
 import { SettingRecord } from '@/views/system/common/SettingTemplate'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -54,9 +47,6 @@ import request from '@/config/axios'
 import { parseConfigurationJson } from '@/utils/encryption'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useUserStoreWithOut } from '@/store/modules/user'
-const DatasourceDataFillingInfo = defineAsyncComponent(
-  () => import('@/views/component/data-filling/DatasourceDataFillingInfo.vue')
-)
 const { t } = useI18n()
 const appStore = useAppStoreWithOut()
 const userStore = useUserStoreWithOut()
@@ -80,7 +70,6 @@ const infoTemplate = ref()
 const infoTemplateTime = ref()
 const templateList = ref<SettingRecord[]>([])
 const templateListTime = ref<SettingRecord[]>([])
-const xPackInfo = ref({ enableDataFill: false, type: undefined })
 const loadManagePermission = async () => {
   if (!appStore.getXpackValid || userStore.uid === '1') {
     canManage.value = true
@@ -105,8 +94,6 @@ const getEngine = () => {
   loadManagePermission()
   getDeEngine().then(async res => {
     let { id, type, configuration } = res.data
-    xPackInfo.value.enableDataFill = !!res.data.enableDataFill
-    xPackInfo.value.type = type
     if (configuration) {
       configuration = await parseConfigurationJson(configuration)
     }

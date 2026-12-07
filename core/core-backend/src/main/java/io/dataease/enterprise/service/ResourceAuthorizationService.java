@@ -102,7 +102,7 @@ public class ResourceAuthorizationService {
     private EnumSet<AuthEnum> effectivePermissions(EnterpriseIdentityContext.Identity actor,BusiResourceEnum kind,
                                                     Long id,EnumSet<AuthEnum> wanted){
         var result=EnumSet.noneOf(AuthEnum.class);
-        if(actor==null||id==null||id<=0||kind==null||isRetiredMenu(type(kind),id))return result;
+        if(actor==null||id==null||id<=0||kind==null||kind==BusiResourceEnum.DATA_FILLING||isRetiredMenu(type(kind),id))return result;
         if(actor.systemAdmin()) {
             boolean exists = kind == BusiResourceEnum.MENU
                     ? (coreMenuRepository != null && coreMenuRepository.existsById(id))
@@ -176,7 +176,7 @@ public class ResourceAuthorizationService {
 
     private Map<Long, PermissionValVO> businessPermissions(EnterpriseIdentityContext.Identity actor,
             BusiResourceEnum kind, Collection<Long> ids) {
-        if (actor == null || kind == null || kind == BusiResourceEnum.MENU) return Map.of();
+        if (actor == null || kind == null || (kind == BusiResourceEnum.MENU || kind == BusiResourceEnum.DATA_FILLING)) return Map.of();
         Map<Long, PermissionValVO> result = new LinkedHashMap<>();
         if (actor.systemAdmin()) {
             if (ids == null) return Map.of();
@@ -907,9 +907,9 @@ public class ResourceAuthorizationService {
     }
     private boolean isDescendant(ResourceEntity candidate,Long ancestor){Set<Long> seen=new HashSet<>();ResourceEntity current=candidate;while(current!=null&&seen.add(current.getResourceId())){if(Objects.equals(current.getResourceId(),ancestor))return true;Long parent=current.getParentResourceId();current=parent==null?null:resources.findByResourceTypeAndResourceId(current.getResourceType(),parent).orElse(null);}return false;}
     private String subjectType(Integer type){if(type==null||type<0||type>1)throw invalid();return type==1?"ROLE":"USER";}
-    private String type(BusiResourceEnum type){return type.name().toLowerCase(Locale.ROOT);}
-    private String type(String flag){if(StringUtils.isBlank(flag))throw invalid();try{return type(Integer.valueOf(flag));}catch(NumberFormatException e){try{return BusiResourceEnum.valueOf(flag.toUpperCase(Locale.ROOT)).name().toLowerCase(Locale.ROOT);}catch(Exception ex){throw invalid();}}}
-    private String type(Integer flag){if(flag==null)throw invalid();return Arrays.stream(BusiResourceEnum.values()).filter(v->v.getFlag()==flag).findFirst().orElseThrow(this::invalid).name().toLowerCase(Locale.ROOT);}
+    private String type(BusiResourceEnum type){if(type==BusiResourceEnum.DATA_FILLING)throw forbidden();return type.name().toLowerCase(Locale.ROOT);}
+    private String type(String flag){if(StringUtils.isBlank(flag))throw invalid();try{return type(Integer.valueOf(flag));}catch(NumberFormatException e){try{return type(BusiResourceEnum.valueOf(flag.toUpperCase(Locale.ROOT)));}catch(Exception ex){throw invalid();}}}
+    private String type(Integer flag){if(flag==null)throw invalid();return type(Arrays.stream(BusiResourceEnum.values()).filter(v->v.getFlag()==flag).findFirst().orElseThrow(this::invalid));}
     private DEException invalid(){return DEException.of(ErrorCategory.VALIDATION,"i18n_error_parameter_invalid");}
     private DEException forbidden(){return DEException.of(ErrorCategory.FORBIDDEN,"i18n_error_forbidden");}
     private DEException notFound(){return DEException.of(ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");}
