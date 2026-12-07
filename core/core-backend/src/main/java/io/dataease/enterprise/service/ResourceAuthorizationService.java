@@ -406,14 +406,25 @@ public class ResourceAuthorizationService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
                                 Boolean leaf, boolean created) {
+        recordPersisted(kind,id,parent,name,leaf,created,false);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
+                                Boolean leaf, boolean created, boolean draftOnly) {
         EnterpriseIdentityContext.requireVerifiedActor();
         if (kind == null || kind == BusiResourceEnum.MENU || id == null || id <= 0) throw invalid();
         // Never silently commit a business row without the corresponding ACL registration.
         dataPolicyRevision.lockCurrent();
         ResourceEntity prior = resources.findByResourceTypeAndResourceId(type(kind), id).orElse(null);
         if (created == (prior != null)) throw catalogConflict();
-        // Business changes can alter query results even when ACL metadata is unchanged.
-        dataPolicyRevision.bump();
+        Long normalizedParent = parent == null ? (prior == null ? null : prior.getParentResourceId())
+                : parent == 0L ? null : parent;
+        boolean sameAcl = prior != null && Objects.equals(prior.getParentResourceId(), normalizedParent)
+                && (leaf == null || leaf == prior.isLeaf());
+        if (draftOnly && sameAcl && (kind == BusiResourceEnum.PANEL || kind == BusiResourceEnum.SCREEN))
+            dataPolicyRevision.bumpBusiness();
+        else dataPolicyRevision.bump();
         BusiResourceCreator creator = new BusiResourceCreator();
         creator.setId(id);
         creator.setFlag(kind.name());

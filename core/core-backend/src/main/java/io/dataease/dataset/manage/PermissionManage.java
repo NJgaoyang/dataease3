@@ -64,6 +64,64 @@ public class PermissionManage {
     @Resource
     private io.dataease.enterprise.repository.ResourceRepository resourceCatalog;
 
+    /**
+     * Only used inside a guarded chart query. The outer QueryPolicyGuard
+     * validates the committed revision and session again before publishing.
+     * Never reuse a permission snapshot across requests or background tasks.
+     */
+    private final ThreadLocal<QueryReadState> queryReads = new ThreadLocal<>();
+
+    private record SubjectKey(DataPolicySubject subject,
+                              io.dataease.enterprise.security.EnterpriseIdentityContext.Identity actor,
+                              io.dataease.permission.model.LinkIdentity link) {}
+    private record DatasetKey(SubjectKey subject, Long dataset) {}
+    private static final class QueryReadState {
+        final Map<DatasetKey,Boolean> exemptions = new HashMap<>();
+        final Map<DatasetKey,List<DataSetColumnPermissionsDTO>> columns = new HashMap<>();
+        final Map<SubjectKey,List<Long>> roles = new HashMap<>();
+        final Map<SubjectKey,List<Long>> organizations = new HashMap<>();
+    }
+
+    @FunctionalInterface
+    public interface QueryReadScope extends AutoCloseable {
+        @Override void close();
+    }
+
+    public QueryReadScope openQueryReadScope() {
+        QueryReadState previous = queryReads.get();
+        queryReads.set(new QueryReadState());
+        return () -> {
+            if (previous == null) queryReads.remove();
+            else queryReads.set(previous);
+        };
+    }
+
+    private SubjectKey subjectKey(DataPolicySubject subject) {
+        return new SubjectKey(subject,
+                io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor(),V3UserUtil.getLink());
+    }
+
+    private boolean exempt(DataPolicySubject subject, Long dataset) {
+        var scope = queryReads.get();
+        if (scope == null) return subject.bypassesDataRestrictions(dataset, resourceCatalog);
+        return scope.exemptions.computeIfAbsent(new DatasetKey(subjectKey(subject),dataset),
+                key -> subject.bypassesDataRestrictions(dataset,resourceCatalog));
+    }
+
+    private List<Long> policyRoles(DataPolicySubject subject) {
+        var scope = queryReads.get();
+        if (scope == null) return membershipService.roleIds(subject.userId(),subject.organizationId());
+        return scope.roles.computeIfAbsent(subjectKey(subject),
+                key -> List.copyOf(membershipService.roleIds(subject.userId(),subject.organizationId())));
+    }
+
+    private List<Long> policyOrganizations(DataPolicySubject subject) {
+        var scope = queryReads.get();
+        if (scope == null) return organizationAncestors(subject.organizationId());
+        return scope.organizations.computeIfAbsent(subjectKey(subject),
+                key -> organizationAncestors(subject.organizationId()));
+    }
+
     private RowPermissionsApi getRowPermissionsApi() {
 
         return rowPermissionsApi;
@@ -77,7 +135,7 @@ public class PermissionManage {
     public List<DatasetTableFieldDTO> filterColumnPermissions(List<DatasetTableFieldDTO> fields, Map<String, ColumnPermissionItem> desensitizationList, Long datasetTableId, Long user) {
         List<DatasetTableFieldDTO> result = new ArrayList<>();
 
-        List<ColumnPermissionItem> restrictions = new ArrayList<>();
+        Map<Long,List<ColumnPermissionItem>> restrictions = new HashMap<>();
 
         for (DataSetColumnPermissionsDTO dataSetColumnPermissionsDTO : columnPermissions(datasetTableId, user)) {
             ColumnPermissions columnPermissions = JsonUtil.parseObject(dataSetColumnPermissionsDTO.getPermissions(), ColumnPermissions.class);
@@ -88,14 +146,13 @@ public class PermissionManage {
                 if (item == null || item.getId() == null || item.getSelected() == null) throw invalidPolicy();
                 if (!item.getSelected()) continue;
                 validateColumnRestriction(item);
-                restrictions.add(item);
+                restrictions.computeIfAbsent(item.getId(), ignored -> new ArrayList<>()).add(item);
             }
         }
 
         fields.forEach(field -> {
             // User rules must not weaken organization or role restrictions.
-            List<ColumnPermissionItem> effective = restrictions.stream()
-                    .filter(item -> Objects.equals(item.getId(), field.getId())).toList();
+            List<ColumnPermissionItem> effective = restrictions.getOrDefault(field.getId(),List.of());
             if (CollectionUtils.isEmpty(effective)) {
                 result.add(field);
                 return;
@@ -240,10 +297,17 @@ public class PermissionManage {
     private List<DataSetColumnPermissionsDTO> columnPermissions(Long datasetId, Long userId) {
         if (datasetId == null || datasetId <= 0) throw invalidPolicy();
         var subject = DataPolicySubject.resolve(userId);
-        if (subject.bypassesDataRestrictions(datasetId, resourceCatalog)) return List.of();
+        if (exempt(subject,datasetId)) return List.of();
+        var scope = queryReads.get();
+        if (scope == null) return loadColumnPermissions(datasetId,subject);
+        return scope.columns.computeIfAbsent(new DatasetKey(subjectKey(subject),datasetId),
+                key -> loadColumnPermissions(datasetId,subject));
+    }
+
+    private List<DataSetColumnPermissionsDTO> loadColumnPermissions(Long datasetId, DataPolicySubject subject) {
         if (getColumnPermissionsApi() == null) throw invalidPolicy();
-        var roles=membershipService.roleIds(subject.userId(),subject.organizationId());
-        var orgs=organizationAncestors(subject.organizationId());
+        var roles=policyRoles(subject);
+        var orgs=policyOrganizations(subject);
         var request = new DataSetColumnPermissionsDTO();
         request.setDatasetId(datasetId);
         request.setEnable(true);
@@ -282,7 +346,7 @@ public class PermissionManage {
     }
 
     public boolean bypassesDataRestrictions(Long datasetId, Long userId) {
-        return DataPolicySubject.resolve(userId).bypassesDataRestrictions(datasetId, resourceCatalog);
+        return exempt(DataPolicySubject.resolve(userId),datasetId);
     }
 
     private List<DataSetRowPermissionsTreeDTO> rowPermissionsTree(Long datasetId, Long userId) {
@@ -290,12 +354,12 @@ public class PermissionManage {
         if (datasetId == null || datasetId <= 0) throw invalidPolicy();
         var subject = DataPolicySubject.resolve(userId);
         userId = subject.userId();
-        if (subject.bypassesDataRestrictions(datasetId, resourceCatalog)) return datasetRowPermissions;
+        if (exempt(subject,datasetId)) return datasetRowPermissions;
         Long trustedOrg = subject.organizationId();
         if (getRowPermissionsApi() == null) throw invalidPolicy();
-        List<Long> roleIds=membershipService.roleIds(userId,trustedOrg);
+        List<Long> roleIds=policyRoles(subject);
         Long activeRowOid=trustedOrg;
-        List<Long> organizationIds=organizationAncestors(activeRowOid);
+        List<Long> organizationIds=policyOrganizations(subject);
         var request=new DatasetRowPermissionsTreeRequest();
         request.setDatasetId(datasetId);
         request.setEnable(true);

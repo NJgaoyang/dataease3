@@ -23,4 +23,17 @@ class DataPolicyRevisionTest {
         org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(-42L));
         org.mockito.Mockito.verify(jdbc,org.mockito.Mockito.never()).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(0L));
     }
+    @Test void draftSaveChangesOnlyBusinessGeneration(){
+        var jdbc=org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        new DataPolicyRevision(jdbc).bumpBusiness();
+        org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(1L));
+        org.mockito.Mockito.verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test void securityMutationAdvancesBothGenerations(){
+        var jdbc=org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        new DataPolicyRevision(jdbc).bump();
+        for(long id:new long[]{0L,1L,2L})
+            org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(id));
+    }
 }

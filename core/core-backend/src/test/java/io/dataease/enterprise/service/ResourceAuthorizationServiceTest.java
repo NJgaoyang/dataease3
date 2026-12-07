@@ -85,6 +85,23 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void existingCanvasDraftDoesNotInvalidateAuthorizationButMoveDoes(){
+        var revision=mock(DataPolicyRevision.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"dataPolicyRevision",revision);
+        var panel=resource(400L,null);
+        panel.setResourceType("panel");
+        panel.setLeaf(true);
+        panel.setOwnerId(100L);
+        when(resources.findByResourceTypeAndResourceId("panel",400L)).thenReturn(Optional.of(panel));
+        service.recordPersisted(BusiResourceEnum.PANEL,400L,0L,"new name",true,false,true);
+        verify(revision).bumpBusiness();
+        verify(revision,never()).bump();
+        // Moving to the active virtual organization root is an ACL hierarchy change.
+        service.recordPersisted(BusiResourceEnum.PANEL,400L,10L,"new name",true,false,true);
+        verify(revision).bump();
+    }
+
+    @Test
     void exportScopeAllowsOnlySystemAdministratorAcrossOrganizations() {
         var foreign = resource(203L, null);
         foreign.setOrganizationId(11L);

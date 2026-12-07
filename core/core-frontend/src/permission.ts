@@ -15,7 +15,7 @@ import { useEmbedded } from '@/store/modules/embedded'
 import { useLoading } from '@/hooks/web/useLoading'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
-import { policyRuntimeBlocked } from '@/config/axios/policyRuntime'
+import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 const { wsCache } = useCache()
 const permissionStore = usePermissionStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
@@ -132,12 +132,27 @@ const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean>
 }
 
 window.addEventListener('de-permission-invalidated', invalidatePermissions)
+window.addEventListener('de-policy-heartbeat', event => {
+  const broad = (event as CustomEvent<string>).detail
+  if (
+    !wsCache.get('user.token') ||
+    router.currentRoute.value.path.startsWith('/de-link/') ||
+    policyRuntimeBlocked()
+  )
+    return
+  if (permissionScope?.() && permissionRevision === broad && permissionStore.getIsAddRouters) {
+    lastPermissionCheck = Date.now()
+    return
+  }
+  void refreshPermissions(!!appStore.getDesktop, true)
+})
 const refreshVisiblePermissions = () => {
   if (
     document.hidden ||
     !wsCache.get('user.token') ||
     router.currentRoute.value.path.startsWith('/de-link/') ||
     !userStore.getUid ||
+    hasPolicyRuntime() ||
     policyRuntimeBlocked()
   )
     return

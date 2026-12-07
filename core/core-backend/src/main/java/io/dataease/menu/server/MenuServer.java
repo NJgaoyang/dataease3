@@ -22,7 +22,7 @@ public class MenuServer implements MenuApi {
 
     @Override
     public List<MenuVO> query() {
-        var snapshot = queryPolicy.capture();
+        var snapshot = queryPolicy.capturePermissions();
         List<CoreMenu> coreMenus = menuManage.coreMenus();
         var result = menuManage.query(new ArrayList<>(coreMenus));
         queryPolicy.requireCurrent(snapshot);

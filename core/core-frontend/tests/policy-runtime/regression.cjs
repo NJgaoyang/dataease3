@@ -7,6 +7,7 @@ const { test } = require('node:test')
 
 const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
   const events = new Map()
+  const heartbeats = []
   let reloads = 0, intervals = 0, cleared = 0
   const storage = new Map([['user.uid','1'],['user.oid','1'],['user.token','first']])
   const document = {
@@ -16,11 +17,13 @@ const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
   }
   const window = {
     location: { reload: () => reloads++ },
+    dispatchEvent: event => { if (event.type === 'de-policy-heartbeat') heartbeats.push(event.detail) },
     addEventListener: (name, handler) => events.set(name, handler),
     removeEventListener: name => events.delete(name)
   }
   const context = {
     exports: {}, document, window,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail } },
     setInterval: () => ++intervals,
     clearInterval: () => cleared++,
     require: name => {
@@ -33,7 +36,7 @@ const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/config/axios/policyRuntime.ts','utf8'),{
     compilerOptions: {target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}
   }).outputText,context)
-  return {...context.exports, storage, events, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
+  return {...context.exports, storage, events, heartbeats, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
 }
 
 test('mounted charts are invalidated only once when revision changes', () => {
@@ -173,4 +176,21 @@ test('restored browser history cannot reuse previously authorized chart data', a
   assert.equal(c.policyRuntimeBlocked(),true)
   assert.equal(cleared,1)
   release()
+})
+
+test('chart heartbeat provides menu permission revision without a second timer', async () => {
+  const c = setup(() => Promise.resolve({data:{revision:'9',broad:'4'}}))
+  assert.equal(c.hasPolicyRuntime(),false)
+  const a = c.retainPolicyRuntime(()=>assert.fail('unchanged permission'))
+  const b = c.retainPolicyRuntime(()=>assert.fail('unchanged permission'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.hasPolicyRuntime(),true)
+  assert.equal(c.intervals(),1)
+  assert.deepEqual(c.heartbeats,['4'])
+  c.events.get('focus')()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.deepEqual(c.heartbeats,['4','4'])
+  a();b()
+  assert.equal(c.hasPolicyRuntime(),false)
 })

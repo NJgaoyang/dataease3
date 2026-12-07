@@ -95,8 +95,9 @@ public class EnterpriseAuthenticationFilter extends OncePerRequestFilter {
         EnterpriseIdentityContext.Identity identity;
         UserEntity user;
         try {
-            identity = access.identity(jwt.verify(token));
-            user = access.requireUser(identity.userId());
+            var authenticated = access.authenticate(jwt.verify(token));
+            identity = authenticated.identity();
+            user = authenticated.user();
         } catch (JWTVerificationException | SecurityException | IllegalArgumentException | DEException e) {
             reject(request, response, ErrorCategory.UNAUTHENTICATED, "i18n_user_not_logged_in");
             return;

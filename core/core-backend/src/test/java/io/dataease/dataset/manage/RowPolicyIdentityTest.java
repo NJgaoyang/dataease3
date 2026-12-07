@@ -71,4 +71,30 @@ class RowPolicyIdentityTest {
         V3UserUtil.setUser(new io.dataease.permission.model.V3BaseUser(1L, 2L, "user", "User", true));
         assertThrows(DEException.class, () -> permissions.getRowPermissionsTree(7L, 1L));
     }
+    @Test void administratorExemptionIsReusedOnlyInsideOneQuery() {
+        var repository = (io.dataease.enterprise.repository.ResourceRepository)
+                org.springframework.test.util.ReflectionTestUtils.getField(permissions,"resourceCatalog");
+        V3UserUtil.setUid(1L);
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L,1L,true,true,"session",true));
+        try (var scope = permissions.openQueryReadScope()) {
+            assertTrue(permissions.bypassesDataRestrictions(7L,1L));
+            assertTrue(permissions.getRowPermissionsTree(7L,1L).isEmpty());
+            assertTrue(permissions.filterColumnPermissions(java.util.List.of(),new java.util.HashMap<>(),7L,1L).isEmpty());
+            org.mockito.Mockito.verify(repository).findByResourceTypeAndResourceId("dataset",7L);
+        }
+        org.mockito.Mockito.when(repository.findByResourceTypeAndResourceId("dataset",7L))
+                .thenReturn(java.util.Optional.empty());
+        assertFalse(permissions.bypassesDataRestrictions(7L,1L));
+        org.mockito.Mockito.verify(repository,org.mockito.Mockito.times(2)).findByResourceTypeAndResourceId("dataset",7L);
+    }
+
+    @Test void sameUserDifferentSessionDoesNotReuseAdministratorExemption() {
+        V3UserUtil.setUid(1L);
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L,1L,true,true,"session",true));
+        try (var scope = permissions.openQueryReadScope()) {
+            assertTrue(permissions.bypassesDataRestrictions(7L,1L));
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L,1L,false,false,"new-session",true));
+            assertFalse(permissions.bypassesDataRestrictions(7L,1L));
+        }
+    }
 }

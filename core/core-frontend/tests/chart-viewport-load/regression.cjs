@@ -132,10 +132,12 @@ test('模板导出先补齐屏外数据，再校验并生成快照和数据包',
       callback({ canvasDataResult: '[]', canvasStyleResult: '{}' }),
     dvInfo: { value: { id: 'dashboard', type: 'dashboard' } },
     useAppStoreWithOut: () => ({ getXpackValid: false }),
-    findStaticSource: callback => {
-      callback({})
-      return Promise.resolve()
+    findStaticSource: async (style, components) => {
+      assert.equal(typeof style, 'object')
+      assert.ok(Array.isArray(components))
+      return {}
     },
+    presentError: error => { throw error },
     withMapPictures: (_, render) => render(),
     waitForResourceImages: async () => undefined,
     domToPng: async () => 'snapshot',
@@ -176,6 +178,10 @@ test('补齐数据失败时模板导出明确提示并结束加载', async () =>
     },
     useI18n: () => ({ t: key => key }),
     ElMessage: { error: value => errors.push(value) },
+    presentError: (error, message) => {
+      assert.equal(error.message, 'load failed')
+      errors.push(message)
+    },
     console: { error: () => undefined }
   }
   vm.runInNewContext(templateExportJS + ';this.exportTemplate=download2AppTemplate', state)

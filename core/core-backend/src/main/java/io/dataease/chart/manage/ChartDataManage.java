@@ -191,7 +191,10 @@ public class ChartDataManage {
         }
 
         var drillAxis = new ArrayList<ChartViewFieldDTO>();
-        DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
+        long metadataStarted = System.nanoTime();
+        DatasetGroupInfoDTO table = Boolean.TRUE.equals(view.getIsPlugin())
+                ? datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null)
+                : datasetGroupManage.getQueryDatasetInfo(view.getTableId());
         if (table == null) {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_no_ds"));
         }
@@ -203,6 +206,7 @@ public class ChartDataManage {
         }
 
         List<ChartViewFieldDTO> allFields = getAllChartFields(view);
+        long metadataFinished = System.nanoTime();
         // column permission
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
         List<DatasetTableFieldDTO> columnPermissionFields = permissionManage.filterColumnPermissions(transFields(allFields), desensitizationList, table.getId(), chartExtRequest.getUser());
@@ -228,6 +232,7 @@ public class ChartDataManage {
         formatResult.getContext().put("dataset", table);
         formatResult.getContext().put("desensitizationList", desensitizationList);
         formatResult.getContext().put("allFields", allFields);
+        long policyFinished = System.nanoTime();
         var axisMap = formatResult.getAxisMap();
         axisMap.replaceAll((axis,fields)->bindDatasetFields(fields,trusted));
         var xAxis = axisMap.get(ChartAxis.xAxis);
@@ -471,6 +476,7 @@ public class ChartDataManage {
         chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);
         fieldCustomFilter = chartFilterTreeService.charReplace(fieldCustomFilter);
         // 获取dsMap,union sql
+        long compileStarted = System.nanoTime();
         Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(table.getId(), chartExtRequest);
         String sql = (String) sqlMap.get("sql");
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
@@ -496,15 +502,17 @@ public class ChartDataManage {
             provider = ProviderFactory.getProvider(dsMap.entrySet().iterator().next().getValue().getType());
         }
 
+        List<DatasetTableFieldDTO> sqlFields = transFields(allFields);
+        var sqlFieldParams = Utils.getParams(sqlFields);
         if (ObjectUtils.isEmpty(view.getCalParams())) {
-            view.setCalParams(Utils.getParams(transFields(allFields)));
+            view.setCalParams(sqlFieldParams);
         }
 
         SQLMeta sqlMeta = new SQLMeta();
         Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
-        CustomWhere2Str.customWhere2sqlObj(sqlMeta, fieldCustomFilter, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
-        ExtWhere2Str.extWhere2sqlOjb(sqlMeta, extFilterList, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
-        WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
+        CustomWhere2Str.customWhere2sqlObj(sqlMeta, fieldCustomFilter, sqlFields, crossDs, dsMap, sqlFieldParams, view.getCalParams(), pluginManage);
+        ExtWhere2Str.extWhere2sqlOjb(sqlMeta, extFilterList, sqlFields, crossDs, dsMap, sqlFieldParams, view.getCalParams(), pluginManage);
+        WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, sqlFields, crossDs, dsMap, sqlFieldParams, view.getCalParams(), pluginManage);
         if (BooleanUtils.isTrue(view.getIsPlugin())) {
             List<String> dsList = new ArrayList<>();
             for (Map.Entry<Long, DatasourceSchemaDTO> next : dsMap.entrySet()) {
@@ -518,8 +526,16 @@ public class ChartDataManage {
             filterResult.getContext().put("querySql", querySql);
         }
 
+        long compileFinished = System.nanoTime();
         ChartCalcDataResult calcResult = chartHandler.calcChartResult(view, formatResult, filterResult, sqlMap, sqlMeta, provider);
-        return chartHandler.buildChart(view, calcResult, formatResult, filterResult);
+        long queryFinished = System.nanoTime();
+        ChartViewDTO result = chartHandler.buildChart(view, calcResult, formatResult, filterResult);
+        logger.info("Chart calculation id={} metadata_ms={} policy_ms={} filter_ms={} compile_ms={} execute_ms={} result_ms={}",
+                view.getId(), (metadataFinished-metadataStarted)/1_000_000,
+                (policyFinished-metadataFinished)/1_000_000,(compileStarted-policyFinished)/1_000_000,
+                (compileFinished-compileStarted)/1_000_000,(queryFinished-compileFinished)/1_000_000,
+                (System.nanoTime()-queryFinished)/1_000_000);
+        return result;
     }
 
     private List<ChartViewFieldDTO> getSizeField(ChartViewDTO view) throws Exception {
@@ -806,7 +822,8 @@ public class ChartDataManage {
         FilterTreeObj fieldCustomFilter = view.getCustomFilter();
 
         // 获取数据集,需校验权限
-        DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
+        DatasetGroupInfoDTO table = datasetGroupManage.getQueryDatasetInfo(view.getTableId());
+        if (table == null) throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_dataset_permission");
         List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), null);
 
         chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);

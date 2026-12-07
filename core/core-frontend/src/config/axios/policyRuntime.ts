@@ -48,6 +48,7 @@ export const onPolicyTokenRotated = (previous: string, next: string) => {
 }
 
 export const policyRuntimeBlocked = () => blocked || suspended
+export const hasPolicyRuntime = () => listeners.size > 0
 
 const hideRenderedData = () => {
   if (!document.body || notice) return
@@ -278,6 +279,11 @@ const poll = async () => {
       revision = value
     }
     if (suspended) resumeEditor()
+    // Let the navigation/menus consume the same authenticated heartbeat.
+    // Older servers without a broad version still work, but cannot share it.
+    if (!blocked && validRevision(response.data?.broad) && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('de-policy-heartbeat', { detail: response.data.broad }))
+    }
   } catch (error) {
     if (started !== generation || !listeners.size || blocked) return
     const current = identity()

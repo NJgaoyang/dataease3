@@ -44,6 +44,18 @@ public class DatasetQueryManage {
     @Resource
     private DatasetTableManage datasetTableManage;
 
+    /** Chart handlers need only the persisted dataset identity and execution mode.
+     * Full union/field metadata is loaded separately by the authorized SQL compiler. */
+    public DatasetGroupInfoDTO getQueryDatasetInfo(Long id) {
+        if (id == null || id <= 0) return null;
+        var row = coreDatasetGroupRepository.findById(id).orElse(null);
+        if (row == null || !"dataset".equalsIgnoreCase(row.getNodeType())) return null;
+        var dto = new DatasetGroupInfoDTO();
+        BeanUtils.copyBean(dto,row);
+        dto.setUnionSql(null);
+        return dto;
+    }
+
     public DatasetGroupInfoDTO getForCount(Long id) throws Exception {
         CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(id).orElse(null);
         if (coreDatasetGroup == null) {

@@ -30,6 +30,28 @@ class EnterpriseRoleScopeTest {
         assertEquals(List.of(3L, 4L), access.roleIds(7L, 10L));
     }
 
+    @Test void authenticationReturnsTheSameVerifiedUserWithoutSecondLookup() {
+        var users=mock(UserRepository.class);
+        var organizations=mock(OrganizationRepository.class);
+        var roles=mock(RoleRepository.class);
+        var assignments=mock(MembershipRepository.class);
+        var members=mock(OrgMemberRepository.class);
+        var access=new EnterpriseAccessService(users,organizations,roles,assignments,members);
+        var user=new io.dataease.enterprise.domain.UserEntity();
+        user.setId(7L);
+        when(users.findById(7L)).thenReturn(java.util.Optional.of(user));
+        when(organizations.existsById(10L)).thenReturn(true);
+        when(assignments.findByUserId(7L)).thenReturn(List.of(assignment(4L)));
+        when(roles.findAllById(any())).thenReturn(List.of(role(4L,null,EnterpriseRoles.SYSTEM_ADMIN,true)));
+        var claims=new EnterpriseJwtService.Claims(7L,10L,"s",Long.MAX_VALUE,true);
+        var authenticated=access.authenticate(claims);
+        assertSame(user,authenticated.user());
+        assertTrue(authenticated.identity().systemAdmin());
+        verify(users,times(1)).findById(7L);
+        user.setLocked(true);
+        assertThrows(SecurityException.class,()->access.authenticate(claims));
+    }
+
     private static MembershipEntity assignment(Long role) {
         var m = new MembershipEntity();
         m.setUserId(7L);

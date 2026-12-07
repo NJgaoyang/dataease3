@@ -48,7 +48,13 @@ public class EnterpriseAccessService {
         return roles.findById(id).orElseThrow(() -> new DEException(ResultCode.RESOURCE_NOT_EXIST.code(), "角色不存在"));
     }
 
+    public record AuthenticatedActor(EnterpriseIdentityContext.Identity identity,UserEntity user) {}
+
     public EnterpriseIdentityContext.Identity identity(EnterpriseJwtService.Claims claims) {
+        return authenticate(claims).identity();
+    }
+
+    public AuthenticatedActor authenticate(EnterpriseJwtService.Claims claims) {
         UserEntity user = requireUser(claims.userId());
         if (!user.isEnabled() || user.isLocked()) throw new SecurityException("user disabled");
         if(claims.organizationId()==null||!organizations.existsById(claims.organizationId()))
@@ -58,10 +64,11 @@ public class EnterpriseAccessService {
         if (!systemAdmin && !hasOrganization(user.getId(), claims.organizationId())) {
             throw new SecurityException("organization access revoked");
         }
-        return new EnterpriseIdentityContext.Identity(user.getId(), claims.organizationId(),
+        var identity = new EnterpriseIdentityContext.Identity(user.getId(), claims.organizationId(),
                 systemAdmin, assigned.stream().anyMatch(a -> Objects.equals(a.organizationId(), claims.organizationId())
                         && a.role().getTypeCode() == EnterpriseRoles.ORG_ADMIN),
                 claims.sessionId(), claims.mfaVerified());
+        return new AuthenticatedActor(identity,user);
     }
 
     /**

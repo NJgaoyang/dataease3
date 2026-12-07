@@ -606,7 +606,7 @@ const calcData = async (view, callback, autoRefresh = false) => {
                 dvMainStore.setViewOriginData(view.id, chartData.value)
               emitter.emit('chart-data-change')
             }
-            await renderChart(res, complete, autoRefresh)
+            await renderChart(res, complete, autoRefresh, true)
           }
         })
         .catch(() => {
@@ -629,7 +629,7 @@ let curView
 /**
  * 按图表渲染库分发查询结果，仅向 G2 传递局部更新所需的定时刷新标记
  */
-const renderChart = async (view, callback?, autoRefresh = false) => {
+const renderChart = async (view, callback?, autoRefresh = false, dataReady = false) => {
   if (!view) {
     return
   }
@@ -658,7 +658,7 @@ const renderChart = async (view, callback?, autoRefresh = false) => {
     case ChartLibraryType.G2: {
       clearTimeout(mapTimer)
       clearTimeout(mapL7Timer)
-      const renderTask = renderG2(chart, chartView as G2ChartView<any, any>, autoRefresh)
+      const renderTask = renderG2(chart, chartView as G2ChartView<any, any>, autoRefresh, dataReady)
       const version = chartRenderVersion
       await renderTask
       if (!chartComponentUnmounted && version === chartRenderVersion) callback?.()
@@ -737,7 +737,12 @@ const installG2SvgCoordinateScaleAdapter = chartInstance => {
  * 定时刷新优先尝试已注册的局部更新，不支持时回退完整绘制
  * 返回的 Promise 在本轮绘制结束或调度取消后完成，供调用方释放加载状态
  */
-const renderG2 = async (chart, chartView: G2ChartView<any, any>, autoRefresh = false) => {
+const renderG2 = async (
+  chart,
+  chartView: G2ChartView<any, any>,
+  autoRefresh = false,
+  dataReady = false
+) => {
   if (
     !chart.customAttr?.tooltip?.carousel?.enable &&
     G2TooltipCarousel.getInstanceByContainerId(containerId)
@@ -751,124 +756,128 @@ const renderG2 = async (chart, chartView: G2ChartView<any, any>, autoRefresh = f
   finishG2Schedule?.()
   return new Promise<void>(resolve => {
     finishG2Schedule = resolve
-    g2Timer = setTimeout(() => {
-      finishG2Schedule = undefined
-      chartRenderQueue = chartRenderQueue
-        .then(async () => {
-          if (chartComponentUnmounted || version !== chartRenderVersion) return
-          try {
-            prepareChartInstance(ChartLibraryType.G2)
-            // 仅在移动端配置右侧缩略区域隐藏图表文本
-            let dashboardHidden = props.element.dashboardHidden
-            if (dvMainStore.mobileInPc) {
-              dashboardHidden = !!document
-                .getElementById(containerId)
-                ?.closest('.mobile-wrapper-inner-adaptor')
-            }
-            const tScale = dvMainStore.canvasStyleData?.tScale
-            const isDataV = !isDashboard()
-            const drawOptions = {
-              chartObj: myChart,
-              container: containerId,
-              chart: {
-                ...chart,
+    g2Timer = setTimeout(
+      () => {
+        finishG2Schedule = undefined
+        chartRenderQueue = chartRenderQueue
+          .then(async () => {
+            if (chartComponentUnmounted || version !== chartRenderVersion) return
+            try {
+              prepareChartInstance(ChartLibraryType.G2)
+              // 仅在移动端配置右侧缩略区域隐藏图表文本
+              let dashboardHidden = props.element.dashboardHidden
+              if (dvMainStore.mobileInPc) {
+                dashboardHidden = !!document
+                  .getElementById(containerId)
+                  ?.closest('.mobile-wrapper-inner-adaptor')
+              }
+              const tScale = dvMainStore.canvasStyleData?.tScale
+              const isDataV = !isDashboard()
+              const drawOptions = {
+                chartObj: myChart,
                 container: containerId,
-                dashboardHidden,
-                tScale,
-                isDataV,
-                themes: isDataV ? 'dark' : dvMainStore.canvasStyleData?.dashboard?.themeColor
-              },
-              scale: scale.value,
-              action,
-              quadrantDefaultBaseline
-            }
-            if (
-              autoRefresh &&
-              myChart &&
-              (await chartView.updateData(drawOptions, () => {
-                assistLineCleanup?.()
-                assistLineCleanup = installG2AssistLineVisibility(myChart, chart)
-              }))
-            ) {
-              if (!chartComponentUnmounted && version === chartRenderVersion) replayLinkageActive()
-              return
-            }
-            if (chartComponentUnmounted || version !== chartRenderVersion) return
-            // 在这里清理掉之前图表的空dom
-            configEmptyDataStyle([1], containerId)
-            // G2 重绘前先停掉 tooltip 轮播，避免旧实例残留高亮背景
-            G2TooltipCarousel.destroyByContainer(containerId)
-            clearG2SliderAdapter()
-            clearG2LegendPaginationAdapter()
-            unbindMapTooltipPosition(chartContainer.value)
-            myChart?.destroy()
-            myChart = null
-            const chartInstance = await chartView.drawChart(drawOptions)
-            if (!chartInstance) return
-            if (chartComponentUnmounted || version !== chartRenderVersion) {
-              chartInstance.destroy()
-              return
-            }
-            myChart = chartInstance
-            instanceLibrary = ChartLibraryType.G2
-            // 数据 tooltip 的缩放补偿统一在公共入口接入，幂等保护避免轮播图重复绑定
-            listenerTooltipShow(chartInstance, { ...chart, container: containerId })
-            configAxisTitleOverflowTooltip(
-              {
-                ...chart,
-                container: containerId
-              },
-              chartInstance
-            )
-            // 此时 drawChart 已经完成最终 Spec 装配，但 G2 尚未开始首次绘制
-            // 主题字体在公共入口注入，让坐标轴、图例、标签和特殊文本使用同一字体
-            chartView.applyThemeFont(chartInstance, chart.fontFamily)
-            // 在这里统一应用性能策略，可以避免大数据首次进入页面时创建海量标签并执行昂贵动画
-            // 优化后的 options 会保留在当前实例中，刷新和容器调整触发 forceFit 时也会直接复用
-            chartView.optimizeLargeData(chartInstance)
-            const legendContainer = document.getElementById(containerId)
-            chartInstance.options(
-              applyG2TiledLegend(
-                chartInstance.options(),
-                chart.customStyle?.legend,
-                legendContainer?.clientWidth || 1,
-                legendContainer?.clientHeight || 1,
-                (event, payload) => chartInstance.emit(event, payload),
-                !isDashboard() || dvMainStore.canvasStyleData?.dashboard?.themeColor === 'dark'
-                  ? 'dark'
-                  : 'light'
+                chart: {
+                  ...chart,
+                  container: containerId,
+                  dashboardHidden,
+                  tScale,
+                  isDataV,
+                  themes: isDataV ? 'dark' : dvMainStore.canvasStyleData?.dashboard?.themeColor
+                },
+                scale: scale.value,
+                action,
+                quadrantDefaultBaseline
+              }
+              if (
+                autoRefresh &&
+                myChart &&
+                (await chartView.updateData(drawOptions, () => {
+                  assistLineCleanup?.()
+                  assistLineCleanup = installG2AssistLineVisibility(myChart, chart)
+                }))
+              ) {
+                if (!chartComponentUnmounted && version === chartRenderVersion)
+                  replayLinkageActive()
+                return
+              }
+              if (chartComponentUnmounted || version !== chartRenderVersion) return
+              // 在这里清理掉之前图表的空dom
+              configEmptyDataStyle([1], containerId)
+              // G2 重绘前先停掉 tooltip 轮播，避免旧实例残留高亮背景
+              G2TooltipCarousel.destroyByContainer(containerId)
+              clearG2SliderAdapter()
+              clearG2LegendPaginationAdapter()
+              unbindMapTooltipPosition(chartContainer.value)
+              myChart?.destroy()
+              myChart = null
+              const chartInstance = await chartView.drawChart(drawOptions)
+              if (!chartInstance) return
+              if (chartComponentUnmounted || version !== chartRenderVersion) {
+                chartInstance.destroy()
+                return
+              }
+              myChart = chartInstance
+              instanceLibrary = ChartLibraryType.G2
+              // 数据 tooltip 的缩放补偿统一在公共入口接入，幂等保护避免轮播图重复绑定
+              listenerTooltipShow(chartInstance, { ...chart, container: containerId })
+              configAxisTitleOverflowTooltip(
+                {
+                  ...chart,
+                  container: containerId
+                },
+                chartInstance
               )
-            )
-            if (chart.customStyle?.legend?.displayMode === 'tile') {
-              g2TiledLegendCleanup = installG2TiledLegendStateAdapter(chartInstance)
+              // 此时 drawChart 已经完成最终 Spec 装配，但 G2 尚未开始首次绘制
+              // 主题字体在公共入口注入，让坐标轴、图例、标签和特殊文本使用同一字体
+              chartView.applyThemeFont(chartInstance, chart.fontFamily)
+              // 在这里统一应用性能策略，可以避免大数据首次进入页面时创建海量标签并执行昂贵动画
+              // 优化后的 options 会保留在当前实例中，刷新和容器调整触发 forceFit 时也会直接复用
+              chartView.optimizeLargeData(chartInstance)
+              const legendContainer = document.getElementById(containerId)
+              chartInstance.options(
+                applyG2TiledLegend(
+                  chartInstance.options(),
+                  chart.customStyle?.legend,
+                  legendContainer?.clientWidth || 1,
+                  legendContainer?.clientHeight || 1,
+                  (event, payload) => chartInstance.emit(event, payload),
+                  !isDashboard() || dvMainStore.canvasStyleData?.dashboard?.themeColor === 'dark'
+                    ? 'dark'
+                    : 'light'
+                )
+              )
+              if (chart.customStyle?.legend?.displayMode === 'tile') {
+                g2TiledLegendCleanup = installG2TiledLegendStateAdapter(chartInstance)
+              }
+              assistLineCleanup = installG2AssistLineVisibility(chartInstance, chart)
+              // 等待 G2 完成包含轴边界校正的最终布局
+              await chartInstance?.render()
+              if (chartComponentUnmounted || version !== chartRenderVersion) return
+              installG2SvgCoordinateScaleAdapter(chartInstance)
+              // 双向条形图、象限图仍依赖首次布局，必须等待其专属处理后再恢复联动状态
+              await chartView.afterRender?.(chartInstance)
+              // 异步等待期间若图表已被新实例替换，本轮旧实例不再回放联动状态，避免污染当前画布
+              if (
+                !chartComponentUnmounted &&
+                version === chartRenderVersion &&
+                chartInstance &&
+                chartInstance === myChart
+              ) {
+                g2SliderCleanup = installG2SliderAdapter(chartInstance)
+                // 侧边图例翻页后重新计算整体占宽，并在 Plot 重排完成后恢复联动选中态
+                g2LegendPaginationCleanup = installG2SideLegendPaginationAdapter(chartInstance, {
+                  afterPageLayout: replayLinkageActive
+                })
+                replayLinkageActive()
+              }
+            } catch (e) {
+              console.error('renderG2Plot error', e)
             }
-            assistLineCleanup = installG2AssistLineVisibility(chartInstance, chart)
-            // 等待 G2 完成包含轴边界校正的最终布局
-            await chartInstance?.render()
-            if (chartComponentUnmounted || version !== chartRenderVersion) return
-            installG2SvgCoordinateScaleAdapter(chartInstance)
-            // 双向条形图、象限图仍依赖首次布局，必须等待其专属处理后再恢复联动状态
-            await chartView.afterRender?.(chartInstance)
-            // 异步等待期间若图表已被新实例替换，本轮旧实例不再回放联动状态，避免污染当前画布
-            if (
-              !chartComponentUnmounted &&
-              version === chartRenderVersion &&
-              chartInstance &&
-              chartInstance === myChart
-            ) {
-              g2SliderCleanup = installG2SliderAdapter(chartInstance)
-              // 侧边图例翻页后重新计算整体占宽，并在 Plot 重排完成后恢复联动选中态
-              g2LegendPaginationCleanup = installG2SideLegendPaginationAdapter(chartInstance, {
-                afterPageLayout: replayLinkageActive
-              })
-              replayLinkageActive()
-            }
-          } catch (e) {
-            console.error('renderG2Plot error', e)
-          }
-        })
-        .finally(resolve)
-    }, 300)
+          })
+          .finally(resolve)
+      },
+      dataReady ? 0 : 300
+    )
   })
 }
 

@@ -77,7 +77,7 @@ public class ChartViewQueryManage {
 
     @Transactional
     public ChartViewDTO save(ChartViewDTO chartViewDTO) throws Exception {
-        dataPolicyRevision.bump();
+        dataPolicyRevision.bumpBusiness();
         if (chartViewDTO == null) throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         resourceGuard.checkChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId(), true);
         if (chartViewDTO.getTitle().length() > 100) {

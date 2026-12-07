@@ -259,6 +259,14 @@ public class CoreVisualizationManage {
     }
 
     public void innerEdit(DataVisualizationInfo visualizationInfo) {
+        innerEdit(visualizationInfo,false);
+    }
+
+    public void innerEditDraft(DataVisualizationInfo visualizationInfo) {
+        innerEdit(visualizationInfo,true);
+    }
+
+    private void innerEdit(DataVisualizationInfo visualizationInfo, boolean draftOnly) {
         if (visualizationInfo == null || Boolean.TRUE.equals(visualizationInfo.getOrgRoot())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         }
@@ -273,6 +281,13 @@ public class CoreVisualizationManage {
                 .orElseThrow(CoreVisualizationManage::missingResource);
         SnapshotDataVisualizationInfo snapshotVisualizationInfo = snapshotDataVisualizationInfoRepository
                 .findById(visualizationInfo.getId()).orElseThrow(CoreVisualizationManage::missingResource);
+        // A draft save may move a placeholder or change publication visibility.
+        // Such changes still require a full authorization invalidation.
+        Integer previousStatus = coreVisualizationInfo.getStatus();
+        Integer nextStatus = visualizationInfo.getStatus() == null ? previousStatus : visualizationInfo.getStatus();
+        boolean sameVisibility = Objects.equals(previousStatus, nextStatus)
+                || (previousStatus != null && nextStatus != null && previousStatus > 0 && nextStatus > 0);
+        draftOnly = draftOnly && sameVisibility;
         patchDraft(snapshotVisualizationInfo, visualizationInfo);
         if(visualizationInfo.getStatus()!=null)coreVisualizationInfo.setStatus(visualizationInfo.getStatus());
         if(visualizationInfo.getPid()!=null)coreVisualizationInfo.setPid(visualizationInfo.getPid());
@@ -281,7 +296,7 @@ public class CoreVisualizationManage {
         coreVisualizationInfo.setUpdateTime(System.currentTimeMillis());
         coreVisualizationInfo.setUpdateBy(uid.toString());
         coreVisualizationInfo.setVersion(3);
-        syncCatalog(coreVisualizationInfo);
+        syncCatalog(coreVisualizationInfo,draftOnly);
         snapshotDataVisualizationInfoRepository.saveAndFlush(snapshotVisualizationInfo);
         dataVisualizationInfoRepository.saveAndFlush(coreVisualizationInfo);
         coreOptRecentManage.saveOpt(visualizationInfo.getId(), OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION, OptConstants.OPT_TYPE.UPDATE);
@@ -305,11 +320,15 @@ public class CoreVisualizationManage {
     }
 
     private void syncCatalog(DataVisualizationInfo stored) {
+        syncCatalog(stored,false);
+    }
+
+    private void syncCatalog(DataVisualizationInfo stored, boolean draftOnly) {
         BusiResourceEnum type;
         if("dashboard".equals(stored.getType()))type=BusiResourceEnum.PANEL;
         else if("dataV".equals(stored.getType()))type=BusiResourceEnum.SCREEN;
         else throw missingResource();
-        communityCatalog.recordPersisted(type,stored.getId(),stored.getPid(),stored.getName(),"leaf".equals(stored.getNodeType()),false);
+        communityCatalog.recordPersisted(type,stored.getId(),stored.getPid(),stored.getName(),"leaf".equals(stored.getNodeType()),false,draftOnly);
     }
 
     private static DEException missingResource(){

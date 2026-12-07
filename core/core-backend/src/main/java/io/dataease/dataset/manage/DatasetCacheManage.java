@@ -31,7 +31,7 @@ public class DatasetCacheManage {
         // Share, anonymous and background operations must not reuse authenticated metadata.
         if (actor == null || actor.sessionId() == null) return null;
         return actor.userId() + ":" + actor.organizationId() + ":" + actor.sessionId() + ":"
-                + dataPolicyRevision.current() + ":" + datasourceId + ":" + (tableName == null ? "" : tableName);
+                + dataPolicyRevision.securityCurrent() + ":" + datasourceId + ":" + (tableName == null ? "" : tableName);
     }
 
     /**

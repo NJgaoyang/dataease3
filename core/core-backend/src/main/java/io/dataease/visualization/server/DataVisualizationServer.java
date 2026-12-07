@@ -728,7 +728,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         // 如果当前状态为 1 则状态修改为  2（已发布未保存）
         Integer curStatus = dataVisualizationInfoRepository.findDvInfoStats(dvId);
         visualizationInfo.setStatus(curStatus == 1 ? CommonConstants.DV_STATUS.SAVED_UNPUBLISHED : curStatus);
-        coreVisualizationManage.innerEdit(visualizationInfo);
+        coreVisualizationManage.innerEditDraft(visualizationInfo);
         //保存图表信息
         chartDataManage.saveChartViewFromVisualization(viewIds, dvId, request.getCanvasViewInfo());
         return new DataVisualizationVO(visualizationInfo.getStatus());
@@ -885,7 +885,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public Map<String, List<BusiNodeVO>> interactiveTree(Map<String, BusiNodeRequest> requestMap) {
-        var snapshot = queryPolicy.capture();
+        var snapshot = queryPolicy.capturePermissions();
         var result = coreBusiManage.interactiveTree(requestMap);
         queryPolicy.requireCurrent(snapshot);
         return result;
