@@ -269,14 +269,10 @@ public class CalciteProvider extends Provider {
 
         try (ConnectionObj con = getConnection(datasourceRequest.getDatasource())) {
             datasourceRequest.setDsVersion(con.getConnection().getMetaData().getDatabaseMajorVersion());
-            String querySql = getTablesSql(datasourceRequest).get(0);
-            Statement statement = getStatement(con.getConnection(), 30);
-            ResultSet resultSet = statement.executeQuery(querySql);
-            if (resultSet != null) {
-                resultSet.close();
-            }
-            if (statement != null) {
-                statement.close();
+            QueryAndParams query = getTableListingQueries(datasourceRequest).get(0);
+            try (Statement statement = tableListingStatement(con.getConnection(), query);
+                 ResultSet resultSet = executeQuery(statement, query.sql())) {
+                // Successfully executing the metadata query validates the connection.
             }
         } catch (Exception e) {
             throw e;
@@ -287,13 +283,14 @@ public class CalciteProvider extends Provider {
     @Override
     public List<DatasetTableDTO> getTables(DatasourceRequest datasourceRequest) {
         List<DatasetTableDTO> tables = new ArrayList<>();
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId()); Statement statement = getStatement(con, 30)) {
+        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
             datasourceRequest.setDsVersion(con.getMetaData().getDatabaseMajorVersion());
-            List<String> tablesSqls = getTablesSql(datasourceRequest);
-            for (String tablesSql : tablesSqls) {
-                ResultSet resultSet = statement.executeQuery(tablesSql);
-                while (resultSet.next()) {
-                    tables.add(getTableDesc(datasourceRequest, resultSet));
+            for (QueryAndParams query : getTableListingQueries(datasourceRequest)) {
+                try (Statement statement = tableListingStatement(con, query);
+                     ResultSet resultSet = executeQuery(statement, query.sql())) {
+                    while (resultSet.next()) {
+                        tables.add(getTableDesc(datasourceRequest, resultSet));
+                    }
                 }
             }
         } catch (Exception e) {
@@ -540,24 +537,19 @@ public class CalciteProvider extends Provider {
             validateSchema(datasourceRequest, datasourceConfiguration);
             try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
                 datasourceRequest.setDsVersion(con.getMetaData().getDatabaseMajorVersion());
-                if (datasourceRequest.getDatasource().getType().equalsIgnoreCase("mongo")) {
-                    try (Statement statement = getStatement(con, 30)) {
-                        resultSet = statement.executeQuery("select * from " + quoteName(table, '`') + " limit 0 offset 0 ");
-                        return fetchResultField(resultSet);
+                if (datasourceRequest.getDatasource().getType().equalsIgnoreCase("mongo")
+                        || usesExternalMysqlCatalog(datasourceRequest)) {
+                    try (Statement statement = getStatement(con, 30);
+                         ResultSet metadata = statement.executeQuery("select * from " + quoteName(table, '`') + " limit 0 offset 0 ")) {
+                        return fetchResultField(metadata);
                     }
                 }
-                if (isDorisCatalog(datasourceRequest)) {
-                    try (Statement statement = getStatement(con, 30)) {
-                        resultSet = statement.executeQuery("desc " + quoteName(table, '`'));
-                    }
-                } else {
-                    QueryAndParams queryAndParams = getTableFiledSql(datasourceRequest);
-                    preparedStatement = con.prepareStatement(queryAndParams.sql());
-                    for (int i = 0; i < queryAndParams.params().size(); i++) {
-                        preparedStatement.setString(i + 1, queryAndParams.params().get(i));
-                    }
-                    resultSet = preparedStatement.executeQuery();
+                QueryAndParams queryAndParams = getTableFiledSql(datasourceRequest);
+                preparedStatement = con.prepareStatement(queryAndParams.sql());
+                for (int i = 0; i < queryAndParams.params().size(); i++) {
+                    preparedStatement.setString(i + 1, queryAndParams.params().get(i));
                 }
+                resultSet = preparedStatement.executeQuery();
 
                 Map<String, Integer> tableTypeMap = getTableTypeMap(datasourceRequest, datasourceConfiguration, table);
 
@@ -636,31 +628,14 @@ public class CalciteProvider extends Provider {
         return statement.executeQuery(query);
     }
 
-    private boolean isDorisCatalog(DatasourceRequest datasourceRequest) {
-        if (!datasourceRequest.getDatasource().getType().equalsIgnoreCase("doris")) {
-            return false;
-        }
-        DatasourceConfiguration configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-        String database = "";
-        if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-            database = configuration.getDataBase();
-        } else {
-            if (configuration.getJdbcUrl().startsWith("jdbc:mysql")) {
-                Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                matcher.find();
-                String[] databasePrams = matcher.group(3).split("\\?");
-                database = databasePrams[0];
-            } else {
-                Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                matcher.find();
-                String[] databasePrams = matcher.group(3).split("\\?");
-                database = databasePrams[0];
-            }
+    private String mysqlDatabase(DatasourceConfiguration configuration) {
+        return JdbcNetworkOptions.databaseName(configuration.getUrlType(), configuration.getDataBase(), configuration.getJdbcUrl());
+    }
 
-        }
-        return database.contains(".");
+    private boolean usesExternalMysqlCatalog(DatasourceRequest request) {
+        String type = request.getDatasource().getType();
+        return ("doris".equalsIgnoreCase(type) || "StarRocks".equalsIgnoreCase(type))
+                && mysqlDatabase(JsonUtil.parseObject(request.getDatasource().getConfiguration(), Mysql.class)).contains(".");
     }
 
     @Override
@@ -1765,18 +1740,7 @@ public class CalciteProvider extends Provider {
             case StarRocks:
             case doris:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
+                database = mysqlDatabase(configuration);
                 if (database.contains(".")) {
                     sql = "select * from " + quoteName(datasourceRequest.getTable(), '`') + " limit 0 offset 0 ";
                 } else {
@@ -1788,18 +1752,7 @@ public class CalciteProvider extends Provider {
             case mariadb:
             case TiDB:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
+                database = mysqlDatabase(configuration);
                 sql = bindQuery("SELECT COLUMN_NAME,DATA_TYPE,COLUMN_COMMENT,IF(COLUMN_KEY='PRI',1,0),IF(EXTRA LIKE '%%auto_increment%%',1,0) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s", bindParams, database, datasourceRequest.getTable());
                 break;
             case oracle:
@@ -2014,53 +1967,43 @@ public class CalciteProvider extends Provider {
         return new QueryAndParams(sql, bindParams);
     }
 
-    private List<String> getTablesSql(DatasourceRequest datasourceRequest) throws DEException {
+    private Statement tableListingStatement(Connection con, QueryAndParams query) throws SQLException {
+        if (query.params().isEmpty()) return getStatement(con, 30);
+        PreparedStatement statement = con.prepareStatement(query.sql());
+        try {
+            statement.setQueryTimeout(30);
+            for (int i = 0; i < query.params().size(); i++) {
+                statement.setString(i + 1, query.params().get(i));
+            }
+            return statement;
+        } catch (SQLException | RuntimeException e) {
+            try { statement.close(); } catch (SQLException closeError) { e.addSuppressed(closeError); }
+            throw e;
+        }
+    }
+
+    private List<QueryAndParams> getTableListingQueries(DatasourceRequest datasourceRequest) throws DEException {
+        var type = DatasourceConfiguration.DatasourceType.valueOf(datasourceRequest.getDatasource().getType());
+        if (EnumSet.of(DatasourceConfiguration.DatasourceType.StarRocks, DatasourceConfiguration.DatasourceType.doris,
+                DatasourceConfiguration.DatasourceType.mysql, DatasourceConfiguration.DatasourceType.mariadb,
+                DatasourceConfiguration.DatasourceType.TiDB).contains(type)) {
+            String database = mysqlDatabase(JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class));
+            if ((type == DatasourceConfiguration.DatasourceType.StarRocks || type == DatasourceConfiguration.DatasourceType.doris)
+                    && database.contains(".")) return List.of(new QueryAndParams("show tables", List.of()));
+            return List.of(new QueryAndParams(
+                    "SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ?", List.of(database)));
+        }
+        return getOtherTablesSql(datasourceRequest).stream().map(sql -> new QueryAndParams(sql, List.of())).toList();
+    }
+
+    private List<String> getOtherTablesSql(DatasourceRequest datasourceRequest) throws DEException {
         List<String> tableSqls = new ArrayList<>();
         DatasourceConfiguration.DatasourceType datasourceType = DatasourceConfiguration.DatasourceType.valueOf(datasourceRequest.getDatasource().getType());
         DatasourceConfiguration configuration = null;
         String database = "";
         switch (datasourceType) {
-            case StarRocks:
-            case doris:
-                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
-                if (database.contains(".")) {
-                    tableSqls.add("show tables");
-                } else {
-                    tableSqls.add(String.format("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '%s' ;", database));
-                }
-                break;
             case mongo:
                 tableSqls.add("show tables");
-                break;
-            case mysql:
-            case mariadb:
-            case TiDB:
-                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
-                tableSqls.add(String.format("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '%s' ;", database));
                 break;
             case oracle:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Oracle.class);

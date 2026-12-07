@@ -28,6 +28,29 @@ public final class JdbcNetworkOptions {
         return appendDefault(result, "transactionReplay", "false");
     }
 
+    static String databaseName(String urlType, String configuredDatabase, String url) {
+        if (urlType == null || urlType.isBlank() || "hostName".equalsIgnoreCase(urlType)) {
+            if (configuredDatabase == null || configuredDatabase.isBlank())
+                throw new IllegalArgumentException("Database name is required");
+            return configuredDatabase;
+        }
+        if (url == null) throw new IllegalArgumentException("JDBC URL is required");
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (!(lower.startsWith("jdbc:mysql://") || lower.startsWith("jdbc:mariadb://")
+                || lower.startsWith("jdbc:mysql:sequential://") || lower.startsWith("jdbc:mariadb:sequential://")))
+            throw new IllegalArgumentException("Unsupported MySQL-protocol JDBC URL mode");
+        int authority = url.indexOf("://") + 3;
+        int end = url.indexOf('?', authority);
+        if (end < 0) end = url.length();
+        int slash = url.indexOf('/', authority);
+        if (slash <= authority || slash >= end - 1)
+            throw new IllegalArgumentException("Database name is required in JDBC URL");
+        String database = url.substring(slash + 1, end);
+        if (database.isBlank() || database.contains("/"))
+            throw new IllegalArgumentException("Invalid database name in JDBC URL");
+        return database;
+    }
+
     private static void rejectReplay(String url, String key) {
         for (String pair : parameters(url)) {
             String[] parts = pair.split("=", 2);

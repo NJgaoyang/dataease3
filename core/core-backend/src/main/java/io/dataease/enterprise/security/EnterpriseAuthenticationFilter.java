@@ -65,6 +65,8 @@ public class EnterpriseAuthenticationFilter extends OncePerRequestFilter {
             }
 
             try {
+                EnterpriseIdentityContext.clear();
+                V3UserUtil.clear();
                 V3UserUtil.setLink(link);
                 V3UserUtil.setUid(owner.getId());
                 V3UserUtil.setUser(new V3BaseUser(owner.getId(), link.orgId(), owner.getAccount(), owner.getName(), owner.isEnabled()));
@@ -78,6 +80,7 @@ public class EnterpriseAuthenticationFilter extends OncePerRequestFilter {
                 preventSharedCaching(response);
                 chain.doFilter(request, response);
             } finally {
+                EnterpriseIdentityContext.clear();
                 V3UserUtil.clear();
             }
             return;

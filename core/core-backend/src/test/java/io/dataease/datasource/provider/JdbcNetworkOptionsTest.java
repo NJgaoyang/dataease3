@@ -5,6 +5,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JdbcNetworkOptionsTest {
+    @Test void extractsDatabaseForDirectAndFailoverConnections() {
+        assertEquals("catalog.sales", JdbcNetworkOptions.databaseName("hostName", "catalog.sales", null));
+        assertEquals("sales", JdbcNetworkOptions.databaseName("jdbcUrl", null, "jdbc:mysql://fe/sales"));
+        assertEquals("catalog.sales", JdbcNetworkOptions.databaseName("jdbcUrl", null,
+                "jdbc:mariadb:sequential://fe1:9030,fe2:9030/catalog.sales?connectTimeout=5000"));
+        assertThrows(IllegalArgumentException.class,
+                () -> JdbcNetworkOptions.databaseName("jdbcUrl", null, "jdbc:mariadb://fe?password=secret"));
+    }
+
     @Test void keepsExplicitTimeoutsAndAddsDefaults() {
         String url = JdbcNetworkOptions.apply("jdbc:mariadb://fe:9030/db?connectTimeout=8000&socketTimeout=90000", 30, false);
         assertTrue(url.contains("connectTimeout=8000"));

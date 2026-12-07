@@ -70,7 +70,8 @@ public class QueryResultReuse {
 
     public Map<String,Object> fetch(DatasourceRequest request, Supplier<Map<String,Object>> load) {
         ScopeKey scope = CURRENT.get();
-        if (!enabled || scope == null || !Objects.equals(scope.identity(), EnterpriseIdentityContext.get()))
+        if (!enabled || scope == null || V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()
+                || !Objects.equals(scope.identity(), EnterpriseIdentityContext.get()))
             return load.get();
         String key = key(request, scope);
         if (key == null) return load.get();

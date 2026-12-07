@@ -783,9 +783,12 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> getTables(DatasetTableDTO datasetTableDTO) throws DEException {
+        var snapshot = queryPolicy.capture();
         requireDatasourcePermission(datasetTableDTO.getDatasourceId(), AuthEnum.READ);
         Long datasourceId = datasetTableDTO.getDatasourceId();
-        return semanticSnapshot.tables(datasourceId, listPhysicalTables(datasourceId, dataSourceManage.getCoreDatasource(datasourceId)));
+        var tables = semanticSnapshot.tables(datasourceId, listPhysicalTables(datasourceId, dataSourceManage.getCoreDatasource(datasourceId)));
+        queryPolicy.requireCurrent(snapshot);
+        return tables;
     }
 
     List<DatasetTableDTO> listPhysicalTables(Long datasourceId, CoreDatasource coreDatasource) {
@@ -865,6 +868,7 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<TableField> getTableField(DatasetTableFieldRequest req) throws DEException {
+        var snapshot = queryPolicy.capture();
         requireDatasourcePermission(req.getDatasourceId(), AuthEnum.READ);
         String tableName = req.getTableName();
         Long datasourceId = req.getDatasourceId();
@@ -872,7 +876,9 @@ public class DatasourceServer implements DatasourceApi {
         if (listPhysicalTables(datasourceId, source).stream().noneMatch(table -> Objects.equals(table.getTableName(), tableName))) {
             DEException.throwException(Translator.get("i18n_datasource_metadata_table_unavailable", tableName));
         }
-        return getFieldsForListedTable(source, tableName);
+        var fields = getFieldsForListedTable(source, tableName);
+        queryPolicy.requireCurrent(snapshot);
+        return fields;
     }
 
     // Callers must validate the table name against this datasource's physical table list first.
@@ -909,6 +915,7 @@ public class DatasourceServer implements DatasourceApi {
         String tableName = req.get("tableName");
         String name = req.get("name");
         Long datasourceId = Long.valueOf(req.get("datasourceId"));
+        requireDatasourcePermission(datasourceId, AuthEnum.MANAGE);
         datasourceSyncManage.extractDataForTable(datasourceId, name, tableName, datasourceTaskServer.selectByDSId(datasourceId).getUpdateType());
     }
 
@@ -916,6 +923,7 @@ public class DatasourceServer implements DatasourceApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public void syncApiDs(Map<String, String> req) throws Exception {
         Long datasourceId = Long.valueOf(req.get("datasourceId"));
+        requireDatasourcePermission(datasourceId, AuthEnum.MANAGE);
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectByDSId(datasourceId);
         CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasourceId);
         if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {

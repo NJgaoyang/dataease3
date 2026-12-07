@@ -232,6 +232,16 @@ public class ResourceAuthorizationService {
         if(!resource.isLeaf()||!Objects.equals(resource.getOrganizationId(),organizationId))throw forbidden();
     }
 
+    /** Export is a read operation; only a verified system administrator may cross organizations. */
+    public void requireExportDatasetScope(Long id, Long userId, Long sessionOrganizationId) {
+        if (id == null || id <= 0 || userId == null || sessionOrganizationId == null) throw forbidden();
+        var resource = resources.findByResourceTypeAndResourceId(type(BusiResourceEnum.DATASET), id)
+                .orElseThrow(this::notFound);
+        if (!resource.isLeaf() || resource.getOrganizationId() == null
+                || (!Objects.equals(resource.getOrganizationId(), sessionOrganizationId) && !access.isSystemAdmin(userId)))
+            throw forbidden();
+    }
+
     @Transactional
     public void register(BusiResourceCreator creator) {
         dataPolicyRevision.bump();

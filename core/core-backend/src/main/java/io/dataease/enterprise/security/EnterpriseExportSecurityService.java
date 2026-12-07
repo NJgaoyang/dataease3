@@ -41,10 +41,11 @@ public class EnterpriseExportSecurityService {
     }
 
     public void captureAndRequire(CoreExportTask task) {
-        Long uid=V3UserUtil.getUid();
-        V3BaseUser current=uid==null?null:V3UserUtil.getUser(uid);
-        Long oid=current==null?null:current.getOid();
-        if(uid==null||oid==null||V3UserUtil.getLink()!=null) throw access.forbidden();
+        var actor = EnterpriseIdentityContext.require();
+        Long uid = actor.userId();
+        Long oid = actor.organizationId();
+        if (uid == null || oid == null || V3UserUtil.getLink() != null
+                || V3UserUtil.getProxy().isProxy() || !actor.mfaVerified()) throw access.forbidden();
         task.setUserId(uid);
         task.setOrganizationId(oid);
         captureRevision(task,uid,oid);
@@ -121,13 +122,14 @@ public class EnterpriseExportSecurityService {
         UserEntity subject=users.findById(userId).orElseThrow(access::forbidden);
         if(!subject.isEnabled()||subject.isLocked())throw access.forbidden();
         access.requireOrganization(organizationId);
-        if(!access.isSystemAdmin(userId)&&!access.hasOrganization(userId,organizationId))throw access.forbidden();
+        boolean systemAdmin = access.isSystemAdmin(userId);
+        if(!systemAdmin&&!access.hasOrganization(userId,organizationId))throw access.forbidden();
         String type=StringUtils.defaultString(task.getExportFromType()).toLowerCase(Locale.ROOT);
         boolean allowed;
         switch(type){
             case "dataset" -> {
                 var request=JsonUtil.parseObject(task.getParams(),io.dataease.api.dataset.dto.DataSetExportRequest.class);
-                if(request!=null&&java.util.Objects.equals(task.getExportFrom(),request.getId()))authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,request.getId(),organizationId);
+                if(request!=null&&java.util.Objects.equals(task.getExportFrom(),request.getId()))authorization.requireExportDatasetScope(request.getId(),userId,organizationId);
                 allowed=request!=null&&java.util.Objects.equals(task.getExportFrom(),request.getId())
                     &&authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(task.getExportFrom(), BusiResourceEnum.DATASET, AuthEnum.EXPORT));
             }
@@ -144,12 +146,13 @@ public class EnterpriseExportSecurityService {
                         ||!java.util.Objects.equals(chart.getTableId(),request.getViewInfo().getTableId()))break;
                 var canvas=canvases.findById(chart.getSceneId()).orElse(null);
                 if(canvas==null||Boolean.TRUE.equals(canvas.getDeleteFlag())||canvas.getStatus()==null||canvas.getStatus()==0
-                        ||!java.util.Objects.equals(canvas.getOrgId(),organizationId)
+                        ||canvas.getOrgId()==null||(!systemAdmin&&!java.util.Objects.equals(canvas.getOrgId(),organizationId))
                         ||!io.dataease.visualization.utils.VisualizationUtils.canvasViewIds(canvas.getComponentData()).contains(chartId))break;
                 BusiResourceEnum resourceType="dashboard".equals(canvas.getType())?BusiResourceEnum.PANEL:
                         "dataV".equals(canvas.getType())?BusiResourceEnum.SCREEN:null;
                 if(resourceType==null)break;
-                authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,chart.getTableId(),organizationId);
+                authorization.requireReferenceOrganization(resourceType,canvas.getId(),canvas.getOrgId());
+                authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,chart.getTableId(),canvas.getOrgId());
                 boolean detail="dataset".equalsIgnoreCase(request.getDownloadType());
                 AuthEnum required=detail?AuthEnum.EXPORT_DETAIL:AuthEnum.EXPORT_VIEW;
                 allowed=authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getSceneId(),resourceType,required))

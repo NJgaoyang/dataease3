@@ -39,6 +39,19 @@ class ResourceAuthorizationServiceTest {
     void clear(){EnterpriseIdentityContext.clear();}
 
     @Test
+    void exportScopeAllowsOnlySystemAdministratorAcrossOrganizations() {
+        var foreign = resource(203L, null);
+        foreign.setOrganizationId(11L);
+        foreign.setLeaf(true);
+        when(resources.findByResourceTypeAndResourceId("dataset", 203L)).thenReturn(Optional.of(foreign));
+        Assertions.assertThrows(RuntimeException.class, () -> service.requireExportDatasetScope(203L, 100L, 10L));
+        when(access.isSystemAdmin(100L)).thenReturn(true);
+        Assertions.assertDoesNotThrow(() -> service.requireExportDatasetScope(203L, 100L, 10L));
+        Assertions.assertThrows(RuntimeException.class,
+                () -> service.requireReferenceOrganization(BusiResourceEnum.DATASET, 203L, 10L));
+    }
+
+    @Test
     void grantEncodingAcceptsOnlyDeclaredWeightsAndDecimalBits(){
         for(int weight : new int[]{0,1,2,4,5,6,7,9}) assertThat(ResourceAuthorizationService.validWeight(weight)).isTrue();
         for(int weight : new int[]{-1,3,8,10,999}) assertThat(ResourceAuthorizationService.validWeight(weight)).isFalse();
