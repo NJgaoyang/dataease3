@@ -35,10 +35,9 @@ public class ShareAuthorizationManage {
 
     /** Management operations require a login identity, never a public-link identity. */
     public Long requireManage(Long resourceId) {
-        if (V3UserUtil.getLink() != null || V3UserUtil.getUid() == null || V3UserUtil.getProxy().isProxy()) deny();
+        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
         DataVisualizationInfo resource = resource(resourceId);
-        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.require();
-        Long oid = checkSubject(resource, V3UserUtil.getUid(),actor.organizationId());
+        Long oid = checkSubject(resource, actor.userId(),actor.organizationId());
         return oid;
     }
 

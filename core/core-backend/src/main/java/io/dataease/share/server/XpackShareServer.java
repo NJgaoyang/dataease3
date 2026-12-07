@@ -65,6 +65,7 @@ public class XpackShareServer implements XpackShareApi {
         }
         // Independently enforce the community resource ACL and the creator's
         // effective permissions; commercial license state is not an authorization decision.
+        dataPolicyRevision.lockCurrent();
         shareAuthorizationManage.requireManage(request.resourceId());
         // queryByResource is scoped to the logged-in creator; cannot edit another user's link.
         XpackShare share = xpackShareManage.queryByResource(request.resourceId());
@@ -83,6 +84,7 @@ public class XpackShareServer implements XpackShareApi {
     @DeLinkPermit(value = "#p0", subResource = true)
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public int visitorPermissions(@PathVariable("resourceId") Long resourceId) {
+        resourceGuard.canvas(resourceId, io.dataease.constant.AuthEnum.READ);
         return visitorPermissionManage.currentPermissions();
     }
 

@@ -32,9 +32,11 @@ public class ShareVisitorPermissionManage {
 
     public int creatorPermissions(Long resourceId) {
         var link = io.dataease.permission.util.V3UserUtil.getLink();
-        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.get();
-        if (resourceId == null || (link != null && !java.util.Objects.equals(link.resourceId(), resourceId))
-                || (link == null && (actor == null || !actor.mfaVerified()))) return 0;
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor();
+        if (resourceId == null || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()
+                || (link != null && (!java.util.Objects.equals(link.resourceId(), resourceId)
+                    || io.dataease.enterprise.security.EnterpriseIdentityContext.get() != null))
+                || (link == null && actor == null)) return 0;
         var resource = visualizations.findById(resourceId).orElse(null);
         if (resource == null || Boolean.TRUE.equals(resource.getDeleteFlag())) return 0;
         var type = "dashboard".equals(resource.getType()) ? io.dataease.constant.BusiResourceEnum.PANEL
@@ -55,7 +57,7 @@ public class ShareVisitorPermissionManage {
             if (StringUtils.isNotBlank(ServletUtils.getHead(AuthConstant.LINK_TOKEN_KEY))) {
                 throw new IllegalArgumentException("Unverified link token");
             }
-            return 7;
+            return io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor() == null ? 0 : 7;
         }
         Long resourceId = identity.resourceId();
         var share = repository.findById(identity.shareId())

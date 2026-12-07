@@ -703,7 +703,7 @@ public class DatasetDataManage {
         List<DataSetRowPermissionsTreeDTO> rowPolicies = List.of();
         if (datasetGroupInfoDTO.getId() != null && datasetGroupInfoDTO.getId() > 0) {
             rowPolicies = permissionManage.getRowPermissionsTree(datasetGroupInfoDTO.getId(), null);
-            if (!V3UserUtil.isSysAdmin()) {
+            if (!permissionManage.bypassesDataRestrictions(datasetGroupInfoDTO.getId(), null)) {
                 var stored = field.getId() == null ? null : datasetTableFieldManage.selectById(field.getId());
                 if (stored == null || !Objects.equals(stored.getDatasetGroupId(), datasetGroupInfoDTO.getId()))
                     throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");

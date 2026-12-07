@@ -112,15 +112,21 @@ public class DatasetFieldServer implements DatasetTableApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, List<DatasetTableFieldDTO>> copilotFields(Long id) throws Exception {
+        var snapshot = queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.READ);
-        return datasetTableFieldManage.copilotFields(id);
+        var result = datasetTableFieldManage.copilotFields(id);
+        queryPolicy.requireCurrent(snapshot, id);
+        return result;
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<DatasetTableFieldDTO> listFieldsWithPermissions(Long id) {
+        var snapshot = queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.READ);
-        return datasetTableFieldManage.listFieldsWithPermissionsRemoveAgg(id);
+        var result = datasetTableFieldManage.listFieldsWithPermissionsRemoveAgg(id);
+        queryPolicy.requireCurrent(snapshot, id);
+        return result;
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)

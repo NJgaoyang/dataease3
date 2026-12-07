@@ -31,11 +31,11 @@ public class EnterpriseLinkTokenVerifier implements LinkTokenVerifier {
         Long shareId=unverified.getClaim("shareId").asLong();
         XpackShare share=shareId==null?null:shares.findById(shareId).orElse(null);
         if(share==null)throw new IllegalArgumentException("Share unavailable");
-        authorization.requireValidShare(share);
+        Long verifiedOrganization = authorization.requireValidShare(share);
         var verified=LinkTokenUtil.verify(token,share,secrets.getDefaultPwd());
         Long ticketId=verified.getClaim("ticketId").asLong();
         tickets.verifyTokenTicket(ticketId,share);
-        return new LinkIdentity(share.getId(),share.getCreator(),share.getResourceId(),share.getOid());
+        return new LinkIdentity(share.getId(),share.getCreator(),share.getResourceId(),verifiedOrganization);
     }
 
     @Override

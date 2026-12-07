@@ -53,12 +53,14 @@ public class EnterpriseAccessService {
         if (!user.isEnabled() || user.isLocked()) throw new SecurityException("user disabled");
         if(claims.organizationId()==null||!organizations.existsById(claims.organizationId()))
             throw new SecurityException("organization no longer exists");
-        boolean systemAdmin = isSystemAdmin(user.getId());
+        var assigned = validAssignments(user.getId());
+        boolean systemAdmin = assigned.stream().anyMatch(a -> EnterpriseRoles.systemAdministrator(a.role()));
         if (!systemAdmin && !hasOrganization(user.getId(), claims.organizationId())) {
             throw new SecurityException("organization access revoked");
         }
         return new EnterpriseIdentityContext.Identity(user.getId(), claims.organizationId(),
-                systemAdmin, isOrganizationAdmin(user.getId(), claims.organizationId()),
+                systemAdmin, assigned.stream().anyMatch(a -> Objects.equals(a.organizationId(), claims.organizationId())
+                        && a.role().getTypeCode() == EnterpriseRoles.ORG_ADMIN),
                 claims.sessionId(), claims.mfaVerified());
     }
 
@@ -93,10 +95,29 @@ public class EnterpriseAccessService {
         }catch(SecurityException ex){throw forbidden();}
     }
 
+    private record AssignedRole(Long organizationId, RoleEntity role) {}
+
+    private List<AssignedRole> validAssignments(Long userId) {
+        if (userId == null) return List.of();
+        var assignments = roleAssignments.findByUserId(userId);
+        Map<Long, RoleEntity> roleIndex = new HashMap<>();
+        roles.findAllById(assignments.stream().map(MembershipEntity::getRoleId).distinct().toList())
+                .forEach(role -> roleIndex.put(role.getId(), role));
+        return assignments.stream()
+                .filter(m -> Objects.equals(userId, m.getUserId()))
+                .filter(m -> EnterpriseRoles.appliesToAssignment(roleIndex.get(m.getRoleId()), m.getOrganizationId()))
+                .map(m -> new AssignedRole(m.getOrganizationId(), roleIndex.get(m.getRoleId())))
+                .toList();
+    }
+
+    public List<RoleEntity> rolesFor(Long userId, Long orgId) {
+        return validAssignments(userId).stream()
+                .filter(a -> orgId == null || Objects.equals(a.organizationId(), orgId))
+                .map(AssignedRole::role).distinct().toList();
+    }
+
     public List<Long> roleIds(Long userId, Long orgId) {
-        return roleAssignments.findByUserId(userId).stream()
-                .filter(m -> orgId == null || Objects.equals(m.getOrganizationId(), orgId))
-                .map(MembershipEntity::getRoleId).distinct().toList();
+        return rolesFor(userId, orgId).stream().map(RoleEntity::getId).toList();
     }
 
     public boolean hasOrganization(Long userId, Long orgId) {
@@ -104,15 +125,11 @@ public class EnterpriseAccessService {
     }
 
     public boolean isSystemAdmin(Long userId) {
-        return roleAssignments.findByUserId(userId).stream().map(MembershipEntity::getRoleId)
-                .map(roles::findById).flatMap(Optional::stream)
-                .anyMatch(r -> r.getTypeCode() == EnterpriseRoles.SYSTEM_ADMIN);
+        return rolesFor(userId, null).stream().anyMatch(EnterpriseRoles::systemAdministrator);
     }
 
     public boolean isOrganizationAdmin(Long userId, Long orgId) {
-        return roleAssignments.findByUserId(userId).stream()
-                .filter(m -> Objects.equals(m.getOrganizationId(), orgId))
-                .map(MembershipEntity::getRoleId).map(roles::findById).flatMap(Optional::stream)
+        return orgId != null && rolesFor(userId, orgId).stream()
                 .anyMatch(r -> r.getTypeCode() == EnterpriseRoles.ORG_ADMIN);
     }
 

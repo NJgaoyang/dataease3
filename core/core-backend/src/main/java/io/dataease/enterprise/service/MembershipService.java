@@ -31,10 +31,7 @@ public class MembershipService {
     }
 
     public List<RoleEntity> rolesFor(Long userId, Long orgId) {
-        return roleAssignments.findByUserId(userId).stream()
-                .filter(m -> orgId == null || Objects.equals(orgId, m.getOrganizationId()))
-                .map(MembershipEntity::getRoleId).map(roles::findById).flatMap(Optional::stream)
-                .distinct().toList();
+        return access.rolesFor(userId, orgId);
     }
 
     public List<Long> roleIds(Long userId, Long orgId) {
@@ -198,11 +195,9 @@ public class MembershipService {
 
     private void ensureRoleAssignment(Long userId, Long orgId, Long roleId, boolean bootstrap) {
         RoleEntity role = access.requireRole(roleId);
-        if (role.getTypeCode() == EnterpriseRoles.SYSTEM_ADMIN) {
-            if (!bootstrap && !EnterpriseIdentityContext.require().systemAdmin()) throw access.forbidden();
-        } else if (!Objects.equals(role.getOrganizationId(), orgId)) {
-            throw access.forbidden();
-        }
+        if (!EnterpriseRoles.appliesToAssignment(role, orgId)) throw access.forbidden();
+        if (EnterpriseRoles.systemAdministrator(role)
+                && !bootstrap && !EnterpriseIdentityContext.requireVerifiedActor().systemAdmin()) throw access.forbidden();
         if (roleAssignments.existsByUserIdAndOrganizationIdAndRoleId(userId, orgId, roleId)) return;
         MembershipEntity assignment = new MembershipEntity();
         assignment.setId(IDUtils.snowID());

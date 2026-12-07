@@ -31,7 +31,8 @@ public class QueryPolicyGuard {
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Snapshot capture(){
         var link=V3UserUtil.getLink();
-        var identity=link==null?EnterpriseIdentityContext.require():null;
+        if (V3UserUtil.getProxy().isProxy() || (link != null && EnterpriseIdentityContext.get() != null)) throw denied();
+        var identity=link==null?EnterpriseIdentityContext.requireVerifiedActor():null;
         var snapshot=new Snapshot(revision.current(),identity,link);
         requireCurrent(snapshot);
         return snapshot;
@@ -41,6 +42,9 @@ public class QueryPolicyGuard {
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireCurrent(Snapshot snapshot){
         if(snapshot==null||snapshot.revision()!=revision.current())throw stale();
+        if (V3UserUtil.getProxy().isProxy()) throw denied();
+        if (snapshot.link() == null && !Objects.equals(snapshot.identity(), EnterpriseIdentityContext.requireVerifiedActor())) throw denied();
+        if (snapshot.link() != null && EnterpriseIdentityContext.get() != null) throw denied();
         var attributes=RequestContextHolder.getRequestAttributes();
         if(!(attributes instanceof ServletRequestAttributes servlet))throw denied();
         var request=servlet.getRequest();
