@@ -42,11 +42,7 @@ public class ResourceAuthorizationService {
 
     /** Only a verified login identity may use the authenticated resource permission path. */
     private EnterpriseIdentityContext.Identity currentActor() {
-        var actor = EnterpriseIdentityContext.get();
-        if (actor == null || !actor.mfaVerified() || actor.userId() == null || actor.organizationId() == null
-                || io.dataease.permission.util.V3UserUtil.getLink() != null
-                || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()) return null;
-        return actor;
+        return EnterpriseIdentityContext.verifiedActor();
     }
 
     public boolean check(BusiPerCheckDTO request) {
@@ -158,9 +154,20 @@ public class ResourceAuthorizationService {
      * across requests. The evaluator is identical to the single-resource check.
      */
     public Map<Long, PermissionValVO> currentBusinessPermissions(BusiResourceEnum kind, Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return Map.of();
+        return businessPermissions(currentActor(), kind, ids);
+    }
+
+    /** Workspace authorization before querying the business tables. No unregistered rows for non-system users. */
+    public Map<Long, PermissionValVO> currentCatalogPermissions(BusiResourceEnum kind) {
         var actor = currentActor();
-        if (actor == null || kind == null || kind == BusiResourceEnum.MENU || ids == null || ids.isEmpty())
-            return Map.of();
+        if (actor == null || actor.systemAdmin()) return Map.of();
+        return businessPermissions(actor, kind, null);
+    }
+
+    private Map<Long, PermissionValVO> businessPermissions(EnterpriseIdentityContext.Identity actor,
+            BusiResourceEnum kind, Collection<Long> ids) {
+        if (actor == null || kind == null || kind == BusiResourceEnum.MENU) return Map.of();
         Map<Long, PermissionValVO> result = new LinkedHashMap<>();
         if (actor.systemAdmin()) {
             for (Long id : ids) {
@@ -189,7 +196,7 @@ public class ResourceAuthorizationService {
                 }
             }
         }
-        for (Long id : ids) {
+        for (Long id : ids == null ? catalog.keySet() : ids) {
             if (id == null || id <= 0 || result.containsKey(id)) continue;
             var allowed = evaluateResource(actor, kind, id, EnumSet.allOf(AuthEnum.class),
                     EnumSet.noneOf(AuthEnum.class), catalog::get,
@@ -304,7 +311,7 @@ public class ResourceAuthorizationService {
     private void registerLocked(BusiResourceCreator creator){
         if(creator==null||creator.getId()==null||StringUtils.isBlank(creator.getFlag()))throw invalid();
         String type=type(creator.getFlag());
-        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.requireVerifiedActor();
         access.requireFreshActor(actor);
         if(isRetiredMenu(type,creator.getId()))throw forbidden();
         if("menu".equals(type)&&!actor.systemAdmin())throw forbidden();
@@ -343,11 +350,14 @@ public class ResourceAuthorizationService {
     @Transactional
     public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
                                 Boolean leaf, boolean created) {
-        if (EnterpriseIdentityContext.get() == null || id == null) return;
-        // Acquire the shared mutation lock before reading prior ownership.
-        dataPolicyRevision.bump();
+        EnterpriseIdentityContext.requireVerifiedActor();
+        if (kind == null || kind == BusiResourceEnum.MENU || id == null || id <= 0) throw invalid();
+        // Never silently commit a business row without the corresponding ACL registration.
+        dataPolicyRevision.lockCurrent();
         ResourceEntity prior = resources.findByResourceTypeAndResourceId(type(kind), id).orElse(null);
-        if (prior == null && !created) return;
+        if (created == (prior != null)) throw catalogConflict();
+        // Business changes can alter query results even when ACL metadata is unchanged.
+        dataPolicyRevision.bump();
         BusiResourceCreator creator = new BusiResourceCreator();
         creator.setId(id);
         creator.setFlag(kind.name());

@@ -2,6 +2,12 @@ package io.dataease.visualization.manage;
 
 
 import com.querydsl.core.types.Projections;
+import com.querydsl.core.types.dsl.BooleanExpression;
+import com.querydsl.core.types.dsl.NumberExpression;
+import com.querydsl.jpa.JPAExpressions;
+import io.dataease.api.permissions.auth.vo.PermissionValVO;
+import io.dataease.constant.AuthEnum;
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
 import com.querydsl.core.types.dsl.Expressions;
 import com.querydsl.core.types.ExpressionUtils;
 import com.querydsl.jpa.impl.JPAQuery;
@@ -214,8 +220,12 @@ public class CoreVisualizationManage {
             visualizationInfo.setId(id);
         }
 
-        Long uid = V3UserUtil.getUid();
-        java.lang.Long oid = V3UserUtil.getUser().getOid();
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
+        Long uid = actor.userId();
+        Long oid = actor.organizationId();
+        if (dataVisualizationInfoRepository.existsById(visualizationInfo.getId())
+                || snapshotDataVisualizationInfoRepository.existsById(visualizationInfo.getId()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_version_conflict");
         visualizationInfo.setDeleteFlag(DataVisualizationConstants.DELETE_FLAG.AVAILABLE);
         visualizationInfo.setStatus(visualizationInfo.getStatus());
         visualizationInfo.setCreateBy(uid.toString());
@@ -318,23 +328,22 @@ public class CoreVisualizationManage {
             return new VisualizationResourceVO(
                     po.getId(), po.getResourceId(), po.getName(),
                     po.getType(), String.valueOf(po.getCreator()), String.valueOf(po.getLastEditor()), po.getLastEditTime(),
-                    po.getFavorite(), communityCatalog.currentPermission(
-                            BusiResourceEnum.valueOf(po.getType().toUpperCase(java.util.Locale.ROOT)),
-                            po.getResourceId()).getWeight(), po.getExtFlag(), po.getExtFlag1());
+                    po.getFavorite(), po.getWeight(), po.getExtFlag(), po.getExtFlag1());
         });
         return new PageResult<>(visualizationResourcePOPageIPage);
     }
 
 
     public Page<VisualizationResourcePO> queryVisualizationPage(int goPage, int pageSize, VisualizationWorkbranchQueryRequest request) {
-        Long uid = V3UserUtil.getUid();
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
+        if (request == null || goPage < 1 || pageSize < 1 || pageSize > 100)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        Long uid = actor.userId();
         String type = null;
         if (StringUtils.isNotBlank(request.getType())) {
-            BusiResourceEnum busiResourceEnum = BusiResourceEnum.valueOf(request.getType().toUpperCase());
-            if (ObjectUtils.isEmpty(busiResourceEnum)) {
-                DEException.throwException("type is invalid");
-            }
-            type = request.getType();
+            type = request.getType().toLowerCase(Locale.ROOT);
+            if (!Set.of("dataset", "datasource", "panel", "screen").contains(type))
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         boolean allResources = "all".equals(request.getQueryFrom());
         boolean isAsc = request.isAsc();
@@ -347,7 +356,14 @@ public class CoreVisualizationManage {
         QCoreOptRecent optRecent = QCoreOptRecent.coreOptRecent;
         QCoreStore store = QCoreStore.coreStore;
 
-        // Build three separate queries for UNION ALL logic
+        Map<BusiResourceEnum, Map<Long, PermissionValVO>> permissions = new EnumMap<>(BusiResourceEnum.class);
+        if (!actor.systemAdmin()) {
+            for (var kind : List.of(BusiResourceEnum.DATASET, BusiResourceEnum.DATASOURCE, BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN)) {
+                if (type == null || kind.name().equalsIgnoreCase(type))
+                    permissions.put(kind, communityCatalog.currentCatalogPermissions(kind));
+            }
+        }
+        // Each branch is authorized and sorted in the database before loading page windows.
         // 1. Dataset query
         JPAQuery<VisualizationResourcePO> datasetQuery = queryFactory
                 .select(Projections.bean(VisualizationResourcePO.class,
@@ -359,11 +375,11 @@ public class CoreVisualizationManage {
                         ExpressionUtils.as(Expressions.constant("dataset"), "type"),
                         dataset.createBy.castToNum(Long.class).as("creator"),
                         dataset.updateBy.castToNum(Long.class).as("lastEditor"),
-                        dataset.lastUpdateTime.as("lastEditTime"),
+                        dataset.lastUpdateTime.coalesce(0L).as("lastEditTime"),
                         ExpressionUtils.as(store.resourceId.isNotNull(), "favorite")
                 ))
                 .from(dataset)
-                .leftJoin(store).on(dataset.id.eq(store.resourceId).and(store.uid.eq(uid)))
+                .leftJoin(store).on(dataset.id.eq(store.resourceId).and(store.uid.eq(uid)).and(store.resourceType.eq(BusiResourceEnum.DATASET.getFlag())))
                 .where(dataset.nodeType.eq("dataset"));
 
         // Apply filters to dataset query
@@ -375,7 +391,10 @@ public class CoreVisualizationManage {
             datasetQuery.where(Expressions.FALSE);
         }
         if (!allResources) {
-            datasetQuery.innerJoin(optRecent).on(dataset.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)));
+            datasetQuery.where(JPAExpressions.selectOne().from(optRecent).where(
+                    dataset.id.eq(optRecent.resourceId), optRecent.uid.eq(uid),
+                    optRecent.resourceType.eq(OptConstants.OPT_RESOURCE_TYPE.DATASET),
+                    optRecent.optType.ne(OptConstants.OPT_TYPE.DELETE)).exists());
         }
 
         // 2. Datasource query
@@ -389,11 +408,11 @@ public class CoreVisualizationManage {
                         ExpressionUtils.as(Expressions.constant("datasource"), "type"),
                         datasource.createBy.castToNum(Long.class).as("creator"),
                         datasource.updateBy.as("lastEditor"),
-                        datasource.updateTime.as("lastEditTime"),
+                        datasource.updateTime.coalesce(0L).as("lastEditTime"),
                         ExpressionUtils.as(store.resourceId.isNotNull(), "favorite")
                 ))
                 .from(datasource)
-                .leftJoin(store).on(datasource.id.eq(store.resourceId).and(store.uid.eq(uid)))
+                .leftJoin(store).on(datasource.id.eq(store.resourceId).and(store.uid.eq(uid)).and(store.resourceType.eq(BusiResourceEnum.DATASOURCE.getFlag())))
                 .where(datasource.type.ne("folder"));
 
         if (StringUtils.isNotBlank(keyword)) {
@@ -403,7 +422,10 @@ public class CoreVisualizationManage {
             datasourceQuery.where(Expressions.FALSE);
         }
         if (!allResources) {
-            datasourceQuery.innerJoin(optRecent).on(datasource.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)));
+            datasourceQuery.where(JPAExpressions.selectOne().from(optRecent).where(
+                    datasource.id.eq(optRecent.resourceId), optRecent.uid.eq(uid),
+                    optRecent.resourceType.eq(OptConstants.OPT_RESOURCE_TYPE.DATASOURCE),
+                    optRecent.optType.ne(OptConstants.OPT_TYPE.DELETE)).exists());
         }
 
         // 3. Visualization query (screen/panel)
@@ -425,11 +447,12 @@ public class CoreVisualizationManage {
                                 "type"),
                         visualization.createBy.castToNum(Long.class).as("creator"),
                         visualization.updateBy.castToNum(Long.class).as("lastEditor"),
-                        visualization.updateTime.as("lastEditTime"),
+                        visualization.updateTime.coalesce(0L).as("lastEditTime"),
                         ExpressionUtils.as(store.resourceId.isNotNull(), "favorite")
                 ))
                 .from(visualization)
-                .leftJoin(store).on(visualization.id.eq(store.resourceId).and(store.uid.eq(uid)))
+                .leftJoin(store).on(visualization.id.eq(store.resourceId).and(store.uid.eq(uid)).and(visualization.type.eq("dashboard").and(store.resourceType.eq(BusiResourceEnum.PANEL.getFlag()))
+                        .or(visualization.type.eq("dataV").and(store.resourceType.eq(BusiResourceEnum.SCREEN.getFlag())))))
                 .where(visualization.deleteFlag.eq(false).or(visualization.deleteFlag.isNull()))
                 .where(visualization.nodeType.eq("leaf"), visualization.pid.ne(-1L),
                         visualization.type.in("dashboard", "dataV"));
@@ -445,55 +468,59 @@ public class CoreVisualizationManage {
             visualizationQuery.where(visualization.type.ne("dataV"));
         }
         if (!allResources) {
-            visualizationQuery.innerJoin(optRecent).on(visualization.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)));
+            visualizationQuery.where(JPAExpressions.selectOne().from(optRecent).where(
+                    visualization.id.eq(optRecent.resourceId), optRecent.uid.eq(uid),
+                    optRecent.resourceType.eq(OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION),
+                    optRecent.optType.ne(OptConstants.OPT_TYPE.DELETE)).exists());
         }
 
-        // Execute all three queries and merge results
-        List<VisualizationResourcePO> datasetResults = datasetQuery.fetch();
-        List<VisualizationResourcePO> datasourceResults = datasourceQuery.fetch();
-        List<VisualizationResourcePO> visualizationResults = visualizationQuery.fetch();
+        if (!actor.systemAdmin()) {
+            datasetQuery.where(readableIds(dataset.id, permissions.get(BusiResourceEnum.DATASET)));
+            datasourceQuery.where(readableIds(datasource.id, permissions.get(BusiResourceEnum.DATASOURCE)));
+            visualizationQuery.where(visualization.type.eq("dashboard")
+                    .and(readableIds(visualization.id, permissions.get(BusiResourceEnum.PANEL)))
+                    .or(visualization.type.eq("dataV")
+                            .and(readableIds(visualization.id, permissions.get(BusiResourceEnum.SCREEN)))));
+        }
 
-        // Merge all results
-        List<VisualizationResourcePO> allResults = new ArrayList<>();
-        allResults.addAll(datasetResults);
-        allResults.addAll(datasourceResults);
-        allResults.addAll(visualizationResults);
-        // Evaluate each business type once, not once per row or inherited folder.
-        var idsByType = allResults.stream().collect(Collectors.groupingBy(
-                row -> BusiResourceEnum.valueOf(row.getType().toUpperCase(Locale.ROOT)),
-                Collectors.mapping(VisualizationResourcePO::getResourceId, Collectors.toList())));
-        Map<BusiResourceEnum, Map<Long, io.dataease.api.permissions.auth.vo.PermissionValVO>> permissions =
-                new EnumMap<>(BusiResourceEnum.class);
-        idsByType.forEach((kind, ids) -> permissions.put(kind, communityCatalog.currentBusinessPermissions(kind, ids)));
-        allResults.removeIf(row -> {
+        List<WorkspacePageMerge.Source> sources = new ArrayList<>();
+        addWorkspaceSource(sources, datasetQuery, dataset.id, dataset.lastUpdateTime.coalesce(0L), isAsc);
+        addWorkspaceSource(sources, datasourceQuery, datasource.id, datasource.updateTime.coalesce(0L), isAsc);
+        // The projected type is sorted as panel then screen, so separate the two
+        // branches rather than relying on database-specific string collation.
+        addWorkspaceSource(sources, visualizationQuery.clone().where(visualization.type.eq("dashboard")),
+                visualization.id, visualization.updateTime.coalesce(0L), isAsc);
+        addWorkspaceSource(sources, visualizationQuery.clone().where(visualization.type.eq("dataV")),
+                visualization.id, visualization.updateTime.coalesce(0L), isAsc);
+        var pageable = PageRequest.of(goPage - 1, pageSize);
+        var page = WorkspacePageMerge.page(sources, pageable.getOffset(), pageSize, isAsc);
+        for (var row : page.rows()) {
             var kind = BusiResourceEnum.valueOf(row.getType().toUpperCase(Locale.ROOT));
-            var permission = permissions.get(kind).get(row.getResourceId());
-            return permission == null || permission.getWeight() < io.dataease.constant.AuthEnum.READ.getWeight();
-        });
-
-        // Sort by lastEditTime
-        allResults.sort((a, b) -> {
-            Long timeA = a.getLastEditTime() != null ? a.getLastEditTime() : 0L;
-            Long timeB = b.getLastEditTime() != null ? b.getLastEditTime() : 0L;
-            int order = isAsc ? timeA.compareTo(timeB) : timeB.compareTo(timeA);
-            if (order != 0) return order;
-            int typeOrder = a.getType().compareTo(b.getType());
-            return typeOrder != 0 ? typeOrder : a.getResourceId().compareTo(b.getResourceId());
-        });
-
-        // Apply pagination
-        int total = allResults.size();
-        if (total == 0) {
-            return Page.empty();
+            row.setWeight(actor.systemAdmin() ? AuthEnum.AUTH.getWeight()
+                    : permissions.get(kind).get(row.getResourceId()).getWeight());
         }
+        return new PageImpl<>(page.rows(), pageable, page.total());
+    }
 
-        long offset = (long) (goPage - 1) * pageSize;
-        if (offset >= total) return new PageImpl<>(List.of(), PageRequest.of(goPage - 1, pageSize), total);
-        int start = (int) offset;
-        int end = (int) Math.min(offset + pageSize, total);
-        List<VisualizationResourcePO> pageResults = allResults.subList(start, end);
+    private static BooleanExpression readableIds(NumberExpression<Long> id, Map<Long, PermissionValVO> permissions) {
+        if (permissions == null || permissions.isEmpty()) return Expressions.FALSE;
+        var ids = permissions.entrySet().stream()
+                .filter(entry -> entry.getValue().getWeight() >= AuthEnum.READ.getWeight())
+                .map(Map.Entry::getKey).toList();
+        BooleanExpression result = Expressions.FALSE;
+        // Bound each IN list for metadata databases with per-list parameter limits.
+        for (int offset = 0; offset < ids.size(); offset += 500)
+            result = result.or(id.in(ids.subList(offset, Math.min(offset + 500, ids.size()))));
+        return result;
+    }
 
-        return new PageImpl<>(pageResults, PageRequest.of(goPage - 1, pageSize), total);
+    private void addWorkspaceSource(List<WorkspacePageMerge.Source> sources, JPAQuery<VisualizationResourcePO> query,
+            NumberExpression<Long> id, NumberExpression<Long> time, boolean asc) {
+        Long count = query.clone().select(id.countDistinct()).fetchOne();
+        if (count == null || count == 0) return;
+        query.distinct().orderBy(asc ? time.asc() : time.desc(), id.asc());
+        sources.add(new WorkspacePageMerge.Source(count,
+                (offset, size) -> query.clone().offset(offset).limit(size).fetch()));
     }
 
     public void deleteViewLinkageFieldSnapshot(Long dvId, Long sourceViewId) {

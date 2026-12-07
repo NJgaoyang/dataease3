@@ -287,7 +287,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     result.setWatermarkInfo(watermarkInfo);
                 }
             }
-            result.setWeight(9);
+            // A public share is read-only; private copy placeholders have already
+            // passed their owner/organization guard above.
+            int weight = V3UserUtil.getLink() != null ? AuthEnum.READ.getWeight()
+                    : Objects.equals(visible.getPid(), -1L) ? AuthEnum.MANAGE.getWeight()
+                    : resourceAuthorization.currentPermission(destinationType(visible.getType()), dvId).getWeight();
+            result.setWeight(weight);
             return result;
         } else {
             DEException.throwException(Translator.get("i18n_resource_not_exists"));
@@ -899,6 +904,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<VisualizationResourceVO> findRecent(@RequestBody VisualizationWorkbranchQueryRequest request) {
+        var securitySnapshot = queryPolicy.capture();
         request.setQueryFrom("recent");
         PageResult<VisualizationResourceVO> result = coreVisualizationManage.query(1, 20, request);
         List<VisualizationResourceVO> resourceVOS = result.getRecords();
@@ -908,6 +914,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 item.setLastEditor(StringUtils.equals(item.getLastEditor(), "1") ? Translator.get("i18n_sys_admin") : item.getLastEditor());
             });
         }
+        queryPolicy.requireCurrent(securitySnapshot);
         return resourceVOS;
     }
 
