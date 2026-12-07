@@ -102,6 +102,17 @@ class VisualizationResourceStore {
         return resource;
     }
 
+    void deleteRelations(long resourceId) {
+        entityManager.flush();
+        for (Relation<?, ?> relation : RELATIONS.reversed()) {
+            for (ResourceTable<?> table : List.of(relation.published(), relation.draft())) {
+                queryFactory.delete(table.entity()).where(table.scope().apply(resourceId)).execute();
+            }
+        }
+        chartViewManege.removeThreshold(resourceId, CommonConstants.RESOURCE_TABLE.CORE);
+        chartViewManege.removeThreshold(resourceId, CommonConstants.RESOURCE_TABLE.SNAPSHOT);
+    }
+
     private void replaceRelations(long resourceId, boolean toDraft, Set<Long> chartIds) {
         List<Transfer> transfers = new ArrayList<>();
         transfers.add(toDraft

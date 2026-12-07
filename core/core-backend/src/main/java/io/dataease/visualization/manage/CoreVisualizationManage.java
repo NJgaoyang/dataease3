@@ -79,6 +79,10 @@ public class CoreVisualizationManage {
     private CoreOptRecentManage coreOptRecentManage;
     @Resource
     private VisualizationResourceStore visualizationResourceStore;
+    @Resource
+    private io.dataease.share.manage.XpackShareManage shares;
+    @Resource
+    private VisualizationStoreManage favorites;
     @Autowired
     private SnapshotCoreChartViewRepository snapshotCoreChartViewRepository;
 
@@ -167,8 +171,12 @@ public class CoreVisualizationManage {
                 });
             }
         }
-        // 删除可视化资源
+        // Remove dependents before their parent rows, within the same transaction.
+        if (delIds.isEmpty()) return;
+        shares.deleteBatchByResourceIds(delIds);
+        favorites.deleteByResourceIds(delIds);
         for (Long deletedId : delIds) {
+            visualizationResourceStore.deleteRelations(deletedId);
             communityCatalog.forgetPersisted(BusiResourceEnum.PANEL,deletedId);
             communityCatalog.forgetPersisted(BusiResourceEnum.SCREEN,deletedId);
         }

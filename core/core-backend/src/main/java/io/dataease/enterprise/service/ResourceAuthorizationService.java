@@ -26,6 +26,10 @@ public class ResourceAuthorizationService {
     private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
     @jakarta.annotation.Resource
     private CoreMenuRepository coreMenuRepository;
+    @jakarta.annotation.Resource
+    private RowPolicyRepository rowPolicies;
+    @jakarta.annotation.Resource
+    private ColumnPolicyRepository columnPolicies;
     private final ResourceRepository resources;
     private final ResourceGrantRepository grants;
     private final UserRepository users;
@@ -422,6 +426,10 @@ public class ResourceAuthorizationService {
         dataPolicyRevision.bump();
         if (id == null) return;
         String key = type(kind);
+        if (kind == BusiResourceEnum.DATASET) {
+            rowPolicies.deleteByDatasetId(id);
+            columnPolicies.deleteByDatasetId(id);
+        }
         grants.findByResourceTypeAndResourceId(key,id).forEach(grants::delete);
         resources.findByResourceTypeAndResourceId(key,id).ifPresent(resources::delete);
     }
