@@ -74,7 +74,8 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
     @Override public void checkAuth(BusiPerCheckDTO dto){authorization.require(dto);}
     @Override public void checkWriteDestination(BusiPerCheckDTO dto){
         if(dto==null||dto.getId()==null||dto.getBusiEnum()==null)throw access.forbidden();
-        var actor=EnterpriseIdentityContext.require();
+        var actor=EnterpriseIdentityContext.requireVerifiedActor();
+        access.requireFreshActor(actor);
         if(dto.getId()==0 || (Objects.equals(dto.getId(),actor.organizationId()) &&
                 resources.findByResourceTypeAndResourceId(dto.getBusiEnum().name().toLowerCase(Locale.ROOT),dto.getId()).isEmpty())){
             long menuId=switch(dto.getBusiEnum()){

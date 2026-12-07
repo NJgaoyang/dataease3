@@ -1539,12 +1539,31 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private ResourcePermissionManage resourcePermissionManage;
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<DatasetPermissionTemplate> queruDatasetPermissionTemplate(Long resourceId) {
-        return resourcePermissionManage.queruDatasetPermissionTemplate(resourceId);
+        var snapshot = queryPolicy.capture();
+        requireVisualizationPermission(resourceId, AuthEnum.MANAGE);
+        var result = resourcePermissionManage.queruDatasetPermissionTemplate(resourceId);
+        for (var template : result) {
+            resourceAuthorization.require(new io.dataease.api.permissions.auth.dto.BusiPerCheckDTO(
+                    template.getDatasetId(), BusiResourceEnum.DATASET, AuthEnum.MANAGE));
+        }
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<DatasetPermissionTemplate> queryDatasetPermissionTemplates(List<Long> datasetIds) {
-        return resourcePermissionManage.queryDatasetPermissionTemplates(datasetIds);
+        if (datasetIds == null || datasetIds.size() > 200 || datasetIds.stream().anyMatch(id -> id == null || id <= 0))
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var snapshot = queryPolicy.capture();
+        for (Long id : new LinkedHashSet<>(datasetIds)) {
+            resourceAuthorization.require(new io.dataease.api.permissions.auth.dto.BusiPerCheckDTO(
+                    id, BusiResourceEnum.DATASET, AuthEnum.MANAGE));
+        }
+        var result = resourcePermissionManage.queryDatasetPermissionTemplates(datasetIds);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 }
