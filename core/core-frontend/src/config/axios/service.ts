@@ -308,7 +308,9 @@ service.interceptors.response.use(
     // a heartbeat to complete must never be rejected by the data guard itself.
     if (
       policyRuntimeBlocked() &&
-      !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(response.config.url || '') &&
+      !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(
+        response.config.url || ''
+      ) &&
       !/^\/?login\/refresh(?:\?|$)/.test(response.config.url || '')
     ) {
       return Promise.reject(new axios.CanceledError('Data permissions changed', response.config))
