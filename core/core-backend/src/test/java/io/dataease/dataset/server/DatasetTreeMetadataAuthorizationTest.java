@@ -26,6 +26,16 @@ class DatasetTreeMetadataAuthorizationTest {
         verifyNoInteractions(data);
     }
 
+    @Test void virtualOrganizationRootCannotBeSavedOrMoved(){
+        var server=new DatasetTreeServer();
+        var request=new io.dataease.api.dataset.union.DatasetGroupInfoDTO();
+        request.setId(9L);
+        request.setPid(0L);
+        request.setOrgRoot(true);
+        assertThrows(DEException.class,()->server.save(request));
+        assertThrows(DEException.class,()->server.move(request));
+    }
+
     @Test void createCannotOverwriteExistingDatasetId(){
         var server=new DatasetTreeServer();
         var request=new io.dataease.api.dataset.union.DatasetGroupInfoDTO();

@@ -103,15 +103,20 @@ public class DatasetGroupManage {
     private Lock lock = new ReentrantLock();
 
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DatasetGroupInfoDTO save(DatasetGroupInfoDTO datasetGroupInfoDTO, boolean rename, boolean encode) throws Exception {
+        if (datasetGroupInfoDTO == null || Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())
+                || !("dataset".equals(datasetGroupInfoDTO.getNodeType()) || "folder".equals(datasetGroupInfoDTO.getNodeType())))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         try {
             boolean isCreate;
             // 用于重命名获取pid
             if (ObjectUtils.isEmpty(datasetGroupInfoDTO.getPid()) && ObjectUtils.isNotEmpty(datasetGroupInfoDTO.getId())) {
                 CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(datasetGroupInfoDTO.getId()).orElse(null);
+                if (coreDatasetGroup == null) throw missingDataset();
                 datasetGroupInfoDTO.setPid(coreDatasetGroup.getPid());
             }
+            checkMove(datasetGroupInfoDTO);
             datasetGroupInfoDTO.setUpdateBy(V3UserUtil.getUid() + "");
             datasetGroupInfoDTO.setLastUpdateTime(System.currentTimeMillis());
             if (StringUtils.equalsIgnoreCase(datasetGroupInfoDTO.getNodeType(), leafType)) {
@@ -177,7 +182,7 @@ public class DatasetGroupManage {
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerEdit(DatasetGroupInfoDTO datasetGroupInfoDTO) {
         if (Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())) {
-            return;
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         }
         CoreDatasetGroup stored=coreDatasetGroupRepository.findById(datasetGroupInfoDTO.getId())
                 .orElseThrow(DatasetGroupManage::missingDataset);
@@ -215,6 +220,8 @@ public class DatasetGroupManage {
 
     private DatasetGroupInfoDTO patchMetadata(DatasetGroupInfoDTO request,boolean move){
         if(request==null||request.getId()==null)throw missingDataset();
+        if(Boolean.TRUE.equals(request.getOrgRoot()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         var stored=coreDatasetGroupRepository.findById(request.getId()).orElseThrow(DatasetGroupManage::missingDataset);
         var candidate=BeanUtils.copyBean(new DatasetGroupInfoDTO(),stored);
         if(move){
@@ -534,7 +541,7 @@ public class DatasetGroupManage {
     }
 
     public void checkMove(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        if (Objects.equals(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid())) {
+        if (datasetGroupInfoDTO.getId()!=null && Objects.equals(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid())) {
             DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
         }
         Set<Long> seen=new HashSet<>();

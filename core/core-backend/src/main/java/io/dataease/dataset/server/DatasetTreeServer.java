@@ -60,6 +60,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasetGroupInfoDTO save(DatasetGroupInfoDTO datasetNodeDTO) throws Exception {
+        if (datasetNodeDTO == null || Boolean.TRUE.equals(datasetNodeDTO.getOrgRoot()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         if (datasetNodeDTO.getId() != null) requireDataset(datasetNodeDTO.getId(), io.dataease.constant.AuthEnum.MANAGE);
         if (datasetNodeDTO.getId() == null) {
             rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
@@ -99,6 +101,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasetNodeDTO move(DatasetGroupInfoDTO dto) throws Exception {
+        if (dto == null || dto.getId() == null || dto.getPid() == null || Boolean.TRUE.equals(dto.getOrgRoot()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         requireDataset(dto.getId(), io.dataease.constant.AuthEnum.MANAGE);
         rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
         return datasetGroupManage.move(dto);
