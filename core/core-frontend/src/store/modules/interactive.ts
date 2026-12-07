@@ -1,3 +1,4 @@
+import { captureAuthScope } from '@/utils/authSessionScope'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import { defineStore } from 'pinia'
 import { store } from '@/store'
@@ -21,15 +22,18 @@ export interface InnerInteractive {
 
 interface InteractiveState {
   data: Record<number, InnerInteractive>
+  generation: number
 }
 
 const apiMap = [queryTreeApi, queryTreeApi, getDatasetTree, listDatasources]
 
 const busiFlagMap = ['dashboard', 'dataV', 'dataset', 'datasource']
+let sessionCurrent: (() => boolean) | undefined
 
 export const interactiveStore = defineStore('interactive', {
   state: (): InteractiveState => ({
-    data: {}
+    data: {},
+    generation: 0
   }),
   getters: {
     getPanel(): InnerInteractive {
@@ -44,11 +48,20 @@ export const interactiveStore = defineStore('interactive', {
     getDatasource(): InnerInteractive {
       return this.data[3]
     },
-    getData(): InteractiveState {
+    getData(): Record<number, InnerInteractive> {
       return this.data
     }
   },
   actions: {
+    bindSession(isCurrent: () => boolean) {
+      if (!sessionCurrent?.()) {
+        this.clear()
+        sessionCurrent = captureAuthScope()
+      }
+      const scope = sessionCurrent
+      const generation = this.generation
+      return () => isCurrent() && scope() && generation === this.generation
+    },
     async setInteractive(
       param: BusiTreeRequest,
       resParam?: object,
@@ -56,7 +69,9 @@ export const interactiveStore = defineStore('interactive', {
       queryRequest?: QueryRequest
     ) {
       if (!isCurrent()) return
+      isCurrent = this.bindSession(isCurrent)
       const flag = busiFlagMap.findIndex(item => item === param.busiFlag)
+      if (flag < 0) return
       if (!hasMenuAuth(flag) && !window.DataEaseBi && !appStore.getIsIframe) {
         const tempData: InnerInteractive = {
           rootManage: false,
@@ -94,6 +109,7 @@ export const interactiveStore = defineStore('interactive', {
     },
     async initInteractive(refresh?: boolean, isCurrent: () => boolean = () => true) {
       if (!isCurrent()) return
+      isCurrent = this.bindSession(isCurrent)
       if (refresh) {
         await this.loadBusiInteractive(isCurrent)
         return
@@ -112,6 +128,7 @@ export const interactiveStore = defineStore('interactive', {
     },
     async loadBusiInteractive(isCurrent: () => boolean = () => true) {
       if (!isCurrent()) return
+      isCurrent = this.bindSession(isCurrent)
       const param = {}
       for (let i = 0; i < busiFlagMap.length; i++) {
         const key = busiFlagMap[i]
@@ -131,6 +148,7 @@ export const interactiveStore = defineStore('interactive', {
       }
     },
     clear() {
+      this.generation++
       this.data = {}
       wsCache.set('panel-weight', {})
       wsCache.set('screen-weight', {})

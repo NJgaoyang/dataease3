@@ -111,7 +111,7 @@ export const configHandler = config => {
               return
             }
             if (res?.data?.token) {
-              userStore.setToken(res.data.token)
+              userStore.setToken(res.data.token, true)
               onPolicyTokenRotated(flight.token, res.data.token)
               userStore.setExp(res.data.exp)
               userStore.setTime(Date.now())

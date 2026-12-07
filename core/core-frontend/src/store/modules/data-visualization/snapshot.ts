@@ -1,4 +1,5 @@
 import { defineStore, storeToRefs } from 'pinia'
+import { captureAuthScope } from '@/utils/authSessionScope'
 import { markRaw } from 'vue'
 import { store } from '../../index'
 import { dvMainStoreWithOut } from './dvMain'
@@ -98,6 +99,12 @@ const currentDraftSnapshot = cacheViewIdInfo => {
   }
 }
 
+// Bind the editable model to its original login; a stale editor must not
+// save or discard a draft in another user/organization namespace.
+let draftOwner: (() => boolean) | undefined
+const persistOwnedDraft: typeof queueCanvasDraft = snapshot =>
+  !!draftOwner?.() && queueCanvasDraft(snapshot)
+
 // 存储快照结构 {componentData:[],canvasStyleData:{},canvasViewInfo:{}}
 export const snapshotStore = defineStore('snapshot', {
   state: () => {
@@ -120,6 +127,7 @@ export const snapshotStore = defineStore('snapshot', {
     initSnapShot() {
       // 切换资源前提交已排队的草稿；任务持有原资源 ID，不跟随新画布变化。
       void flushCanvasDraft()
+      draftOwner = captureAuthScope()
       this.snapshotDisableTime = 1
       this.styleChangeTimes = -1
       this.cacheStyleChangeTimes = 0
@@ -143,7 +151,7 @@ export const snapshotStore = defineStore('snapshot', {
       if (!this.snapshotCacheTimes) return true
       if (!dataPrepareState.value) return false
       // Do not alter history, undo/redo suppression, or the dirty counter.
-      return queueCanvasDraft(currentDraftSnapshot(this.cacheViewIdInfo))
+      return persistOwnedDraft(currentDraftSnapshot(this.cacheViewIdInfo))
     },
     recordSnapshotCacheToMobile(type, component = curComponent.value, otherComponent = null) {
       if (mobileInPc.value && component) {
@@ -188,7 +196,7 @@ export const snapshotStore = defineStore('snapshot', {
         componentSnapshot.dvInfo.dataState = dvInfo.value.dataState
         componentSnapshot.dvInfo.contentId = dvInfo.value.contentId
         // 历史模型不可变，可直接用于草稿；发布到画布的副本会重新挂入临时素材包。
-        queueCanvasDraft({
+        persistOwnedDraft({
           ...this.snapshotData[this.snapshotIndex],
           dvInfo: { ...componentSnapshot.dvInfo }
         })
@@ -207,7 +215,7 @@ export const snapshotStore = defineStore('snapshot', {
         snapshotInfo.dvInfo.pid = dvInfo.value.pid
         snapshotInfo.dvInfo.dataState = dvInfo.value.dataState
         snapshotInfo.dvInfo.contentId = dvInfo.value.contentId
-        queueCanvasDraft({
+        persistOwnedDraft({
           ...this.snapshotData[this.snapshotIndex],
           dvInfo: { ...snapshotInfo.dvInfo }
         })
@@ -299,6 +307,7 @@ export const snapshotStore = defineStore('snapshot', {
       this.snapshotCacheTimes = 0
     },
     clearCanvasDraft(resourceId = dvInfo.value.id) {
+      if (!draftOwner?.()) return Promise.resolve()
       if (String(resourceId) === String(dvInfo.value.id)) {
         this.snapshotCacheTimes = 0
       }
@@ -346,7 +355,7 @@ export const snapshotStore = defineStore('snapshot', {
         // 清理缓存计数器
         this.snapshotCacheTimes = 0
         if (this.styleChangeTimes > 0) {
-          queueCanvasDraft(newSnapshot)
+          persistOwnedDraft(newSnapshot)
         }
       }
     }

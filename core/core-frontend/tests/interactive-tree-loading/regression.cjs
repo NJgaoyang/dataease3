@@ -17,6 +17,7 @@ const code = ts.transpileModule(
 const setup = ({ allowed = true, embedded = false, iframe = false } = {}) => {
   const requests = []
   const cache = new Map()
+  let session = 1
   const instance = pinia.createPinia()
   const request = param =>
     new Promise((resolve, reject) => requests.push({ param, resolve, reject }))
@@ -31,7 +32,14 @@ const setup = ({ allowed = true, embedded = false, iframe = false } = {}) => {
     '@/api/datasource': { listDatasources: request },
     '@/store/modules/permission': { pathValid: () => allowed },
     '@/hooks/web/useCache': { useCache: () => ({ wsCache: { set: (k, v) => cache.set(k, v) } }) },
-    '@/store/modules/app': { useAppStoreWithOut: () => ({ getIsIframe: iframe }) }
+    '@/store/modules/app': { useAppStoreWithOut: () => ({ getIsIframe: iframe }) },
+    '@/store/modules/user': { useUserStoreWithOut: () => ({}) },
+    '@/utils/authSessionScope': {
+      captureAuthScope: () => {
+        const captured = session
+        return () => captured === session
+      }
+    }
   }
   const exports = {}
   vm.runInNewContext(code, {
@@ -42,7 +50,7 @@ const setup = ({ allowed = true, embedded = false, iframe = false } = {}) => {
       return modules[id]
     }
   })
-  return { store: exports.interactiveStore(instance), requests, cache }
+  return { store: exports.interactiveStore(instance), requests, cache, switchSession: () => session++ }
 }
 
 test('starts all four requests before any resolves and waits for the slowest', async () => {
@@ -158,6 +166,19 @@ test('already invalidated initialization and direct updates have no side effects
   assert.equal(requests.length, 0)
   assert.equal(Object.keys(store.data).length, 0)
   assert.equal(cache.size, 0)
+})
+
+test('direct tree responses cannot restore data after switching login', async () => {
+  const { store, requests, cache, switchSession } = setup()
+  const old = store.setInteractive({ busiFlag: 'dashboard' })
+  switchSession()
+  const current = store.setInteractive({ busiFlag: 'dashboard' })
+  requests[1].resolve(tree('new'))
+  await current
+  requests[0].resolve(tree('old'))
+  await old
+  assert.equal(store.data[0].treeNodes[0].children[0].id, 'new')
+  assert.equal(cache.get('panel-weight').old, undefined)
 })
 
 const setupMobileInitialization = interactiveStore => {

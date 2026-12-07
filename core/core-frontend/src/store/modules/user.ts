@@ -1,3 +1,4 @@
+import { captureAuthScope, invalidateAuthSession, updateAuthSessionToken } from '@/utils/authSessionScope'
 import { clearConfigRequestCaches } from '@/utils/configRequestCache'
 import { clearResourceImages } from '@/utils/resourceImageCache'
 import { clearBindings } from '@/utils/platformBinding'
@@ -81,11 +82,13 @@ export const userStore = defineStore('user', {
   },
   actions: {
     async setUser() {
+      const isCurrent = captureAuthScope()
       const user = await import('@/api/user')
       const res = await user.userInfo()
       const data = res.data
       const locale = useLocaleStoreWithOut()
       const localeMap = await locale.getLocaleMap
+      if (!isCurrent()) return
       data.language = resolveLocale(
         [data.language, wsCache.get('user.language'), ...getBrowserLanguages()],
         localeMap.map(item => item.lang)
@@ -114,7 +117,8 @@ export const userStore = defineStore('user', {
         window.location.reload()
       }
     },
-    setToken(token: string) {
+    setToken(token: string, rotation = false) {
+      updateAuthSessionToken(wsCache.get('user.token'), token, rotation)
       wsCache.set('user.token', token)
       this.token = token
     },
@@ -155,6 +159,9 @@ export const userStore = defineStore('user', {
       locale.setLang(language)
     },
     clear() {
+      invalidateAuthSession()
+      wsCache.set('panel-weight', {})
+      wsCache.set('screen-weight', {})
       clearConfigRequestCaches()
       clearBindings()
       clearResourceImages()

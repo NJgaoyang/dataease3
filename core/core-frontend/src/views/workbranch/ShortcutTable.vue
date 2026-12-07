@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { captureAuthScope } from '@/utils/authSessionScope'
 import icon_collection_outlined from '@/assets/svg/icon_collection_outlined.svg'
 import visualStar from '@/assets/svg/visual-star.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
@@ -151,8 +152,7 @@ const loadTableData = () => {
   loading.value = true
   const queryType = activeCommand.value === 'all_types' ? '' : activeCommand.value
   const generation = ++loadGeneration
-  const uid = userStore.getUid
-  const oid = userStore.getOid
+  const isCurrent = captureAuthScope()
   state.tableData = []
   const all = activeName.value === 'all'
   return shortcutOption
@@ -163,14 +163,13 @@ const loadTableData = () => {
       ...(all ? { page: allPage.value } : {})
     })
     .then(res => {
-      if (generation !== loadGeneration || uid !== userStore.getUid || oid !== userStore.getOid)
-        return
+      if (generation !== loadGeneration || !isCurrent()) return
       const records = all ? res.data?.records : res.data
       state.tableData = (records || []).filter(row => row.type !== 'spreadsheet')
       if (all) allTotal.value = res.data?.total || 0
     })
     .finally(() => {
-      if (generation === loadGeneration) {
+      if (generation === loadGeneration && isCurrent()) {
         imgType.value = getEmptyImg()
         emptyDesc.value = getEmptyDesc()
         loading.value = false
