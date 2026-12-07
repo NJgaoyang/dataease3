@@ -18,7 +18,6 @@ import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.result.PageResult;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
@@ -29,7 +28,6 @@ import io.dataease.share.dao.ext.po.XpackSharePO;
 import io.dataease.share.util.LinkTokenUtil;
 import io.dataease.system.manage.SysParameterManage;
 import io.dataease.utils.CommonBeanFactory;
-import io.dataease.utils.CommunityUtils;
 import io.dataease.utils.IDUtils;
 import io.dataease.utils.RsaUtils;
 import io.dataease.utils.ServletUtils;
@@ -245,7 +243,7 @@ public class XpackShareManage {
 
 
     public Page<XpackSharePO> querySharePage(int goPage, int pageSize, VisualizationWorkbranchQueryRequest request) {
-        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.require();
+        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
         Long uid = actor.userId();
         if(request==null||goPage<1||pageSize<1||pageSize>200)
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
@@ -285,17 +283,6 @@ public class XpackShareManage {
             query.where(dataVisualizationInfo.name.like("%" + request.getKeyword() + "%"));
         }
 
-        if (CommunityUtils.isCommunityMode()) {
-            if (StringUtils.isNotBlank(request.getType())) {
-                int rtId = BusiResourceEnum.valueOf(request.getType().toUpperCase()).getFlag();
-                query.where(CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, rtId));
-            } else {
-                query.where(
-                        CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, BusiResourceEnum.PANEL.getFlag())
-                                .and(CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, BusiResourceEnum.SCREEN.getFlag()))
-                );
-            }
-        }
         query.orderBy(request.isAsc() ? xpackShare.time.asc() : xpackShare.time.desc(),xpackShare.id.asc());
         Pageable pageable = PageRequest.of(goPage - 1, pageSize);
         // Filter revoked permissions before counting or returning share metadata.
@@ -320,7 +307,6 @@ public class XpackShareManage {
         };
     }
 
-    @XpackInteract(value = "perFilterShareManage", recursion = true, invalid = true)
     public PageResult<XpackShareGridVO> query(int pageNum, int pageSize, VisualizationWorkbranchQueryRequest request) {
         Page<XpackSharePO> poiPage = proxy().querySharePage(pageNum, pageSize, request);
         List<XpackShareGridVO> vos = proxy().formatResult(poiPage.getContent());
@@ -476,12 +462,13 @@ public class XpackShareManage {
     }
 
     public Map<String, String> queryRelationByUserId(Long uid) {
-        Long currentUid = V3UserUtil.getUid();
-        if (V3UserUtil.getLink() != null || currentUid == null || !Objects.equals(uid, currentUid)) {
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        Long currentUid = actor.userId();
+        if (!Objects.equals(uid, currentUid)) {
             DEException.throwException(io.dataease.result.ResultCode.PERMISSION_NO_ACCESS.code(),
                     Translator.get("i18n_share_operation_denied"));
         }
-        Long currentOid = V3UserUtil.getUser().getOid();
+        Long currentOid = actor.organizationId();
         Specification<XpackShare> xpackShareSpec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("creator"), currentUid));

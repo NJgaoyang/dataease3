@@ -13,6 +13,7 @@ import { tryShowLoading, tryHideLoading } from '@/utils/loading'
 import { isErrorToastRecentlyShown, markErrorToastShown } from '@/utils/errorToastDedupe'
 import qs from 'qs'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
+import { useUserStoreWithOut } from '@/store/modules/user'
 import { useEmbedded } from '@/store/modules/embedded'
 import { useLinkStoreWithOut } from '@/store/modules/link'
 import { config } from './config'
@@ -295,7 +296,10 @@ service.interceptors.response.use(
     const revision = response.headers['x-de-data-policy-revision']
     if (
       typeof revision === 'string' &&
-      !response.config.url?.includes('/community/query-policy/')
+      !response.config.url?.includes('/community/query-policy/') &&
+      !/^\/?(?:menu\/query|dataVisualization\/interactiveTree|user\/info)(?:\?|$)/.test(
+        response.config.url || ''
+      )
     ) {
       const scope = response.headers['x-de-data-policy-scope']
       if (!observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined)) {
@@ -397,6 +401,7 @@ const rejectBusinessResponse = async (
       if (!(await preserveEditorDraft())) return Promise.reject(failure)
       if (obsoleteUserRequest(response.config)) return Promise.reject(failure)
       clearCache()
+      useUserStoreWithOut().clear()
       let queryRedirectPath = '/workbranch/index'
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
@@ -552,6 +557,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     if (!(await preserveEditorDraft())) return Promise.reject(normalized)
     if (obsoleteUserRequest(error.config)) return Promise.reject(normalized)
     clearCache()
+    useUserStoreWithOut().clear()
     if (!(userToken && inPlatformClient)) {
       const flag = header.get('DE-GATEWAY-FLAG') || 'Invalid%20token'
       localStorage.setItem('DE-GATEWAY-FLAG', flag.toString())
@@ -579,6 +585,9 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     }
   }
   if (forbiddenFailure) {
+    if (!isLink() && wsCache.get('user.token')) {
+      window.dispatchEvent(new Event('de-permission-invalidated'))
+    }
     if (header.get('DE-FORBIDDEN-FLAG') === 'Resource not exist' || reason === 'NOT_FOUND') {
       // 资源不存在（已删除）：直接错误提示，不弹权限框
       ElMessage({

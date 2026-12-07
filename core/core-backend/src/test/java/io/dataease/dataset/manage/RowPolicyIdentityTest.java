@@ -11,6 +11,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RowPolicyIdentityTest {
     private final PermissionManage permissions = new PermissionManage();
+    @org.junit.jupiter.api.BeforeEach void initCatalog() {
+        var repository = org.mockito.Mockito.mock(io.dataease.enterprise.repository.ResourceRepository.class);
+        var dataset = new io.dataease.enterprise.domain.ResourceEntity();
+        dataset.setLeaf(true);
+        dataset.setOrganizationId(1L);
+        org.mockito.Mockito.when(repository.findByResourceTypeAndResourceId("dataset",7L))
+                .thenReturn(java.util.Optional.of(dataset));
+        org.springframework.test.util.ReflectionTestUtils.setField(permissions,"resourceCatalog",repository);
+    }
+
 
     @AfterEach void cleanup() {
         EnterpriseIdentityContext.clear();

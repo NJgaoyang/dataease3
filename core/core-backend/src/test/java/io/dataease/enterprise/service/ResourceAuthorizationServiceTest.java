@@ -600,6 +600,7 @@ class ResourceAuthorizationServiceTest {
         child.setOwnerId(100L);
         when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(parent));
         when(resources.findByResourceTypeAndResourceId("dataset",201L)).thenReturn(Optional.of(child));
+        when(resources.findByResourceTypeAndParentResourceId("dataset",200L)).thenReturn(List.of(child));
         java.util.function.Function<Long,List<Long>> children=id->id==200L?List.of(201L):List.of();
         org.junit.jupiter.api.Assertions.assertDoesNotThrow(()->service.requireDeleteSubtree(BusiResourceEnum.DATASET,200L,children));
         child.setOrganizationId(11L);

@@ -425,9 +425,11 @@ public class DatasetDataManage {
         }
     }
 
-    public Long getDatasetTotal(DatasetGroupInfoDTO datasetGroupInfoDTO, String s, ChartExtRequest request) throws Exception {
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, request);
-        return countQuery(datasetGroupInfoDTO, s, sqlMap);
+    /** Count the already-authorized export SQL with the same bindings used by its page queries. */
+    public Long countExportRows(DatasetGroupInfoDTO storedDataset, String sql, Map<String, Object> compiled) throws Exception {
+        if (storedDataset == null || storedDataset.getId() == null || StringUtils.isBlank(sql) || compiled == null)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        return countQuery(storedDataset, sql, compiled);
     }
 
     private Long countQuery(DatasetGroupInfoDTO datasetGroupInfoDTO, String s, Map<String, Object> sqlMap) throws Exception {

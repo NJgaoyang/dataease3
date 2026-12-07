@@ -190,7 +190,9 @@ const setupMobileInitialization = interactiveStore => {
   const menus = []
   const permission = { ready: false, routes: [] }
   const context = {
-    interactiveStore,
+    interactiveStore: interactiveStore,
+    captureAuthScope: () => () => true,
+    window: { addEventListener: () => {} },
     getRoleRouters: () => new Promise((resolve, reject) => menus.push({ resolve, reject })),
     permissionStore: {
       get getIsAddRouters() {
@@ -199,6 +201,7 @@ const setupMobileInitialization = interactiveStore => {
       generateRoutes: async routes => {
         permission.routes = routes
       },
+      clear: () => { permission.ready = false; permission.routes = [] },
       setIsAddRouters: value => {
         permission.ready = value
       }
@@ -298,4 +301,73 @@ test('failed current initialization can retry and complete normally', async () =
   resolveTrees(requests[1], 'retry-')
   await retry
   assert.equal(mobile.permission.ready, true)
+})
+
+test('later tree request wins in the same session', async () => {
+  const { store, requests } = setup()
+  const first = store.setInteractive({ busiFlag: 'dashboard' })
+  const second = store.setInteractive({ busiFlag: 'dashboard' })
+  requests[1].resolve(tree('new'))
+  await second
+  requests[0].resolve(tree('old'))
+  await first
+  assert.equal(store.data[0].treeNodes[0].children[0].id, 'new')
+})
+
+test('missing batch result clears previous permission instead of retaining it', async () => {
+  const { store, requests, cache } = setup()
+  await store.setInteractive({ busiFlag: 'dashboard' }, tree('old'))
+  const loading = store.initInteractive(true)
+  requests[0].resolve({ dataset: tree('dataset') })
+  await loading
+  assert.equal(store.data[0].menuAuth, false)
+  assert.equal(Object.keys(cache.get('panel-weight')).length, 0)
+  assert.equal(store.data[2].menuAuth, true)
+})
+
+test('batch response cannot overwrite a later direct tree request', async () => {
+  const { store, requests } = setup()
+  const batch = store.initInteractive(true)
+  const direct = store.setInteractive({ busiFlag: 'dashboard' })
+  requests[1].resolve(tree('new'))
+  await direct
+  requests[0].resolve(Object.fromEntries(flags.map(flag => [flag, tree('stale-' + flag)])))
+  await batch
+  assert.equal(store.data[0].treeNodes[0].children[0].id, 'new')
+})
+
+test('permission directives hide revoked buttons and restore only after a current grant', async () => {
+  const vue = require('vue')
+  const state = vue.reactive({ getData: {} })
+  const exports = {}
+  const directive = ts.transpileModule(
+    fs.readFileSync(path.resolve(__dirname, '../../src/directive/Permission/index.ts'), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }
+  ).outputText
+  vm.runInNewContext(directive, {
+    exports,
+    require: id => id === 'vue' ? vue : { interactiveStoreWithOut: () => state }
+  })
+  let display = 'inline-flex'
+  let priority = ''
+  const element = { style: {
+    getPropertyValue: () => display,
+    getPropertyPriority: () => priority,
+    setProperty: (_, value, nextPriority) => { display = value; priority = nextPriority }
+  } }
+  const binding = { value: ['panel'] }
+  exports.checkPermission.mounted(element, binding)
+  assert.equal(display, 'none')
+  state.getData = { 0: { menuAuth: true, anyManage: true } }
+  await vue.nextTick()
+  assert.equal(display, 'inline-flex')
+  state.getData = { 0: { menuAuth: true, anyManage: false } }
+  await vue.nextTick()
+  assert.equal(display, 'none')
+  exports.checkPermission.updated(element, { value: ['unknown'] })
+  state.getData = { 0: { menuAuth: true, anyManage: true } }
+  await vue.nextTick()
+  assert.equal(display, 'none')
+  exports.checkPermission.unmounted(element)
+  assert.equal(display, 'inline-flex')
 })

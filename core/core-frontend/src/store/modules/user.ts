@@ -86,6 +86,24 @@ export const userStore = defineStore('user', {
     }
   },
   actions: {
+    clearRoleFlags() {
+      this.systemAdmin = false
+      this.orgAdmin = false
+      wsCache.delete('user.systemAdmin')
+      wsCache.delete('user.orgAdmin')
+    },
+    async refreshRoleFlags(isCurrent: () => boolean) {
+      const { userInfo } = await import('@/api/user')
+      const { data } = await userInfo()
+      if (!isCurrent()) return
+      if (String(data?.id) !== String(this.uid) || String(data?.oid) !== String(this.oid)) {
+        throw new Error('Permission identity changed')
+      }
+      this.systemAdmin = !!data.systemAdmin
+      this.orgAdmin = !!data.orgAdmin
+      wsCache.set('user.systemAdmin', this.systemAdmin)
+      wsCache.set('user.orgAdmin', this.orgAdmin)
+    },
     async setUser() {
       const isCurrent = captureAuthScope()
       const user = await import('@/api/user')
@@ -125,6 +143,11 @@ export const userStore = defineStore('user', {
       }
     },
     setToken(token: string, rotation = false) {
+      if (!rotation && wsCache.get('user.token') !== token) {
+        this.systemAdmin = false
+        this.orgAdmin = false
+        window.dispatchEvent(new Event('de-permission-invalidated'))
+      }
       updateAuthSessionToken(wsCache.get('user.token'), token, rotation)
       wsCache.set('user.token', token)
       this.token = token
@@ -147,6 +170,11 @@ export const userStore = defineStore('user', {
       this.name = name
     },
     setOid(oid: string) {
+      if (wsCache.get('user.oid') !== oid) {
+        this.systemAdmin = false
+        this.orgAdmin = false
+        window.dispatchEvent(new Event('de-permission-invalidated'))
+      }
       updateAuthSessionIdentity(wsCache.get('user.oid'), oid)
       wsCache.set('user.oid', oid)
       this.oid = oid
@@ -169,6 +197,7 @@ export const userStore = defineStore('user', {
     },
     clear() {
       invalidateAuthSession()
+      window.dispatchEvent(new Event('de-permission-invalidated'))
       wsCache.set('panel-weight', {})
       wsCache.set('screen-weight', {})
       clearConfigRequestCaches()

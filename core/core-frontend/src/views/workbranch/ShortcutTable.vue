@@ -18,17 +18,17 @@ import { useRouter } from 'vue-router_2'
 import dayjs from 'dayjs'
 import { shortcutOption } from './ShortcutOption'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
+import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { storeApi } from '@/api/visualization/dataVisualization'
 import { useCache } from '@/hooks/web/useCache'
-import { useUserStoreWithOut } from '@/store/modules/user'
 import ShareGrid from '@/views/share/share/ShareGrid.vue'
 import ShareHandler from '@/views/share/share/ShareHandler.vue'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useEmbedded } from '@/store/modules/embedded'
-const userStore = useUserStoreWithOut()
 const { resolve } = useRouter()
 const { t } = useI18n()
 const interactiveStore = interactiveStoreWithOut()
+const permissionStore = usePermissionStoreWithOut()
 const { wsCache } = useCache()
 const appStore = useAppStoreWithOut()
 const embeddedStore = useEmbedded()
@@ -89,7 +89,7 @@ const handleClick = (ele: TabsPaneContext) => {
     shortcutOption.setBusiFlag(ele.paneName)
     state.curTypeList = shortcutOption
       .getBusiList()
-      .filter(busi => busi === 'all_types' || busiAuthList.includes(busi))
+      .filter(busi => busi === 'all_types' || busiAuthList.value.includes(busi))
     if (!state.curTypeList.includes(activeCommand.value)) {
       activeCommand.value = 'all_types'
     }
@@ -100,17 +100,11 @@ const handleClick = (ele: TabsPaneContext) => {
 const getBusiListWithPermission = () => {
   const baseFlagList = ['panel', 'screen', 'dataset', 'datasource']
   const busiFlagList = []
-  if (userStore.getSystemAdmin || userStore.getOrgAdmin) {
-    return baseFlagList
-  }
   for (const key in busiDataMap.value) {
     if (busiDataMap.value[key].menuAuth) {
       busiFlagList.push(baseFlagList[parseInt(key)])
     }
   }
-  baseTablePaneList.value[0].disabled = !busiFlagList?.length
-  baseTablePaneList.value[1].disabled = !busiFlagList?.length
-  baseTablePaneList.value[2].disabled = !busiFlagList?.length
   return busiFlagList
 }
 const triggerFilterPanel = () => {
@@ -152,7 +146,9 @@ const loadTableData = () => {
   loading.value = true
   const queryType = activeCommand.value === 'all_types' ? '' : activeCommand.value
   const generation = ++loadGeneration
-  const isCurrent = captureAuthScope()
+  const permissionGeneration = interactiveStore.generation
+  const scopeCurrent = captureAuthScope()
+  const isCurrent = () => scopeCurrent() && permissionGeneration === interactiveStore.generation
   state.tableData = []
   const all = activeName.value === 'all'
   return shortcutOption
@@ -190,10 +186,32 @@ const loadedDataFilling = data => {
   dfTablePaneList.value.push(data)
 }
 
-const busiAuthList = getBusiListWithPermission()
+const busiAuthList = computed(getBusiListWithPermission)
+
+watch(
+  () => [
+    interactiveStore.generation,
+    permissionStore.getIsAddRouters,
+    busiAuthList.value.join(',')
+  ],
+  () => {
+    ++loadGeneration
+    state.tableData = []
+    allTotal.value = 0
+    if (!permissionStore.getIsAddRouters || !busiAuthList.value.length) return
+    if (['all', 'recent', 'store'].includes(activeName.value)) {
+      state.curTypeList = shortcutOption
+        .getBusiList()
+        .filter(busi => busi === 'all_types' || busiAuthList.value.includes(busi))
+      if (!state.curTypeList.includes(activeCommand.value)) activeCommand.value = 'all_types'
+      allPage.value = 1
+      void loadTableData()
+    }
+  }
+)
 
 const tablePaneList = computed(() => {
-  const list = cloneDeep(!!busiAuthList.length ? baseTablePaneList.value : [])
+  const list = cloneDeep(!!busiAuthList.value.length ? baseTablePaneList.value : [])
   for (const valueElement of dfTablePaneList.value) {
     list.push(valueElement)
   }
@@ -213,7 +231,7 @@ watch(
 )
 
 onMounted(() => {
-  !!busiAuthList.length &&
+  !!busiAuthList.value.length &&
     handleClick({
       paneName: 'all',
       uid: 0,

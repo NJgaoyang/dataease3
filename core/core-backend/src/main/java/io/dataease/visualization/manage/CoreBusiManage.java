@@ -25,10 +25,15 @@ public class CoreBusiManage {
     private DatasetGroupManage datasetGroupManage;
 
     public Map<String, List<BusiNodeVO>> interactiveTree(Map<String, BusiNodeRequest> requestMap) {
+        if (requestMap == null || requestMap.size() > 4)
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         Map<String, List<BusiNodeVO>> result = new HashMap<>();
         for (Map.Entry<String, BusiNodeRequest> entry : requestMap.entrySet()) {
             BusiNodeRequest busiNodeRequest = entry.getValue();
             String key = entry.getKey();
+            if (busiNodeRequest == null || !java.util.Set.of("datasource","dataset","dashboard","dataV").contains(key)
+                    || !key.equals(busiNodeRequest.getBusiFlag()))
+                throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
             if (StringUtils.equalsIgnoreCase(key, "datasource")) {
                 result.put(key, dataSourceManage.tree(busiNodeRequest));
             } else if (StringUtils.equalsIgnoreCase(key, "dataset")) {

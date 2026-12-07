@@ -32,6 +32,7 @@ const fixture = () => {
   let dispose
   const c = {
     ref: value => ({ value }),
+    watch: () => undefined,
     defaultNode: { id: '', name: '', weight: 0 },
     debounce,
     AbortController,

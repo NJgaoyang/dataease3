@@ -17,10 +17,15 @@ public class MenuServer implements MenuApi {
 
     @Resource
     private MenuManage menuManage;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
 
     @Override
     public List<MenuVO> query() {
+        var snapshot = queryPolicy.capture();
         List<CoreMenu> coreMenus = menuManage.coreMenus();
-        return menuManage.query(new ArrayList<>(coreMenus));
+        var result = menuManage.query(new ArrayList<>(coreMenus));
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 }

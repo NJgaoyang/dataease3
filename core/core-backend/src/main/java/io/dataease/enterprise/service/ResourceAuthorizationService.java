@@ -392,6 +392,13 @@ public class ResourceAuthorizationService {
         entity.setUpdatedAt(System.currentTimeMillis());resources.save(entity);
     }
 
+    /** Serialize dependency-changing writes with resource deletion and policy changes. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void lockBusinessMutation() {
+        dataPolicyRevision.lockCurrent();
+        access.requireFreshActor(EnterpriseIdentityContext.requireVerifiedActor());
+    }
+
     /**
      * Called only from the business persistence layer, after endpoint authorization.
      * Never claim an existing, unregistered legacy resource for its current editor.
@@ -462,6 +469,9 @@ public class ResourceAuthorizationService {
             require(new BusiPerCheckDTO(entry.id(),kind,AuthEnum.MANAGE));
             List<Long> children=businessChildren.apply(entry.id());
             if(children==null||children.size()>10000||pending.size()+children.size()>10000)throw invalid();
+            var catalogChildren = resources.findByResourceTypeAndParentResourceId(key,entry.id()).stream()
+                    .map(ResourceEntity::getResourceId).collect(java.util.stream.Collectors.toSet());
+            if (!catalogChildren.equals(new HashSet<>(children))) throw catalogConflict();
             for(Long child:children)pending.addLast(new Entry(child,entry.id()));
         }
     }
@@ -805,13 +815,12 @@ public class ResourceAuthorizationService {
     }
 
     private boolean canAuthorize(String type,Long resourceId){
-        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
-        if(resourceId==null)return false;
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.verifiedActor();
+        if(actor==null||resourceId==null)return false;
         BusiResourceEnum resourceType;
         try{resourceType=BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT));}
         catch(IllegalArgumentException | NullPointerException e){return false;}
         if(isRetiredMenu(type(resourceType),resourceId))return false;
-        if(actor.systemAdmin())return resources.findByResourceTypeAndResourceId(type(resourceType),resourceId).isPresent();
         return check(new BusiPerCheckDTO(resourceId,resourceType,AuthEnum.AUTH));
     }
 

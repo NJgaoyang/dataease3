@@ -67,7 +67,9 @@ class AdministratorDataPolicyTest {
     @Test
     void systemAdminExemptionRemainsGlobalAndOrdinaryUserIsNotExempt() {
         login(true, false);
+        when(resources.findByResourceTypeAndResourceId("dataset", 201L)).thenReturn(Optional.of(dataset(11L)));
         assertTrue(DataPolicySubject.resolve(null).bypassesDataRestrictions(201L, resources));
+        assertFalse(DataPolicySubject.resolve(null).bypassesDataRestrictions(999L, resources));
         login(false, false);
         assertFalse(DataPolicySubject.resolve(null).bypassesDataRestrictions(201L, resources));
         assertThrows(io.dataease.exception.DEException.class, () -> DataPolicySubject.resolve(999L));

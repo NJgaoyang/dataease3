@@ -193,6 +193,8 @@ public class DatasourceServer implements DatasourceApi {
 
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
+    @Resource
+    private io.dataease.dataset.dao.auto.mapper.CoreDatasetTableRepository datasetTables;
 
     private void requireDatasourcePermission(Long id, AuthEnum permission) {
         if (id == null || id <= 0 || V3UserUtil.getLink() != null ||
@@ -663,18 +665,7 @@ public class DatasourceServer implements DatasourceApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public boolean perDelete(Long id) {
         requireDatasourcePermission(id, AuthEnum.MANAGE);
-        if (LicenseUtil.licenseValid()) {
-            try {
-                relationManage.checkAuth();
-            } catch (Exception e) {
-                return false;
-            }
-            Long count = relationManage.getDsResource(id);
-            if (count > 0) {
-                return true;
-            }
-        }
-        return false;
+        return datasourceHasReferences(id);
     }
 
     @Transactional
@@ -704,7 +695,24 @@ public class DatasourceServer implements DatasourceApi {
         resourceAuthorization.requireDeleteSubtree(BusiResourceEnum.DATASOURCE,datasourceId,pid->
                 coreDatasourceRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),pid))
                         .stream().map(CoreDatasource::getId).toList());
+        if (datasourceHasReferences(datasourceId))
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_dataset_ds_delete");
         recursionDel(datasourceId);
+    }
+
+    private boolean datasourceHasReferences(Long rootId) {
+        var pending = new java.util.ArrayDeque<Long>();
+        var seen = new java.util.HashSet<Long>();
+        pending.add(rootId);
+        while (!pending.isEmpty()) {
+            Long id = pending.removeFirst();
+            if (!seen.add(id) || seen.size() > 10000)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            if (datasetTables.existsByDatasourceId(id)) return true;
+            coreDatasourceRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),id))
+                    .forEach(child -> pending.addLast(child.getId()));
+        }
+        return false;
     }
 
     private void recursionDel(Long datasourceId) throws DEException {

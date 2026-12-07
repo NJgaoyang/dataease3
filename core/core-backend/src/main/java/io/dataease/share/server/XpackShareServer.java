@@ -52,6 +52,8 @@ public class XpackShareServer implements XpackShareApi {
     private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
     @Resource
     private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
 
     @Override
     @PostMapping("/visitorPermissions")
@@ -127,7 +129,10 @@ public class XpackShareServer implements XpackShareApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<XpackShareGridVO> query(VisualizationWorkbranchQueryRequest request) {
-        return xpackShareManage.query(1, 20, request).getRecords();
+        var snapshot = queryPolicy.capture();
+        var result = xpackShareManage.query(1, 20, request).getRecords();
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
@@ -145,7 +150,10 @@ public class XpackShareServer implements XpackShareApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public Map<String, String> queryRelationByUserId(Long uid) {
-        return xpackShareManage.queryRelationByUserId(uid);
+        var snapshot = queryPolicy.capture();
+        var result = xpackShareManage.queryRelationByUserId(uid);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override

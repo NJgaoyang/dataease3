@@ -14,6 +14,7 @@ import java.util.List;
 public interface CoreDatasetTableRepository extends JpaRepository<CoreDatasetTable, Long>, JpaSpecificationExecutor<CoreDatasetTable> {
 
     List<CoreDatasetTable> findByDatasetGroupId(Long datasetId);
+    boolean existsByDatasourceId(Long datasourceId);
 
     @Transactional
     default void deleteByDatasetGroupIdAndNotInIds(Long datasetGroupId, List<Long> ids) {

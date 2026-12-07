@@ -48,7 +48,7 @@ public class ShareAuthorizationManage {
         DataVisualizationInfo resource = resource(share.getResourceId());
         int type = "dashboard".equals(resource.getType()) ? 1 : 2;
         if (!Objects.equals(share.getType(), type)) deny();
-        if(resource.getStatus()==null||resource.getStatus()==0)deny();
+        if(resource.getStatus()==null||resource.getStatus()==0 || Objects.equals(resource.getPid(), -1L))deny();
         Long oid = checkSubject(resource, share.getCreator(),share.getOid());
         // Legacy links have no organization binding; they still require current owner authorization.
         if (share.getOid() != null && !Objects.equals(share.getOid(), oid)) deny();

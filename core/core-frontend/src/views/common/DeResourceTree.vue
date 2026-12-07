@@ -52,9 +52,11 @@ import { useAppStoreWithOut } from '@/store/modules/app'
 import { storeToRefs } from 'pinia'
 import DvHandleMore from '@/components/handle-more/src/DvHandleMore.vue'
 import { type InnerInteractive, interactiveStoreWithOut } from '@/store/modules/interactive'
+import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { useShareStoreWithOut } from '@/store/modules/share'
 const shareStore = useShareStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
+const permissionStore = usePermissionStoreWithOut()
 import { useI18n } from '@/hooks/web/useI18n'
 import DeResourceCreateOptV2 from '@/views/common/DeResourceCreateOptV2.vue'
 import { useCache } from '@/hooks/web/useCache'
@@ -313,7 +315,7 @@ const getTree = async (notOpen = false) => {
       query.isCurrent,
       query
     )) as InnerInteractive
-    if (!query.isCurrent()) return
+    if (!query.isCurrent() || !interactiveData) return
     const nodeData = interactiveData.treeNodes
     rootManage.value = interactiveData.rootManage
     anyManage.value = interactiveData.anyManage
@@ -659,6 +661,22 @@ const loadShareBase = () => {
     shareStore.setData(param)
   })
 }
+watch(
+  () => interactiveStore.generation,
+  () => {
+    treeQuery.invalidate()
+    rootManage.value = false
+    anyManage.value = false
+    state.originResourceTree = []
+    state.resourceTree = []
+  }
+)
+watch(
+  () => permissionStore.getIsAddRouters,
+  ready => {
+    if (ready && mounted.value) void getTree(true)
+  }
+)
 onMounted(() => {
   loadInit()
   getTree()

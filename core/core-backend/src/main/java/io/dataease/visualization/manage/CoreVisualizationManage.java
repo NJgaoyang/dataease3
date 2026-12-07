@@ -176,9 +176,12 @@ public class CoreVisualizationManage {
         shares.deleteBatchByResourceIds(delIds);
         favorites.deleteByResourceIds(delIds);
         for (Long deletedId : delIds) {
+            var stored = dataVisualizationInfoRepository.findById(deletedId).orElseThrow(CoreVisualizationManage::missingResource);
+            var kind = "dashboard".equals(stored.getType()) ? BusiResourceEnum.PANEL
+                    : "dataV".equals(stored.getType()) ? BusiResourceEnum.SCREEN : null;
+            if (kind == null) throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
             visualizationResourceStore.deleteRelations(deletedId);
-            communityCatalog.forgetPersisted(BusiResourceEnum.PANEL,deletedId);
-            communityCatalog.forgetPersisted(BusiResourceEnum.SCREEN,deletedId);
+            communityCatalog.forgetPersisted(kind,deletedId);
         }
         snapshotDataVisualizationInfoRepository.deleteAllByIdInBatch(delIds);
         dataVisualizationInfoRepository.deleteAllByIdInBatch(delIds);
@@ -187,7 +190,7 @@ public class CoreVisualizationManage {
         coreChartViewRepository.deleteBySceneIds(delIds);
         snapshotCoreChartViewRepository.deleteBySceneIds(delIds);
 
-        if (!rootOrgNode) {
+        if (!rootOrgNode && EnterpriseIdentityContext.verifiedActor() != null) {
             coreOptRecentManage.saveOpt(id, OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION, OptConstants.OPT_TYPE.DELETE);
         }
     }

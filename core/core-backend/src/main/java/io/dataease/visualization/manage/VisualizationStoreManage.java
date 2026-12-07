@@ -10,7 +10,6 @@ import io.dataease.api.visualization.vo.VisualizationStoreVO;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.exception.DEException;
-import io.dataease.permission.util.V3UserUtil;
 import io.dataease.result.PageResult;
 import io.dataease.utils.CommonBeanFactory;
 import io.dataease.utils.IDUtils;
@@ -47,15 +46,23 @@ public class VisualizationStoreManage {
     private io.dataease.enterprise.service.ResourceAuthorizationService authorization;
 
 
+    @Resource
+    private io.dataease.enterprise.security.DataPolicyRevision policyRevision;
+    @Resource
+    private io.dataease.enterprise.security.EnterpriseAccessService access;
+
+    @Transactional
     public void execute(VisualizationStoreRequest request) {
         if (request == null || request.getId() == null)
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        policyRevision.lockCurrent();
+        access.requireFreshActor(actor);
         Long resourceId = request.getId();
         var resource = guard.canvas(resourceId, io.dataease.constant.AuthEnum.READ);
         if (!guard.type(resource).name().equalsIgnoreCase(request.getType()))
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
-        io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
-        Long uid = V3UserUtil.getUid();
+        Long uid = actor.userId();
         if (favorited(resourceId)) {
             Specification<CoreStore> spec = (root, query, cb) -> {
                 List<Predicate> predicates = new ArrayList<>();
@@ -81,11 +88,11 @@ public class VisualizationStoreManage {
     }
 
     public Boolean favorited(Long resourceId) {
-        io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
         guard.canvas(resourceId, io.dataease.constant.AuthEnum.READ);
         Specification<CoreStore> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.equal(root.get("uid"), V3UserUtil.getUid()));
+            predicates.add(cb.equal(root.get("uid"), actor.userId()));
             predicates.add(cb.equal(root.get("resourceId"), resourceId));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
@@ -125,7 +132,7 @@ public class VisualizationStoreManage {
     }
 
     public Page<StorePO> queryStorePage(int goPage, int pageSize, VisualizationWorkbranchQueryRequest request) {
-        Long uid = V3UserUtil.getUid();
+        Long uid = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor().userId();
 
         QCoreStore coreStore = QCoreStore.coreStore;
         QDataVisualizationInfo dataVisualizationInfo = QDataVisualizationInfo.dataVisualizationInfo;

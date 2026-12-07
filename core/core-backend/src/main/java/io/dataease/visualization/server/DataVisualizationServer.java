@@ -885,7 +885,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public Map<String, List<BusiNodeVO>> interactiveTree(Map<String, BusiNodeRequest> requestMap) {
-        return coreBusiManage.interactiveTree(requestMap);
+        var snapshot = queryPolicy.capture();
+        var result = coreBusiManage.interactiveTree(requestMap);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.MODIFY, stExp = "#p0.type")
@@ -897,6 +900,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DataVisualizationInfo resource = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
         request.setType(resource.getType());
+        request.setMoveFromUpdate(false); // Internal update flag must not be accepted from a move request.
         rootFolderCreatePermissionManage.check(request.getPid(), destinationType(resource.getType()));
         coreVisualizationManage.move(request);
     }

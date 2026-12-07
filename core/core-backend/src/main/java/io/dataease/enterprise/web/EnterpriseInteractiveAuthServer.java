@@ -66,11 +66,11 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
         return roots;
     }
 
-    @Override public void saveResource(BusiResourceCreator creator){authorization.register(creator);}
-    @Override public void editResource(BusiResourceEditor editor){authorization.edit(editor);}
-    @Override public void delResource(Long id){authorization.delete(id);}
+    @Override public void saveResource(BusiResourceCreator creator){authorization.registerExisting(creator);}
+    @Override public void editResource(BusiResourceEditor editor){authorization.confirmExistingEdit(editor);}
+    @Override public void delResource(Long id){authorization.confirmExistingDelete(id);}
     @Override public boolean checkDel(Long id){return authorization.canDelete(id);}
-    @Override public void moveResource(BusiResourceMover mover){authorization.move(mover);}
+    @Override public void moveResource(BusiResourceMover mover){authorization.confirmExistingMove(mover);}
     @Override public void checkAuth(BusiPerCheckDTO dto){authorization.require(dto);}
     @Override public void checkWriteDestination(BusiPerCheckDTO dto){
         if(dto==null||dto.getId()==null||dto.getBusiEnum()==null)throw access.forbidden();
@@ -151,7 +151,7 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
         return users.findById(task.getUserId()).flatMap(u->organizations.findById(u.getDefaultOrgId())).map(OrganizationEntity::getName).orElse("");
     }
 
-    @Override public void editResourceExtraFlag(BusiResourceEditor editor){authorization.edit(editor);}
+    @Override public void editResourceExtraFlag(BusiResourceEditor editor){authorization.confirmExistingEdit(editor);}
 
     @Override @Transactional
     public void batchAuthorize(BusiBatchAuthorizeRequest request){

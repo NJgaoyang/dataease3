@@ -122,6 +122,7 @@ public class VisualizationResourceGuard {
                         || !Objects.equals(resource.getOrgId(), actor.organizationId())) throw denied();
             } else {
                 if((permission==AuthEnum.MANAGE||permission==AuthEnum.AUTH)&&!Objects.equals(resource.getOrgId(),actor.organizationId()))throw denied();
+                if ("leaf".equals(resource.getNodeType())) authorization.requireReferenceOrganization(type,id,resource.getOrgId());
                 authorization.require(new BusiPerCheckDTO(id, type, permission));
             }
         }

@@ -37,11 +37,11 @@ public record DataPolicySubject(Long userId, Long organizationId, boolean system
         if (actor == null
                 || !Objects.equals(userId, actor.userId())
                 || !Objects.equals(organizationId, actor.organizationId())) return false;
-        if (systemAdmin && actor.systemAdmin()) return true;
-        if (!actor.organizationAdmin() || datasetId == null || datasetId <= 0 || resources == null) return false;
+        if (resources == null || (!actor.systemAdmin() && !actor.organizationAdmin())) return false;
         return resources.findByResourceTypeAndResourceId("dataset", datasetId)
-                .filter(resource -> resource.isLeaf() && organizationId != null
-                        && Objects.equals(organizationId, resource.getOrganizationId()))
+                .filter(resource -> resource.isLeaf() && resource.getOrganizationId() != null
+                        && ((systemAdmin && actor.systemAdmin())
+                        || (actor.organizationAdmin() && Objects.equals(organizationId, resource.getOrganizationId()))))
                 .isPresent();
     }
 

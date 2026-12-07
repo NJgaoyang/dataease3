@@ -9,7 +9,6 @@ import type { BusiTreeRequest, BusiTreeNode } from '@/models/tree/TreeNode'
 import { pathValid } from '@/store/modules/permission'
 import { useCache } from '@/hooks/web/useCache'
 import { useAppStoreWithOut } from '@/store/modules/app'
-import { useUserStoreWithOut } from '@/store/modules/user'
 const appStore = useAppStoreWithOut()
 const { wsCache } = useCache()
 export interface InnerInteractive {
@@ -23,6 +22,7 @@ export interface InnerInteractive {
 interface InteractiveState {
   data: Record<number, InnerInteractive>
   generation: number
+  requestEpochs: Record<number, number>
 }
 
 const apiMap = [queryTreeApi, queryTreeApi, getDatasetTree, listDatasources]
@@ -33,7 +33,8 @@ let sessionCurrent: (() => boolean) | undefined
 export const interactiveStore = defineStore('interactive', {
   state: (): InteractiveState => ({
     data: {},
-    generation: 0
+    generation: 0,
+    requestEpochs: {}
   }),
   getters: {
     getPanel(): InnerInteractive {
@@ -72,6 +73,8 @@ export const interactiveStore = defineStore('interactive', {
       isCurrent = this.bindSession(isCurrent)
       const flag = busiFlagMap.findIndex(item => item === param.busiFlag)
       if (flag < 0) return
+      const epoch = (this.requestEpochs[flag] || 0) + 1
+      this.requestEpochs[flag] = epoch
       if (!hasMenuAuth(flag) && !window.DataEaseBi && !appStore.getIsIframe) {
         const tempData: InnerInteractive = {
           rootManage: false,
@@ -96,7 +99,7 @@ export const interactiveStore = defineStore('interactive', {
           queryRequest && flag < 2 ? await queryTreeApi(param, queryRequest) : await method(param)
       }
       // 请求返回时会话可能已经变化，树节点和权限权重必须一起拒绝过期写入。
-      if (!isCurrent()) return
+      if (!isCurrent() || this.requestEpochs[flag] !== epoch) return
       const result = convertInteractive(res)
       this.data[flag] = result
       if (flag === 0) {
@@ -140,16 +143,29 @@ export const interactiveStore = defineStore('interactive', {
         }
       }
       if (!isCurrent()) return
+      const epochs = new Map<number, number>()
+      for (const key of Object.keys(param)) {
+        const flag = busiFlagMap.indexOf(key)
+        const epoch = (this.requestEpochs[flag] || 0) + 1
+        this.requestEpochs[flag] = epoch
+        epochs.set(flag, epoch)
+      }
       const data = await queryBusiTreeApi(param)
       if (!isCurrent()) return
-      for (const busiKey in data) {
-        const res = data[busiKey]
-        this.setInteractive(param[busiKey], res, isCurrent)
+      for (const key of Object.keys(param)) {
+        const flag = busiFlagMap.indexOf(key)
+        if (this.requestEpochs[flag] !== epochs.get(flag)) continue
+        await this.setInteractive(
+          param[key],
+          Array.isArray(data?.[key]) ? data[key] : [],
+          isCurrent
+        )
       }
     },
     clear() {
       this.generation++
       this.data = {}
+      this.requestEpochs = {}
       wsCache.set('panel-weight', {})
       wsCache.set('screen-weight', {})
     }
@@ -186,15 +202,6 @@ const convertInteractive = (list): InnerInteractive => {
 }
 
 const hasMenuAuth = (flag: number): boolean => {
-  const user = useUserStoreWithOut()
-  if (
-    (user.getSystemAdmin || user.getOrgAdmin) &&
-    !user.getProxyInfo?.proxy &&
-    flag >= 0 &&
-    flag < 4
-  ) {
-    return true
-  }
   let path = '/panel/index'
   if (flag === 1) {
     path = '/screen/index'

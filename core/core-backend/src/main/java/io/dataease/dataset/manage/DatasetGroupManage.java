@@ -107,6 +107,7 @@ public class DatasetGroupManage {
         if (datasetGroupInfoDTO == null || Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())
                 || !("dataset".equals(datasetGroupInfoDTO.getNodeType()) || "folder".equals(datasetGroupInfoDTO.getNodeType())))
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        communityCatalog.lockBusinessMutation();
         try {
             boolean isCreate;
             // 用于重命名获取pid
@@ -252,8 +253,19 @@ public class DatasetGroupManage {
     public boolean perDelete(Long id) {
         // Warn about persisted chart dependencies even without a commercial license.
         // No chart names or foreign-organization metadata are returned.
-        return chartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), id))
-                || snapshotChartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), id));
+        var pending = new java.util.ArrayDeque<Long>();
+        var seen = new HashSet<Long>();
+        pending.add(id);
+        while (!pending.isEmpty()) {
+            Long current = pending.removeFirst();
+            if (!seen.add(current) || seen.size() > 10000)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            if (chartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), current))
+                    || snapshotChartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), current))) return true;
+            coreDatasetGroupRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),current))
+                    .forEach(child -> pending.addLast(child.getId()));
+        }
+        return false;
     }
 
     public void delete(Long id) {
@@ -266,15 +278,16 @@ public class DatasetGroupManage {
             if (ObjectUtils.isEmpty(coreDatasetGroup)) {
                 return;
             }
-            Objects.requireNonNull(CommonBeanFactory.getBean(this.getClass())).recursionDel(id);
+            if (perDelete(id)) throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
+            recursionDel(id);
             coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.DELETE);
             return;
         }
         // 组织同名根目录为虚拟目录：自身 deleteById 幂等，同时删除挂载其下的数据集并递归子组
-        Objects.requireNonNull(CommonBeanFactory.getBean(this.getClass())).recursionDel(id);
+        throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
     }
 
-    public void recursionDel(Long id) {
+    private void recursionDel(Long id) {
         coreDatasetGroupRepository.deleteById(id);
         communityCatalog.forgetPersisted(BusiResourceEnum.DATASET,id);
         lineageInputIndex.invalidateDataset(id);
