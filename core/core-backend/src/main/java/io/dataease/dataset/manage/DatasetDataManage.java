@@ -680,7 +680,8 @@ public class DatasetDataManage {
         }
     }
 
-    private void requireUnrestrictedDraft(Long datasetId) {
+    void requireUnrestrictedDraft(Long datasetId) throws Exception {
+        if (permissionManage.bypassesDataRestrictions(datasetId, null)) return;
         var stored = datasetQueryManage.getForCount(datasetId);
         if (stored == null || stored.getAllFields() == null || stored.getAllFields().isEmpty())
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");

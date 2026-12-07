@@ -8,6 +8,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class VisualizationDraftMetadataTest {
     @Test
+    void rejectsInvalidCanvasTypeBeforePersistence(){
+        var manager = new CoreVisualizationManage();
+        var canvas = new DataVisualizationInfo();
+        canvas.setType("unsupported");
+        canvas.setNodeType("leaf");
+        assertThrows(io.dataease.exception.DEException.class, () -> manager.preInnerSave(canvas));
+    }
+
+    @Test
+    void rejectsSelfMoveBeforePersistence(){
+        var manager = new CoreVisualizationManage();
+        var request = new io.dataease.api.visualization.request.DataVisualizationBaseRequest();
+        request.setId(9L);
+        request.setPid(9L);
+        assertThrows(io.dataease.exception.DEException.class, () -> manager.move(request));
+    }
+
+    @Test
     void sparseMetadataPatchPreservesCanvasAndImmutableIdentity(){
         var draft=new SnapshotDataVisualizationInfo();
         draft.setId(100L);

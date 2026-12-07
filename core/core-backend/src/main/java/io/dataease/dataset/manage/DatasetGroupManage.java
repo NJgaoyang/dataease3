@@ -116,6 +116,9 @@ public class DatasetGroupManage {
                 datasetGroupInfoDTO.setPid(coreDatasetGroup.getPid());
             }
             checkMove(datasetGroupInfoDTO);
+            if (!rename && datasetGroupInfoDTO.getId() != null && leafType.equals(datasetGroupInfoDTO.getNodeType())) {
+                datasetDataManage.requireUnrestrictedDraft(datasetGroupInfoDTO.getId());
+            }
             datasetGroupInfoDTO.setUpdateBy(V3UserUtil.getUid() + "");
             datasetGroupInfoDTO.setLastUpdateTime(System.currentTimeMillis());
             if (StringUtils.equalsIgnoreCase(datasetGroupInfoDTO.getNodeType(), leafType)) {
