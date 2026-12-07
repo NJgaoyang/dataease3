@@ -607,6 +607,9 @@ public class DatasetDataManage {
         Map<String, Object> data = provider.fetchResultField(datasourceRequest);
         // 重新构造data
         List<TableField> fList = (List<TableField>) data.get("fields");
+        if (provider instanceof io.dataease.datasource.provider.CalciteProvider calcite) {
+            fList = calcite.enrichSqlFieldNames(datasourceRequest, originSql, fList);
+        }
         List<DatasetTableFieldDTO> fields = transFields(fList, false);
         Map<String, Object> previewData = buildPreviewData(data, fields, new HashMap<>(), false);
         Map<String, Object> map = new LinkedHashMap<>();

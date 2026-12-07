@@ -129,7 +129,7 @@ const generateColumns = (arr: Field[]) =>
     key: ele.originName,
     deType: ele.deType,
     dataKey: ele.originName,
-    title: ele.originName,
+    title: ele.name?.trim() || ele.originName,
     width: 170,
     headerCellRenderer: ({ column }) => (
       <div class="flex-align-center">

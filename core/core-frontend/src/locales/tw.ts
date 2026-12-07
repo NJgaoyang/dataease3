@@ -3006,6 +3006,7 @@ export default {
   dataset: {
     field_details: '欄位詳情',
     dataset_field_name: '資料集欄位名稱',
+    sync_source_field_names: '同步欄位註解（{count}）',
     dataset_field_type: '資料集欄位類型',
     source_physical_table: '來源實體表',
     field_remark: '備註',

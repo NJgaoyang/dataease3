@@ -3152,6 +3152,7 @@ export default {
   dataset: {
     field_details: 'Field details',
     dataset_field_name: 'Dataset field name',
+    sync_source_field_names: 'Sync field comments ({count})',
     dataset_field_type: 'Dataset field type',
     source_physical_table: 'Source table',
     field_remark: 'Remarks',

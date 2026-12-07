@@ -496,10 +496,20 @@ public class CalciteProvider extends Provider {
         return fetchFields(datasourceRequest);
     }
 
-    /** Enrich SQL dataset display names only at the field metadata endpoint. */
+    /** Enrich SQL dataset display names only at the field metadata and SQL editor preview endpoints. */
     public List<TableField> fetchSqlTableField(DatasourceRequest request, String originalSql) {
-        var fields = fetchTableField(request);
-        if (request.getDsList() == null || request.getDsList().size() != 1 || fields.isEmpty()) return fields;
+        return enrichSqlFieldNames(request, originalSql, fetchTableField(request));
+    }
+
+    public List<TableField> enrichSqlFieldNames(DatasourceRequest request, String originalSql, List<TableField> originalFields) {
+        // Query-result metadata can be reused by other requests; never change its cached objects.
+        if (originalFields == null || originalFields.isEmpty()) return originalFields;
+        if (request.getDsList() == null || request.getDsList().size() != 1) return originalFields;
+        var fields = originalFields.stream().map(original -> {
+            var copy = new TableField();
+            BeanUtils.copyBean(copy, original);
+            return copy;
+        }).toList();
         var source = request.getDsList().values().iterator().next();
         String type = source.getType().toLowerCase(Locale.ROOT);
         boolean mysqlFamily = Set.of("mysql", "mariadb", "tidb", "starrocks", "doris").contains(type);

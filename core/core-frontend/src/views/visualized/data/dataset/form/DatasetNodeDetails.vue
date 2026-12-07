@@ -61,6 +61,7 @@ const fieldSearch = ref('')
 const selectedId = ref('')
 const activeTab = ref('fields')
 const fields = ref<Field[]>([])
+const sourceNames = ref(new Map<string, string>())
 const selectedFields = ref<Field[]>([])
 const loading = ref(false)
 const applying = ref(false)
@@ -110,6 +111,28 @@ const getDatasetField = (field: Field) =>
 const getDatasetFieldName = (field: Field) =>
   fieldDrafts.value[field.originName]?.name ?? getDatasetField(field).name
 const needsFieldName = (field: Field) => field.checked && !getDatasetFieldName(field)?.trim()
+// Older SQL datasets stored the raw output label as their default display name.
+// Offer an explicit draft-only refresh; never replace a user-customized display name.
+const commentNameUpdates = computed(() =>
+  fields.value.flatMap(field => {
+    const name = sourceNames.value.get(field.originName)
+    if (
+      !field.checked ||
+      !field.id ||
+      !name ||
+      name === field.originName ||
+      getDatasetFieldName(field) !== field.originName ||
+      fieldDrafts.value[field.originName]?.name !== undefined
+    )
+      return []
+    return [{ id: field.id, name }]
+  })
+)
+const syncSourceNames = () => {
+  if (!fieldsLoaded.value || loading.value || applying.value) return
+  for (const field of commentNameUpdates.value) emit('fieldName', field.id, field.name)
+}
+
 const getDatasetFieldType = (field: Field): FieldTypePath => {
   const draft = fieldDrafts.value[field.originName]?.typePath
   if (draft) return normalizeFieldType(field, draft)
@@ -225,6 +248,7 @@ const loadFields = async () => {
   fieldDrafts.value = nodeFieldDrafts.get(draftKey) || {}
   nodeFieldDrafts.set(draftKey, fieldDrafts.value)
   fields.value = []
+  sourceNames.value = new Map()
   selectedFields.value = []
   previewFields.value = []
   previewRows.value = []
@@ -250,7 +274,17 @@ const loadFields = async () => {
       query
     )
     if (request !== fieldRequest || !query.isCurrent()) return
-    fields.value = (result as unknown as Field[]).map(field => {
+    const detected = (result as unknown as Field[]) || []
+    const names = new Map<string, string>()
+    for (const field of detected) {
+      // Duplicate output labels cannot reliably identify a saved field.
+      names.set(
+        field.originName,
+        names.has(field.originName) ? '' : field.name?.trim() || field.originName
+      )
+    }
+    sourceNames.value = names
+    fields.value = detected.map(field => {
       const saved = selectedNode.value?.currentDsFields.find(
         item => item.originName === field.originName
       )
@@ -507,6 +541,17 @@ defineExpose({ commit, selectNode, hasPendingChanges })
               ></el-icon>
             </template>
           </el-input>
+          <el-button
+            v-if="
+              activeTab === 'fields' && selectedNode.type === 'sql' && commentNameUpdates.length
+            "
+            :disabled="!fieldsLoaded || loading || applying"
+            secondary
+            @click="syncSourceNames"
+            >{{
+              t('dataset.sync_source_field_names', { count: commentNameUpdates.length })
+            }}</el-button
+          >
           <el-button
             v-show="activeTab === 'preview'"
             class="node-preview-refresh"

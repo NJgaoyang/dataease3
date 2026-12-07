@@ -3025,6 +3025,7 @@ export default {
   dataset: {
     field_details: '字段详情',
     dataset_field_name: '数据集字段名',
+    sync_source_field_names: '同步字段注释（{count}）',
     dataset_field_type: '数据集字段类型',
     source_physical_table: '来源物理表',
     field_remark: '备注',
