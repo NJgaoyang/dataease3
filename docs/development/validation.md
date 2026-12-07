@@ -14,6 +14,29 @@
 - 只读分析、审查任务不执行格式化。完成后检查差异和 `git diff --check`，报告实际执行的检查；工具缺失、检查失败或未覆盖的文件类型应明确说明。
 - 主前端在 `core/core-frontend` 目录使用 `./node_modules/.bin/prettier --write <本次修改的文件路径>`，随后对适用文件执行 `./node_modules/.bin/eslint <本次修改的 JS、TS、JSX、TSX、Vue 文件路径>`；占位符替换为明确的文件列表，不使用全目录通配符。
 
+## 提交前定向检查
+
+以下命令从仓库根目录运行，使用项目已安装的工具，不安装依赖、不构建：
+
+```bash
+# 未提交的本次前端改动（含暂存及非忽略新文件）
+bash scripts/check-changed-frontend.sh
+
+# 已提交的改动，指定修改前的准确提交 SHA
+bash scripts/check-changed-frontend.sh --base <修改前提交SHA>
+
+# 全量生产包前端 lint 入口，仅检查不构建
+bash scripts/check-changed-frontend.sh --all
+
+bash scripts/verify-standalone-source.sh
+git diff --check
+git diff --cached --check
+```
+
+定向脚本检查当前工作树相对基线的文件，包含暂存和非忽略的新文件，跳过删除文件及生成物。被 Git 忽略的新源码需先按明确任务路径纳入跟踪（例如 git add -N）。前端 src 内 JS/TS/Vue/JSX/TSX 使用 ESLint --no-ignore，包括历史忽略目录；Prettier 使用项目现有配置与忽略规则。已有历史错误应与本次新增错误区分，不得扩大忽略范围规避错误。配置或依赖清单变更另执行全量 lint；锁文件由现有锁文件检查负责。
+
+定向检查发现同一前端文件的暂存与工作树内容不同，会直接失败，避免检查了未拟提交的版本；全量 lint 仍只检查工作树。不要为通过检查擅自丢弃用户改动。缺少工具或检查失败时非零退出；没有适用文件时报告 SKIP，不得将其写成 lint 通过。使用已有 prettier --write 修复明确文件后重新检查，禁止全仓库自动修复。远端完整构建、CI 和部署不在本 Fork 的源码交付范围内。
+
 ## 前端
 
 以下命令在 `core/core-frontend` 执行，依赖需已安装：
