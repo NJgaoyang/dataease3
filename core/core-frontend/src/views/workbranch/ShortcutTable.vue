@@ -404,7 +404,10 @@ const getEmptyDesc = (): string => {
           </el-input>
         </el-col>
       </el-row>
-      <div v-if="activeName === 'recent' || activeName === 'store' || activeName === 'all'" class="panel-table">
+      <div
+        v-if="activeName === 'recent' || activeName === 'store' || activeName === 'all'"
+        class="panel-table"
+      >
         <GridTable
           :show-pagination="false"
           :table-data="state.tableData"

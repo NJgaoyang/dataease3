@@ -169,7 +169,12 @@ const convertInteractive = (list): InnerInteractive => {
 
 const hasMenuAuth = (flag: number): boolean => {
   const user = useUserStoreWithOut()
-  if ((user.getSystemAdmin || user.getOrgAdmin) && !user.getProxyInfo?.proxy && flag >= 0 && flag < 4) {
+  if (
+    (user.getSystemAdmin || user.getOrgAdmin) &&
+    !user.getProxyInfo?.proxy &&
+    flag >= 0 &&
+    flag < 4
+  ) {
     return true
   }
   let path = '/panel/index'
