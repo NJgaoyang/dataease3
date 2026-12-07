@@ -51,6 +51,36 @@ class QueryResultReuseTest {
             }
         } finally { EnterpriseIdentityContext.clear(); }
     }
+    @Test void concurrentDifferentUsersAndOrganizationsCannotJoinSameFlight() throws Exception {
+        var reuse = new QueryResultReuse(new ObjectMapper(), true, 3000);
+        var calls = new AtomicInteger();
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> loadFor(reuse, calls, ready, owner));
+            var second = pool.submit(() -> loadFor(reuse, calls, ready,
+                    new EnterpriseIdentityContext.Identity(2L, 20L, false, false, "other", true)));
+            assertEquals("value", first.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals("value", second.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(2, calls.get());
+        } finally { pool.shutdownNow(); }
+    }
+
+    private String loadFor(QueryResultReuse reuse, AtomicInteger calls,
+                           java.util.concurrent.CountDownLatch ready, EnterpriseIdentityContext.Identity identity) throws Exception {
+        EnterpriseIdentityContext.set(identity);
+        try (var scope = QueryResultReuse.open(new QueryPolicyGuard.Snapshot(1, identity, null), 20L, 30L, 40L)) {
+            var data = reuse.fetch(request("select 1"), () -> {
+                ready.countDown();
+                try {
+                    if (!ready.await(3, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("cross-scope flight");
+                } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); }
+                return result(calls);
+            });
+            return ((String[]) ((List<?>) data.get("data")).get(0))[0];
+        } finally { EnterpriseIdentityContext.clear(); }
+    }
+
     @Test void disabledAndUnscopedRequestsNeverReuseData() {
         var calls = new AtomicInteger();
         var reuse = new QueryResultReuse(new ObjectMapper(), false, 3000);

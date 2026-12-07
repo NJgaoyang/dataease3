@@ -41,7 +41,7 @@ public class EnterpriseExportSecurityService {
     }
 
     public void captureAndRequire(CoreExportTask task) {
-        var actor = EnterpriseIdentityContext.require();
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
         Long uid = actor.userId();
         Long oid = actor.organizationId();
         if (uid == null || oid == null || V3UserUtil.getLink() != null
@@ -81,7 +81,7 @@ public class EnterpriseExportSecurityService {
     }
 
     public void captureRevision(CoreExportTask task,Long uid,Long oid){
-        var actor = EnterpriseIdentityContext.require();
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
         if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy() || !actor.mfaVerified()
                 || !java.util.Objects.equals(actor.userId(), uid) || !java.util.Objects.equals(actor.organizationId(), oid)
                 || !java.util.Objects.equals(task.getUserId(), uid) || !java.util.Objects.equals(task.getOrganizationId(), oid))
@@ -118,7 +118,9 @@ public class EnterpriseExportSecurityService {
     }
 
     public void require(CoreExportTask task, Long userId, Long organizationId) {
-        if(task==null||userId==null||organizationId==null)throw access.forbidden();
+        if(task==null||userId==null||organizationId==null
+                || !java.util.Objects.equals(task.getUserId(),userId)
+                || !java.util.Objects.equals(task.getOrganizationId(),organizationId))throw access.forbidden();
         UserEntity subject=users.findById(userId).orElseThrow(access::forbidden);
         if(!subject.isEnabled()||subject.isLocked())throw access.forbidden();
         access.requireOrganization(organizationId);
