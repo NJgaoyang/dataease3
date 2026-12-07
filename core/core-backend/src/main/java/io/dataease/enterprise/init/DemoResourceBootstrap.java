@@ -11,6 +11,8 @@ import io.dataease.enterprise.security.DataPolicyRevision;
 import io.dataease.enterprise.security.EnterpriseConstants;
 import io.dataease.utils.IDUtils;
 import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,10 +21,12 @@ import java.util.Objects;
 /**
  * Reconciles only the bundled official example, whose rows are installed before
  * there is a request identity. No generic legacy-resource adoption or grants.
- * Existing resource ownership is authoritative and must never be overwritten.
+ * Existing assigned organizations and owners remain authoritative; only verified
+ * seed records with unassigned legacy organizations can be completed.
  */
 @Component
 public class DemoResourceBootstrap {
+    private static final Logger log = LoggerFactory.getLogger(DemoResourceBootstrap.class);
     static final long SOURCE = 985188400292302848L;
     static final long DATASET_FOLDER = 985189269226262528L;
     static final long ORDERS = 985189053949415424L;
@@ -55,13 +59,18 @@ public class DemoResourceBootstrap {
 
     @Transactional
     public void reconcile() {
-        if (!organizations.existsById(ROOT) || !users.existsById(ADMIN)) return;
+        if (!organizations.existsById(ROOT) || !users.existsById(ADMIN)) {
+            log.warn("Official demo reconciliation skipped: default organization or bootstrap administrator missing");
+            return;
+        }
         policy.lockCurrent();
         var source = sources.findById(SOURCE).orElse(null);
         if (source != null && "1".equals(source.getCreateBy()) && root(source.getPid())
                 && "Demo".equals(source.getName()) && source.getType() != null
                 && !"folder".equalsIgnoreCase(source.getType())) {
             register("datasource", SOURCE, null, source.getName(), true);
+        } else if (datasets.existsById(ORDERS) || datasets.existsById(MATERIALS)) {
+            log.warn("Official demo datasource {} missing or no longer matches the seed", SOURCE);
         }
         if (registerDataset(DATASET_FOLDER, 1715053891346L, null, false)) {
             registerDataset(ORDERS, 1715053840020L, DATASET_FOLDER, true);
@@ -102,8 +111,25 @@ public class DemoResourceBootstrap {
         var existing = resources.findByResourceTypeAndResourceId(type, id);
         if (existing.isPresent()) {
             var row = existing.get();
-            return Objects.equals(row.getOrganizationId(), ROOT) && row.isLeaf() == leaf
-                    && Objects.equals(row.getParentResourceId(), parent);
+            if (row.isLeaf() != leaf || !parentMatches(row.getParentResourceId(), parent)) {
+                log.warn("Official demo catalog shape mismatch: type={}, id={}", type, id);
+                return false;
+            }
+            if (Objects.equals(row.getOrganizationId(), ROOT)) return true;
+            // The older schema added org_id as nullable. Only a verified seed
+            // owned by bootstrap admin may be completed; never move foreign rows.
+            if (row.getOrganizationId() == null && Objects.equals(row.getOwnerId(), ADMIN)) {
+                row.setOrganizationId(ROOT);
+                row.setParentResourceId(parent);
+                row.setUpdatedAt(System.currentTimeMillis());
+                resources.save(row);
+                policy.bump();
+                log.info("Repaired unassigned official demo catalog: type={}, id={}, org={}", type, id, ROOT);
+                return true;
+            }
+            log.warn("Official demo catalog organization mismatch: type={}, id={}, org={}",
+                    type, id, row.getOrganizationId());
+            return false;
         }
         ResourceEntity row = new ResourceEntity();
         row.setId(IDUtils.snowID());
@@ -118,6 +144,7 @@ public class DemoResourceBootstrap {
         row.setUpdatedAt(row.getCreatedAt());
         resources.save(row);
         policy.bump();
+        log.info("Registered official demo catalog: type={}, id={}, org={}", type, id, ROOT);
         return true;
     }
 

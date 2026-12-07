@@ -267,7 +267,10 @@ public class EngineManage {
         // 使用count方法替代exists方法
         if (deTemplateVersionRepository.count(spec) == 0) {
             Map<String, String> configuration = parseJdbcUrl();
-            if (configuration == null) return;
+            if (configuration == null) {
+                LogUtil.warn("Official demo datasource was not initialized: unsupported metadata JDBC URL format");
+                return;
+            }
 
             saveDemoDatasource(configuration, configuration.get("type"));
 
@@ -316,7 +319,7 @@ public class EngineManage {
      * MySQL JDBC URL解析器实现
      */
     public static class MysqlJdbcUrlParser implements JdbcUrlParser {
-        private static final Pattern PATTERN = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)\\?(.*)");
+        private static final Pattern PATTERN = Pattern.compile("^jdbc:mysql://(\\[[0-9a-fA-F:]+\\]|[^/:?,]+)(?::(\\d+))?/([^/?]+)(?:\\?(.*))?$");
 
         @Override
         public Map<String, String> parse(String url, Environment env) {
@@ -324,11 +327,9 @@ public class EngineManage {
             if (!matcher.find()) return null;
             Map<String, String> config = new HashMap<>();
             config.put("host", matcher.group(1));
-            config.put("port", matcher.group(2));
+            config.put("port", StringUtils.defaultIfBlank(matcher.group(2), "3306"));
             config.put("dataBase", matcher.group(3));
-            if (matcher.groupCount() == 4) {
-                config.put("extraParams", matcher.group(4));
-            }
+            config.put("extraParams", StringUtils.defaultString(matcher.group(4)));
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
@@ -337,7 +338,7 @@ public class EngineManage {
     }
 
     public static class MariadbJdbcUrlParser implements JdbcUrlParser {
-        private static final Pattern PATTERN = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)\\?(.*)");
+        private static final Pattern PATTERN = Pattern.compile("^jdbc:mariadb://(\\[[0-9a-fA-F:]+\\]|[^/:?,]+)(?::(\\d+))?/([^/?]+)(?:\\?(.*))?$");
 
         @Override
         public Map<String, String> parse(String url, Environment env) {
@@ -345,11 +346,9 @@ public class EngineManage {
             if (!matcher.find()) return null;
             Map<String, String> config = new HashMap<>();
             config.put("host", matcher.group(1));
-            config.put("port", matcher.group(2));
+            config.put("port", StringUtils.defaultIfBlank(matcher.group(2), "3306"));
             config.put("dataBase", matcher.group(3));
-            if (matcher.groupCount() == 4) {
-                config.put("extraParams", matcher.group(4));
-            }
+            config.put("extraParams", StringUtils.defaultString(matcher.group(4)));
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));

@@ -431,22 +431,42 @@ public class DatasetSqlCompiler {
     }
 
     private void validateSourceScope(DatasetGroupInfoDTO dataset, boolean persisted) {
+        Long datasetId = dataset.getId();
         Long org = null;
-        if (dataset.getId()!=null) {
-            var registration=resourceCatalog.findByResourceTypeAndResourceId("dataset",dataset.getId());
-            if(registration.isPresent()){
-                if(!registration.get().isLeaf())throw sourceDenied();
-                org=registration.get().getOrganizationId();
-            }else if(persisted)throw sourceDenied();
+        if (datasetId != null) {
+            var registration = resourceCatalog.findByResourceTypeAndResourceId("dataset", datasetId);
+            if (registration.isPresent()) {
+                if (!registration.get().isLeaf()) {
+                    logger.warn("Dataset source scope denied: dataset={} reason=DATASET_NOT_LEAF", datasetId);
+                    throw sourceDenied();
+                }
+                org = registration.get().getOrganizationId();
+            } else if (persisted) {
+                logger.warn("Dataset source scope denied: dataset={} reason=DATASET_CATALOG_MISSING", datasetId);
+                throw sourceDenied();
+            }
         }
-        if(org==null){
-            if(persisted)throw sourceDenied();
-            org=io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId();
+        if (org == null) {
+            if (persisted) {
+                logger.warn("Dataset source scope denied: dataset={} reason=DATASET_ORG_MISSING", datasetId);
+                throw sourceDenied();
+            }
+            org = io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId();
         }
-        if(org==null)throw sourceDenied();
-        for(Long sourceId:sourceIds(dataset.getUnion())){
-            var source=resourceCatalog.findByResourceTypeAndResourceId("datasource",sourceId).orElseThrow(DatasetSqlCompiler::sourceDenied);
-            if(!source.isLeaf()||!Objects.equals(org,source.getOrganizationId()))throw sourceDenied();
+        if (org == null) throw sourceDenied();
+        for (Long sourceId : sourceIds(dataset.getUnion())) {
+            var registration = resourceCatalog.findByResourceTypeAndResourceId("datasource", sourceId);
+            if (registration.isEmpty()) {
+                logger.warn("Dataset source scope denied: dataset={} source={} reason=SOURCE_CATALOG_MISSING",
+                        datasetId, sourceId);
+                throw sourceDenied();
+            }
+            var source = registration.get();
+            if (!source.isLeaf() || !Objects.equals(org, source.getOrganizationId())) {
+                logger.warn("Dataset source scope denied: dataset={} source={} datasetOrg={} sourceOrg={} sourceLeaf={} reason=SOURCE_SCOPE_MISMATCH",
+                        datasetId, sourceId, org, source.getOrganizationId(), source.isLeaf());
+                throw sourceDenied();
+            }
         }
     }
 

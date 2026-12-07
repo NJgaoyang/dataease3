@@ -90,6 +90,42 @@ class DemoResourceBootstrapTest {
         verify(policy, never()).bump();
     }
 
+    @Test
+    void repairsUnassignedAdminOwnedSeedWithoutChangingOwner() {
+        CoreDatasetGroup folder = dataset(DemoResourceBootstrap.DATASET_FOLDER, 1715053891346L, 0L, "folder");
+        CoreDatasetGroup orders = dataset(DemoResourceBootstrap.ORDERS, 1715053840020L, folder.getId(), "dataset");
+        when(datasets.findById(folder.getId())).thenReturn(Optional.of(folder));
+        when(datasets.findById(orders.getId())).thenReturn(Optional.of(orders));
+        ResourceEntity legacy = new ResourceEntity();
+        legacy.setResourceType("dataset");
+        legacy.setResourceId(folder.getId());
+        legacy.setOwnerId(1L);
+        legacy.setParentResourceId(0L);
+        legacy.setLeaf(false);
+        registered.put("dataset:" + folder.getId(), legacy);
+        bootstrap.reconcile();
+        assertEquals(1L, legacy.getOrganizationId());
+        assertEquals(1L, legacy.getOwnerId());
+        assertNull(legacy.getParentResourceId());
+        assertEquals(1L, registered.get("dataset:" + orders.getId()).getOrganizationId());
+        verify(policy, times(2)).bump();
+    }
+
+    @Test
+    void neverClaimsUnassignedCatalogOwnedByAnotherUser() {
+        CoreDatasetGroup folder = dataset(DemoResourceBootstrap.DATASET_FOLDER, 1715053891346L, 0L, "folder");
+        when(datasets.findById(folder.getId())).thenReturn(Optional.of(folder));
+        ResourceEntity legacy = new ResourceEntity();
+        legacy.setResourceType("dataset");
+        legacy.setResourceId(folder.getId());
+        legacy.setOwnerId(99L);
+        legacy.setLeaf(false);
+        registered.put("dataset:" + folder.getId(), legacy);
+        bootstrap.reconcile();
+        assertNull(legacy.getOrganizationId());
+        verify(resources, never()).save(any(ResourceEntity.class));
+    }
+
     private static CoreDatasetGroup dataset(long id, long created, long parent, String type) {
         CoreDatasetGroup row = new CoreDatasetGroup();
         row.setId(id);
