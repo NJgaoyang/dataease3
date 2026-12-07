@@ -7,7 +7,6 @@ import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
 import io.dataease.api.dataset.vo.DataSetBarVO;
-import io.dataease.api.permissions.relation.api.RelationApi;
 import io.dataease.commons.constants.OptConstants;
 import io.dataease.dao.auto.entity.CoreDatasetGroup;
 import io.dataease.dao.auto.entity.CoreDatasetTable;
@@ -33,7 +32,6 @@ import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.extensions.view.dto.SqlVariableDetails;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
@@ -84,8 +82,10 @@ public class DatasetGroupManage {
     private CoreUserManage coreUserManage;
     @Resource
     private CoreOptRecentManage coreOptRecentManage;
-    @Autowired(required = false)
-    private RelationApi relationManage;
+    @Resource
+    private io.dataease.chart.dao.auto.mapper.CoreChartViewRepository chartViews;
+    @Resource
+    private io.dataease.visualization.dao.auto.mapper.SnapshotCoreChartViewRepository snapshotChartViews;
     @Autowired
     private CoreDatasourceRepository coreDatasourceRepository;
     @Autowired(required = false)
@@ -244,18 +244,10 @@ public class DatasetGroupManage {
     }
 
     public boolean perDelete(Long id) {
-        if (LicenseUtil.licenseValid()) {
-            try {
-                relationManage.checkAuth();
-            } catch (Exception e) {
-                return false;
-            }
-            Long count = relationManage.getDatasetResource(id);
-            if (count > 0) {
-                return true;
-            }
-        }
-        return false;
+        // Warn about persisted chart dependencies even without a commercial license.
+        // No chart names or foreign-organization metadata are returned.
+        return chartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), id))
+                || snapshotChartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), id));
     }
 
     public void delete(Long id) {
@@ -376,31 +368,11 @@ public class DatasetGroupManage {
     }
 
     public void checkName(DatasetGroupInfoDTO dto) {
-        if (!LicenseUtil.licenseValid()) {
-            Specification<CoreDatasetGroup> spec = (root, query, cb) -> {
-                List<Predicate> predicates = new ArrayList<>();
-                if (dto.getPid() != null) {
-                    predicates.add(cb.equal(root.get("pid"), dto.getPid()));
-                }
-                if (dto.getName() != null && !dto.getName().isEmpty()) {
-                    predicates.add(cb.equal(root.get("name"), dto.getName()));
-                }
-                if (dto.getId() != null) {
-                    predicates.add(cb.notEqual(root.get("id"), dto.getId()));
-                }
-                if (dto.getLevel() != null) {
-                    predicates.add(cb.equal(root.get("level"), dto.getLevel()));
-                }
-                if (dto.getNodeType() != null) {
-                    predicates.add(cb.equal(root.get("nodeType"), dto.getNodeType()));
-                }
-                return cb.and(predicates.toArray(new Predicate[0]));
-            };
-            List<CoreDatasetGroup> list = coreDatasetGroupRepository.findAll(spec);
-            if (CollectionUtils.isNotEmpty(list)) {
-                DEException.throwException(Translator.get("i18n_ds_name_exists"));
-            }
-        }
+        if (dto == null || StringUtils.isBlank(dto.getName()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        Boolean leaf = dto.getNodeType() == null ? null : leafType.equalsIgnoreCase(dto.getNodeType());
+        communityCatalog.requireAvailableBusinessName(BusiResourceEnum.DATASET, dto.getId(),
+                dto.getPid(), dto.getName(), leaf);
     }
 
     public void saveTable(DatasetGroupInfoDTO datasetGroupInfoDTO, List<UnionDTO> union, List<Long> tableIds, boolean isCreate) {

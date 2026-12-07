@@ -39,6 +39,33 @@ class ResourceAuthorizationServiceTest {
     void clear(){EnterpriseIdentityContext.clear();}
 
     @Test
+    void businessNameCheckDoesNotLeakOtherOrganizationNames() {
+        var foreign = resource(201L, null);
+        foreign.setOrganizationId(11L);
+        foreign.setName("sales");
+        foreign.setLeaf(true);
+        when(resources.findByResourceTypeAndOrganizationId("datasource", 10L)).thenReturn(List.of(foreign));
+        Assertions.assertDoesNotThrow(() -> service.requireAvailableBusinessName(
+                BusiResourceEnum.DATASOURCE, null, 0L, "sales", true));
+        var local = resource(202L, null);
+        local.setName("sales");
+        local.setLeaf(true);
+        when(resources.findByResourceTypeAndOrganizationId("datasource", 10L)).thenReturn(List.of(local));
+        Assertions.assertThrows(io.dataease.exception.DEException.class, () -> service.requireAvailableBusinessName(
+                BusiResourceEnum.DATASOURCE, null, 0L, "sales", true));
+    }
+
+    @Test
+    void persistedBusinessCannotSilentlyAdoptMissingOrDuplicateCatalogRow() {
+        Assertions.assertThrows(io.dataease.exception.DEException.class, () -> service.recordPersisted(
+                BusiResourceEnum.DATASET, 300L, 0L, "sales", true, false));
+        when(resources.findByResourceTypeAndResourceId("dataset", 300L)).thenReturn(Optional.of(resource(300L, null)));
+        Assertions.assertThrows(io.dataease.exception.DEException.class, () -> service.recordPersisted(
+                BusiResourceEnum.DATASET, 300L, 0L, "sales", true, true));
+        verify(resources, never()).save(any());
+    }
+
+    @Test
     void exportScopeAllowsOnlySystemAdministratorAcrossOrganizations() {
         var foreign = resource(203L, null);
         foreign.setOrganizationId(11L);

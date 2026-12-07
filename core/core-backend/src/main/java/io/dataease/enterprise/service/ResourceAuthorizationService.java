@@ -239,6 +239,33 @@ public class ResourceAuthorizationService {
         if(!resource.isLeaf()||!Objects.equals(resource.getOrganizationId(),organizationId))throw forbidden();
     }
 
+    /** Names are unique within the owning organization and actual parent, not across organizations. */
+    public void requireAvailableBusinessName(BusiResourceEnum kind, Long id, Long parent, String name, Boolean leaf) {
+        if (kind == null || kind == BusiResourceEnum.MENU || StringUtils.isBlank(name)) throw invalid();
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
+        var existing = id == null ? null : resources.findByResourceTypeAndResourceId(type(kind), id).orElse(null);
+        Long org = actor.organizationId();
+        if (existing != null) {
+            requireManage(existing);
+            org = existing.getOrganizationId();
+            if (parent == null) parent = existing.getParentResourceId();
+        }
+        checkSiblingName(kind, id, parent, name, leaf, org);
+    }
+
+    private void checkSiblingName(BusiResourceEnum kind, Long id, Long parent, String name, Boolean leaf, Long org) {
+        if (org == null) throw forbidden();
+        Long normalized = parent == null || parent == 0L ? null : parent;
+        if (resources.findByResourceTypeAndOrganizationId(type(kind), org).stream()
+                .filter(r -> !Objects.equals(r.getResourceId(), id) && inOrganization(r, org))
+                .anyMatch(r -> Objects.equals(r.getParentResourceId() == null || r.getParentResourceId() == 0L
+                                ? null : r.getParentResourceId(), normalized)
+                        && (leaf == null || leaf == r.isLeaf())
+                        && name.trim().equalsIgnoreCase(r.getName()))) {
+            throw DEException.of(ErrorCategory.CONFLICT, "i18n_ds_name_exists");
+        }
+    }
+
     /** Export is a read operation; only a verified system administrator may cross organizations. */
     public void requireExportDatasetScope(Long id, Long userId, Long sessionOrganizationId) {
         if (id == null || id <= 0 || userId == null || sessionOrganizationId == null) throw forbidden();
@@ -333,6 +360,10 @@ public class ResourceAuthorizationService {
                 access.requireOrganizationAccess(targetParent,false);
             }
         }
+        if ("datasource".equals(type) || "dataset".equals(type))
+            checkSiblingName(BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT)), creator.getId(), targetParent,
+                    StringUtils.defaultIfBlank(creator.getName(), String.valueOf(creator.getId())),
+                    !Boolean.FALSE.equals(creator.getLeaf()), resourceOrg);
         if(!existing){entity.setId(IDUtils.snowID());entity.setCreatedAt(System.currentTimeMillis());
             entity.setOrganizationId("menu".equals(type)?null:resourceOrg);}
         entity.setResourceType(type);entity.setResourceId(creator.getId());
@@ -347,7 +378,7 @@ public class ResourceAuthorizationService {
      * Called only from the business persistence layer, after endpoint authorization.
      * Never claim an existing, unregistered legacy resource for its current editor.
      */
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
                                 Boolean leaf, boolean created) {
         EnterpriseIdentityContext.requireVerifiedActor();
@@ -372,7 +403,7 @@ public class ResourceAuthorizationService {
     }
 
     /** Remove catalog rows and grants after the corresponding business row is deleted. */
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void forgetPersisted(BusiResourceEnum kind, Long id) {
         dataPolicyRevision.bump();
         if (id == null) return;

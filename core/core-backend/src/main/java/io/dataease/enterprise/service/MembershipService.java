@@ -60,7 +60,7 @@ public class MembershipService {
     @Transactional
     public RoleEntity ensureSystemAdminRole() {
         return roles.findByOrganizationIdIsNullOrderByBuiltInDescNameAsc().stream()
-                .filter(r -> r.getTypeCode() == EnterpriseRoles.SYSTEM_ADMIN).findFirst()
+                .filter(EnterpriseRoles::systemAdministrator).findFirst()
                 .orElseGet(() -> createRole(null, "系统管理员", EnterpriseRoles.SYSTEM_ADMIN, true));
     }
 

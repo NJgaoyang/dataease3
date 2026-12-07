@@ -12,25 +12,20 @@ import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.dao.ext.po.DataSourceNodePO;
 import io.dataease.datasource.dto.DatasourceNodeBO;
 import io.dataease.exception.DEException;
-import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
-import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.*;
 import jakarta.annotation.Resource;
-import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -59,9 +54,6 @@ public class DataSourceManage {
     @Resource
     private EngineConfigManage engineConfigManage;
 
-    @Autowired(required = false)
-    private PluginManageApi pluginManage;
-
     private DatasourceNodeBO rootNode() {
         return new DatasourceNodeBO(0L, "root", false, 7, -1L, 0, "mysql");
     }
@@ -75,14 +67,6 @@ public class DataSourceManage {
         }
         if(type.equalsIgnoreCase("dm")){
             return 23;
-        }
-        if (ObjectUtils.isEmpty(flag) && ObjectUtils.isNotEmpty(CommonBeanFactory.getBean(PluginManageApi.class))) {
-            List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-            List<XpackPluginsDatasourceVO> list = xpackPluginsDatasourceVOS.stream().filter(ele -> StringUtils.equals(ele.getType(), type)).toList();
-            if (ObjectUtils.isNotEmpty(list)) {
-                XpackPluginsDatasourceVO first = list.getFirst();
-                flag = first.getFlag();
-            }
         }
         if (ObjectUtils.isEmpty(flag)) {
             flag = 27;
@@ -139,38 +123,11 @@ public class DataSourceManage {
     }
 
     public void checkName(DatasourceDTO dto) {
-        if (StringUtils.isEmpty(dto.getName()) || StringUtils.isEmpty(dto.getName().trim())) {
+        if (dto == null || StringUtils.isBlank(dto.getName()))
             DEException.throwException(Translator.get("i18n_df_name_can_not_empty"));
-        }
-        Specification<CoreDatasource> spec = (root, query, criteriaBuilder) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (ObjectUtils.isNotEmpty(dto.getPid())) {
-                if (LicenseUtil.licenseValid() && dto.getPid().equals(0L)) {
-                    predicates.add(criteriaBuilder.equal(root.get("pid"), -100L));
-                } else {
-                    predicates.add(criteriaBuilder.equal(root.get("pid"), dto.getPid()));
-                }
-            }
-            if (StringUtils.isNotEmpty(dto.getName())) {
-                predicates.add(criteriaBuilder.equal(root.get("name"), dto.getName()));
-            }
-            if (ObjectUtils.isNotEmpty(dto.getId())) {
-                predicates.add(criteriaBuilder.notEqual(root.get("id"), dto.getId()));
-            }
-            if (ObjectUtils.isNotEmpty(dto.getNodeType())) {
-                if (dto.getNodeType().equalsIgnoreCase("folder")) {
-                    predicates.add(criteriaBuilder.equal(root.get("type"), dto.getType()));
-                } else {
-                    predicates.add(criteriaBuilder.notEqual(root.get("type"), "folder"));
-                }
-            }
-            return criteriaBuilder.and(predicates.toArray(new Predicate[0]));
-        };
-
-        List<CoreDatasource> list = coreDatasourceRepository.findAll(spec);
-        if (list.size() > 0) {
-            DEException.throwException(Translator.get("i18n_ds_name_exists"));
-        }
+        Boolean leaf = dto.getNodeType() == null ? null : !"folder".equalsIgnoreCase(dto.getNodeType());
+        communityCatalog.requireAvailableBusinessName(BusiResourceEnum.DATASOURCE, dto.getId(),
+                dto.getPid(), dto.getName(), leaf);
     }
 
     @XpackInteract(value = "larkManage", replace = true)

@@ -11,6 +11,20 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ExportSessionBoundaryTest {
+    @Test void taskOwnerAndOrganizationCannotBeSubstituted() {
+        var access = mock(EnterpriseAccessService.class);
+        when(access.forbidden()).thenReturn(io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden"));
+        var users = mock(UserRepository.class);
+        var authorization = mock(ResourceAuthorizationService.class);
+        var service = new EnterpriseExportSecurityService(users, access, authorization, null, null);
+        var task = new CoreExportTask();
+        task.setUserId(11L);
+        task.setOrganizationId(20L);
+        assertThrows(io.dataease.exception.DEException.class, () -> service.require(task, 12L, 20L));
+        assertThrows(io.dataease.exception.DEException.class, () -> service.require(task, 11L, 21L));
+        verifyNoInteractions(users, authorization);
+    }
+
     @Test void staleOrLegacySessionCannotAuthorizeAnExport() {
         var access = mock(EnterpriseAccessService.class);
         when(access.forbidden()).thenReturn(io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden"));
