@@ -35,6 +35,8 @@ export const captureAuthScope = () => {
   const oid = wsCache.get('user.oid')
   return () => {
     synchronize()
-    return epoch === generation && uid === wsCache.get('user.uid') && oid === wsCache.get('user.oid')
+    return (
+      epoch === generation && uid === wsCache.get('user.uid') && oid === wsCache.get('user.oid')
+    )
   }
 }
