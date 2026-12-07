@@ -1135,14 +1135,6 @@ export default {
     supportVersions: 'Supported version'
   },
   login: {
-    brand_title: 'Data insights for a smarter future',
-    brand_subtitle: 'Enterprise business intelligence platform',
-    brand_revenue: 'Monthly revenue trend',
-    brand_activity: 'User activity',
-    brand_sources: 'Multiple data sources',
-    brand_dashboard: 'Real-time dashboards',
-    brand_analysis: 'Visual analytics',
-    admin_contact: 'Contact your administrator for an account',
     welcome: 'Welcome to use',
     btn: 'Login',
     username_format: "1-25 alphanumeric characters or ._-:{'@'} and start with a letter or number",

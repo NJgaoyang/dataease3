@@ -33,8 +33,7 @@
     </div>
     <div class="login-container">
       <div class="left-img" v-if="showLoginImage">
-        <el-image v-if="pageBg" class="login-image" fit="cover" :src="pageBg" />
-        <LoginBrand v-else class="preview-brand" />
+        <el-image class="login-image" fit="cover" :src="pageBg || DeImage" />
       </div>
       <div class="right-container">
         <div class="login-form-center">
@@ -48,7 +47,6 @@
               />
               <Icon v-else><DataEase class="svg-icon login-logo-icon" /></Icon>
             </div>
-            <div class="preview-system-name">{{ pageName || "DataEase" }}</div>
             <div class="login-welcome" v-if="showPageSlogan">
               {{ pageSlogan || t("system.available_to_everyone") }}
             </div>
@@ -85,7 +83,6 @@
                     {{ t("login.btn") }}
                   </el-button>
                 </div>
-                <p class="preview-admin-tip">{{ t('login.admin_contact') }}</p>
               </el-form>
             </div>
           </div>
@@ -103,7 +100,7 @@
 <script lang="ts" setup>
 import icon_close_outlined from "@/assets/svg/icon_close_outlined.svg";
 import DataEase from "@/assets/svg/DataEase.svg";
-import LoginBrand from "@/views/login/LoginBrand.vue";
+import DeImage from "@/assets/login-desc-de.png";
 import { propTypes } from "@/utils/propTypes";
 import { useI18n } from "@/hooks/web/useI18n";
 import { computed, ref, onMounted, nextTick } from "vue";
@@ -237,21 +234,6 @@ onMounted(() => {
     margin-bottom: 2px;
   }
 
-  .preview-brand {
-    height: 100%;
-    padding: 12px;
-    :deep(.brand-symbol) { width: 30px; }
-    :deep(h2) { font-size: 16px; margin: 8px 0; }
-    :deep(.brand-subtitle) { font-size: 10px; margin-bottom: 12px; }
-    :deep(.chart-grid) { gap: 6px; }
-    :deep(.chart-card), :deep(.feature-card) { padding: 6px; border-radius: 7px; }
-    :deep(.chart-heading) { font-size: 9px; margin-bottom: 6px; }
-    :deep(.bars), :deep(.line-chart) { height: 28px; }
-    :deep(.feature-grid) { gap: 4px; }
-    :deep(.feature-card) { font-size: 9px; }
-  }
-  .preview-admin-tip { text-align: center; color: #64748b; margin: 10px 0 0; }
-  .preview-system-name { text-align: center; font-weight: 600; margin: 6px 0; }
   .login-container {
     height: calc(100% - 24px);
     width: 100%;
@@ -259,8 +241,8 @@ onMounted(() => {
     .left-img {
       overflow: hidden;
       height: 100%;
-      width: 50%;
-      min-width: 0;
+      width: 40%;
+      min-width: 240px;
       .login-image {
         background-size: 100% 100%;
         width: 100%;
@@ -274,17 +256,8 @@ onMounted(() => {
       align-items: center;
       justify-content: center;
       min-height: 290px;
-      background: #f8fafc;
-      padding: 16px;
       .login-form-center {
-        box-sizing: border-box;
-        width: 100%;
-        max-width: 300px;
-        padding: 20px;
-        border: 1px solid #e2e8f0;
-        border-radius: 16px;
-        background: #fff;
-        box-shadow: 0 12px 24px rgba(15, 23, 42, .12);
+        width: 300px;
         font-size: 10px;
         .config-area {
           .login-logo {
@@ -315,11 +288,12 @@ onMounted(() => {
           }
         }
         .form-area {
-          margin-top: 12px;
-          :deep(.ed-input__wrapper) {
-            background: #f8fafc;
-            border-radius: 8px;
-          }
+          margin-top: 24px;
+          padding: 24px;
+          padding-top: 12px;
+          box-shadow: 0px 4px 15px rgba(31, 35, 41, 0.08);
+          border: 1px solid #dee0e3;
+          border-radius: 2px;
 
           .login-form-item {
             margin-top: 15px;

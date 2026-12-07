@@ -1059,14 +1059,6 @@ export default {
     supportVersions: '支持版本'
   },
   login: {
-    brand_title: '数据洞察，智启未来',
-    brand_subtitle: '企业级商业智能分析平台',
-    brand_revenue: '月度营收趋势',
-    brand_activity: '用户活跃度',
-    brand_sources: '多源数据接入',
-    brand_dashboard: '实时数据大屏',
-    brand_analysis: '多维可视化分析',
-    admin_contact: '新增用户请联系管理员',
     welcome: '欢迎使用',
     btn: '登录',
     username_format: "1-25位字母数字或者._-:{'@'}且以字母或数字开头",
