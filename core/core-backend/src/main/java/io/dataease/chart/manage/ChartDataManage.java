@@ -792,6 +792,15 @@ public class ChartDataManage {
 
         // get all fields
         List<ChartViewFieldDTO> allFields = getAllChartFields(view);
+        var permission = new BusiPerCheckDTO(view.getTableId(), BusiResourceEnum.DATASET, AuthEnum.READ);
+        if (!corePermissionManage.checkAuth(permission))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        Map<String, ColumnPermissionItem> masks = new HashMap<>();
+        Set<Long> filterable = permissionManage.filterColumnPermissions(transFields(allFields), masks, view.getTableId(), null)
+                .stream().filter(f -> !masks.containsKey(f.getDataeaseName()))
+                .map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        // Raw enumeration cannot publish masked values or silently shift axis positions.
+        requireRawEnumerationFields(view, fieldId, filterable);
         Map<Long, ChartViewFieldDTO> datasetFields = datasetFieldMap(allFields);
 
         // 针对分组切换堆叠时会遇到的问题
@@ -828,8 +837,7 @@ public class ChartDataManage {
 
         // 获取数据集,需校验权限
         DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
-        Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-        List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), view.getChartExtRequest().getUser());
+        List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), null);
 
         chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);
 
@@ -946,6 +954,19 @@ public class ChartDataManage {
 
         data = (List<String[]>) provider.fetchResultField(datasourceRequest).get("data");
         return data;
+    }
+
+    static void requireRawEnumerationFields(ChartViewDTO view, Long fieldId, Set<Long> filterable) {
+        if (fieldId == null || !filterable.contains(fieldId))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+        for (var axis : Arrays.asList(view.getXAxis(), view.getXAxisExt(), view.getYAxis(),
+                view.getYAxisExt(), view.getExtStack(), view.getExtBubble(), view.getDrillFields())) {
+            if (axis == null) continue;
+            for (var field : axis) {
+                if (field == null || !filterable.contains(field.getId()))
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+            }
+        }
     }
 
     private List<ChartViewFieldDTO> getAllChartFields(ChartViewDTO view) {

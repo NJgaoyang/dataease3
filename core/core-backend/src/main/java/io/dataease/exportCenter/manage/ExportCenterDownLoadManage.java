@@ -397,7 +397,7 @@ public class ExportCenterDownLoadManage {
                 }
                 dto.setAllFields(allFields);
 
-                Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(dto, null);
+                Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(dto.getId(), null);
                 String sql = (String) sqlMap.get("sql");
                 Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
                 allFields = permissionManage.filterColumnPermissions(allFields, desensitizationList, dto.getId(), null);
@@ -420,13 +420,11 @@ public class ExportCenterDownLoadManage {
                     }
                     sql = Utils.replaceSchemaAlias(sql, dsMap);
                 }
-                List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
-                if (uid != null) {
-                    rowPermissionsTree = permissionManage.getRowPermissionsTree(dto.getId(), uid);
-                }
+                List<DataSetRowPermissionsTreeDTO> rowPermissionsTree =
+                        new ArrayList<>(permissionManage.getRowPermissionsTree(dto.getId(), null));
                 if (StringUtils.isNotEmpty(request.getExpressionTree())) {
                     DatasetRowPermissionsTreeObj datasetRowPermissionsTreeObj = JsonUtil.parseObject(request.getExpressionTree(), DatasetRowPermissionsTreeObj.class);
-                    permissionManage.getField(datasetRowPermissionsTreeObj);
+                    permissionManage.validateExportFilter(datasetRowPermissionsTreeObj, dto.getId(), allFields, desensitizationList);
                     DataSetRowPermissionsTreeDTO dataSetRowPermissionsTreeDTO = new DataSetRowPermissionsTreeDTO();
                     dataSetRowPermissionsTreeDTO.setTree(datasetRowPermissionsTreeObj);
                     dataSetRowPermissionsTreeDTO.setExportData(true);
@@ -895,7 +893,7 @@ public class ExportCenterDownLoadManage {
             }
             dto.setAllFields(allFields);
 
-            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(dto, null);
+            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(dto.getId(), null);
             String sql = (String) sqlMap.get("sql");
             Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
             allFields = permissionManage.filterColumnPermissions(allFields, desensitizationList, dto.getId(), null);
@@ -918,14 +916,11 @@ public class ExportCenterDownLoadManage {
                 }
                 sql = Utils.replaceSchemaAlias(sql, dsMap);
             }
-            List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
-            Long uid = V3UserUtil.getUid();
-            if (uid != null) {
-                rowPermissionsTree = permissionManage.getRowPermissionsTree(dto.getId(), uid);
-            }
+            List<DataSetRowPermissionsTreeDTO> rowPermissionsTree =
+                    new ArrayList<>(permissionManage.getRowPermissionsTree(dto.getId(), null));
             if (StringUtils.isNotEmpty(request.getExpressionTree())) {
                 DatasetRowPermissionsTreeObj datasetRowPermissionsTreeObj = JsonUtil.parseObject(request.getExpressionTree(), DatasetRowPermissionsTreeObj.class);
-                permissionManage.getField(datasetRowPermissionsTreeObj);
+                permissionManage.validateExportFilter(datasetRowPermissionsTreeObj, dto.getId(), allFields, desensitizationList);
                 DataSetRowPermissionsTreeDTO dataSetRowPermissionsTreeDTO = new DataSetRowPermissionsTreeDTO();
                 dataSetRowPermissionsTreeDTO.setTree(datasetRowPermissionsTreeObj);
                 dataSetRowPermissionsTreeDTO.setExportData(true);

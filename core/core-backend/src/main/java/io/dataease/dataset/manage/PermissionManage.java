@@ -520,6 +520,27 @@ public class PermissionManage {
         }
     }
 
+    /** Validate user-supplied export predicates against readable, unmasked stored fields. */
+    public void validateExportFilter(DatasetRowPermissionsTreeObj tree, Long datasetId,
+                                     List<DatasetTableFieldDTO> readableFields,
+                                     Map<String, ColumnPermissionItem> masks) {
+        validateRowFieldReferences(tree, datasetId);
+        Set<Long> filterable = readableFields.stream()
+                .filter(field -> !masks.containsKey(field.getDataeaseName()))
+                .map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        requireExportFilterFields(tree, filterable);
+    }
+
+    static void requireExportFilterFields(DatasetRowPermissionsTreeObj tree, Set<Long> filterable) {
+        for (var item : tree.getItems()) {
+            if ("tree".equalsIgnoreCase(item.getType())) {
+                requireExportFilterFields(item.getSubTree(), filterable);
+            } else if (!filterable.contains(item.getFieldId())) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+            }
+        }
+    }
+
     /** Validate persisted field references without client parameters. */
     public void validateRowFieldReferences(DatasetRowPermissionsTreeObj tree, Long datasetId) {
         if (datasetId == null) throw invalidPolicy();
