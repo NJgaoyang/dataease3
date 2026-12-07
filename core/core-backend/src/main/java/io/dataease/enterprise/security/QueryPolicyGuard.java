@@ -26,13 +26,31 @@ public class QueryPolicyGuard {
         this.revision=revision;this.jwt=jwt;this.access=access;this.links=links;
     }
 
-    public record Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link){}
+    public record Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
+                           long securityRevision,boolean permissionsOnly){
+        public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link){
+            this(revision,identity,link,revision,false);
+        }
+    }
 
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Snapshot capture(){
+        return capture(false);
+    }
+
+    /** Menu and heartbeat responses depend on authorization, not draft content. */
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public Snapshot capturePermissions(){
+        return capture(true);
+    }
+
+    private Snapshot capture(boolean permissionsOnly){
         var link=V3UserUtil.getLink();
-        var identity=link==null?EnterpriseIdentityContext.require():null;
-        var snapshot=new Snapshot(revision.current(),identity,link);
+        if (V3UserUtil.getProxy().isProxy() || (link != null && EnterpriseIdentityContext.get() != null)) throw denied();
+        var identity=link==null?EnterpriseIdentityContext.requireVerifiedActor():null;
+        long global = permissionsOnly ? 0 : revision.current();
+        long security = revision.securityCurrent();
+        var snapshot=new Snapshot(permissionsOnly ? security : global,identity,link,security,permissionsOnly);
         requireCurrent(snapshot);
         return snapshot;
     }
@@ -40,7 +58,10 @@ public class QueryPolicyGuard {
     // Fresh persistence context: do not reuse session/user entities read before the SQL ran.
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireCurrent(Snapshot snapshot){
-        if(snapshot==null||snapshot.revision()!=revision.current())throw stale();
+        if(snapshot==null||!matchesCurrent(snapshot))throw stale();
+        if (V3UserUtil.getProxy().isProxy()) throw denied();
+        if (snapshot.link() == null && !Objects.equals(snapshot.identity(), EnterpriseIdentityContext.requireVerifiedActor())) throw denied();
+        if (snapshot.link() != null && EnterpriseIdentityContext.get() != null) throw denied();
         var attributes=RequestContextHolder.getRequestAttributes();
         if(!(attributes instanceof ServletRequestAttributes servlet))throw denied();
         var request=servlet.getRequest();
@@ -54,11 +75,46 @@ public class QueryPolicyGuard {
                 if(token==null||token.isBlank()||!Objects.equals(snapshot.identity(),access.identity(jwt.verify(token))))throw denied();
             }
         }catch(com.auth0.jwt.exceptions.JWTVerificationException|SecurityException|IllegalArgumentException e){throw denied();}
-        if(snapshot.revision()!=revision.current())throw stale();
+        if(!matchesCurrent(snapshot))throw stale();
         if(!Objects.equals(snapshot.link(),V3UserUtil.getLink())
                 ||!Objects.equals(snapshot.identity(),EnterpriseIdentityContext.get()))throw denied();
         var response=servlet.getResponse();
-        if(response!=null)response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.revision()));
+        if(response!=null)response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.securityRevision()));
+    }
+
+    /** A scoped response is published only after the same global generation is rechecked.
+     * The global guard remains authoritative for SQL and exports. */
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void requireCurrent(Snapshot snapshot, Long datasetId){
+        requireCurrentScoped(snapshot,datasetId==null||datasetId<=0?java.util.List.of():java.util.List.of(datasetId));
+    }
+
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void requireCurrentScoped(Snapshot snapshot, java.util.Collection<Long> datasetIds){
+        requireCurrent(snapshot);
+        if(datasetIds==null||datasetIds.isEmpty()||datasetIds.size()>256||snapshot.link()!=null)return;
+        var versions=revision.versions(datasetIds);
+        if(versions.global()!=snapshot.revision() || versions.security()!=snapshot.securityRevision())throw stale();
+        var attrs=RequestContextHolder.getRequestAttributes();
+        if(attrs instanceof ServletRequestAttributes servlet && servlet.getResponse()!=null){
+            String scopes=versions.datasets().entrySet().stream()
+                    .map(entry->entry.getKey()+":"+entry.getValue())
+                    .collect(java.util.stream.Collectors.joining(","));
+            servlet.getResponse().setHeader("X-DE-Data-Policy-Scope",versions.broad()+";"+scopes);
+        }
+    }
+
+    public DataPolicyRevision.Versions versions(Snapshot snapshot, java.util.Collection<Long> datasets){
+        var versions=revision.versions(datasets);
+        if((!snapshot.permissionsOnly() && versions.global()!=snapshot.revision()) || versions.security()!=snapshot.securityRevision())throw stale();
+        return versions;
+    }
+
+    private boolean matchesCurrent(Snapshot snapshot){
+        // All security writes also advance the global generation in the same transaction.
+        // For normal data queries this is sufficient; menu/heartbeat use the narrower one.
+        return snapshot.permissionsOnly() ? snapshot.securityRevision()==revision.securityCurrent()
+                : snapshot.revision()==revision.current();
     }
 
     private static DEException stale(){return DEException.of(ErrorCategory.CONFLICT,"i18n_error_version_conflict");}

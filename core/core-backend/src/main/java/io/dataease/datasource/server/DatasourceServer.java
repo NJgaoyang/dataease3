@@ -191,6 +191,11 @@ public class DatasourceServer implements DatasourceApi {
     private SyncDatasourceImportProvider syncDatasourceImportProvider;
 
 
+    @Resource
+    private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
+    @Resource
+    private io.dataease.dataset.dao.auto.mapper.CoreDatasetTableRepository datasetTables;
+
     private void requireDatasourcePermission(Long id, AuthEnum permission) {
         if (id == null || id <= 0 || V3UserUtil.getLink() != null ||
                 !corePermissionManage.checkAuth(new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, permission))) {
@@ -292,6 +297,8 @@ public class DatasourceServer implements DatasourceApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasourceDTO move(BusiCreateFolderRequest busiDsRequest) {
+        if (busiDsRequest == null || busiDsRequest.getId() == null || busiDsRequest.getPid() == null
+                || busiDsRequest.getPid() < 0 || StringUtils.isBlank(busiDsRequest.getName())) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         requireDatasourcePermission(busiDsRequest.getId(), AuthEnum.MANAGE);
         rootFolderCreatePermissionManage.check(busiDsRequest.getPid(), BusiResourceEnum.DATASOURCE);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
@@ -315,6 +322,7 @@ public class DatasourceServer implements DatasourceApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasourceDTO reName(BusiRenameRequest busiDsRequest) {
+        if (busiDsRequest == null || busiDsRequest.getId() == null || Boolean.TRUE.equals(busiDsRequest.getOrgRoot())) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         requireDatasourcePermission(busiDsRequest.getId(), AuthEnum.MANAGE);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
@@ -322,18 +330,11 @@ public class DatasourceServer implements DatasourceApi {
             DEException.throwException("名称不能为空！");
         }
         CoreDatasource datasource = dataSourceManage.getDatasource(dataSourceDTO.getId());
-        boolean isOrgRoot = Boolean.TRUE.equals(busiDsRequest.getOrgRoot());
-        if (datasource == null && isOrgRoot) {
-            datasource = new CoreDatasource();
-            datasource.setId(dataSourceDTO.getId());
-            datasource.setName(dataSourceDTO.getName());
-            datasource.setType("folder");
-        }
+        if (datasource == null)
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
         datasource.setName(dataSourceDTO.getName());
         dataSourceDTO.setPid(datasource.getPid());
-        if (!isOrgRoot) {
-            dataSourceManage.checkName(dataSourceDTO);
-        }
+        dataSourceManage.checkName(dataSourceDTO);
         dataSourceManage.innerEditName(datasource);
         return dataSourceDTO;
     }
@@ -342,12 +343,15 @@ public class DatasourceServer implements DatasourceApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasourceDTO createFolder(BusiCreateFolderRequest busiDsRequest) {
+        if (busiDsRequest == null || busiDsRequest.getId() != null || StringUtils.isBlank(busiDsRequest.getName())
+                || (busiDsRequest.getNodeType() != null && !"folder".equals(busiDsRequest.getNodeType()))) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         rootFolderCreatePermissionManage.check(busiDsRequest.getPid(), BusiResourceEnum.DATASOURCE);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         dataSourceDTO.setCreateTime(System.currentTimeMillis());
         dataSourceDTO.setUpdateTime(System.currentTimeMillis());
-        dataSourceDTO.setType(dataSourceDTO.getNodeType());
+        dataSourceDTO.setNodeType("folder");
+        dataSourceDTO.setType("folder");
         dataSourceDTO.setId(IDUtils.snowID());
         dataSourceDTO.setConfiguration("");
         dataSourceManage.innerSave(dataSourceDTO);
@@ -358,6 +362,8 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasourceDTO save(BusiDsRequest busiDsRequest) throws DEException {
+        if (busiDsRequest == null || (busiDsRequest.getId() != null && busiDsRequest.getId() <= 0)
+                || StringUtils.isBlank(busiDsRequest.getType()) || "folder".equalsIgnoreCase(busiDsRequest.getType())) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         boolean syncImport = busiDsRequest.getSyncSourceId() != null;
         if (syncImport) busiDsRequest = syncImportRequest(busiDsRequest);
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
@@ -412,6 +418,8 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasourceDTO update(BusiDsRequest busiDsRequest) throws DEException {
+        if (busiDsRequest == null || StringUtils.isBlank(busiDsRequest.getType())
+                || "folder".equalsIgnoreCase(busiDsRequest.getType())) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         Long pk = null;
@@ -420,6 +428,10 @@ public class DatasourceServer implements DatasourceApi {
         }
         requireDatasourcePermission(pk, AuthEnum.MANAGE);
         DatasourceDTO sourceData = dataSourceManage.getDs(pk);
+        if (sourceData == null || "folder".equalsIgnoreCase(sourceData.getType())
+                || !Objects.equals(sourceData.getType(), dataSourceDTO.getType())) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        dataSourceDTO.setCreateBy(sourceData.getCreateBy());
+        dataSourceDTO.setCreateTime(sourceData.getCreateTime());
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                 credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         dataSourceDTO.setPid(sourceData.getPid());
@@ -653,18 +665,7 @@ public class DatasourceServer implements DatasourceApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public boolean perDelete(Long id) {
         requireDatasourcePermission(id, AuthEnum.MANAGE);
-        if (LicenseUtil.licenseValid()) {
-            try {
-                relationManage.checkAuth();
-            } catch (Exception e) {
-                return false;
-            }
-            Long count = relationManage.getDsResource(id);
-            if (count > 0) {
-                return true;
-            }
-        }
-        return false;
+        return datasourceHasReferences(id);
     }
 
     @Transactional
@@ -672,34 +673,49 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public void delete(ResourceDeleteRequest request) throws DEException {
-        requireDatasourcePermission(request.getId(), AuthEnum.MANAGE);
-        io.dataease.utils.CommonBeanFactory.getBean(DatasourceServer.class)
-                .delete(request.getId(), Boolean.TRUE.equals(request.getRootOrgNode()));
+        if(request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        delete(request.getId(), false);
     }
 
+    @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public void delete(Long datasourceId) {
         delete(datasourceId, false);
     }
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
+    @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public void delete(Long datasourceId, boolean rootOrgNode) throws DEException {
-        if (rootOrgNode) {
-            // 组织同名根目录为虚拟目录：跳过自身，递归删除 pid 指向它的子节点
-            Specification<CoreDatasource> findByPidSpec = (root, query, cb) -> cb.equal(root.get("pid"), datasourceId);
-            List<CoreDatasource> coreDatasources = coreDatasourceRepository.findAll(findByPidSpec);
-            if (ObjectUtils.isNotEmpty(coreDatasources)) {
-                for (CoreDatasource record : coreDatasources) {
-                    recursionDel(record.getId());
-                }
-            }
-            return;
-        }
-        Objects.requireNonNull(io.dataease.utils.CommonBeanFactory.getBean(DatasourceServer.class)).recursionDel(datasourceId);
+        if (rootOrgNode)
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        requireDatasourcePermission(datasourceId, AuthEnum.MANAGE);
+        if (!coreDatasourceRepository.existsById(datasourceId))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
+        resourceAuthorization.requireDeleteSubtree(BusiResourceEnum.DATASOURCE,datasourceId,pid->
+                coreDatasourceRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),pid))
+                        .stream().map(CoreDatasource::getId).toList());
+        if (datasourceHasReferences(datasourceId))
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_dataset_ds_delete");
+        recursionDel(datasourceId);
     }
 
-    public void recursionDel(Long datasourceId) throws DEException {
+    private boolean datasourceHasReferences(Long rootId) {
+        var pending = new java.util.ArrayDeque<Long>();
+        var seen = new java.util.HashSet<Long>();
+        pending.add(rootId);
+        while (!pending.isEmpty()) {
+            Long id = pending.removeFirst();
+            if (!seen.add(id) || seen.size() > 10000)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            if (datasetTables.existsByDatasourceId(id)) return true;
+            coreDatasourceRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),id))
+                    .forEach(child -> pending.addLast(child.getId()));
+        }
+        return false;
+    }
+
+    private void recursionDel(Long datasourceId) throws DEException {
         CoreDatasource coreDatasource = dataSourceManage.getDatasource(datasourceId);
         if (ObjectUtils.isEmpty(coreDatasource)) {
             return;
@@ -745,7 +761,7 @@ public class DatasourceServer implements DatasourceApi {
             List<CoreDatasource> coreDatasources = coreDatasourceRepository.findAll(findByPidSpec);
             if (ObjectUtils.isNotEmpty(coreDatasources)) {
                 for (CoreDatasource record : coreDatasources) {
-                    delete(record.getId());
+                    recursionDel(record.getId());
                 }
             }
         }
@@ -774,9 +790,12 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> getTables(DatasetTableDTO datasetTableDTO) throws DEException {
+        var snapshot = queryPolicy.capture();
         requireDatasourcePermission(datasetTableDTO.getDatasourceId(), AuthEnum.READ);
         Long datasourceId = datasetTableDTO.getDatasourceId();
-        return semanticSnapshot.tables(datasourceId, listPhysicalTables(datasourceId, dataSourceManage.getCoreDatasource(datasourceId)));
+        var tables = semanticSnapshot.tables(datasourceId, listPhysicalTables(datasourceId, dataSourceManage.getCoreDatasource(datasourceId)));
+        queryPolicy.requireCurrent(snapshot);
+        return tables;
     }
 
     List<DatasetTableDTO> listPhysicalTables(Long datasourceId, CoreDatasource coreDatasource) {
@@ -856,6 +875,7 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<TableField> getTableField(DatasetTableFieldRequest req) throws DEException {
+        var snapshot = queryPolicy.capture();
         requireDatasourcePermission(req.getDatasourceId(), AuthEnum.READ);
         String tableName = req.getTableName();
         Long datasourceId = req.getDatasourceId();
@@ -863,7 +883,9 @@ public class DatasourceServer implements DatasourceApi {
         if (listPhysicalTables(datasourceId, source).stream().noneMatch(table -> Objects.equals(table.getTableName(), tableName))) {
             DEException.throwException(Translator.get("i18n_datasource_metadata_table_unavailable", tableName));
         }
-        return getFieldsForListedTable(source, tableName);
+        var fields = getFieldsForListedTable(source, tableName);
+        queryPolicy.requireCurrent(snapshot);
+        return fields;
     }
 
     // Callers must validate the table name against this datasource's physical table list first.
@@ -900,6 +922,7 @@ public class DatasourceServer implements DatasourceApi {
         String tableName = req.get("tableName");
         String name = req.get("name");
         Long datasourceId = Long.valueOf(req.get("datasourceId"));
+        requireDatasourcePermission(datasourceId, AuthEnum.MANAGE);
         datasourceSyncManage.extractDataForTable(datasourceId, name, tableName, datasourceTaskServer.selectByDSId(datasourceId).getUpdateType());
     }
 
@@ -907,6 +930,7 @@ public class DatasourceServer implements DatasourceApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public void syncApiDs(Map<String, String> req) throws Exception {
         Long datasourceId = Long.valueOf(req.get("datasourceId"));
+        requireDatasourcePermission(datasourceId, AuthEnum.MANAGE);
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectByDSId(datasourceId);
         CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasourceId);
         if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {

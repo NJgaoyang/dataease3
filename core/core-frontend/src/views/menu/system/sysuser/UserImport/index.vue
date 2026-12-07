@@ -126,7 +126,7 @@ const sure = () => {
       const data = res.data;
       errorFileKey.value = data.dataKey;
       closeDialog();
-      showTips(data.successCount, data.errorCount);
+      showTips(data.successCount, data.errorCount, data.credentials || []);
     })
     .catch(() => {
       closeLoading();
@@ -154,7 +154,18 @@ const downErrorExcel = () => {
       });
   }
 };
-const showTips = (successCount, errorCount) => {
+const downloadCredentials = (credentials) => {
+  const blob = new Blob([JSON.stringify(credentials, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "temporary-user-credentials.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const showTips = (successCount, errorCount, credentials) => {
   let title = !errorCount
     ? t("user.data_import_successful")
     : successCount
@@ -165,6 +176,12 @@ const showTips = (successCount, errorCount) => {
     h("br", null, null),
     h("span", null, t("user.imported_1_data", { msg: successCount })),
   ];
+  if (credentials.length) {
+    childrenDomList.push(h("p", null, t("user.temporary_pwd_notice")));
+    childrenDomList.push(
+      h(ElButton, { onClick: () => downloadCredentials(credentials) }, t("user.download_credentials"))
+    );
+  }
   if (errorCount) {
     const errorCountDom = h(
       "span",

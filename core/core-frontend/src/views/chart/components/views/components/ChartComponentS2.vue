@@ -212,7 +212,7 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
                 dvMainStore.setPureCanvasViewDataInfo(viewInfo.id, res)
             }
             emit('onDrillFilters', res?.drillFilters)
-            await renderChart(res as unknown as Chart, resetPageInfo)
+            await renderChart(res as unknown as Chart, resetPageInfo, true)
           }
           if (request.isCurrent()) {
             pendingQueryCallback = undefined
@@ -326,7 +326,7 @@ const restoreDrillState = (chart: ChartObj) => {
   chart.drill = true
   chart.drillFilters = restoredFilters
 }
-const renderChart = (viewInfo: Chart, resetPageInfo?: boolean) => {
+const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false) => {
   if (!viewInfo) {
     return Promise.resolve()
   }
@@ -348,7 +348,11 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean) => {
     renderChartResolvers.push(resolve)
     const version = ++chartRenderVersion
     nextTick(() => {
-      if (!chartComponentUnmounted && version === chartRenderVersion) debounceRender()
+      if (!chartComponentUnmounted && version === chartRenderVersion) {
+        debounceRender()
+        // A completed query already provides a stable data snapshot; no extra 500ms wait.
+        if (dataReady) debounceRender.flush()
+      }
     })
   })
 }

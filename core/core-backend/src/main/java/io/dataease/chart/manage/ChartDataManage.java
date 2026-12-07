@@ -117,7 +117,7 @@ public class ChartDataManage {
 
         ChartExtRequest chartExtRequest = new ChartExtRequest();
         chartExtRequest.setUser(userId);
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(dataset, chartExtRequest);
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(dataset.getId(), chartExtRequest);
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         DatasourceUtils.checkDsStatus(dsMap);
         boolean crossDs = dataset.getIsCross();
@@ -191,7 +191,10 @@ public class ChartDataManage {
         }
 
         var drillAxis = new ArrayList<ChartViewFieldDTO>();
-        DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
+        long metadataStarted = System.nanoTime();
+        DatasetGroupInfoDTO table = Boolean.TRUE.equals(view.getIsPlugin())
+                ? datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null)
+                : datasetGroupManage.getQueryDatasetInfo(view.getTableId());
         if (table == null) {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_no_ds"));
         }
@@ -203,6 +206,7 @@ public class ChartDataManage {
         }
 
         List<ChartViewFieldDTO> allFields = getAllChartFields(view);
+        long metadataFinished = System.nanoTime();
         // column permission
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
         List<DatasetTableFieldDTO> columnPermissionFields = permissionManage.filterColumnPermissions(transFields(allFields), desensitizationList, table.getId(), chartExtRequest.getUser());
@@ -228,6 +232,7 @@ public class ChartDataManage {
         formatResult.getContext().put("dataset", table);
         formatResult.getContext().put("desensitizationList", desensitizationList);
         formatResult.getContext().put("allFields", allFields);
+        long policyFinished = System.nanoTime();
         var axisMap = formatResult.getAxisMap();
         axisMap.replaceAll((axis,fields)->bindDatasetFields(fields,trusted));
         var xAxis = axisMap.get(ChartAxis.xAxis);
@@ -471,7 +476,8 @@ public class ChartDataManage {
         chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);
         fieldCustomFilter = chartFilterTreeService.charReplace(fieldCustomFilter);
         // 获取dsMap,union sql
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(table, chartExtRequest);
+        long compileStarted = System.nanoTime();
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(table.getId(), chartExtRequest);
         String sql = (String) sqlMap.get("sql");
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         boolean crossDs = table.getIsCross();
@@ -496,15 +502,17 @@ public class ChartDataManage {
             provider = ProviderFactory.getProvider(dsMap.entrySet().iterator().next().getValue().getType());
         }
 
+        List<DatasetTableFieldDTO> sqlFields = transFields(allFields);
+        var sqlFieldParams = Utils.getParams(sqlFields);
         if (ObjectUtils.isEmpty(view.getCalParams())) {
-            view.setCalParams(Utils.getParams(transFields(allFields)));
+            view.setCalParams(sqlFieldParams);
         }
 
         SQLMeta sqlMeta = new SQLMeta();
         Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
-        CustomWhere2Str.customWhere2sqlObj(sqlMeta, fieldCustomFilter, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
-        ExtWhere2Str.extWhere2sqlOjb(sqlMeta, extFilterList, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
-        WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
+        CustomWhere2Str.customWhere2sqlObj(sqlMeta, fieldCustomFilter, sqlFields, crossDs, dsMap, sqlFieldParams, view.getCalParams(), pluginManage);
+        ExtWhere2Str.extWhere2sqlOjb(sqlMeta, extFilterList, sqlFields, crossDs, dsMap, sqlFieldParams, view.getCalParams(), pluginManage);
+        WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, sqlFields, crossDs, dsMap, sqlFieldParams, view.getCalParams(), pluginManage);
         if (BooleanUtils.isTrue(view.getIsPlugin())) {
             List<String> dsList = new ArrayList<>();
             for (Map.Entry<Long, DatasourceSchemaDTO> next : dsMap.entrySet()) {
@@ -518,8 +526,16 @@ public class ChartDataManage {
             filterResult.getContext().put("querySql", querySql);
         }
 
+        long compileFinished = System.nanoTime();
         ChartCalcDataResult calcResult = chartHandler.calcChartResult(view, formatResult, filterResult, sqlMap, sqlMeta, provider);
-        return chartHandler.buildChart(view, calcResult, formatResult, filterResult);
+        long queryFinished = System.nanoTime();
+        ChartViewDTO result = chartHandler.buildChart(view, calcResult, formatResult, filterResult);
+        logger.info("Chart calculation id={} metadata_ms={} policy_ms={} filter_ms={} compile_ms={} execute_ms={} result_ms={}",
+                view.getId(), (metadataFinished-metadataStarted)/1_000_000,
+                (policyFinished-metadataFinished)/1_000_000,(compileStarted-policyFinished)/1_000_000,
+                (compileFinished-compileStarted)/1_000_000,(queryFinished-compileFinished)/1_000_000,
+                (System.nanoTime()-queryFinished)/1_000_000);
+        return result;
     }
 
     private List<ChartViewFieldDTO> getSizeField(ChartViewDTO view) throws Exception {
@@ -730,69 +746,49 @@ public class ChartDataManage {
     }
 
     public List<String> getFieldData(ChartViewDTO view, Long fieldId, String fieldType) throws Exception {
-        ChartExtRequest requestList = view.getChartExtRequest();
-        List<String[]> sqlData = sqlData(view, requestList, fieldId);
-        List<ChartViewFieldDTO> fieldList = new ArrayList<>();
-        switch (fieldType) {
-            case "xAxis" -> fieldList = view.getXAxis();
-            case "xAxisExt" -> fieldList = view.getXAxisExt();
-            case "extStack" -> fieldList = view.getExtStack();
-        }
-        DatasetTableFieldDTO field = datasetTableFieldManage.selectById(fieldId);
-
-        List<String> res = new ArrayList<>();
-        if (ObjectUtils.isNotEmpty(field) && fieldList.size() > 0) {
-            // 找到对应维度
-            ChartViewFieldDTO chartViewFieldDTO = null;
-            int index = 0;
-            int getIndex = 0;
-            for (int i = 0; i < fieldList.size(); i++) {
-                ChartViewFieldDTO item = fieldList.get(i);
-                if (StringUtils.equalsIgnoreCase(item.getSort(), "custom_sort")) {// 此处与已有的自定义字段对比
-                    chartViewFieldDTO = item;
-                    index = i;
-                }
-                if (Objects.equals(item.getId(), field.getId())) {// 获得当前自定义的字段
-                    getIndex = i;
-                }
-            }
-            if (StringUtils.equalsIgnoreCase(fieldType, "xAxisExt")) {
-                List<ChartViewFieldDTO> xAxis = view.getXAxis();
-                index += xAxis.size();
-                getIndex += xAxis.size();
-            }
-            if (StringUtils.equalsIgnoreCase(fieldType, "extStack")) {
-                int xAxisSize = CollectionUtils.size(view.getXAxis());
-                int extSize = CollectionUtils.size(view.getXAxisExt());
-                index += xAxisSize + extSize;
-                getIndex += xAxisSize + extSize;
-            }
-
-            List<String[]> sortResult = resultCustomSort(fieldList, sqlData);
-            if (ObjectUtils.isNotEmpty(chartViewFieldDTO) && (getIndex >= index)) {
-                // 获取自定义值与data对应列的结果
-                List<String[]> strings = customSort(Optional.ofNullable(chartViewFieldDTO.getCustomSort()).orElse(new ArrayList<>()), sortResult, index);
-                for (int i = 0; i < strings.size(); i++) {
-                    res.add(strings.get(i)[getIndex]);
-                }
-            } else {
-                // 返回请求结果
-                for (int i = 0; i < sortResult.size(); i++) {
-                    res.add(sortResult.get(i)[getIndex]);
-                }
-            }
-        }
-        return res.stream().distinct().collect(Collectors.toList());
+        if (view == null || fieldType == null || fieldId == null)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        List<ChartViewFieldDTO> fieldList = switch (fieldType) {
+            case "xAxis" -> view.getXAxis();
+            case "xAxisExt" -> view.getXAxisExt();
+            case "extStack" -> view.getExtStack();
+            default -> Collections.emptyList();
+        };
+        requireEnumerationTarget(fieldList, fieldId);
+        RawEnumeration result = sqlData(view, fieldId);
+        int index = enumerationIndex(result.dimensions(), fieldId);
+        if (index < 0) return Collections.emptyList();
+        return resultCustomSort(result.dimensions(), result.rows()).stream()
+                .map(row -> row[index]).distinct().collect(Collectors.toList());
     }
 
-    public List<String[]> sqlData(ChartViewDTO view, ChartExtRequest requestList, Long fieldId) throws Exception {
+    private record RawEnumeration(List<ChartViewFieldDTO> dimensions, List<String[]> rows) {}
+
+    static int enumerationIndex(List<ChartViewFieldDTO> dimensions, Long fieldId) {
+        for (int i = 0; i < dimensions.size(); i++) {
+            if (Objects.equals(dimensions.get(i).getId(), fieldId)) return i;
+        }
+        return -1;
+    }
+
+    private RawEnumeration sqlData(ChartViewDTO view, Long fieldId) throws Exception {
         if (ObjectUtils.isEmpty(view)) {
             DEException.throwException(Translator.get("i18n_chart_delete"));
         }
 
-        // get all fields
+        requireEnumerationDataset(view);
         List<ChartViewFieldDTO> allFields = getAllChartFields(view);
-        Map<Long, ChartViewFieldDTO> datasetFields = datasetFieldMap(allFields);
+        Map<String, ColumnPermissionItem> masks = new HashMap<>();
+        Set<Long> filterable = permissionManage.filterColumnPermissions(transFields(allFields), masks, view.getTableId(), null)
+                .stream().filter(f -> !masks.containsKey(f.getDataeaseName()))
+                .map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        // Raw enumeration cannot publish masked values or silently shift axis positions.
+        requireRawEnumerationFields(view, fieldId, filterable);
+        Map<Long, ChartViewFieldDTO> datasetFields = new HashMap<>(datasetFieldMap(
+                allFields.stream().filter(f -> filterable.contains(f.getId())).toList()));
+        ChartViewFieldDTO count = new ChartViewFieldDTO();
+        BeanUtils.copyBean(count, chartViewQueryManage.createCountField(view.getTableId()));
+        datasetFields.put(-1L, count);
 
         // 针对分组切换堆叠时会遇到的问题
         if (StringUtils.equalsIgnoreCase(view.getType(), "bar-stack") || StringUtils.equalsIgnoreCase(view.getType(), "chart-mix-stack")) {
@@ -824,24 +820,23 @@ public class ChartDataManage {
         List<ChartViewFieldDTO> extStack = bindDatasetFields(view.getExtStack(), datasetFields);
         List<ChartViewFieldDTO> extBubble = bindDatasetFields(view.getExtBubble(), datasetFields);
         FilterTreeObj fieldCustomFilter = view.getCustomFilter();
-        List<ChartViewFieldDTO> drill = new ArrayList<>(view.getDrillFields());
 
         // 获取数据集,需校验权限
-        DatasetGroupInfoDTO table = datasetGroupManage.getDatasetGroupInfoDTO(view.getTableId(), null);
-        Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-        List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), view.getChartExtRequest().getUser());
+        DatasetGroupInfoDTO table = datasetGroupManage.getQueryDatasetInfo(view.getTableId());
+        if (table == null) throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_dataset_permission");
+        List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(table.getId(), null);
 
         chartFilterTreeService.searchFieldAndSet(fieldCustomFilter);
 
         if (ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis)) {
-            return new ArrayList<String[]>();
+            return new RawEnumeration(Collections.emptyList(), Collections.emptyList());
         }
 
         switch (view.getType()) {
             case "label":
                 yAxis = new ArrayList<>();
                 if (ObjectUtils.isEmpty(xAxis)) {
-                    return new ArrayList<String[]>();
+                    return new RawEnumeration(Collections.emptyList(), Collections.emptyList());
                 }
                 break;
             case "indicator":
@@ -849,13 +844,13 @@ public class ChartDataManage {
             case "liquid":
                 xAxis = new ArrayList<>();
                 if (ObjectUtils.isEmpty(yAxis)) {
-                    return new ArrayList<String[]>();
+                    return new RawEnumeration(Collections.emptyList(), Collections.emptyList());
                 }
                 break;
             case "table-info":
                 yAxis = new ArrayList<>();
                 if (ObjectUtils.isEmpty(xAxis)) {
-                    return new ArrayList<String[]>();
+                    return new RawEnumeration(Collections.emptyList(), Collections.emptyList());
                 }
                 break;
             case "table-normal":
@@ -868,7 +863,7 @@ public class ChartDataManage {
         }
 
         // 获取dsMap,union sql
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(table, null);
+        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(table.getId(), null);
         String sql = (String) sqlMap.get("sql");
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         List<String> dsList = new ArrayList<>();
@@ -945,7 +940,43 @@ public class ChartDataManage {
         logger.debug("calcite chart get field enum sql: " + querySql);
 
         data = (List<String[]>) provider.fetchResultField(datasourceRequest).get("data");
-        return data;
+        List<ChartViewFieldDTO> projected = new ArrayList<>(xAxis);
+        if (StringUtils.containsIgnoreCase(view.getType(), "stack")) projected.addAll(extStack);
+        if (data.stream().anyMatch(row -> row == null || row.length < projected.size()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
+        return new RawEnumeration(projected, data);
+    }
+
+    private void requireEnumerationDataset(ChartViewDTO view) {
+        if (view == null || view.getTableId() == null || !corePermissionManage.checkAuth(
+                new BusiPerCheckDTO(view.getTableId(), BusiResourceEnum.DATASET, AuthEnum.READ)))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+    }
+
+    static void requireEnumerationTarget(List<ChartViewFieldDTO> axis, Long fieldId) {
+        if (fieldId == null || axis == null || axis.stream().noneMatch(f -> f != null && Objects.equals(f.getId(), fieldId)))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+    }
+
+    static void requireRawEnumerationFields(ChartViewDTO view, Long fieldId, Set<Long> filterable) {
+        if (fieldId == null || !filterable.contains(fieldId))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+        for (var axis : Arrays.asList(view.getXAxis(), view.getXAxisExt(),
+                view.getExtStack(), view.getExtBubble(), view.getDrillFields())) {
+            if (axis == null) continue;
+            for (var field : axis) {
+                if (field == null || !filterable.contains(field.getId()))
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+            }
+        }
+        // The built-in count metric is server-defined and is never an enumeration target.
+        for (var axis : Arrays.asList(view.getYAxis(), view.getYAxisExt())) {
+            if (axis == null) continue;
+            for (var field : axis) {
+                if (field == null || (!Objects.equals(field.getId(), -1L) && !filterable.contains(field.getId())))
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+            }
+        }
     }
 
     private List<ChartViewFieldDTO> getAllChartFields(ChartViewDTO view) {
@@ -980,6 +1011,8 @@ public class ChartDataManage {
         }
         ChartViewFieldDTO bound = new ChartViewFieldDTO();
         BeanUtils.copyBean(bound, field);
+        // Preserve explicit chart aliases, not obsolete dataset display-name snapshots.
+        synchronizeFieldDisplayName(bound, trusted);
         // Preserve presentation/sorting options, never the client-provided physical identity or expression.
         bound.setOriginName(trusted.getOriginName());
         bound.setDataeaseName(trusted.getDataeaseName());
@@ -1001,6 +1034,18 @@ public class ChartDataManage {
         bound.setDesensitized(trusted.getDesensitized());
         bound.setAgg(trusted.isAgg());
         return bound;
+    }
+
+    static void synchronizeFieldDisplayName(ChartViewFieldDTO field, ChartViewFieldDTO trusted) {
+        if (StringUtils.isBlank(trusted.getName())) return;
+        String oldName = field.getName();
+        String alias = field.getChartShowName();
+        // Older editors may have stored the inherited name as a chart alias.
+        // A distinct nonblank alias remains a chart-local customization.
+        if (StringUtils.isBlank(alias) || Objects.equals(alias, oldName)) {
+            field.setChartShowName(null);
+        }
+        field.setName(trusted.getName());
     }
 
     private static void requireFilterable(Set<Long> permitted,Long id){
@@ -1048,6 +1093,7 @@ public class ChartDataManage {
     }
 
     public List<String> getDrillFieldData(ChartViewDTO view, Long fieldId) throws Exception {
+        requireEnumerationDataset(view);
         List<ChartViewFieldDTO> drillField = view.getDrillFields();
         if (CollectionUtils.isEmpty(drillField)) {
             return Collections.emptyList();
@@ -1067,9 +1113,11 @@ public class ChartDataManage {
         }
         view.setXAxis(Collections.singletonList(boundField));
 
-        List<String[]> sqlData = sqlData(view, view.getChartExtRequest(), fieldId);
-        List<String[]> result = customSort(Optional.ofNullable(boundField.getCustomSort()).orElse(new ArrayList<>()), sqlData, 0);
-        return result.stream().map(i -> i[0]).distinct().collect(Collectors.toList());
+        RawEnumeration raw = sqlData(view, fieldId);
+        int index = enumerationIndex(raw.dimensions(), fieldId);
+        if (index < 0) return Collections.emptyList();
+        List<String[]> result = customSort(Optional.ofNullable(boundField.getCustomSort()).orElse(new ArrayList<>()), raw.rows(), index);
+        return result.stream().map(row -> row[index]).distinct().collect(Collectors.toList());
     }
 
     public void encodeData(ChartViewDTO chartViewDTO) {

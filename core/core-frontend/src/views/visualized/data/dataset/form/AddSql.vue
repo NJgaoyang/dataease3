@@ -129,7 +129,7 @@ const generateColumns = (arr: Field[]) =>
     key: ele.originName,
     deType: ele.deType,
     dataKey: ele.originName,
-    title: ele.originName,
+    title: ele.name?.trim() || ele.originName,
     width: 170,
     headerCellRenderer: ({ column }) => (
       <div class="flex-align-center">
@@ -176,6 +176,10 @@ const builtInList = ref([
   {
     id: 'sysParams.orgName',
     name: t('auth.sysParams_type.org_name')
+  },
+  {
+    id: 'sysParams.systemAdmin',
+    name: t('auth.sysParams_type.system_admin_flag')
   }
 ])
 

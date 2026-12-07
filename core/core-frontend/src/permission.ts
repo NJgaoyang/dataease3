@@ -14,6 +14,8 @@ import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useEmbedded } from '@/store/modules/embedded'
 import { useLoading } from '@/hooks/web/useLoading'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 const { wsCache } = useCache()
 const permissionStore = usePermissionStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
@@ -25,14 +27,141 @@ const { open } = useLoading()
 const { loadStart, loadDone } = usePageLoading()
 
 const whiteList = ['/login', '/de-link', '/chart-view', '/admin-login', '/401'] // 不重定向白名单
-const embeddedWindowWhiteList = [
-  '/dvCanvas',
-  '/dashboard',
-  '/preview',
-  '/spreadsheet-preview',
-  '/dataset-embedded-form'
-]
+const embeddedWindowWhiteList = ['/dvCanvas', '/dashboard', '/preview', '/dataset-embedded-form']
 const embeddedRouteWhiteList = ['/dataset-embedded', '/dataset-form', '/dataset-embedded-form']
+
+let routeDisposers: (() => void)[] = []
+let permissionScope: (() => boolean) | undefined
+let permissionRevision: string | undefined
+let permissionGeneration = 0
+let lastPermissionCheck = 0
+let permissionFlight: Promise<boolean> | undefined
+
+const clearPermissionState = () => {
+  routeDisposers.forEach(remove => remove())
+  routeDisposers = []
+  const path = permissionStore.getCurrentPath
+  permissionStore.clear()
+  permissionStore.setCurrentPath(path)
+  interactiveStore.clear()
+  userStore.clearRoleFlags()
+}
+
+const invalidatePermissions = () => {
+  permissionGeneration++
+  permissionFlight = undefined
+  permissionScope = undefined
+  permissionRevision = undefined
+  lastPermissionCheck = 0
+  clearPermissionState()
+}
+
+const readPermissionRevision = async () => {
+  const { service } = await import('@/config/axios/service')
+  const result = await service<{ data: { broad: string } }, { data: { broad: string } }>({
+    url: '/community/query-policy/scoped-revision',
+    method: 'post',
+    data: [],
+    timeout: 8000,
+    handleErrorLocally: true
+  })
+  const broad = result.data?.broad
+  if (typeof broad !== 'string' || !/^(0|[1-9][0-9]*)$/.test(broad))
+    throw new Error('Invalid permission revision')
+  return broad
+}
+
+const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean> => {
+  if (!permissionScope?.()) {
+    invalidatePermissions()
+    permissionScope = captureAuthScope()
+  }
+  if (permissionFlight) return permissionFlight
+  if (!force && permissionStore.getIsAddRouters && Date.now() - lastPermissionCheck < 10000)
+    return Promise.resolve(true)
+  const generation = permissionGeneration
+  const scope = permissionScope
+  const isCurrent = () => generation === permissionGeneration && scope()
+  const promise = (async () => {
+    try {
+      const revision = await readPermissionRevision()
+      if (!isCurrent()) return false
+      if (permissionRevision === revision && permissionStore.getIsAddRouters) {
+        lastPermissionCheck = Date.now()
+        return true
+      }
+      clearPermissionState()
+      const [roleRouters] = await Promise.all([
+        getRoleRouters(),
+        userStore.refreshRoleFlags(isCurrent)
+      ])
+      if (!isCurrent()) return false
+      const routers = (roleRouters || []).filter(item => !isDesktop || item.name !== 'system')
+      routers.forEach(item => {
+        item['top'] = true
+      })
+      await permissionStore.generateRoutes(routers)
+      if (!isCurrent()) return false
+      routeDisposers = permissionStore.getAddRouters.map(route =>
+        router.addRoute(route as unknown as RouteRecordRaw)
+      )
+      await interactiveStore.initInteractive(true, isCurrent)
+      if (!isCurrent()) return false
+      if ((await readPermissionRevision()) !== revision) {
+        if (isCurrent()) clearPermissionState()
+        return false
+      }
+      if (!isCurrent()) return false
+      permissionRevision = revision
+      lastPermissionCheck = Date.now()
+      permissionStore.setIsAddRouters(true)
+      return true
+    } catch {
+      if (isCurrent()) {
+        clearPermissionState()
+        permissionRevision = undefined
+      }
+      return false
+    }
+  })()
+  permissionFlight = promise
+  void promise.finally(() => {
+    if (permissionFlight === promise) permissionFlight = undefined
+  })
+  return promise
+}
+
+window.addEventListener('de-permission-invalidated', invalidatePermissions)
+window.addEventListener('de-policy-heartbeat', event => {
+  const broad = (event as CustomEvent<string>).detail
+  if (
+    !wsCache.get('user.token') ||
+    router.currentRoute.value.path.startsWith('/de-link/') ||
+    policyRuntimeBlocked()
+  )
+    return
+  if (permissionScope?.() && permissionRevision === broad && permissionStore.getIsAddRouters) {
+    lastPermissionCheck = Date.now()
+    return
+  }
+  void refreshPermissions(!!appStore.getDesktop, true)
+})
+const refreshVisiblePermissions = () => {
+  if (
+    document.hidden ||
+    !wsCache.get('user.token') ||
+    router.currentRoute.value.path.startsWith('/de-link/') ||
+    !userStore.getUid ||
+    hasPolicyRuntime() ||
+    policyRuntimeBlocked()
+  )
+    return
+  void refreshPermissions(!!appStore.getDesktop, true)
+}
+window.addEventListener('focus', refreshVisiblePermissions)
+document.addEventListener('visibilitychange', refreshVisiblePermissions)
+window.setInterval(refreshVisiblePermissions, 10000)
+
 router.beforeEach(async (to, from, next) => {
   const appearanceStore = useAppearanceStoreWithOut()
   if (['/chart-view'].includes(to.path) || to.path.startsWith('/de-link/')) {
@@ -82,10 +211,7 @@ router.beforeEach(async (to, from, next) => {
       let pathname = window.location.pathname
       pathname = pathname.substring(0, pathname.length - 1)
       let url = window.origin + pathname + '/mobile.html#/index'
-      if (
-        location.hash?.startsWith('#/preview') ||
-        location.hash?.startsWith('#/spreadsheet-preview')
-      ) {
+      if (location.hash?.startsWith('#/preview')) {
         url = window.origin + pathname + '/mobile.html' + location.hash
       }
       if (window.location.search) {
@@ -115,7 +241,17 @@ router.beforeEach(async (to, from, next) => {
       next({ path: '/workbranch/index' })
     } else {
       permissionStore.setCurrentPath(to.path)
-      if (permissionStore.getIsAddRouters) {
+      const initialized = permissionStore.getIsAddRouters
+      if (
+        !(await refreshPermissions(!!isDesktop)) &&
+        !(await refreshPermissions(!!isDesktop, true))
+      ) {
+        done()
+        loadDone()
+        next(false)
+        return
+      }
+      if (initialized) {
         let str = ''
         if (((from.query.redirect as string) || '?').split('?')[0] === to.path) {
           str = ((window.location.hash as string) || '?').split('?').reverse()[0]
@@ -146,24 +282,9 @@ router.beforeEach(async (to, from, next) => {
         next()
         return
       }
-      let roleRouters = (await getRoleRouters()) || []
-      if (isDesktop) {
-        roleRouters = roleRouters.filter(item => item.name !== 'system')
-      }
-      const routers: any[] = roleRouters as AppCustomRouteRecordRaw[]
-      routers.forEach(item => (item['top'] = true))
-      await permissionStore.generateRoutes(routers as AppCustomRouteRecordRaw[])
-
-      permissionStore.getAddRouters.forEach(route => {
-        router.addRoute(route as unknown as RouteRecordRaw) // 动态添加可访问路由表
-      })
-
       const redirectPath = from.query.redirect || to.path
       const redirect = decodeURIComponent(redirectPath as string)
       const nextData = to.path === redirect ? { ...to, replace: true } : { path: redirect }
-
-      permissionStore.setIsAddRouters(true)
-      await interactiveStore.initInteractive(true)
 
       if (!pathValid(to.path) && to.path !== '/404' && !to.path.startsWith('/de-link')) {
         if (to.path.startsWith('/sys-setting')) {
@@ -180,6 +301,7 @@ router.beforeEach(async (to, from, next) => {
       next(nextData)
     }
   } else {
+    if (permissionScope && !permissionScope()) invalidatePermissions()
     const embeddedStore = useEmbedded()
     if (
       embeddedStore.getToken &&

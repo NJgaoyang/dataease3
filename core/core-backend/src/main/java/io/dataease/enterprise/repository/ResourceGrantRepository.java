@@ -6,6 +6,7 @@ import java.util.*;
 
 public interface ResourceGrantRepository extends JpaRepository<ResourceGrantEntity, Long> {
     List<ResourceGrantEntity> findByResourceTypeAndResourceId(String type, Long resourceId);
+    List<ResourceGrantEntity> findByResourceTypeAndOrganizationId(String type, Long organizationId);
     List<ResourceGrantEntity> findBySubjectTypeAndSubjectIdAndResourceType(String subjectType, Long subjectId, String type);
     List<ResourceGrantEntity> findBySubjectTypeAndSubjectId(String subjectType, Long subjectId);
     Optional<ResourceGrantEntity> findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndOrganizationId(

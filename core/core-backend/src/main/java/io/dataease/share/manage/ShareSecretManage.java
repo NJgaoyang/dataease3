@@ -38,7 +38,7 @@ public class ShareSecretManage {
     @Value("${dataease.default-link-pwd:}")
     private String configuredPwd;
 
-    @Value("${dataease.path.share-secret:/opt/dataease3.0/conf/share-secret.json}")
+    @Value("${dataease.path.share-secret:${dataease.home:${user.dir}}/conf/share-secret.json}")
     private String secretFilePath;
 
     @Resource

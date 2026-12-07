@@ -62,6 +62,7 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequestMapping("/chartData")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class ChartDataServer implements ChartDataApi {
     @Resource
     private io.dataease.share.manage.ShareVisitorPermissionManage shareVisitorPermissionManage;
@@ -93,23 +94,46 @@ public class ChartDataServer implements ChartDataApi {
 
 
     @DeLinkPermit("#p0.sceneId")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartViewDTO getData(ChartViewDTO chartViewDTO) throws Exception {
+        long started = System.nanoTime();
         var securitySnapshot = queryPolicy.capture();
-        guard.checkChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId(), false);
+        boolean template = CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(chartViewDTO.getDataFrom());
+        if (template) {
+            guard.checkTemplateChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId());
+        } else {
+            guard.checkChartInput(chartViewDTO.getId(), chartViewDTO.getSceneId(), chartViewDTO.getTableId(), false);
+        }
         if (chartViewDTO.getChartExtRequest() != null) chartViewDTO.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
-        try {
+        long authorized = System.nanoTime();
+        try (var policyReads = permissionManage.openQueryReadScope()) {
             // 从模板数据获取
-            if (CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(chartViewDTO.getDataFrom())) {
+            if (template) {
                 var dto = extendDataManage.getChartDataInfo(chartViewDTO.getId(), chartViewDTO);
                 queryPolicy.requireCurrent(securitySnapshot);
                 return dto;
             } else {
                 DatasetUtils.viewDecode(chartViewDTO);
-                ChartViewDTO dto = chartDataManage.calcData(chartViewDTO);
+                ChartViewDTO dto;
+                if (Boolean.TRUE.equals(chartViewDTO.getIsExcelExport()) || Boolean.TRUE.equals(chartViewDTO.getIsPlugin())) {
+                    dto = chartDataManage.calcData(chartViewDTO);
+                } else {
+                    try (var reuse = io.dataease.enterprise.security.QueryResultReuse.open(securitySnapshot,
+                            chartViewDTO.getSceneId(), chartViewDTO.getId(), chartViewDTO.getTableId())) {
+                        dto = chartDataManage.calcData(chartViewDTO);
+                    }
+                }
+                long calculated = System.nanoTime();
                 DatasetUtils.viewEncode(dto);
                 chartDataManage.encodeData(dto);
-                queryPolicy.requireCurrent(securitySnapshot);
+                long encoded = System.nanoTime();
+                queryPolicy.requireCurrent(securitySnapshot, chartViewDTO.getTableId());
+                LogUtil.info("Chart query id=" + chartViewDTO.getId()
+                        + " authorize_ms=" + (authorized - started) / 1_000_000
+                        + " calculate_ms=" + (calculated - authorized) / 1_000_000
+                        + " encode_ms=" + (encoded - calculated) / 1_000_000
+                        + " recheck_ms=" + (System.nanoTime() - encoded) / 1_000_000);
                 return dto;
             }
         }  catch (Exception e) {
@@ -120,13 +144,21 @@ public class ChartDataServer implements ChartDataApi {
         return null;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void validateCalcField(ChartCalcFieldValidateRequest request) throws Exception {
+        var snapshot=queryPolicy.capture();
+        if(request==null||request.getDatasetId()==null||request.getChartId()==null)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        guard.authorizeFieldLookup(request.getChartId(),null,request.getDatasetId());
         try {
             if (StringUtils.isNotBlank(request.getOriginName())) {
                 request.setOriginName(DatasetUtils.getDecode(request.getOriginName()));
             }
             chartDataManage.validateCalcField(request);
+            queryPolicy.requireCurrent(snapshot, request.getDatasetId());
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             // 校验失败使用普通业务异常，避免图表取数错误码被前端当作成功响应。
             DEException.throwException(e.getMessage());
@@ -146,23 +178,25 @@ public class ChartDataServer implements ChartDataApi {
         return Math.toIntExact(viewLimit);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> getFieldData(ChartViewDTO view, Long fieldId, String fieldType) throws Exception {
         var securitySnapshot = queryPolicy.capture();
         guard.checkChartInput(view.getId(), view.getSceneId(), view.getTableId(), false);
         if (view.getChartExtRequest() != null) view.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
         var result = chartDataManage.getFieldData(view, fieldId, fieldType);
-        queryPolicy.requireCurrent(securitySnapshot);
+        queryPolicy.requireCurrent(securitySnapshot, view.getTableId());
         return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> getDrillFieldData(ChartViewDTO view, Long fieldId) throws Exception {
         var securitySnapshot = queryPolicy.capture();
         guard.checkChartInput(view.getId(), view.getSceneId(), view.getTableId(), false);
         if (view.getChartExtRequest() != null) view.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
         var result = chartDataManage.getDrillFieldData(view, fieldId);
-        queryPolicy.requireCurrent(securitySnapshot);
+        queryPolicy.requireCurrent(securitySnapshot, view.getTableId());
         return result;
     }
 
@@ -175,6 +209,7 @@ public class ChartDataServer implements ChartDataApi {
     }
 
     @DeLinkPermit("#p0.dvId")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void innerExportDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
         var securitySnapshot = queryPolicy.capture();
@@ -310,6 +345,7 @@ public class ChartDataServer implements ChartDataApi {
     }
 
     @DeLinkPermit("#p0.dvId")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void innerExportDataSetDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
         this.innerExportDetails(request, response);

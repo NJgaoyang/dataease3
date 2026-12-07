@@ -17,37 +17,44 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/ticket")
 @Profile("!desktop")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class ShareTicketServer implements ShareTicketApi {
 
     @Resource
     private ShareTicketManage shareTicketManage;
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String saveTicket(TicketCreator creator) {
         return shareTicketManage.saveTicket(creator);
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void deleteTicket(TicketDelRequest request) {
         shareTicketManage.deleteTicket(request);
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void switchRequire(TicketSwitchRequest request) {
         shareTicketManage.switchRequire(request);
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public PageResult<TicketVO> pager(Long resourceId, int goPage, int pageSize) {
         return shareTicketManage.query(resourceId,  goPage,  pageSize);
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String tempTicket() {
         return CodingUtil.shortUuid();
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public Integer limit() {
         return shareTicketManage.getLimit();
     }

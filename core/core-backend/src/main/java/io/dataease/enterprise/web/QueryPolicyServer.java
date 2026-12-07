@@ -8,9 +8,45 @@ import org.springframework.web.bind.annotation.RestController;
 /** Authenticated, non-cached policy heartbeat; no business data is returned. */
 @RestController
 @RequestMapping("/community/query-policy")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class QueryPolicyServer {
     private final QueryPolicyGuard guard;
     public QueryPolicyServer(QueryPolicyGuard guard){this.guard=guard;}
+    @org.springframework.web.bind.annotation.PostMapping("/cancel")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
+    public void cancel(@org.springframework.web.bind.annotation.RequestParam String requestId) throws java.sql.SQLException {
+        if(io.dataease.permission.util.V3UserUtil.getLink()!=null)throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        guard.capture();
+        io.dataease.enterprise.security.JdbcQueryCancellation.cancel(requestId);
+    }
+
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resources;
+
+    @org.springframework.web.bind.annotation.PostMapping("/scoped-revision")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
+    public java.util.Map<String,Object> scopedRevision(@org.springframework.web.bind.annotation.RequestBody java.util.List<String> datasetIds){
+        if(datasetIds==null||datasetIds.size()>256||io.dataease.permission.util.V3UserUtil.getLink()!=null)
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        var snapshot=guard.capturePermissions();
+        var ids=new java.util.LinkedHashSet<Long>();
+        for(String value:datasetIds){
+            Long id;
+            try{id=Long.valueOf(value);}catch(RuntimeException e){throw new IllegalArgumentException("Invalid dataset id");}
+            if(ids.add(id))resources.dataset(id,io.dataease.constant.AuthEnum.READ);
+        }
+        var versions=guard.versions(snapshot,ids);
+        guard.requireCurrent(snapshot);
+        var scoped=new java.util.LinkedHashMap<String,String>();
+        versions.datasets().forEach((id,value)->scoped.put(id.toString(),value.toString()));
+        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()),"datasets",scoped);
+    }
+
     @GetMapping("/revision")
-    public java.util.Map<String,String> revision(){return java.util.Map.of("revision",Long.toString(guard.capture().revision()));}
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
+    public java.util.Map<String,String> revision(){
+        var snapshot=guard.capturePermissions();
+        var versions=guard.versions(snapshot,java.util.List.of());
+        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()));
+    }
 }

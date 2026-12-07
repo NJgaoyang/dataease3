@@ -55,7 +55,6 @@ public class LineageInputIndex {
     public void invalidateDataset(Long datasetId){
         if(datasetId!=null){
             jdbc.update("DELETE FROM core_lineage_input_index WHERE dataset_id=?",datasetId);
-            jdbc.update("DELETE FROM core_lineage_projection_index WHERE dataset_id=?",datasetId);
             jdbc.update("DELETE FROM core_lineage_graph_index WHERE dataset_id=?",datasetId);
         }
     }

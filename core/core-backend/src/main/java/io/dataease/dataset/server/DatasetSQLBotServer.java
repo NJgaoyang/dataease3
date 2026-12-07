@@ -15,9 +15,14 @@ public class DatasetSQLBotServer implements DataAssistantApi {
 
     @Resource
     private DatasetSQLBotManage datasetSQLBotManage;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
 
     @Override
     public List<DataSQLBotAssistantVO> getDatasourceList(Long dsId, Long tableId) {
-        return datasetSQLBotManage.getDatasourceList(dsId, tableId);
+        var snapshot = queryPolicy.capture();
+        var result = datasetSQLBotManage.getDatasourceList(dsId, tableId);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 }

@@ -206,6 +206,10 @@ public class DatasetSQLBotManage {
     }
 
     public List<DataSQLBotAssistantVO> getDatasourceList(Long dsId, Long datasetId) {
+        // This legacy integration intentionally returns connection credentials, not just metadata.
+        // A regular datasource or dataset reader must never receive them.
+        if (!io.dataease.enterprise.security.DataPolicySubject.resolve(null).systemAdmin())
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         Map<Long, List<DataSetColumnPermissionsDTO>> colPermissionMap = null;
         Map<Long, List<DataSetRowPermissionsTreeDTO>> rowPermissionMap = null;
         Boolean model = deIndexManage.xpackModel();
@@ -236,7 +240,7 @@ public class DatasetSQLBotManage {
             list = enterpriseService.queryEnterprise(dsId, datasetId);
         }
         if (sqlbotApiLog) {
-            LogUtil.info("sqlbot ds api list: {}", list);
+            LogUtil.info("sqlbot ds api candidate count: {}", list.size());
         }
 
         List<DataSQLBotAssistantVO> result = new ArrayList<>();
@@ -285,7 +289,7 @@ public class DatasetSQLBotManage {
         }
         filterPermissions(result, colPermissionMap, rowPermissionMap);
         if (sqlbotApiLog) {
-            LogUtil.info("sqlbot ds api result: {}", result);
+            LogUtil.info("sqlbot ds api datasource count: {}", result.size());
         }
         return result;
     }

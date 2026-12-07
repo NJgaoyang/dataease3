@@ -35,7 +35,7 @@ import java.util.*;
 @RequestMapping("/staticResource")
 public class StaticResourceServer implements StaticResourceApi {
 
-    @Value("${dataease.path.static-resource:/opt/dataease3.0/data/static-resource/}")
+    @Value("${dataease.path.static-resource:${dataease.path.data:${dataease.home:${user.dir}}/data}/static-resource/}")
     private String staticDir;
 
     @Resource

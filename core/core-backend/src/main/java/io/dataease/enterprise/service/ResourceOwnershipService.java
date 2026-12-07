@@ -21,7 +21,7 @@ public class ResourceOwnershipService {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
     private static final Set<BusiResourceEnum> SUPPORTED=Set.of(BusiResourceEnum.PANEL,BusiResourceEnum.SCREEN,
-            BusiResourceEnum.DATASET,BusiResourceEnum.DATASOURCE,BusiResourceEnum.SPREADSHEET);
+            BusiResourceEnum.DATASET,BusiResourceEnum.DATASOURCE);
     private final ResourceRepository resources;
     private final UserRepository users;
     private final ResourceAuthorizationService authorization;

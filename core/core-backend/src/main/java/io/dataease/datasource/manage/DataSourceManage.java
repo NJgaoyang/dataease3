@@ -12,28 +12,26 @@ import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.dao.ext.po.DataSourceNodePO;
 import io.dataease.datasource.dto.DatasourceNodeBO;
 import io.dataease.exception.DEException;
-import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
-import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.*;
 import jakarta.annotation.Resource;
-import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
 import java.util.List;
 import java.util.Optional;
 import java.util.Stack;
@@ -59,9 +57,6 @@ public class DataSourceManage {
     @Resource
     private EngineConfigManage engineConfigManage;
 
-    @Autowired(required = false)
-    private PluginManageApi pluginManage;
-
     private DatasourceNodeBO rootNode() {
         return new DatasourceNodeBO(0L, "root", false, 7, -1L, 0, "mysql");
     }
@@ -76,14 +71,6 @@ public class DataSourceManage {
         if(type.equalsIgnoreCase("dm")){
             return 23;
         }
-        if (ObjectUtils.isEmpty(flag) && ObjectUtils.isNotEmpty(CommonBeanFactory.getBean(PluginManageApi.class))) {
-            List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-            List<XpackPluginsDatasourceVO> list = xpackPluginsDatasourceVOS.stream().filter(ele -> StringUtils.equals(ele.getType(), type)).toList();
-            if (ObjectUtils.isNotEmpty(list)) {
-                XpackPluginsDatasourceVO first = list.getFirst();
-                flag = first.getFlag();
-            }
-        }
         if (ObjectUtils.isEmpty(flag)) {
             flag = 27;
         }
@@ -96,7 +83,6 @@ public class DataSourceManage {
         return new DatasourceNodeBO(po.getId(), po.getName(), !StringUtils.equals(po.getType(), "folder"), 9, po.getPid(), extraFlag, po.getType());
     }
 
-    @XpackInteract(value = "datasourceResourceTree", replace = true, invalid = true)
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         QCoreDatasource coreDatasource = QCoreDatasource.coreDatasource;
         JPAQuery<DataSourceNodePO> jpaQuery = queryFactory.select(
@@ -114,9 +100,7 @@ public class DataSourceManage {
             jpaQuery.where(coreDatasource.type.eq("folder"));
         }
 
-        if (CommunityUtils.isCommunityMode()) {
-            jpaQuery.where(CommunityUtils.buildNotExistsCondition(coreDatasource, BusiResourceEnum.DATASOURCE.getFlag()));
-        }
+        // Do not hide catalogued resources before the authoritative RBAC check.
 
         List<DatasourceNodeBO> nodes = new ArrayList<>();
         List<DataSourceNodePO> pos = jpaQuery.fetch();
@@ -128,9 +112,11 @@ public class DataSourceManage {
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void innerSave(DatasourceDTO dataSourceDTO) {
+        if (dataSourceDTO == null || dataSourceDTO.getId() == null || dataSourceDTO.getId() <= 0
+                || coreDatasourceRepository.existsById(dataSourceDTO.getId()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
         CoreDatasource coreDatasource = new CoreDatasource();
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
         BeanUtils.copyBean(coreDatasource, dataSourceDTO);
@@ -141,38 +127,11 @@ public class DataSourceManage {
     }
 
     public void checkName(DatasourceDTO dto) {
-        if (StringUtils.isEmpty(dto.getName()) || StringUtils.isEmpty(dto.getName().trim())) {
+        if (dto == null || StringUtils.isBlank(dto.getName()))
             DEException.throwException(Translator.get("i18n_df_name_can_not_empty"));
-        }
-        Specification<CoreDatasource> spec = (root, query, criteriaBuilder) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (ObjectUtils.isNotEmpty(dto.getPid())) {
-                if (LicenseUtil.licenseValid() && dto.getPid().equals(0L)) {
-                    predicates.add(criteriaBuilder.equal(root.get("pid"), -100L));
-                } else {
-                    predicates.add(criteriaBuilder.equal(root.get("pid"), dto.getPid()));
-                }
-            }
-            if (StringUtils.isNotEmpty(dto.getName())) {
-                predicates.add(criteriaBuilder.equal(root.get("name"), dto.getName()));
-            }
-            if (ObjectUtils.isNotEmpty(dto.getId())) {
-                predicates.add(criteriaBuilder.notEqual(root.get("id"), dto.getId()));
-            }
-            if (ObjectUtils.isNotEmpty(dto.getNodeType())) {
-                if (dto.getNodeType().equalsIgnoreCase("folder")) {
-                    predicates.add(criteriaBuilder.equal(root.get("type"), dto.getType()));
-                } else {
-                    predicates.add(criteriaBuilder.notEqual(root.get("type"), "folder"));
-                }
-            }
-            return criteriaBuilder.and(predicates.toArray(new Predicate[0]));
-        };
-
-        List<CoreDatasource> list = coreDatasourceRepository.findAll(spec);
-        if (list.size() > 0) {
-            DEException.throwException(Translator.get("i18n_ds_name_exists"));
-        }
+        Boolean leaf = dto.getNodeType() == null ? null : !"folder".equalsIgnoreCase(dto.getNodeType());
+        communityCatalog.requireAvailableBusinessName(BusiResourceEnum.DATASOURCE, dto.getId(),
+                dto.getPid(), dto.getName(), leaf);
     }
 
     @XpackInteract(value = "larkManage", replace = true)
@@ -181,9 +140,14 @@ public class DataSourceManage {
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void innerEdit(CoreDatasource coreDatasource) {
+        var stored = coreDatasourceRepository.findById(coreDatasource.getId()).orElseThrow(() ->
+                io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found"));
+        if (!Objects.equals(stored.getType(), coreDatasource.getType()) || "folder".equalsIgnoreCase(stored.getType())) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        coreDatasource.setCreateBy(stored.getCreateBy());
+        coreDatasource.setCreateTime(stored.getCreateTime());
+        coreDatasource.setPid(stored.getPid());
         coreDatasource.setUpdateTime(System.currentTimeMillis());
         coreDatasource.setUpdateBy(V3UserUtil.getUid());
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
@@ -193,10 +157,11 @@ public class DataSourceManage {
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void innerEditName(CoreDatasource coreDatasource) {
         Optional<CoreDatasource> optionalCoreDatasource = coreDatasourceRepository.findById(coreDatasource.getId());
+        if (optionalCoreDatasource.isEmpty())
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
         if (optionalCoreDatasource.isPresent()) {
             coreDatasourceRepository.move(coreDatasource.getId(), System.currentTimeMillis(), coreDatasource.getPid(), coreDatasource.getName(), V3UserUtil.getUid());
             communityCatalog.recordPersisted(BusiResourceEnum.DATASOURCE,coreDatasource.getId(),coreDatasource.getPid(),coreDatasource.getName(),null,false);
@@ -204,13 +169,11 @@ public class DataSourceManage {
         coreOptRecentManage.saveOpt(coreDatasource.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);
     }
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerEditStatus(CoreDatasource coreDatasource) {
         coreDatasourceRepository.updateStatusById(coreDatasource.getStatus(), coreDatasource.getId());
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void move(DatasourceDTO dataSourceDTO) {
         Long id = dataSourceDTO.getId();
@@ -224,7 +187,6 @@ public class DataSourceManage {
         coreOptRecentManage.saveOpt(sourceData.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);
     }
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     public CoreDatasource getCoreDatasource(Long id) {
         CoreDatasource coreDatasource = new CoreDatasource();
         if (id == -1L) {
@@ -245,10 +207,12 @@ public class DataSourceManage {
             return null;
         }
         List<Long> result = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
         Stack<Long> stack = new Stack<>();
         stack.push(pid);
         while (!stack.isEmpty()) {
             Long cid = stack.pop();
+            if (!seen.add(cid) || seen.size() > 10000) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
             coreDatasourceRepository.findById(cid).ifPresent(coreDatasource -> {
                 result.add(cid);
                 Long cpid = null;

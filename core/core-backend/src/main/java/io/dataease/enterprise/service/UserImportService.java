@@ -2,6 +2,7 @@ package io.dataease.enterprise.service;
 
 import io.dataease.api.permissions.user.dto.UserCreator;
 import io.dataease.api.permissions.user.vo.UserImportVO;
+import io.dataease.api.permissions.user.vo.UserCredentialVO;
 import io.dataease.excel.*;
 import io.dataease.standalone.StandalonePaths;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,17 +40,18 @@ public class UserImportService {
         if (file.getSize() > MAX_SIZE) throw new IllegalArgumentException("导入文件不能超过10MB");
         List<Map<String,String>> rows = read(file);
         List<String> errors = new ArrayList<>();
+        List<UserCredentialVO> credentials = new ArrayList<>();
         int success = 0;
         for (int i=0; i<rows.size(); i++) {
             try {
-                users.create(toCreator(rows.get(i)));
+                credentials.add(users.create(toCreator(rows.get(i))));
                 success++;
             } catch (RuntimeException e) {
                 errors.add((i + 2) + "," + csv(e.getMessage()));
             }
         }
         String key = errors.isEmpty() ? null : saveErrors(errors);
-        return new UserImportVO(key, success, errors.size());
+        return new UserImportVO(key, success, errors.size(), List.copyOf(credentials));
     }
 
     public void writeErrors(String key, HttpServletResponse response) {
@@ -82,10 +84,13 @@ public class UserImportService {
             List<String> headers = parseCsv(headerLine.replace("\uFEFF", ""));
             List<Map<String,String>> rows = new ArrayList<>();
             String line;
-            while ((line = reader.readLine()) != null && rows.size() < MAX_ROWS) {
+            while ((line = reader.readLine()) != null) {
                 List<String> values = parseCsv(line);
                 Map<String,String> row = row(headers, values);
-                if (row.values().stream().anyMatch(StringUtils::isNotBlank)) rows.add(row);
+                if (row.values().stream().anyMatch(StringUtils::isNotBlank)) {
+                    if (rows.size() >= MAX_ROWS) throw new IllegalArgumentException("导入文件不能超过10000条有效记录");
+                    rows.add(row);
+                }
             }
             return rows;
         }
@@ -99,12 +104,14 @@ public class UserImportService {
                 cells.forEach((column, cell) -> headers.put(column, normalize(cellValue(cell))));
             }
             @Override public void onRow(int rowIndex, Map<Integer, ExcelCell> cells) {
-                if (rows.size() >= MAX_ROWS) return;
                 Map<String,String> row = new LinkedHashMap<>();
                 headers.forEach((column, header) -> {
                     if (StringUtils.isNotBlank(header)) row.put(header, cellValue(cells.get(column)));
                 });
-                if (row.values().stream().anyMatch(StringUtils::isNotBlank)) rows.add(row);
+                if (row.values().stream().anyMatch(StringUtils::isNotBlank)) {
+                    if (rows.size() >= MAX_ROWS) throw new IllegalArgumentException("导入文件不能超过10000条有效记录");
+                    rows.add(row);
+                }
             }
         });
         return rows;

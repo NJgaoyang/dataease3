@@ -8,7 +8,6 @@ import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.api.dataset.dto.DataSetExportRequest;
 import io.dataease.api.export.BaseExportApi;
 import com.auth0.jwt.interfaces.DecodedJWT;
-import io.dataease.api.xpack.dataFilling.DataFillingApi;
 import io.dataease.constant.LogOT;
 import io.dataease.constant.LogST;
 import io.dataease.dao.auto.entity.CoreExportTask;
@@ -71,7 +70,7 @@ public class ExportCenterManage implements BaseExportApi {
     private ExportCenterDownLoadManage exportCenterDownLoadManage;
     @Resource
     private SysParameterManage sysParameterManage;
-    @Value("${dataease.path.exportData:/opt/dataease3.0/data/exportData/}")
+    @Value("${dataease.path.exportData:${dataease.path.data:${dataease.home:${user.dir}}/data}/export/}")
     private String exportData_path;
     @Resource
     private ExportNodeIdentity exportNodeIdentity;
@@ -84,12 +83,6 @@ public class ExportCenterManage implements BaseExportApi {
     private io.dataease.enterprise.security.EnterpriseExportSecurityService exportSecurity;
     @Value("${dataease.security.jwt-secret:}")
     private String exportTicketMasterSecret;
-    @Autowired(required = false)
-    private DataFillingApi dataFillingApi = null;
-
-    private DataFillingApi getDataFillingApi() {
-        return dataFillingApi;
-    }
 
     @XpackInteract(value = "perSetting", replace = true)
     public String singleValue(String key) {
@@ -99,7 +92,11 @@ public class ExportCenterManage implements BaseExportApi {
     public void download(String id, String ticket, HttpServletResponse response) throws Exception {
         String safeTaskId = validateExportTaskId(id);
         CoreExportTask exportTask = validateDownloadTask(safeTaskId, ticket);
-        exportCenterDownLoadManage.download(resolveDownloadTarget(safeTaskId, exportTask), resolveDownloadFileName(exportTask), response);
+        var target=resolveDownloadTarget(safeTaskId,exportTask);
+        String fileName=resolveDownloadFileName(exportTask);
+        // Revalidate against committed session/policy state immediately before sending bytes.
+        exportSecurity.requireSnapshot(exportTask,exportTask.getUserId(),exportTask.getOrganizationId());
+        exportCenterDownLoadManage.download(target,fileName,response);
     }
 
     public void delete(String id) {
@@ -149,10 +146,6 @@ public class ExportCenterManage implements BaseExportApi {
         if (exportTask.getExportFromType().equalsIgnoreCase("dataset")) {
             DataSetExportRequest request = JsonUtil.parseObject(exportTask.getParams(), DataSetExportRequest.class);
             exportCenterDownLoadManage.startDatasetTask(exportTask, resolveExportTaskFileTarget(safeTaskId), exportTask.getExportFrom(), request);
-        }
-        if (exportTask.getExportFromType().equalsIgnoreCase("data_filling")) {
-            HashMap request = JsonUtil.parseObject(exportTask.getParams(), HashMap.class);
-            exportCenterDownLoadManage.startDataFillingTask(exportTask, resolveExportTaskFileTarget(safeTaskId), exportTask.getExportFrom(), exportTask.getUserId(), request);
         }
         if (exportTask.getExportFromType().equalsIgnoreCase("log")) {
             HashMap request = JsonUtil.parseObject(exportTask.getParams(), HashMap.class);
@@ -222,13 +215,6 @@ public class ExportCenterManage implements BaseExportApi {
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("dataset")) {
             List<String> fullName = new ArrayList<>();
             datasetGroupManage.geFullName(Long.valueOf(exportTaskDTO.getExportFrom()), fullName);
-            Collections.reverse(fullName);
-            List<String> finalFullName = fullName;
-            exportTaskDTO.setExportFromName(String.join("/", finalFullName));
-        }
-        if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
-            List<String> fullName = new ArrayList<>();
-            getDataFillingApi().geFullName(Long.valueOf(exportTaskDTO.getExportFrom()), fullName);
             Collections.reverse(fullName);
             List<String> finalFullName = fullName;
             exportTaskDTO.setExportFromName(String.join("/", finalFullName));
@@ -306,10 +292,6 @@ public class ExportCenterManage implements BaseExportApi {
         exportTask.setParams(JsonUtil.toJSONString(request).toString());
         exportTask.setExportMachineName(hostName());
         exportSecurity.captureAndRequire(exportTask, userId, org);
-        if (StringUtils.equals(exportFromType, "data_filling")) {
-            String safeTaskId = validateExportTaskId(exportTask.getId());
-            exportCenterDownLoadManage.startDataFillingTask(exportTask, resolveExportTaskFileTarget(safeTaskId), exportTask.getExportFrom(), exportTask.getUserId(), request);
-        }
         if (StringUtils.equals(exportFromType, "log")) {
             String safeTaskId = validateExportTaskId(exportTask.getId());
             exportCenterDownLoadManage.startLogTask(exportTask, resolveExportTaskFileTarget(safeTaskId), exportTask.getUserId(), request);

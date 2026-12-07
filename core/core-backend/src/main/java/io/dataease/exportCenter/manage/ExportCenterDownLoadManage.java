@@ -18,9 +18,6 @@ import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.api.permissions.org.api.OrgApi;
 import io.dataease.api.permissions.user.api.UserApi;
 import io.dataease.api.permissions.user.vo.UserFormVO;
-import io.dataease.api.xpack.dataFilling.DataFillingApi;
-import io.dataease.api.xpack.dataFilling.dto.DataFillFormTableDataRequest;
-import io.dataease.api.xpack.dataFilling.dto.DataFillFormTableDataSearchParam;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.chart.manage.ExcelExportContentService;
 import io.dataease.chart.server.ChartDataServer;
@@ -115,7 +112,7 @@ public class ExportCenterDownLoadManage {
     @Value("${dataease.export.queue.size:100}")
     private int queueSize;
 
-    @Value("${dataease.path.exportData:/opt/dataease3.0/data/exportData/}")
+    @Value("${dataease.path.exportData:${dataease.path.data:${dataease.home:${user.dir}}/data}/export/}")
     private String exportData_path;
     @Value("${dataease.export.page.size:50000}")
     private Integer extractPageSize;
@@ -144,8 +141,6 @@ public class ExportCenterDownLoadManage {
     private CoreExportTaskRepository coreExportTaskRepository;
     private final Long sheetLimit = 1000000L;
     @Autowired(required = false)
-    private DataFillingApi dataFillingApi = null;
-    @Autowired(required = false)
     private LogApi logApi = null;
     @Autowired(required = false)
     private OrgApi orgApi = null;
@@ -165,10 +160,6 @@ public class ExportCenterDownLoadManage {
             return;
         }
         datasourceRequest.setTableFieldWithValues(tableFieldWithValues.stream().map(TableFieldWithValue::copy).toList());
-    }
-
-    private DataFillingApi getDataFillingApi() {
-        return dataFillingApi;
     }
 
     private LogApi getLogApi() {
@@ -231,64 +222,12 @@ public class ExportCenterDownLoadManage {
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("dataset")) {
             exportTaskDTO.setExportFromName(coreDatasetGroupRepository.findById(exportTaskDTO.getExportFrom()).orElse(new CoreDatasetGroup()).getName());
         }
-        if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
-            exportTaskDTO.setExportFromName(getDataFillingApi().get(exportTaskDTO.getExportFrom()).getName());
-        }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("log")) {
             exportTaskDTO.setExportFromName("操作日志");
         }
     }
 
-    @DeLog(id = "#p2", ot = LogOT.EXPORT, st = LogST.DATA_FILLING)
-    public void startDataFillingTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, Long exportFrom, Long userId, HashMap<String, Object> request) {
-        if (ObjectUtils.isEmpty(getDataFillingApi())) {
-            return;
-        }
-        exportTarget.createParentDirectory();
-        Long proxyOid = V3UserUtil.getProxy().getProxyOid();
-        exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
-            try {
-                LocaleContextHolder.setLocale(parseLocale(request));
-                exportSecurity.installAndRequire(exportTask);
-                if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
-                    V3UserUtil.setProxy(proxyOid);
-                }
-                coreExportTaskRepository.saveAndFlush(exportTask);
-                updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
-                Object orgObj = request.get("org");
-                Long org = ObjectUtils.isNotEmpty(orgObj) ? Long.parseLong(orgObj.toString()) : null;
 
-                List<DataFillFormTableDataSearchParam> searchParams = null;
-                if (request.get("searchParams") != null) {
-                    searchParams = JsonUtil.parseList(request.get("searchParams").toString(), new TypeReference<>() {
-                    });
-                }
-
-                getDataFillingApi().writeExcel(exportTarget.filePath(), new DataFillFormTableDataRequest()
-                        .setId(exportFrom)
-                        .setSearchParams(searchParams)
-                        .setWithoutLogs(true),
-                    userId, org);
-                if (isCancelled(exportTarget.taskId())) {
-                        cleanupCancelledTask(exportTarget);
-                    } else {
-                        exportSecurity.requireSnapshot(exportTask,exportTask.getUserId(),exportTask.getOrganizationId());
-                        updateExportTaskSuccess(exportTarget, "100");
-                    }
-            } catch (Exception e) {
-                LogUtil.error("Failed to export data", e);
-                if (isCancelled(exportTarget.taskId())) {
-                        cleanupCancelledTask(exportTarget);
-                    } else {
-                        updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
-                    }
-            } finally {
-                LocaleContextHolder.resetLocaleContext();
-                V3UserUtil.clear();
-                io.dataease.enterprise.security.EnterpriseIdentityContext.clear();
-            }
-        });
-    }
 
     public void startLogTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, Long userId, HashMap<String, Object> request) {
         if (ObjectUtils.isEmpty(getLogApi())) {
@@ -397,7 +336,7 @@ public class ExportCenterDownLoadManage {
                 }
                 dto.setAllFields(allFields);
 
-                Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(dto, null);
+                Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(dto.getId(), null);
                 String sql = (String) sqlMap.get("sql");
                 Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
                 allFields = permissionManage.filterColumnPermissions(allFields, desensitizationList, dto.getId(), null);
@@ -420,13 +359,11 @@ public class ExportCenterDownLoadManage {
                     }
                     sql = Utils.replaceSchemaAlias(sql, dsMap);
                 }
-                List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
-                if (uid != null) {
-                    rowPermissionsTree = permissionManage.getRowPermissionsTree(dto.getId(), uid);
-                }
+                List<DataSetRowPermissionsTreeDTO> rowPermissionsTree =
+                        new ArrayList<>(permissionManage.getRowPermissionsTree(dto.getId(), null));
                 if (StringUtils.isNotEmpty(request.getExpressionTree())) {
                     DatasetRowPermissionsTreeObj datasetRowPermissionsTreeObj = JsonUtil.parseObject(request.getExpressionTree(), DatasetRowPermissionsTreeObj.class);
-                    permissionManage.getField(datasetRowPermissionsTreeObj);
+                    permissionManage.validateExportFilter(datasetRowPermissionsTreeObj, dto.getId(), allFields, desensitizationList);
                     DataSetRowPermissionsTreeDTO dataSetRowPermissionsTreeDTO = new DataSetRowPermissionsTreeDTO();
                     dataSetRowPermissionsTreeDTO.setTree(datasetRowPermissionsTreeObj);
                     dataSetRowPermissionsTreeDTO.setExportData(true);
@@ -455,7 +392,7 @@ public class ExportCenterDownLoadManage {
                 dto.setSortFields(sortFields);
                 DatasetOrder2SQLObj.getOrders(sqlMeta, dto.getSortFields(), allFields);
                 String replaceSql = provider.rebuildSQL(SQLProvider.createQuerySQL(sqlMeta, false, false, false), sqlMeta, crossDs, dsMap);
-                Long totalCount = datasetDataManage.getDatasetTotal(dto, replaceSql, null);
+                Long totalCount = datasetDataManage.countExportRows(dto, replaceSql, sqlMap);
                 Long curLimit = ExportCenterUtils.getExportLimit("dataset");
                 totalCount = totalCount > curLimit ? curLimit : totalCount;
 
@@ -895,7 +832,7 @@ public class ExportCenterDownLoadManage {
             }
             dto.setAllFields(allFields);
 
-            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(dto, null);
+            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(dto.getId(), null);
             String sql = (String) sqlMap.get("sql");
             Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
             allFields = permissionManage.filterColumnPermissions(allFields, desensitizationList, dto.getId(), null);
@@ -918,14 +855,11 @@ public class ExportCenterDownLoadManage {
                 }
                 sql = Utils.replaceSchemaAlias(sql, dsMap);
             }
-            List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = new ArrayList<>();
-            Long uid = V3UserUtil.getUid();
-            if (uid != null) {
-                rowPermissionsTree = permissionManage.getRowPermissionsTree(dto.getId(), uid);
-            }
+            List<DataSetRowPermissionsTreeDTO> rowPermissionsTree =
+                    new ArrayList<>(permissionManage.getRowPermissionsTree(dto.getId(), null));
             if (StringUtils.isNotEmpty(request.getExpressionTree())) {
                 DatasetRowPermissionsTreeObj datasetRowPermissionsTreeObj = JsonUtil.parseObject(request.getExpressionTree(), DatasetRowPermissionsTreeObj.class);
-                permissionManage.getField(datasetRowPermissionsTreeObj);
+                permissionManage.validateExportFilter(datasetRowPermissionsTreeObj, dto.getId(), allFields, desensitizationList);
                 DataSetRowPermissionsTreeDTO dataSetRowPermissionsTreeDTO = new DataSetRowPermissionsTreeDTO();
                 dataSetRowPermissionsTreeDTO.setTree(datasetRowPermissionsTreeObj);
                 dataSetRowPermissionsTreeDTO.setExportData(true);
@@ -944,7 +878,7 @@ public class ExportCenterDownLoadManage {
             WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
             Order2SQLObj.getOrders(sqlMeta, dto.getSortFields(), allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
             String replaceSql = provider.rebuildSQL(SQLProvider.createQuerySQL(sqlMeta, false, false, false), sqlMeta, crossDs, dsMap);
-            Long totalCount = datasetDataManage.getDatasetTotal(dto, replaceSql, null);
+            Long totalCount = datasetDataManage.countExportRows(dto, replaceSql, sqlMap);
             Long curLimit = ExportCenterUtils.getExportLimit("dataset");
             totalCount = totalCount > curLimit ? curLimit : totalCount;
 

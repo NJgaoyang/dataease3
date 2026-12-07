@@ -15,6 +15,20 @@ class PermissionManageSecurityTest {
         return field;
     }
 
+    @Test void exportFilterRejectsHiddenFieldInsideNestedTree(){
+        var item=new io.dataease.extensions.view.dto.DatasetRowPermissionsTreeItem();
+        item.setType("item"); item.setFieldId(2L);
+        var inner=new io.dataease.extensions.view.dto.DatasetRowPermissionsTreeObj();
+        inner.setItems(List.of(item));
+        var branch=new io.dataease.extensions.view.dto.DatasetRowPermissionsTreeItem();
+        branch.setType("tree"); branch.setSubTree(inner);
+        var root=new io.dataease.extensions.view.dto.DatasetRowPermissionsTreeObj();
+        root.setItems(List.of(branch));
+        assertThrows(io.dataease.exception.DEException.class,
+                ()->PermissionManage.requireExportFilterFields(root,Set.of(1L)));
+        assertDoesNotThrow(()->PermissionManage.requireExportFilterFields(root,Set.of(2L)));
+    }
+
     @Test void blockedSourceCannotBeExposedByDerivedField(){
         var copy=field(2L,ExtFieldConstant.EXT_CALC,"[1]");
         assertFalse(PermissionManage.safeDerivedField(copy,Map.of(),new HashMap<>(),new HashSet<>()));

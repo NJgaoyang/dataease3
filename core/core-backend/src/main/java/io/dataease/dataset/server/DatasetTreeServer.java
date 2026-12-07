@@ -38,6 +38,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     private DatasetGroupManage datasetGroupManage;
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
 
     private void requireDataset(Long id, io.dataease.constant.AuthEnum permission) {
         resourceAuthorization.require(new io.dataease.api.permissions.auth.dto.BusiPerCheckDTO(id,
@@ -58,6 +60,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasetGroupInfoDTO save(DatasetGroupInfoDTO datasetNodeDTO) throws Exception {
+        if (datasetNodeDTO == null || Boolean.TRUE.equals(datasetNodeDTO.getOrgRoot()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         if (datasetNodeDTO.getId() != null) requireDataset(datasetNodeDTO.getId(), io.dataease.constant.AuthEnum.MANAGE);
         if (datasetNodeDTO.getId() == null) {
             rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
@@ -78,16 +82,17 @@ public class DatasetTreeServer implements DatasetTreeApi {
     public DatasetNodeDTO rename(DatasetGroupInfoDTO dto) throws Exception {
         requireDataset(dto.getId(), io.dataease.constant.AuthEnum.MANAGE);
         if (Boolean.TRUE.equals(dto.getOrgRoot())) {
-            datasetGroupManage.innerEdit(dto);
-            return dto;
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         }
-        return datasetGroupManage.save(dto, true, false);
+        return datasetGroupManage.renamePersisted(dto);
     }
 
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.CREATE, st = LogST.DATASET)
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasetNodeDTO create(DatasetGroupInfoDTO dto) throws Exception {
+        if(dto==null||dto.getId()!=null||Boolean.TRUE.equals(dto.getOrgRoot()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
         return datasetGroupManage.save(dto, false, true);
     }
@@ -96,6 +101,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
     public DatasetNodeDTO move(DatasetGroupInfoDTO dto) throws Exception {
+        if (dto == null || dto.getId() == null || dto.getPid() == null || Boolean.TRUE.equals(dto.getOrgRoot()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         requireDataset(dto.getId(), io.dataease.constant.AuthEnum.MANAGE);
         rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
         return datasetGroupManage.move(dto);
@@ -111,9 +118,17 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @DeLog(id = "#p0.id", ot = LogOT.DELETE, st = LogST.DATASET)
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.MANAGE)
+    @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
     public void delete(ResourceDeleteRequest request) {
+        if(request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         requireDataset(request.getId(), io.dataease.constant.AuthEnum.MANAGE);
-        datasetGroupManage.delete(request.getId(), Boolean.TRUE.equals(request.getRootOrgNode()));
+        if(!coreDatasetGroupRepository.existsById(request.getId()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
+        resourceAuthorization.requireDeleteSubtree(BusiResourceEnum.DATASET,request.getId(),pid->
+                coreDatasetGroupRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),pid))
+                        .stream().map(io.dataease.dao.auto.entity.CoreDatasetGroup::getId).toList());
+        datasetGroupManage.delete(request.getId(), false);
     }
 
 
@@ -132,22 +147,35 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public DatasetGroupInfoDTO get(Long id) throws Exception {
+        var snapshot=queryPolicy.capture();
         requireDataset(id, io.dataease.constant.AuthEnum.READ);
-        return datasetGroupManage.getDatasetGroupInfoDTO(id, "preview");
+        var result=datasetGroupManage.getDatasetGroupInfoDTO(id, "preview");
+        if(result!=null&&!resourceAuthorization.check(new io.dataease.api.permissions.auth.dto.BusiPerCheckDTO(
+                id,BusiResourceEnum.DATASET,io.dataease.constant.AuthEnum.MANAGE))){
+            result.setInfo(null);
+            result.setUnion(null);
+            result.setUnionSql(null);
+            result.setSql(null);
+        }
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public DatasetGroupInfoDTO details(Long id) throws Exception {
-        requireDataset(id, io.dataease.constant.AuthEnum.READ);
+        requireDataset(id, io.dataease.constant.AuthEnum.MANAGE);
         return datasetGroupManage.getDetail(id);
     }
 
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> panelGetDsDetails(List<Long> ids) throws Exception {
-        if (ids != null) ids.forEach(id -> requireDataset(id, io.dataease.constant.AuthEnum.READ));
-        return datasetGroupManage.getDetail(ids);
+        requireDatasetBatch(ids);
+        var snapshot=queryPolicy.capture();
+        var result=datasetGroupManage.getDetail(ids);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
@@ -160,7 +188,17 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> detailWithPerm(List<Long> ids) throws Exception {
-        return datasetGroupManage.getDetailWithPerm(ids);
+        requireDatasetBatch(ids);
+        var snapshot=queryPolicy.capture();
+        var result=datasetGroupManage.getDetailWithPerm(ids);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
+    }
+
+    private void requireDatasetBatch(List<Long> ids){
+        if(ids==null||ids.size()>200||ids.stream().anyMatch(id->id==null||id<=0))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        ids.stream().distinct().forEach(id->requireDataset(id,io.dataease.constant.AuthEnum.READ));
     }
 
     @Override

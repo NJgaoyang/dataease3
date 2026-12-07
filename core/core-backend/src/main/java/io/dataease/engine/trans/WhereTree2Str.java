@@ -5,7 +5,6 @@ import io.dataease.constant.SQLConstants;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.utils.Utils;
 import io.dataease.extensions.datasource.api.PluginManageApi;
-import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
 import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
@@ -33,12 +32,11 @@ public class WhereTree2Str {
         if (ObjectUtils.isEmpty(tableObj)) {
             throw invalidPolicy();
         }
-        List<String> res = new ArrayList<>();
-        List<String> exportFilters = new ArrayList<>();
+        List<String> roleGrants = new ArrayList<>();
+        List<String> constraints = new ArrayList<>();
         Map<String, String> fieldsDialect = new HashMap<>();
-        // permission trees
-        // 解析每个tree，然后多个tree之间用and拼接
-        // 每个tree，如果是sub tree节点，则使用递归合并成一组条件
+        // Role grants are alternatives; personal, organization, system-variable
+        // and explicitly restrictive rules are mandatory constraints.
         for (DataSetRowPermissionsTreeDTO request : requestList) {
             DatasetRowPermissionsTreeObj tree = request.getTree();
             if (ObjectUtils.isEmpty(tree)) {
@@ -46,21 +44,14 @@ public class WhereTree2Str {
             }
             String treeExp = transTreeToWhere(tableObj, tree, originFields, fieldsDialect, isCross, dsMap, fieldParam, chartParam, pluginManage);
             if (StringUtils.isBlank(treeExp)) throw invalidPolicy();
-            if (StringUtils.isNotEmpty(treeExp) && !request.isExportData()) {
-                res.add(treeExp);
+            if ("role".equalsIgnoreCase(request.getAuthTargetType()) && !request.isExportData()) {
+                roleGrants.add(treeExp);
+            } else {
+                constraints.add(treeExp);
             }
-            if (StringUtils.isNotEmpty(treeExp) && request.isExportData()) {
-                exportFilters.add(treeExp);
-            }
         }
-        String whereSql = null;
-        if (CollectionUtils.isNotEmpty(res)) {
-            whereSql = String.join(" OR ", res);
-        }
-        if (CollectionUtils.isNotEmpty(exportFilters)) {
-            whereSql = whereSql == null ? String.join(" AND ", exportFilters) : "(" + whereSql + ") AND " + String.join(" AND ", exportFilters);
-        }
-        meta.setWhereTrees(whereSql != null ? "(" + whereSql + ")" : null);
+        if (!roleGrants.isEmpty()) constraints.add("(" + String.join(" OR ", roleGrants) + ")");
+        meta.setWhereTrees("(" + String.join(" AND ", constraints) + ")");
         meta.setWhereTreesDialect(fieldsDialect);
     }
 
@@ -101,7 +92,8 @@ public class WhereTree2Str {
         if (ObjectUtils.isEmpty(field)) {
             return null;
         }
-        Map<String, String> paramMap = Utils.mergeParam(fieldParam, chartParam);
+        // Runtime chart parameters must never override a security predicate.
+        Map<String, String> paramMap = Collections.emptyMap();
         String whereName = "";
         String originName;
 
@@ -113,9 +105,13 @@ public class WhereTree2Str {
 
         if (ObjectUtils.isNotEmpty(field.getExtField()) && Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) {
             // 解析origin name中有关联的字段生成sql表达式
-            String calcFieldExp = Utils.calcFieldRegex(field, tableObj, originFields, isCross, dsMap, paramMap, pluginManage);
+            // Use the persisted policy field, not a request-supplied copy of its formula.
+            List<DatasetTableFieldDTO> policyFields = item.getTrustedPolicyFields();
+            if (CollectionUtils.isEmpty(policyFields)) throw invalidPolicy();
+            String calcFieldExp = Utils.calcFieldRegex(field, tableObj, policyFields, isCross, dsMap, paramMap, pluginManage);
+            if (StringUtils.isBlank(calcFieldExp)) throw invalidPolicy();
             // 给计算字段处加一个占位符，后续SQL方言转换后再替换
-            originName = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
+            originName = "DE_ROW_POLICY_FIELD_" + field.getId() + "_END";
             fieldsDialect.put(originName, calcFieldExp);
             if (isCross) {
                 originName = calcFieldExp;
@@ -127,9 +123,11 @@ public class WhereTree2Str {
                 originName = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), field.getDataeaseName());
             }
         } else if (ObjectUtils.isNotEmpty(field.getExtField()) && Objects.equals(field.getExtField(), ExtFieldConstant.EXT_GROUP)) {
-            String groupFieldExp = Utils.transGroupFieldToSql(field, originFields, isCross, dsMap, pluginManage);
+            List<DatasetTableFieldDTO> policyFields = item.getTrustedPolicyFields();
+            if (CollectionUtils.isEmpty(policyFields)) throw invalidPolicy();
+            String groupFieldExp = Utils.transGroupFieldToSql(field, policyFields, isCross, dsMap, pluginManage);
             // 给计算字段处加一个占位符，后续SQL方言转换后再替换
-            originName = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
+            originName = "DE_ROW_POLICY_FIELD_" + field.getId() + "_END";
             fieldsDialect.put(originName, groupFieldExp);
             if (isCross) {
                 originName = groupFieldExp;
@@ -197,7 +195,9 @@ public class WhereTree2Str {
             }
         } else {
             String value = item.getValue();
+            if (StringUtils.isBlank(item.getTerm())) throw invalidPolicy();
             String whereTerm = Utils.transFilterTerm(item.getTerm());
+            if (StringUtils.isBlank(whereTerm)) throw invalidPolicy();
             String whereValue = "";
 
             if (field.getDeType() == 1 && isCross) {
@@ -212,14 +212,20 @@ public class WhereTree2Str {
                 whereValue = "''";
             } else if (StringUtils.equalsIgnoreCase(item.getTerm(), "not_empty")) {
                 whereValue = "''";
-            } else if (StringUtils.containsIgnoreCase(item.getTerm(), "in") || StringUtils.containsIgnoreCase(item.getTerm(), "not in")) {
+            } else if ("in".equalsIgnoreCase(item.getTerm()) || "not in".equalsIgnoreCase(item.getTerm())) {
+                List<String> values = item.getResolvedPermissionValues();
+                if (values == null) {
+                    if (StringUtils.isBlank(value)) throw invalidPolicy();
+                    values = Arrays.asList(value.split(",", -1));
+                }
+                if (values.isEmpty() || values.stream().anyMatch(Objects::isNull)) throw invalidPolicy();
                 if ((StringUtils.containsIgnoreCase(field.getType(), "NVARCHAR")
                         || StringUtils.containsIgnoreCase(field.getType(), "NCHAR"))
                         && !isCross
                         && StringUtils.equalsIgnoreCase(dsType, DatasourceConfiguration.DatasourceType.sqlServer.getType())) {
-                    whereValue = "(" + Arrays.stream(value.split(",")).map(WhereTree2Str::toSqlServerNQuotedValue).collect(Collectors.joining(",")) + ")";
+                    whereValue = "(" + values.stream().map(WhereTree2Str::toSqlServerNQuotedValue).collect(Collectors.joining(",")) + ")";
                 } else {
-                    whereValue = "(" + Arrays.stream(value.split(",")).map(WhereTree2Str::toQuotedValue).collect(Collectors.joining(",")) + ")";
+                    whereValue = "(" + values.stream().map(WhereTree2Str::toQuotedValue).collect(Collectors.joining(",")) + ")";
                 }
             } else if (StringUtils.containsIgnoreCase(item.getTerm(), "like")) {
                 if ((StringUtils.containsIgnoreCase(field.getType(), "NVARCHAR")

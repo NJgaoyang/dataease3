@@ -91,19 +91,27 @@ public class AuthenticationService {
             throw new FailedPasswordException(loginError());
         }
 
+        UserSecurityEntity state = security(user.getId());
+        if(!TemporaryCredential.mayLogin(state,now))throw loginError();
         user.setFailedAttempts(0);
         user.setLocked(false);
         user.setLockedUntil(null);
         user.setUpdatedAt(now);
         users.save(user);
 
-        UserSecurityEntity state = security(user.getId());
         boolean mfaReady = state.isMfaEnabled() && StringUtils.isNotBlank(state.getMfaSecret());
         boolean mfaRequired = settings.boolValue("security.mfa.required", false) || state.isMfaEnabled();
-        EnterpriseJwtService.IssuedToken issued = jwt.issue(user.getId(), user.getDefaultOrgId(), !mfaRequired, ip(), userAgent());
+        long deadline=TemporaryCredential.rotationDeadline(state,now);
+        // A forced-rotation token is not an ordinary MFA-verified session.
+        EnterpriseJwtService.IssuedToken issued = state.isMustChangePassword()
+                ? jwt.issue(user.getId(),user.getDefaultOrgId(),false,ip(),userAgent(),deadline)
+                : jwt.issue(user.getId(),user.getDefaultOrgId(),!mfaRequired,ip(),userAgent());
+
+        TemporaryCredential.consume(state,issued.sessionId(),now);
+        if(state.isMustChangePassword())userSecurity.save(state);
 
         MfaItem mfa = null;
-        if (mfaRequired) {
+        if (mfaRequired && !state.isMustChangePassword()) {
             MfaChallengeEntity challenge = new MfaChallengeEntity();
             // Reuse the pending session identifier as the challenge key. The signed
             // pending JWT and challenge must belong to the same login attempt.
@@ -121,7 +129,7 @@ public class AuthenticationService {
         return new LoginResult(issued, mfa, invalidPassword(user.getId(), state));
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = FailedMfaException.class)
     public LoginResult completeMfa(MfaLoginDTO request) {
         if (request == null || request.getId() == null || StringUtils.isBlank(request.getChallenge())) {
             throw forbidden("MFA请求无效");
@@ -141,7 +149,34 @@ public class AuthenticationService {
                 .orElseThrow(() -> forbidden("MFA挑战已过期"));
         UserSecurityEntity state = security(user.getId());
         String secret = protector.reveal(state.getMfaSecret());
-        if (StringUtils.isBlank(secret) || !totp.verify(secret, request.getCode())) throw forbidden("MFA验证码错误");
+        long now=System.currentTimeMillis();
+        int limit=Math.max(3,settings.intValue("security.mfa.maxFailures",5));
+        long window=Math.max(60_000L,settings.longValue("security.login.lockMillis",lockMillis));
+        if (state.getMfaFailureWindow()<=0 || now-state.getMfaFailureWindow()>=window) {
+            state.setMfaFailureWindow(now);
+            state.setMfaFailedAttempts(0);
+        }
+        if (StringUtils.isBlank(secret) || !totp.verify(secret, request.getCode())) {
+            challenge.setFailedAttempts(challenge.getFailedAttempts()+1);
+            state.setMfaFailedAttempts(state.getMfaFailedAttempts()+1);
+            if (challenge.getFailedAttempts()>=limit) {
+                challenge.setUsedAt(now);
+                jwt.revoke(identity.sessionId());
+            }
+            if (state.getMfaFailedAttempts()>=limit) {
+                user.setLocked(true);
+                user.setLockedUntil(now+window);
+                user.setUpdatedAt(now);
+                users.save(user);
+                jwt.revokeUser(user.getId());
+            }
+            challenges.saveAndFlush(challenge);
+            userSecurity.saveAndFlush(state);
+            throw new FailedMfaException("MFA验证码错误或尝试次数已达上限");
+        }
+        state.setMfaFailedAttempts(0);
+        state.setMfaFailureWindow(0);
+        userSecurity.save(state);
         if (!state.isMfaEnabled()) {
             if (!settings.boolValue("security.mfa.required", false)) throw forbidden("MFA未启用");
             state.setMfaEnabled(true);
@@ -175,7 +210,7 @@ public class AuthenticationService {
         if(orgId==null||!identity.mfaVerified())throw access.forbidden();
         // Serialize with organization membership mutations, then check the
         // existing session and user state before consuming the session once.
-        dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         access.requireFreshActor(identity);
         var user=users.findByIdForUpdate(identity.userId()).orElseThrow(access::forbidden);
         if(!user.isEnabled()||user.isLocked()||security(user.getId()).isMustChangePassword())throw access.forbidden();
@@ -196,19 +231,24 @@ public class AuthenticationService {
     @Transactional
     public void modifyInvalidPassword(ModifyPwdRequest request) {
         if (request == null) throw new IllegalArgumentException("密码请求不能为空");
+        dataPolicyRevision.bump();
+        dataPolicyRevision.lockCurrent();
         Long currentUser = EnterpriseIdentityContext.require().userId();
         if (request.getUid() != null && !Objects.equals(currentUser, request.getUid())) throw access.forbidden();
         UserEntity user = users.findByIdForUpdate(currentUser).orElseThrow(access::forbidden);
         access.requireLiveIdentity(EnterpriseIdentityContext.require());
         if(!user.isEnabled()||user.isLocked())throw access.forbidden();
+        UserSecurityEntity state = security(user.getId());
+        if(!TemporaryCredential.mayRotate(state,EnterpriseIdentityContext.require().sessionId(),System.currentTimeMillis()))
+            throw access.forbidden();
         if (!passwords.matches(request.getPwd(), user.getPasswordHash())) throw access.forbidden();
         passwordPolicy.validate(request.getNewPwd());
         if (passwords.matches(request.getNewPwd(), user.getPasswordHash())) throw new IllegalArgumentException("新密码不能与旧密码相同");
         user.setPasswordHash(passwords.encode(request.getNewPwd()));
         user.setUpdatedAt(System.currentTimeMillis());
         users.save(user);
-        UserSecurityEntity state = security(user.getId());
         state.setMustChangePassword(false);
+        TemporaryCredential.clear(state);
         state.setPasswordChangedAt(System.currentTimeMillis());
         userSecurity.save(state);
         challenges.deleteByUserId(user.getId());
@@ -352,6 +392,13 @@ public class AuthenticationService {
             setCategory(source.getCategory());
             setMessageKey(source.getMessageKey());
             setArgs(source.getArgs());
+        }
+    }
+
+    /** Persist failed attempts even when the HTTP request is rejected. */
+    private static final class FailedMfaException extends DEException {
+        private FailedMfaException(String message) {
+            super(ResultCode.PERMISSION_NO_ACCESS.code(),message);
         }
     }
 

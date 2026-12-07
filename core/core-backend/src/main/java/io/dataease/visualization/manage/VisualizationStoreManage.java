@@ -10,11 +10,8 @@ import io.dataease.api.visualization.vo.VisualizationStoreVO;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.exception.DEException;
-import io.dataease.license.config.XpackInteract;
-import io.dataease.permission.util.V3UserUtil;
 import io.dataease.result.PageResult;
 import io.dataease.utils.CommonBeanFactory;
-import io.dataease.utils.CommunityUtils;
 import io.dataease.utils.IDUtils;
 import io.dataease.visualization.dao.auto.entity.CoreStore;
 import io.dataease.visualization.dao.auto.entity.QCoreStore;
@@ -43,11 +40,29 @@ public class VisualizationStoreManage {
     private JPAQueryFactory queryFactory;
     @Resource
     private CoreStoreRepository coreStoreRepository;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard guard;
+    @Resource
+    private io.dataease.enterprise.service.ResourceAuthorizationService authorization;
 
 
+    @Resource
+    private io.dataease.enterprise.security.DataPolicyRevision policyRevision;
+    @Resource
+    private io.dataease.enterprise.security.EnterpriseAccessService access;
+
+    @Transactional
     public void execute(VisualizationStoreRequest request) {
+        if (request == null || request.getId() == null)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        policyRevision.lockCurrent();
+        access.requireFreshActor(actor);
         Long resourceId = request.getId();
-        Long uid = V3UserUtil.getUid();
+        var resource = guard.canvas(resourceId, io.dataease.constant.AuthEnum.READ);
+        if (!guard.type(resource).name().equalsIgnoreCase(request.getType()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        Long uid = actor.userId();
         if (favorited(resourceId)) {
             Specification<CoreStore> spec = (root, query, cb) -> {
                 List<Predicate> predicates = new ArrayList<>();
@@ -73,9 +88,11 @@ public class VisualizationStoreManage {
     }
 
     public Boolean favorited(Long resourceId) {
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        guard.canvas(resourceId, io.dataease.constant.AuthEnum.READ);
         Specification<CoreStore> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.equal(root.get("uid"), V3UserUtil.getUid()));
+            predicates.add(cb.equal(root.get("uid"), actor.userId()));
             predicates.add(cb.equal(root.get("resourceId"), resourceId));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
@@ -92,7 +109,6 @@ public class VisualizationStoreManage {
         coreStoreRepository.delete(spec);
     }
 
-    @XpackInteract(value = "perFilterManage", recursion = true, invalid = true)
     public PageResult<VisualizationStoreVO> query(int pageNum, int pageSize, VisualizationWorkbranchQueryRequest request) {
         Page<StorePO> storePOIPage = proxy().queryStorePage(pageNum, pageSize, request);
         if (ObjectUtils.isEmpty(storePOIPage)) return new PageResult<>();
@@ -116,7 +132,7 @@ public class VisualizationStoreManage {
     }
 
     public Page<StorePO> queryStorePage(int goPage, int pageSize, VisualizationWorkbranchQueryRequest request) {
-        Long uid = V3UserUtil.getUid();
+        Long uid = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor().userId();
 
         QCoreStore coreStore = QCoreStore.coreStore;
         QDataVisualizationInfo dataVisualizationInfo = QDataVisualizationInfo.dataVisualizationInfo;
@@ -148,16 +164,19 @@ public class VisualizationStoreManage {
             query.where(dataVisualizationInfo.name.lower().likeIgnoreCase("%" + request.getKeyword().toUpperCase() + "%"));
         }
 
-        if (CommunityUtils.isCommunityMode()) {
-            if (StringUtils.isNotBlank(request.getType())) {
-                int rtId = BusiResourceEnum.valueOf(request.getType().toUpperCase()).getFlag();
-                query.where(CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, rtId));
-            } else {
-                query.where(
-                        CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, BusiResourceEnum.PANEL.getFlag())
-                                .and(CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, BusiResourceEnum.SCREEN.getFlag()))
-                );
-            }
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        query.where(dataVisualizationInfo.deleteFlag.isFalse().or(dataVisualizationInfo.deleteFlag.isNull()))
+                .where(dataVisualizationInfo.pid.ne(-1L));
+        if (!actor.systemAdmin()) {
+            var panels = authorization.currentCatalogPermissions(BusiResourceEnum.PANEL).entrySet().stream()
+                    .filter(e -> e.getValue().getWeight() >= io.dataease.constant.AuthEnum.READ.getWeight())
+                    .map(java.util.Map.Entry::getKey).toList();
+            var screens = authorization.currentCatalogPermissions(BusiResourceEnum.SCREEN).entrySet().stream()
+                    .filter(e -> e.getValue().getWeight() >= io.dataease.constant.AuthEnum.READ.getWeight())
+                    .map(java.util.Map.Entry::getKey).toList();
+            var allowed = dataVisualizationInfo.type.eq("dashboard").and(dataVisualizationInfo.id.in(panels))
+                    .or(dataVisualizationInfo.type.eq("dataV").and(dataVisualizationInfo.id.in(screens)));
+            query.where(allowed);
         }
 
         Pageable pageable = PageRequest.of(goPage - 1, pageSize);

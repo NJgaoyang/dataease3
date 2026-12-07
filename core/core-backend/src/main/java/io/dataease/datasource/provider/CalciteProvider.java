@@ -65,8 +65,16 @@ public class CalciteProvider extends Provider {
     private CoreDatasourceRepository coreDatasourceRepository;
     @Resource
     private EngineConfigManage engineConfigManage;
+    @Resource
+    private io.dataease.enterprise.security.QueryResultReuse queryResultReuse;
     protected ExtendedJdbcClassLoader extendedJdbcClassLoader;
-    private Map<Long, ExtendedJdbcClassLoader> customJdbcClassLoaders = new HashMap<>();
+
+    @Value("${dataease.jdbc.pool.max-wait-ms:10000}")
+    private long jdbcPoolMaxWaitMs = 10000;
+    @Value("${dataease.jdbc.pool.starrocks-idle-check-ms:15000}")
+    private long starRocksIdleCheckMs = 15000;
+    @Value("${dataease.jdbc.pool.max-lifetime-ms:1800000}")
+    private long jdbcPoolMaxLifetimeMs = 1800000;
     // Only registry lookups and mutations hold this monitor. Never wait for a source or run SQL under it.
     private final Object schemaMonitor = new Object();
     private final ConcurrentMap<String, StampedLock> sourceLocks = new MapMaker().weakValues().makeMap();
@@ -90,10 +98,6 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    @Value("${dataease.path.driver:/opt/dataease3.0/drivers}")
-    private String FILE_PATH;
-    @Value("${dataease.path.custom-drivers:/opt/dataease3.0/custom-drivers/}")
-    private String CUSTOM_PATH;
     private static String split = "DE";
 
     private record QueryAndParams(String sql, List<String> params) {
@@ -193,26 +197,10 @@ public class CalciteProvider extends Provider {
 
     @PostConstruct
     public void init() throws Exception {
-        try {
-            String jarPath = FILE_PATH;
-            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-            extendedJdbcClassLoader = new ExtendedJdbcClassLoader(new URL[]{new File(jarPath).toURI().toURL()}, classLoader);
-            File file = new File(jarPath);
-            File[] array = file.listFiles();
-            Optional.ofNullable(array).ifPresent(files -> {
-                for (File tmp : array) {
-                    if (tmp.getName().endsWith(".jar")) {
-                        try {
-                            extendedJdbcClassLoader.addFile(tmp);
-                        } catch (IOException e) {
-                            LogUtil.error(e);
-                        }
-                    }
-                }
-            });
-        } catch (Exception e) {
-
-        }
+        // The production launcher puts every built-in driver on the application classpath.
+        // Do not reload application or third-party JARs in a child-first classloader.
+        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+        extendedJdbcClassLoader = new ExtendedJdbcClassLoader(new URL[0], classLoader);
     }
 
     @Override
@@ -281,14 +269,10 @@ public class CalciteProvider extends Provider {
 
         try (ConnectionObj con = getConnection(datasourceRequest.getDatasource())) {
             datasourceRequest.setDsVersion(con.getConnection().getMetaData().getDatabaseMajorVersion());
-            String querySql = getTablesSql(datasourceRequest).get(0);
-            Statement statement = getStatement(con.getConnection(), 30);
-            ResultSet resultSet = statement.executeQuery(querySql);
-            if (resultSet != null) {
-                resultSet.close();
-            }
-            if (statement != null) {
-                statement.close();
+            QueryAndParams query = getTableListingQueries(datasourceRequest).get(0);
+            try (Statement statement = tableListingStatement(con.getConnection(), query);
+                 ResultSet resultSet = executeQuery(statement, query.sql())) {
+                // Successfully executing the metadata query validates the connection.
             }
         } catch (Exception e) {
             throw e;
@@ -299,13 +283,14 @@ public class CalciteProvider extends Provider {
     @Override
     public List<DatasetTableDTO> getTables(DatasourceRequest datasourceRequest) {
         List<DatasetTableDTO> tables = new ArrayList<>();
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId()); Statement statement = getStatement(con, 30)) {
+        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
             datasourceRequest.setDsVersion(con.getMetaData().getDatabaseMajorVersion());
-            List<String> tablesSqls = getTablesSql(datasourceRequest);
-            for (String tablesSql : tablesSqls) {
-                ResultSet resultSet = statement.executeQuery(tablesSql);
-                while (resultSet.next()) {
-                    tables.add(getTableDesc(datasourceRequest, resultSet));
+            for (QueryAndParams query : getTableListingQueries(datasourceRequest)) {
+                try (Statement statement = tableListingStatement(con, query);
+                     ResultSet resultSet = executeQuery(statement, query.sql())) {
+                    while (resultSet.next()) {
+                        tables.add(getTableDesc(datasourceRequest, resultSet));
+                    }
                 }
             }
         } catch (Exception e) {
@@ -318,6 +303,11 @@ public class CalciteProvider extends Provider {
     public Map<String, Object> fetchResultField(DatasourceRequest datasourceRequest) throws DEException {
         // 不跨数据源
         if (datasourceRequest.getIsCross() == null || !datasourceRequest.getIsCross()) {
+            if (queryResultReuse != null && datasourceRequest.getDsList() != null
+                    && datasourceRequest.getDsList().size() == 1) {
+                datasourceRequest.setDatasource(datasourceRequest.getDsList().values().iterator().next());
+                return queryResultReuse.fetch(datasourceRequest, () -> jdbcFetchResultField(datasourceRequest));
+            }
             return jdbcFetchResultField(datasourceRequest);
         }
 
@@ -353,13 +343,17 @@ public class CalciteProvider extends Provider {
              Connection query = DriverManager.getConnection("jdbc:calcite:", shared.getProperties())) {
             attachQuerySchemas(request, shared.getRootSchema(), query.unwrap(CalciteConnection.class).getRootSchema(), access);
             previewQueryTimeout(0, deadline);
-            try (var statement = query.prepareStatement(request.getQuery())) {
+            try (var statement = query.prepareStatement(request.getQuery());
+                 var cancellation=io.dataease.enterprise.security.JdbcQueryCancellation.track(statement)) {
                 bindPreparedStatementValues(statement, request.getTableFieldWithValues(), null, null, null);
                 if (deadline != null) {
                     statement.setQueryTimeout(previewQueryTimeout(statement.getQueryTimeout(), deadline));
                 }
+                cancellation.checkCancelled();
                 try (var rows = statement.executeQuery()) {
-                    return reader.read(rows);
+                    T result = reader.read(rows);
+                    cancellation.checkCancelled();
+                    return result;
                 }
             }
         }
@@ -502,6 +496,106 @@ public class CalciteProvider extends Provider {
         return fetchFields(datasourceRequest);
     }
 
+    /** Enrich SQL dataset display names only at the field metadata and SQL editor preview endpoints. */
+    public List<TableField> fetchSqlTableField(DatasourceRequest request, String originalSql) {
+        return enrichSqlFieldNames(request, originalSql, fetchTableField(request));
+    }
+
+    public List<TableField> enrichSqlFieldNames(DatasourceRequest request, String originalSql, List<TableField> originalFields) {
+        // Query-result metadata can be reused by other requests; never change its cached objects.
+        if (originalFields == null || originalFields.isEmpty()) return originalFields;
+        if (request.getDsList() == null || request.getDsList().size() != 1) return originalFields;
+        var fields = originalFields.stream().map(original -> {
+            var copy = new TableField();
+            BeanUtils.copyBean(copy, original);
+            return copy;
+        }).toList();
+        var source = request.getDsList().values().iterator().next();
+        String type = source.getType().toLowerCase(Locale.ROOT);
+        boolean mysqlFamily = Set.of("mysql", "mariadb", "tidb", "starrocks", "doris").contains(type);
+        if (!mysqlFamily && !Set.of("pg", "oracle", "sqlserver", "db2", "kingbase", "gaussdb", "redshift", "h2").contains(type))
+            return fields;
+        try (Connection connection = getConnectionFromPool(source.getId())) {
+            String database = mysqlFamily ? mysqlDatabase(JsonUtil.parseObject(source.getConfiguration(), Mysql.class)) : null;
+            if (mysqlFamily && StringUtils.contains(database, ".")) return fields; // external catalog: no safe default mapping
+            SqlFieldDisplayNames.apply(originalSql, fields, table -> mysqlFamily
+                    ? mysqlColumnComments(connection, database, table)
+                    : jdbcColumnComments(connection, source, table));
+        } catch (Exception unavailable) {
+            // Comment lookup is optional; the already executed SQL and its valid metadata remain usable.
+            LogUtil.debug("SQL dataset column comment lookup unavailable: " + unavailable.getClass().getSimpleName());
+        }
+        return fields;
+    }
+
+    static List<SqlFieldDisplayNames.Field> mysqlColumnComments(Connection connection, String database,
+                                                                 SqlFieldDisplayNames.TableRef table) throws SQLException {
+        if (table.catalog() != null) return List.of();
+        String schema = StringUtils.defaultIfBlank(table.schema(), database);
+        if (StringUtils.isBlank(schema)) schema = connection.getCatalog();
+        if (StringUtils.isBlank(schema)) return List.of();
+        var fields = new ArrayList<SqlFieldDisplayNames.Field>();
+        String actualTable = null;
+        String actualSchema = null;
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT TABLE_SCHEMA,TABLE_NAME,COLUMN_NAME,COLUMN_COMMENT FROM INFORMATION_SCHEMA.COLUMNS "
+                        + "WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION")) {
+            statement.setQueryTimeout(5);
+            statement.setMaxRows(4097);
+            statement.setString(1, schema);
+            statement.setString(2, table.name());
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    if (actualTable != null && (!Objects.equals(actualTable, rows.getString(2))
+                            || !Objects.equals(actualSchema, rows.getString(1)))) return List.of();
+                    actualSchema = rows.getString(1);
+                    actualTable = rows.getString(2);
+                    fields.add(new SqlFieldDisplayNames.Field(rows.getString(3), rows.getString(4)));
+                }
+            }
+        }
+        return fields.size() > 4096 ? List.of() : fields;
+    }
+
+    static List<SqlFieldDisplayNames.Field> jdbcColumnComments(Connection connection, DatasourceSchemaDTO source,
+                                                                SqlFieldDisplayNames.TableRef table) throws SQLException {
+        var metadata = connection.getMetaData();
+        String catalog = table.catalog() != null ? table.catalog() : connection.getCatalog();
+        String schema = table.schema();
+        if (StringUtils.isBlank(schema)) {
+            // Prefer the active connection's actual default schema over a stored hint.
+            try {
+                schema = connection.getSchema();
+            } catch (SQLFeatureNotSupportedException | AbstractMethodError unsupported) {
+                // Drivers that do not implement getSchema can use the configured schema.
+            }
+            if (StringUtils.isBlank(schema)) {
+                var configuration = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
+                schema = configuration.getSchema();
+            }
+        }
+        if (StringUtils.isBlank(schema)) return List.of();
+        String name = table.name();
+        String escape = metadata.getSearchStringEscape();
+        var fields = new TreeMap<Integer, SqlFieldDisplayNames.Field>();
+        try (ResultSet rows = metadata.getColumns(catalog, metadataPattern(schema, escape), metadataPattern(name, escape), null)) {
+            while (rows.next()) {
+                if (!schema.equals(rows.getString("TABLE_SCHEM")) || !name.equals(rows.getString("TABLE_NAME"))
+                        || (catalog != null && !catalog.equals(rows.getString("TABLE_CAT")))) continue;
+                int ordinal = rows.getInt("ORDINAL_POSITION");
+                if (ordinal <= 0 || fields.put(ordinal, new SqlFieldDisplayNames.Field(
+                        rows.getString("COLUMN_NAME"), rows.getString("REMARKS"))) != null || fields.size() > 4096)
+                    return List.of();
+            }
+        }
+        return new ArrayList<>(fields.values());
+    }
+
+    private static String metadataPattern(String value, String escape) {
+        if (StringUtils.isEmpty(escape)) return value;
+        return value.replace(escape, escape + escape).replace("%", escape + "%").replace("_", escape + "_");
+    }
+
     private List<TableField> fetchFields(DatasourceRequest datasourceRequest) {
         if (datasourceRequest.getIsCross() != null && datasourceRequest.getIsCross()) {
             try {
@@ -543,24 +637,19 @@ public class CalciteProvider extends Provider {
             validateSchema(datasourceRequest, datasourceConfiguration);
             try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
                 datasourceRequest.setDsVersion(con.getMetaData().getDatabaseMajorVersion());
-                if (datasourceRequest.getDatasource().getType().equalsIgnoreCase("mongo")) {
-                    try (Statement statement = getStatement(con, 30)) {
-                        resultSet = statement.executeQuery("select * from " + quoteName(table, '`') + " limit 0 offset 0 ");
-                        return fetchResultField(resultSet);
+                if (datasourceRequest.getDatasource().getType().equalsIgnoreCase("mongo")
+                        || usesExternalMysqlCatalog(datasourceRequest)) {
+                    try (Statement statement = getStatement(con, 30);
+                         ResultSet metadata = statement.executeQuery("select * from " + quoteName(table, '`') + " limit 0 offset 0 ")) {
+                        return fetchResultField(metadata);
                     }
                 }
-                if (isDorisCatalog(datasourceRequest)) {
-                    try (Statement statement = getStatement(con, 30)) {
-                        resultSet = statement.executeQuery("desc " + quoteName(table, '`'));
-                    }
-                } else {
-                    QueryAndParams queryAndParams = getTableFiledSql(datasourceRequest);
-                    preparedStatement = con.prepareStatement(queryAndParams.sql());
-                    for (int i = 0; i < queryAndParams.params().size(); i++) {
-                        preparedStatement.setString(i + 1, queryAndParams.params().get(i));
-                    }
-                    resultSet = preparedStatement.executeQuery();
+                QueryAndParams queryAndParams = getTableFiledSql(datasourceRequest);
+                preparedStatement = con.prepareStatement(queryAndParams.sql());
+                for (int i = 0; i < queryAndParams.params().size(); i++) {
+                    preparedStatement.setString(i + 1, queryAndParams.params().get(i));
                 }
+                resultSet = preparedStatement.executeQuery();
 
                 Map<String, Integer> tableTypeMap = getTableTypeMap(datasourceRequest, datasourceConfiguration, table);
 
@@ -639,31 +728,14 @@ public class CalciteProvider extends Provider {
         return statement.executeQuery(query);
     }
 
-    private boolean isDorisCatalog(DatasourceRequest datasourceRequest) {
-        if (!datasourceRequest.getDatasource().getType().equalsIgnoreCase("doris")) {
-            return false;
-        }
-        DatasourceConfiguration configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-        String database = "";
-        if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-            database = configuration.getDataBase();
-        } else {
-            if (configuration.getJdbcUrl().startsWith("jdbc:mysql")) {
-                Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                matcher.find();
-                String[] databasePrams = matcher.group(3).split("\\?");
-                database = databasePrams[0];
-            } else {
-                Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                matcher.find();
-                String[] databasePrams = matcher.group(3).split("\\?");
-                database = databasePrams[0];
-            }
+    private String mysqlDatabase(DatasourceConfiguration configuration) {
+        return JdbcNetworkOptions.databaseName(configuration.getUrlType(), configuration.getDataBase(), configuration.getJdbcUrl());
+    }
 
-        }
-        return database.contains(".");
+    private boolean usesExternalMysqlCatalog(DatasourceRequest request) {
+        String type = request.getDatasource().getType();
+        return ("doris".equalsIgnoreCase(type) || "StarRocks".equalsIgnoreCase(type))
+                && mysqlDatabase(JsonUtil.parseObject(request.getDatasource().getConfiguration(), Mysql.class)).contains(".");
     }
 
     @Override
@@ -711,7 +783,6 @@ public class CalciteProvider extends Provider {
             default:
                 configuration = JsonUtil.parseObject(coreDatasource.getConfiguration(), Mysql.class);
         }
-        startSshSession(configuration, connectionObj, null);
         Properties props = new Properties();
         if (StringUtils.isNotBlank(configuration.getUsername())) {
             props.setProperty("user", configuration.getUsername());
@@ -720,17 +791,18 @@ public class CalciteProvider extends Provider {
             props.setProperty("password", configuration.getPassword());
         }
         String driverClassName = JdbcUrlSecurityPolicy.trustedDriverClass(coreDatasource.getType());
-        Connection conn = null;
         try {
+            startSshSession(configuration, connectionObj, null);
             Driver driverClass = extendedJdbcClassLoader.loadClass(driverClassName).asSubclass(Driver.class).getConstructor().newInstance();
-            conn = driverClass.connect(configuration.getJdbc(), props);
-
+            Connection conn = driverClass.connect(configuration.getJdbc(), props);
+            if (conn == null) throw new SQLException("JDBC driver rejected the URL");
+            connectionObj.setConnection(conn);
+            return connectionObj;
         } catch (Exception e) {
-            LogUtil.error(e);
-            DEException.throwException(e.getMessage());
+            JdbcConnectionRecovery.closeOnFailure(connectionObj, e);
+            JdbcConnectionRecovery.logFailure(coreDatasource.getId(), "direct-connect", e);
+            throw DEException.getException("Datasource connection failed: " + JdbcConnectionRecovery.category(e)).causedBy(e);
         }
-        connectionObj.setConnection(conn);
-        return connectionObj;
     }
 
     private DatasetTableDTO getTableDesc(DatasourceRequest datasourceRequest, ResultSet resultSet) throws SQLException {
@@ -756,68 +828,96 @@ public class CalciteProvider extends Provider {
     public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
         DatasourceSchemaDTO value = datasourceRequest.getDsList().entrySet().iterator().next().getValue();
         datasourceRequest.setDatasource(value);
+        DatasourceConfiguration datasourceConfiguration = JsonUtil.parseObject(value.getConfiguration(), DatasourceConfiguration.class);
+        try {
+            return JdbcConnectionRecovery.beforeDispatchRetry(value.getId(), datasourceRequest.getExecutionDeadline(), state -> {
+                io.dataease.enterprise.security.JdbcQueryCancellation.requireNotCancelled();
+                return jdbcFetchOnce(datasourceRequest, value, datasourceConfiguration, state);
+            });
+        } catch (Exception e) {
+            JdbcConnectionRecovery.logFailure(value.getId(), "query", e);
+            if (e instanceof DEException de && JdbcConnectionRecovery.category(e) == JdbcConnectionRecovery.Failure.OTHER)
+                throw de;
+            if (datasourceRequest.getExecutionDeadline() != null)
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
+            throw DEException.getException("Datasource query failed: " + JdbcConnectionRecovery.category(e)).causedBy(e);
+        }
+    }
 
-        DatasourceConfiguration datasourceConfiguration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), DatasourceConfiguration.class);
-
+    private Map<String, Object> jdbcFetchOnce(DatasourceRequest datasourceRequest, DatasourceSchemaDTO value,
+            DatasourceConfiguration datasourceConfiguration, JdbcConnectionRecovery.DispatchState state) throws Exception {
         Map<String, Object> map = new LinkedHashMap<>();
         List<TableField> fieldList = new ArrayList<>();
         List<String[]> dataList = new LinkedList<>();
 
-        // schema
-        ResultSet resultSet = null;
+        long started = System.nanoTime();
+        long acquired = started, executed = started, read = started;
+        boolean success = false;
+        // Close the result and statement before returning the connection to the pool.
+        try (var lease = borrowPooled(value.getId())) {
+            acquired = System.nanoTime();
+            Connection con = lease.connection();
+            if ("oracle".equalsIgnoreCase(value.getType())) state.markDispatched();
+            try (Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null);
+                 var cancellation=io.dataease.enterprise.security.JdbcQueryCancellation.track(statement)) {
+                if ("StarRocks".equalsIgnoreCase(value.getType())) statement.setFetchSize(2000);
+                ResultSet resultSet;
 
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
+                if (CollectionUtils.isNotEmpty(datasourceRequest.getTableFieldWithValues())) {
 
-            Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null);
+                    for (int i = 0; i < datasourceRequest.getTableFieldWithValues().size(); i++) {
+                        try {
+                            TableFieldWithValue parameter = datasourceRequest.getTableFieldWithValues().get(i);
+                            Object valueObject = parameter.getValue();
+                            Integer jdbcType = JdbcParameterUtils.resolveType(value.getType(),
+                                    parameter.getDeExtractType(), parameter.getType());
 
-            if (CollectionUtils.isNotEmpty(datasourceRequest.getTableFieldWithValues())) {
-                LogUtil.info("execWithPreparedStatement sql: " + datasourceRequest.getQuery());
-                for (int i = 0; i < datasourceRequest.getTableFieldWithValues().size(); i++) {
-                    try {
-                        TableFieldWithValue parameter = datasourceRequest.getTableFieldWithValues().get(i);
-                        Object valueObject = parameter.getValue();
-                        Integer jdbcType = JdbcParameterUtils.resolveType(value.getType(),
-                                parameter.getDeExtractType(), parameter.getType());
-
-                        if (valueObject instanceof String && DatasourceConfiguration.DatasourceType.valueOf(value.getType()) == DatasourceConfiguration.DatasourceType.oracle) {
-                            if (StringUtils.isNotEmpty(datasourceConfiguration.getCharset()) && StringUtils.isNotEmpty(datasourceConfiguration.getTargetCharset())) {
-                                //转换为数据库的字符集
-                                valueObject = new String(((String) valueObject).getBytes(datasourceConfiguration.getTargetCharset()), datasourceConfiguration.getCharset());
-                            }
-                            if (datasourceRequest.getTableFieldWithValues().get(i).getType().equals(Types.CLOB)) {
-                                Reader reader = new StringReader((String) valueObject);
-                                ((PreparedStatement) statement).setCharacterStream(i + 1, reader, ((String) valueObject).length());
+                            if (valueObject instanceof String && DatasourceConfiguration.DatasourceType.valueOf(value.getType()) == DatasourceConfiguration.DatasourceType.oracle) {
+                                if (StringUtils.isNotEmpty(datasourceConfiguration.getCharset()) && StringUtils.isNotEmpty(datasourceConfiguration.getTargetCharset())) {
+                                    //转换为数据库的字符集
+                                    valueObject = new String(((String) valueObject).getBytes(datasourceConfiguration.getTargetCharset()), datasourceConfiguration.getCharset());
+                                }
+                                if (datasourceRequest.getTableFieldWithValues().get(i).getType().equals(Types.CLOB)) {
+                                    Reader reader = new StringReader((String) valueObject);
+                                    ((PreparedStatement) statement).setCharacterStream(i + 1, reader, ((String) valueObject).length());
+                                } else {
+                                    ((PreparedStatement) statement).setObject(i + 1, valueObject, jdbcType);
+                                }
                             } else {
                                 ((PreparedStatement) statement).setObject(i + 1, valueObject, jdbcType);
                             }
-                        } else {
-                            ((PreparedStatement) statement).setObject(i + 1, valueObject, jdbcType);
+
+                        } catch (SQLException e) {
+                            throw new SQLException("Unable to bind JDBC parameter " + (i + 1), e);
                         }
-                        LogUtil.info("execWithPreparedStatement param[" + (i + 1) + "](" + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName() + "): " + datasourceRequest.getTableFieldWithValues().get(i).getValue());
-                    } catch (SQLException e) {
-                        throw new SQLException(e.getMessage() + ". VALUE: " + datasourceRequest.getTableFieldWithValues().get(i).getValue().toString() + " , TARGET TYPE: " + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName());
                     }
+                    cancellation.checkCancelled();
+                    state.markDispatched();
+                    resultSet = ((PreparedStatement) statement).executeQuery();
+                } else {
+                    cancellation.checkCancelled();
+                    state.markDispatched();
+                    resultSet = statement.executeQuery(datasourceRequest.getQuery());
                 }
-                resultSet = ((PreparedStatement) statement).executeQuery();
-            } else {
-                resultSet = statement.executeQuery(datasourceRequest.getQuery());
+                executed = System.nanoTime();
+                try (ResultSet rows = resultSet) {
+                    fieldList = getField(rows, datasourceRequest);
+                    dataList = getData(rows, datasourceRequest);
+                }
+                cancellation.checkCancelled();
+                read = System.nanoTime();
+                success = true;
+            } catch (Exception e) {
+                if (JdbcConnectionRecovery.requiresInvalidation(e)) lease.invalidate(e);
+                throw e;
             }
-            fieldList = getField(resultSet, datasourceRequest);
-            dataList = getData(resultSet, datasourceRequest);
-        } catch (SQLException e) {
-            if (datasourceRequest.getExecutionDeadline() != null)
-                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
-            LogUtil.error(e);
-            DEException.throwException("SQL ERROR: " + e.getMessage());
-        } catch (Exception e) {
-            DEException.throwException("Datasource connection exception: " + e.getMessage());
         } finally {
-            if (resultSet != null) {
-                try {
-                    resultSet.close();
-                } catch (SQLException e) {
-                    LogUtil.error(e);
-                }
+            if ("StarRocks".equalsIgnoreCase(value.getType())) {
+                LogUtil.info("StarRocks JDBC source=" + value.getId() + " success=" + success
+                        + " pool_ms=" + (acquired - started) / 1_000_000
+                        + " execute_ms=" + (executed >= acquired ? (executed - acquired) / 1_000_000 : -1)
+                        + " read_ms=" + (read >= executed ? (read - executed) / 1_000_000 : -1)
+                        + " rows=" + dataList.size() + " total_ms=" + (System.nanoTime() - started) / 1_000_000);
             }
         }
 
@@ -834,9 +934,8 @@ public class CalciteProvider extends Provider {
         // schema
         ResultSet resultSet = null;
 
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
-
-            Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null);
+        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
+             Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, null)) {
 
             if (CollectionUtils.isNotEmpty(datasourceRequest.getTableFieldWithValues())) {
                 LogUtil.info("execWithPreparedStatement sql: " + datasourceRequest.getQuery());
@@ -891,8 +990,9 @@ public class CalciteProvider extends Provider {
     private Statement getStatement(DatasourceSchemaDTO value, Connection con, DatasourceRequest datasourceRequest, DatasourceConfiguration datasourceConfiguration, String autoIncrementPkName) throws Exception {
         Statement statement;
         if (DatasourceConfiguration.DatasourceType.valueOf(value.getType()) == DatasourceConfiguration.DatasourceType.oracle) {
-            statement = getStatement(con, datasourceConfiguration.getQueryTimeout());
-            statement.executeUpdate("ALTER SESSION SET CURRENT_SCHEMA = " + quoteName(datasourceConfiguration.getSchema(), '"'));
+            try (Statement sessionStatement = getStatement(con, datasourceConfiguration.getQueryTimeout())) {
+                sessionStatement.executeUpdate("ALTER SESSION SET CURRENT_SCHEMA = " + quoteName(datasourceConfiguration.getSchema(), '"'));
+            }
 
             //调整字符集
             if (StringUtils.isNotEmpty(datasourceConfiguration.getCharset()) && StringUtils.isNotEmpty(datasourceConfiguration.getTargetCharset())) {
@@ -919,9 +1019,8 @@ public class CalciteProvider extends Provider {
         DatasourceConfiguration datasourceConfiguration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), DatasourceConfiguration.class);
         // schema
         ResultSet resultSet = null;
-        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId())) {
-
-            Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, autoIncrementPkName);
+        try (Connection con = getConnectionFromPool(datasourceRequest.getDatasource().getId());
+             Statement statement = getStatement(value, con, datasourceRequest, datasourceConfiguration, autoIncrementPkName)) {
 
             int count = 0;
             if (CollectionUtils.isNotEmpty(datasourceRequest.getTableFieldWithValues())) {
@@ -962,9 +1061,10 @@ public class CalciteProvider extends Provider {
 
             if (StringUtils.isNotBlank(autoIncrementPkName)) {
                 List<String> generatedKeys = new ArrayList<>();
-                ResultSet keys = statement.getGeneratedKeys();
-                while (keys.next()) {
-                    generatedKeys.add(keys.getObject(1).toString());
+                try (ResultSet keys = statement.getGeneratedKeys()) {
+                    while (keys.next()) {
+                        generatedKeys.add(keys.getObject(1).toString());
+                    }
                 }
                 result.setGeneratedKeys(generatedKeys);
             }
@@ -1024,13 +1124,19 @@ public class CalciteProvider extends Provider {
                 targetCharset = jdbcConfiguration.getTargetCharset();
             }
         }
-        List<String[]> list = new LinkedList<>();
+        List<String[]> list = new ArrayList<>();
         ResultSetMetaData metaData = rs.getMetaData();
         int columnCount = metaData.getColumnCount();
+        int[] types = new int[columnCount];
+        String[] typeNames = new String[columnCount];
+        for (int i = 0; i < columnCount; i++) {
+            types[i] = metaData.getColumnType(i + 1);
+            typeNames[i] = metaData.getColumnTypeName(i + 1);
+        }
         while (rs.next()) {
             String[] row = new String[columnCount];
             for (int j = 0; j < columnCount; j++) {
-                int columnType = metaData.getColumnType(j + 1);
+                int columnType = types[j];
                 switch (columnType) {
                     case Types.DATE:
                         if (rs.getDate(j + 1) != null) {
@@ -1050,7 +1156,7 @@ public class CalciteProvider extends Provider {
                         row[j] = bigDecimal == null ? null : bigDecimal.toString();
                         break;
                     default:
-                        String columnTypeName = metaData.getColumnTypeName(j + 1);
+                        String columnTypeName = typeNames[j];
                         if ("blob".equalsIgnoreCase(columnTypeName) || "bytea".equalsIgnoreCase(columnTypeName) || "binary".equalsIgnoreCase(columnTypeName) || "varbinary".equalsIgnoreCase(columnTypeName)) {
                             row[j] = readBinaryValue(rs, j + 1, columnTypeName);
                         } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
@@ -1402,13 +1508,9 @@ public class CalciteProvider extends Provider {
     }
 
     private JdbcSchema createSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema, BasicDataSource dataSource) throws Exception {
-        dataSource.setMaxWaitMillis(5 * 1000);
-        dataSource.setTestWhileIdle(true);
-        dataSource.setTestOnBorrow(true);
-        dataSource.setTestOnReturn(true);
-        dataSource.setTimeBetweenEvictionRunsMillis(60 * 1000);
-        dataSource.setValidationQuery("select 1");
-        dataSource.setValidationQueryTimeout(5);
+        boolean starRocks = "StarRocks".equalsIgnoreCase(ds.getType());
+        JdbcConnectionRecovery.configure(dataSource, starRocks, jdbcPoolMaxWaitMs,
+                starRocksIdleCheckMs, jdbcPoolMaxLifetimeMs);
         String databaseSchema;
         DatasourceConfiguration configuration = null;
         DatasourceConfiguration.DatasourceType datasourceType = DatasourceConfiguration.DatasourceType.valueOf(ds.getType());
@@ -1738,18 +1840,7 @@ public class CalciteProvider extends Provider {
             case StarRocks:
             case doris:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
+                database = mysqlDatabase(configuration);
                 if (database.contains(".")) {
                     sql = "select * from " + quoteName(datasourceRequest.getTable(), '`') + " limit 0 offset 0 ";
                 } else {
@@ -1761,18 +1852,7 @@ public class CalciteProvider extends Provider {
             case mariadb:
             case TiDB:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
+                database = mysqlDatabase(configuration);
                 sql = bindQuery("SELECT COLUMN_NAME,DATA_TYPE,COLUMN_COMMENT,IF(COLUMN_KEY='PRI',1,0),IF(EXTRA LIKE '%%auto_increment%%',1,0) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s", bindParams, database, datasourceRequest.getTable());
                 break;
             case oracle:
@@ -1987,53 +2067,43 @@ public class CalciteProvider extends Provider {
         return new QueryAndParams(sql, bindParams);
     }
 
-    private List<String> getTablesSql(DatasourceRequest datasourceRequest) throws DEException {
+    private Statement tableListingStatement(Connection con, QueryAndParams query) throws SQLException {
+        if (query.params().isEmpty()) return getStatement(con, 30);
+        PreparedStatement statement = con.prepareStatement(query.sql());
+        try {
+            statement.setQueryTimeout(30);
+            for (int i = 0; i < query.params().size(); i++) {
+                statement.setString(i + 1, query.params().get(i));
+            }
+            return statement;
+        } catch (SQLException | RuntimeException e) {
+            try { statement.close(); } catch (SQLException closeError) { e.addSuppressed(closeError); }
+            throw e;
+        }
+    }
+
+    private List<QueryAndParams> getTableListingQueries(DatasourceRequest datasourceRequest) throws DEException {
+        var type = DatasourceConfiguration.DatasourceType.valueOf(datasourceRequest.getDatasource().getType());
+        if (EnumSet.of(DatasourceConfiguration.DatasourceType.StarRocks, DatasourceConfiguration.DatasourceType.doris,
+                DatasourceConfiguration.DatasourceType.mysql, DatasourceConfiguration.DatasourceType.mariadb,
+                DatasourceConfiguration.DatasourceType.TiDB).contains(type)) {
+            String database = mysqlDatabase(JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class));
+            if ((type == DatasourceConfiguration.DatasourceType.StarRocks || type == DatasourceConfiguration.DatasourceType.doris)
+                    && database.contains(".")) return List.of(new QueryAndParams("show tables", List.of()));
+            return List.of(new QueryAndParams(
+                    "SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ?", List.of(database)));
+        }
+        return getOtherTablesSql(datasourceRequest).stream().map(sql -> new QueryAndParams(sql, List.of())).toList();
+    }
+
+    private List<String> getOtherTablesSql(DatasourceRequest datasourceRequest) throws DEException {
         List<String> tableSqls = new ArrayList<>();
         DatasourceConfiguration.DatasourceType datasourceType = DatasourceConfiguration.DatasourceType.valueOf(datasourceRequest.getDatasource().getType());
         DatasourceConfiguration configuration = null;
         String database = "";
         switch (datasourceType) {
-            case StarRocks:
-            case doris:
-                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
-                if (database.contains(".")) {
-                    tableSqls.add("show tables");
-                } else {
-                    tableSqls.add(String.format("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '%s' ;", database));
-                }
-                break;
             case mongo:
                 tableSqls.add("show tables");
-                break;
-            case mysql:
-            case mariadb:
-            case TiDB:
-                configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Mysql.class);
-                if (StringUtils.isEmpty(configuration.getUrlType()) || configuration.getUrlType().equalsIgnoreCase("hostName")) {
-                    database = configuration.getDataBase();
-                } else {
-                    Pattern WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)");
-                    if (configuration.getJdbcUrl().startsWith("jdbc:mariadb")) {
-                        WITH_SQL_FRAGMENT = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)");
-                    }
-                    Matcher matcher = WITH_SQL_FRAGMENT.matcher(configuration.getJdbcUrl());
-                    matcher.find();
-                    String[] databasePrams = matcher.group(3).split("\\?");
-                    database = databasePrams[0];
-                }
-                tableSqls.add(String.format("SELECT TABLE_NAME,TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '%s' ;", database));
                 break;
             case oracle:
                 configuration = JsonUtil.parseObject(datasourceRequest.getDatasource().getConfiguration(), Oracle.class);
@@ -2163,7 +2233,8 @@ public class CalciteProvider extends Provider {
             stat = connection.createStatement();
             stat.setQueryTimeout(queryTimeout);
         } catch (Exception e) {
-            DEException.throwException(e.getMessage());
+            JdbcConnectionRecovery.closeOnFailure(stat, e);
+            throw DEException.getException("Unable to create JDBC statement").causedBy(e);
         }
         return stat;
     }
@@ -2188,7 +2259,8 @@ public class CalciteProvider extends Provider {
                 }
                 stat.setQueryTimeout(queryTimeout);
             } catch (Exception e) {
-                DEException.throwException(e.getMessage());
+                JdbcConnectionRecovery.closeOnFailure(stat, e);
+                throw e;
             }
             return stat;
         } else {
@@ -2311,7 +2383,7 @@ public class CalciteProvider extends Provider {
         return connection;
     }
 
-    private Connection getConnectionFromPool(Long dsId) {
+    private JdbcConnectionRecovery.PoolLease borrowPooled(Long dsId) throws SQLException {
         String alias = String.format(SQLConstants.SCHEMA, dsId);
         try (var access = new SchemaAccess()) {
             access.acquire(sourceLock(alias).asReadLock());
@@ -2321,12 +2393,29 @@ public class CalciteProvider extends Provider {
                 throw DEException.getException(Translator.get("i18n_check_datasource_connection"));
             }
             var pool = (BasicDataSource) source.unwrap(JdbcSchema.class).getDataSource();
-            pool.setMaxWaitMillis(5 * 1000);
-            return pool.getConnection();
-        } catch (Exception e) {
-            DEException.throwException(Translator.get("i18n_invalid_connection") + e.getMessage());
+            try {
+                return new JdbcConnectionRecovery.PoolLease(pool, pool.getConnection());
+            } catch (SQLException e) {
+                LogUtil.warn("JDBC pool source=" + dsId + " active=" + pool.getNumActive()
+                        + " idle=" + pool.getNumIdle() + " max=" + pool.getMaxTotal()
+                        + " category=" + JdbcConnectionRecovery.category(e));
+                throw e;
+            }
         }
-        return null;
+    }
+
+    private Connection getConnectionFromPool(Long dsId) {
+        try {
+            // A failed borrow cannot have executed the caller's SQL, including writes.
+            return JdbcConnectionRecovery.beforeDispatchRetry(dsId, null,
+                    state -> borrowPooled(dsId).connection());
+        } catch (DEException e) {
+            throw e;
+        } catch (Exception e) {
+            JdbcConnectionRecovery.logFailure(dsId, "borrow", e);
+            throw DEException.getException(Translator.get("i18n_invalid_connection")
+                    + ": " + JdbcConnectionRecovery.category(e)).causedBy(e);
+        }
     }
 
     public void execDDL(DatasourceRequest datasourceRequest) throws Exception {
@@ -2334,12 +2423,10 @@ public class CalciteProvider extends Provider {
         int queryTimeout = configuration.getQueryTimeout();
         DatasourceDTO datasource = new DatasourceDTO();
         BeanUtils.copyBean(datasource, datasourceRequest.getDatasource());
-        try (Connection connection = getConnectionFromPool(datasource.getId()); Statement stat = getStatement(connection, queryTimeout)) {
-            PreparedStatement preparedStatement = connection.prepareStatement(datasourceRequest.getQuery());
+        try (Connection connection = getConnectionFromPool(datasource.getId());
+             PreparedStatement preparedStatement = connection.prepareStatement(datasourceRequest.getQuery())) {
             preparedStatement.setQueryTimeout(queryTimeout);
-            Boolean result = preparedStatement.execute();
-        } catch (Exception e) {
-            throw e;
+            preparedStatement.execute();
         }
     }
 }

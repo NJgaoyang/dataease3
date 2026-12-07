@@ -35,6 +35,7 @@ import java.util.Map;
 @DeApiPath(value = "/share", rt = AuthResourceEnum.PANEL)
 @RestController
 @Profile("!desktop")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class XpackShareServer implements XpackShareApi {
 
     @Resource(name = "xpackShareManage")
@@ -49,11 +50,16 @@ public class XpackShareServer implements XpackShareApi {
     private ShareAuthorizationManage shareAuthorizationManage;
     @Resource
     private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
 
     @Override
     @PostMapping("/visitorPermissions")
     @org.springframework.transaction.annotation.Transactional
     @DePermit(value = "#p0.resourceId() + ':manage'", busiFlag = "PANEL|SCREEN")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void saveVisitorPermissions(@RequestBody VisitorPermissionsRequest request) {
         if (request == null || request.resourceId() == null || request.visitorPermissions() == null
                 || request.visitorPermissions() < 0 || request.visitorPermissions() > 7) {
@@ -61,6 +67,7 @@ public class XpackShareServer implements XpackShareApi {
         }
         // Independently enforce the community resource ACL and the creator's
         // effective permissions; commercial license state is not an authorization decision.
+        dataPolicyRevision.lockCurrent();
         shareAuthorizationManage.requireManage(request.resourceId());
         // queryByResource is scoped to the logged-in creator; cannot edit another user's link.
         XpackShare share = xpackShareManage.queryByResource(request.resourceId());
@@ -77,32 +84,39 @@ public class XpackShareServer implements XpackShareApi {
     @Override
     @GetMapping("/visitorPermissions/{resourceId}")
     @DeLinkPermit(value = "#p0", subResource = true)
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public int visitorPermissions(@PathVariable("resourceId") Long resourceId) {
+        resourceGuard.canvas(resourceId, io.dataease.constant.AuthEnum.READ);
         return visitorPermissionManage.currentPermissions();
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public boolean status(Long resourceId) {
         shareAuthorizationManage.requireManage(resourceId);
         return ObjectUtils.isNotEmpty(xpackShareManage.queryByResource(resourceId));
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void switcher(Long resourceId) {
         xpackShareManage.switcher(resourceId);
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void editExp(XpackShareExpRequest request) {
         xpackShareManage.editExp(request.getResourceId(), request.getExp());
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void editPwd(XpackSharePwdRequest request) {
         xpackShareManage.editPwd(request.getResourceId(), request.getPwd(), request.getAutoPwd());
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public XpackShareVO detail(Long resourceId) {
         shareAuthorizationManage.requireManage(resourceId);
         XpackShare xpackShare = xpackShareManage.queryByResource(resourceId);
@@ -113,33 +127,47 @@ public class XpackShareServer implements XpackShareApi {
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<XpackShareGridVO> query(VisualizationWorkbranchQueryRequest request) {
-        return xpackShareManage.query(1, 20, request).getRecords();
+        var snapshot = queryPolicy.capture();
+        var result = xpackShareManage.query(1, 20, request).getRecords();
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public XpackShareProxyVO proxyInfo(XpackShareProxyRequest request) {
         return xpackShareManage.proxyInfo(request);
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public boolean validatePwd(XpackSharePwdValidator validator) {
         return xpackShareManage.validatePwd(validator);
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public Map<String, String> queryRelationByUserId(Long uid) {
-        return xpackShareManage.queryRelationByUserId(uid);
+        var snapshot = queryPolicy.capture();
+        var result = xpackShareManage.queryRelationByUserId(uid);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 
     @Override
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String editUuid(XpackShareUuidEditor editor) {
         return xpackShareManage.editUuid(editor);
     }
 
     @Override
     @DeLinkPermit(value = "#p0", subResource = true)
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public XpackShareSubVO subShareInfo(Long resourceId) {
+        if(io.dataease.permission.util.V3UserUtil.getLink()==null)
+            resourceGuard.canvas(resourceId,io.dataease.constant.AuthEnum.READ);
         return xpackShareManage.subShareInfo(resourceId);
     }
 }

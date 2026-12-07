@@ -24,7 +24,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.data.domain.Example;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,7 +53,7 @@ public class EngineManage {
     private final Set<String> pendingPoolRefresh = java.util.concurrent.ConcurrentHashMap.newKeySet();
     @Resource
     private DataSourceManage dataSourceManage;
-    @Value("${dataease.path.engine:jdbc:h2:/opt/dataease3.0/desktop_data;AUTO_SERVER=TRUE;AUTO_RECONNECT=TRUE;MODE=MySQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DATABASE_TO_UPPER=FALSE}")
+    @Value("${dataease.path.engine:jdbc:h2:${dataease.path.data:${dataease.home:${user.dir}}/data}/desktop_data;AUTO_SERVER=TRUE;AUTO_RECONNECT=TRUE;MODE=MySQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DATABASE_TO_UPPER=FALSE}")
     private String engineUrl;
 
     @Resource
@@ -243,14 +242,12 @@ public class EngineManage {
     }
 
     public void initLocalDataSource() {
-        CoreDatasource coreDatasource = new CoreDatasource();
-        coreDatasource.setId(985188400292302848L);
-        coreDatasource.setCreateTime(1715053684176L);
-        Example<CoreDatasource> example = Example.of(coreDatasource);
+        // The seed's create time is not a stable existence test. Never overwrite a
+        // persisted datasource (including a subsequently edited demo datasource).
+        if (coreDatasourceRepository.existsById(985188400292302848L)) {
+            return;
+        }
         if (LocalModelUtils.isDesktop()) {
-            if (coreDatasourceRepository.count(example) > 0) {
-                return;
-            }
             Map<String, String> configuration = new HashMap<>();
             configuration.put("jdbc", env.getProperty("spring.datasource.url"));
             configuration.put("dataBase", "PUBLIC");
@@ -268,9 +265,12 @@ public class EngineManage {
         };
         // Spring Data JPA 在某些数据库下exists方法会自动生成 fetch first ? rows only，在 Oracle 11g 及以下会报 ORA-00933 错误
         // 使用count方法替代exists方法
-        if (!(coreDatasourceRepository.count(example) > 0) && !(deTemplateVersionRepository.count(spec) > 0)) {
+        if (deTemplateVersionRepository.count(spec) == 0) {
             Map<String, String> configuration = parseJdbcUrl();
-            if (configuration == null) return;
+            if (configuration == null) {
+                LogUtil.warn("Official demo datasource was not initialized: unsupported metadata JDBC URL format");
+                return;
+            }
 
             saveDemoDatasource(configuration, configuration.get("type"));
 
@@ -297,15 +297,13 @@ public class EngineManage {
         initDatasource.setUpdateBy(1L);
         initDatasource.setStatus("success");
         initDatasource.setTaskStatus("WaitingForExecution");
-        V3UserUtil.setUid(1L);
-        coreDatasourceRepository.findById(985188400292302848L).ifPresent(coreDatasource1 -> {
-            coreDatasourceRepository.deleteById(coreDatasource1.getId());
-            boolean notFullDs = List.of("folder", "Excel", "API").stream().allMatch(e -> !StringUtils.contains(coreDatasource1.getType(), e));
-            if (notFullDs) {
-                calciteProvider.delete(coreDatasource1);
-            }
-        });
-        dataSourceManage.innerSave(initDatasource);
+        Long previousUid = V3UserUtil.getUid();
+        try {
+            V3UserUtil.setUid(1L);
+            dataSourceManage.innerSave(initDatasource);
+        } finally {
+            V3UserUtil.setUid(previousUid);
+        }
     }
 
     /**
@@ -321,7 +319,7 @@ public class EngineManage {
      * MySQL JDBC URL解析器实现
      */
     public static class MysqlJdbcUrlParser implements JdbcUrlParser {
-        private static final Pattern PATTERN = Pattern.compile("jdbc:mysql://(.*):(\\d+)/(.*)\\?(.*)");
+        private static final Pattern PATTERN = Pattern.compile("^jdbc:mysql://(\\[[0-9a-fA-F:]+\\]|[^/:?,]+)(?::(\\d+))?/([^/?]+)(?:\\?(.*))?$");
 
         @Override
         public Map<String, String> parse(String url, Environment env) {
@@ -329,11 +327,9 @@ public class EngineManage {
             if (!matcher.find()) return null;
             Map<String, String> config = new HashMap<>();
             config.put("host", matcher.group(1));
-            config.put("port", matcher.group(2));
+            config.put("port", StringUtils.defaultIfBlank(matcher.group(2), "3306"));
             config.put("dataBase", matcher.group(3));
-            if (matcher.groupCount() == 4) {
-                config.put("extraParams", matcher.group(4));
-            }
+            config.put("extraParams", StringUtils.defaultString(matcher.group(4)));
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
@@ -342,7 +338,7 @@ public class EngineManage {
     }
 
     public static class MariadbJdbcUrlParser implements JdbcUrlParser {
-        private static final Pattern PATTERN = Pattern.compile("jdbc:mariadb://(.*):(\\d+)/(.*)\\?(.*)");
+        private static final Pattern PATTERN = Pattern.compile("^jdbc:mariadb://(\\[[0-9a-fA-F:]+\\]|[^/:?,]+)(?::(\\d+))?/([^/?]+)(?:\\?(.*))?$");
 
         @Override
         public Map<String, String> parse(String url, Environment env) {
@@ -350,11 +346,9 @@ public class EngineManage {
             if (!matcher.find()) return null;
             Map<String, String> config = new HashMap<>();
             config.put("host", matcher.group(1));
-            config.put("port", matcher.group(2));
+            config.put("port", StringUtils.defaultIfBlank(matcher.group(2), "3306"));
             config.put("dataBase", matcher.group(3));
-            if (matcher.groupCount() == 4) {
-                config.put("extraParams", matcher.group(4));
-            }
+            config.put("extraParams", StringUtils.defaultString(matcher.group(4)));
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));

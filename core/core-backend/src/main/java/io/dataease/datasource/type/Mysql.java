@@ -1,6 +1,7 @@
 package io.dataease.datasource.type;
 
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
+import io.dataease.datasource.provider.JdbcNetworkOptions;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import lombok.Data;
 import org.apache.commons.lang3.StringUtils;
@@ -15,12 +16,12 @@ public class Mysql extends DatasourceConfiguration {
     public String getJdbc() {
         String jdbcUrl = "";
         if (StringUtils.isNoneEmpty(getUrlType()) && !getUrlType().equalsIgnoreCase("hostName")) {
-            if(getJdbcUrl().trim().startsWith("jdbc:mariadb://")) {
+            if (getJdbcUrl().trim().startsWith("jdbc:mariadb:")) {
                 jdbcUrl = getJdbcUrl();
-            }else {
+            } else {
                 jdbcUrl = getJdbcUrl().contains("?") ? getJdbcUrl() + "&permitMysqlScheme=true" : getJdbcUrl() + "?permitMysqlScheme=true";
             }
-        } else if (StringUtils.isEmpty(extraParams.trim())) {
+        } else if (StringUtils.isBlank(extraParams)) {
             jdbcUrl = "jdbc:mariadb://HOSTNAME:PORT/DATABASE"
                     .replace("HOSTNAME", getLHost().trim())
                     .replace("PORT", getLPort().toString().trim())
@@ -32,6 +33,7 @@ public class Mysql extends DatasourceConfiguration {
                     .replace("DATABASE", getDataBase().trim())
                     .replace("EXTRA_PARAMS", getExtraParams().trim());
         }
+        jdbcUrl = JdbcNetworkOptions.apply(jdbcUrl, getQueryTimeout(), isUseSSH());
         return JdbcUrlSecurityPolicy.validate("mysql", getDriver(), jdbcUrl, getExtraParams());
     }
 }

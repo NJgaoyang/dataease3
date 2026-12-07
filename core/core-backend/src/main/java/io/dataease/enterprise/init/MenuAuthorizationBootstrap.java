@@ -38,6 +38,11 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments args){
         List<CoreMenu> all=menus.findAll();
         Map<Long,CoreMenu> byId=new HashMap<>();all.forEach(m->byId.put(m.getId(),m));
+        // Retired product menus must never be recreated by startup seeding.
+        for (Long id : RETIRED_MENUS) {
+            grants.findByResourceTypeAndResourceId("menu", id).forEach(grants::delete);
+            resources.findByResourceTypeAndResourceId("menu", id).ifPresent(resources::delete);
+        }
         for(CoreMenu menu:all)register(menu);
         for(OrganizationEntity org:organizations.findAll()) initializeOrganization(org.getId());
     }
@@ -58,7 +63,7 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
 
                     Set<Long> delegable=new LinkedHashSet<>();
                     // Community BI capabilities.
-                    delegable.addAll(subtreeMenus(all,byId,Set.of(2L,3L,5L,6L,100L)));
+                    delegable.addAll(subtreeMenus(all,byId,Set.of(2L,3L,5L,6L)));
                     // Organization-local administration implemented by this branch.
                     delegable.addAll(Set.of(ORG,MEMBER,AUTH,LINEAGE));
 
@@ -68,8 +73,8 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
                     continue;
                 }
                 Set<Long> targets=switch(role.getTypeCode()){
-                    case EnterpriseRoles.ANALYST -> subtreeMenus(all,byId,Set.of(2L,3L,5L,6L,100L,LINEAGE));
-                    case EnterpriseRoles.USER -> subtreeMenus(all,byId,Set.of(2L,3L,100L));
+                    case EnterpriseRoles.ANALYST -> subtreeMenus(all,byId,Set.of(2L,3L,5L,6L,LINEAGE));
+                    case EnterpriseRoles.USER -> subtreeMenus(all,byId,Set.of(2L,3L));
                     default -> Set.of();
                 };
                 int permission=role.getTypeCode()==EnterpriseRoles.USER?AuthEnum.READ.getWeight():AuthEnum.MANAGE.getWeight();
@@ -91,6 +96,7 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
     }
 
     private void register(CoreMenu menu){
+        if (RETIRED_MENUS.contains(menu.getId())) return;
         ResourceEntity resource=resources.findByResourceTypeAndResourceId("menu",menu.getId()).orElseGet(ResourceEntity::new);
         if(resource.getId()==null){resource.setId(IDUtils.snowID());resource.setCreatedAt(System.currentTimeMillis());}
         resource.setResourceType("menu");resource.setResourceId(menu.getId());resource.setParentResourceId(menu.getPid()==null||menu.getPid()==0?null:menu.getPid());
@@ -109,6 +115,7 @@ public class MenuAuthorizationBootstrap implements ApplicationRunner {
     }
 
     private void grant(RoleEntity role,Long orgId,Long menuId,int permission){
+        if (RETIRED_MENUS.contains(menuId)) return;
         Optional<ResourceGrantEntity> current=grants.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndOrganizationId("menu",menuId,"ROLE",role.getId(),orgId);
         if(current.isPresent())return;
         ResourceGrantEntity grant=new ResourceGrantEntity();

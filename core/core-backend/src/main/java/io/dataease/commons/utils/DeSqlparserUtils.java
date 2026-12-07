@@ -268,7 +268,7 @@ public class DeSqlparserUtils {
     }
 
     private static boolean isParams(String paramId) {
-        if (Arrays.asList("sysParams.userId", "sysParams.userEmail", "sysParams.userName", "sysParams.userPhone", "sysParams.orgName").contains(paramId)) {
+        if (Arrays.asList("sysParams.userId", "sysParams.userEmail", "sysParams.userName", "sysParams.userPhone", "sysParams.orgName", SystemAdminSqlVariable.ID).contains(paramId)) {
             return true;
         }
         boolean isLong = false;
@@ -729,6 +729,10 @@ public class DeSqlparserUtils {
     }
 
     private SysVariableBinding resolveSysVariableBinding(String sysVariableId, boolean inOperator) {
+        if (SystemAdminSqlVariable.ID.equalsIgnoreCase(sysVariableId)) {
+            return buildSysVariableBinding(2, Collections.singletonList(SystemAdminSqlVariable.value(userEntity)));
+        }
+
         if (userEntity != null) {
             if (sysVariableId.equalsIgnoreCase("sysParams.userId")) {
                 return buildSysVariableBinding(0, inOperator ? Collections.singletonList(userEntity.getAccount()) : Collections.singletonList(userEntity.getAccount()));

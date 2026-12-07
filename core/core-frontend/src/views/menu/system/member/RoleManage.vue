@@ -153,14 +153,14 @@ const roleAdd = () => {
 };
 
 const roleEdit = (row) => {
-  if (row.root) {
+  if (row.root || (row.readonly && row.typeCode === 9)) {
     return;
   }
   roleFormRef.value.edit(row.id);
 };
 
 const delHandler = (row) => {
-  if (row.root) {
+  if (row.root || row.readonly) {
     return;
   }
   ElMessageBox.confirm(t("role.confirm_delete"), {
@@ -408,7 +408,7 @@ onMounted(() => {
                 <span class="mark flex-center">{{ t("role.system") }}</span>
               </el-tooltip>
               <span v-else class="de-mark flex-center">
-                {{ role.typeCode === 0 ? t("role.staff") : role.typeCode === 7 ? t("role.analyst") : t("role.manager") }}
+                {{ role.typeCode === 9 ? t('role.manager') : t('role.custom_role') }}
               </span>
             </span>
             <span
@@ -417,6 +417,7 @@ onMounted(() => {
               :class="{ 'de-disabled-btn': role.root }"
             >
               <el-tooltip
+                v-if="!role.readonly || role.typeCode !== 9"
                 class="box-item"
                 effect="dark"
                 :content="
@@ -432,6 +433,7 @@ onMounted(() => {
               </el-tooltip>
 
               <el-tooltip
+                v-if="!role.readonly"
                 class="box-item"
                 effect="dark"
                 :content="

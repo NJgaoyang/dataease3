@@ -129,6 +129,41 @@ public class FilterTreeLogicInjectionTest {
     }
 
     @Test
+    public void roleGrantsCannotBroadenMandatoryConstraints() {
+        var user = rowPermission("and");
+        user.setAuthTargetType("user");
+        var role1 = rowPermission("and");
+        role1.setAuthTargetType("role");
+        var role2 = rowPermission("and");
+        role2.setAuthTargetType("role");
+        SQLMeta meta = sqlMeta();
+        WhereTree2Str.transFilterTrees(meta, List.of(user, role1, role2), List.of(field()),
+                false, new HashMap<>(), null, null, null);
+        assertTrue(meta.getWhereTrees(), meta.getWhereTrees().contains(" AND (("));
+        assertTrue(meta.getWhereTrees(), meta.getWhereTrees().contains(" OR "));
+    }
+
+    @Test
+    public void resolvedPermissionValuesKeepCommasInsideOneValue() {
+        var rule = rowPermission("and");
+        var item = rule.getTree().getItems().get(0);
+        item.setTerm("in");
+        item.setResolvedPermissionValues(List.of("A,B", "C"));
+        SQLMeta meta = sqlMeta();
+        WhereTree2Str.transFilterTrees(meta, List.of(rule), List.of(field()), false,
+                new HashMap<>(), null, null, null);
+        assertTrue(meta.getWhereTrees(), meta.getWhereTrees().contains("'A,B','C'"));
+    }
+
+    @Test
+    public void unknownRowPermissionOperatorFailsClosed() {
+        var rule = rowPermission("and");
+        rule.getTree().getItems().get(0).setTerm("unknown");
+        assertThrows(DEException.class, () -> WhereTree2Str.transFilterTrees(sqlMeta(),
+                List.of(rule), List.of(field()), false, new HashMap<>(), null, null, null));
+    }
+
+    @Test
     public void rowPermissionAllowsAndOrLogic() {
         SQLMeta meta = sqlMeta();
         WhereTree2Str.transFilterTrees(meta, List.of(rowPermission("or")), List.of(field()), false,

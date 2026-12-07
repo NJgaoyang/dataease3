@@ -102,6 +102,27 @@ class VisualizationResourceStore {
         return resource;
     }
 
+    void deleteRelations(long resourceId) {
+        entityManager.flush();
+        for (Relation<?, ?> relation : RELATIONS.reversed()) {
+            for (ResourceTable<?> table : List.of(relation.published(), relation.draft())) {
+                queryFactory.delete(table.entity()).where(table.scope().apply(resourceId)).execute();
+            }
+        }
+        var incoming = QVisualizationLinkJumpInfo.visualizationLinkJumpInfo;
+        var incomingDraft = QSnapshotVisualizationLinkJumpInfo.snapshotVisualizationLinkJumpInfo;
+        var target = QVisualizationLinkJumpTargetViewInfo.visualizationLinkJumpTargetViewInfo;
+        var targetDraft = QSnapshotVisualizationLinkJumpTargetViewInfo.snapshotVisualizationLinkJumpTargetViewInfo;
+        queryFactory.delete(target).where(target.linkJumpInfoId.in(JPAExpressions.select(incoming.id)
+                .from(incoming).where(incoming.targetDvId.eq(resourceId), incoming.linkType.eq("inner")))).execute();
+        queryFactory.delete(targetDraft).where(targetDraft.linkJumpInfoId.in(JPAExpressions.select(incomingDraft.id)
+                .from(incomingDraft).where(incomingDraft.targetDvId.eq(resourceId), incomingDraft.linkType.eq("inner")))).execute();
+        queryFactory.delete(incoming).where(incoming.targetDvId.eq(resourceId), incoming.linkType.eq("inner")).execute();
+        queryFactory.delete(incomingDraft).where(incomingDraft.targetDvId.eq(resourceId), incomingDraft.linkType.eq("inner")).execute();
+        chartViewManege.removeThreshold(resourceId, CommonConstants.RESOURCE_TABLE.CORE);
+        chartViewManege.removeThreshold(resourceId, CommonConstants.RESOURCE_TABLE.SNAPSHOT);
+    }
+
     private void replaceRelations(long resourceId, boolean toDraft, Set<Long> chartIds) {
         List<Transfer> transfers = new ArrayList<>();
         transfers.add(toDraft

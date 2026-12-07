@@ -7,7 +7,9 @@ const { test } = require('node:test')
 
 const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
   const events = new Map()
+  const heartbeats = []
   let reloads = 0, intervals = 0, cleared = 0
+  const storage = new Map([['user.uid','1'],['user.oid','1'],['user.token','first']])
   const document = {
     body: null, hidden: false,
     addEventListener: (name, handler) => events.set(name, handler),
@@ -15,19 +17,26 @@ const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
   }
   const window = {
     location: { reload: () => reloads++ },
+    dispatchEvent: event => { if (event.type === 'de-policy-heartbeat') heartbeats.push(event.detail) },
     addEventListener: (name, handler) => events.set(name, handler),
     removeEventListener: name => events.delete(name)
   }
   const context = {
     exports: {}, document, window,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail } },
     setInterval: () => ++intervals,
     clearInterval: () => cleared++,
-    require: name => { if (name === './service') return {service}; throw new Error(name) }
+    require: name => {
+      if (name === './service') return {service}
+      if (name === '@/hooks/web/useCache') return {useCache:()=>({wsCache:{get:key=>storage.get(key)}})}
+      if (name === '@/utils/preserveEditorDraft') return {preserveEditorDraft:()=>Promise.resolve(true)}
+      throw new Error(name)
+    }
   }
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/config/axios/policyRuntime.ts','utf8'),{
     compilerOptions: {target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}
   }).outputText,context)
-  return {...context.exports, events, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
+  return {...context.exports, storage, events, heartbeats, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
 }
 
 test('mounted charts are invalidated only once when revision changes', () => {
@@ -42,7 +51,7 @@ test('mounted charts are invalidated only once when revision changes', () => {
   assert.equal(count,2)
   assert.equal(c.policyRuntimeBlocked(),true)
   c.observePolicyRevision('3')
-  assert.equal(c.reloads(),1)
+  assert.equal(c.reloads(),0)
   a();b()
   assert.equal(c.cleared(),1)
 })
@@ -79,14 +88,81 @@ test('new generation polls even while the previous request is pending', async ()
   b()
 })
 
-test('initial heartbeat failure fails closed', async () => {
-  const c = setup()
+test('initial transient heartbeat failure quarantines then recovers without a reload', async () => {
+  let available = false
+  const c = setup(() => available
+    ? Promise.resolve({data:{revision:'7'}})
+    : Promise.reject(new Error('network unavailable')))
   let cleared = 0
   const release = c.retainPolicyRuntime(() => cleared++)
-  await new Promise(resolve => setImmediate(resolve))
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),true)
+  assert.equal(c.observePolicyRevision('7'),false)
+  assert.equal(cleared,0)
+  available = true
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.equal(cleared,0)
+  assert.equal(c.reloads(),0)
+  release()
+})
+test('owned token rotation during a suspended heartbeat recovers in place', async () => {
+  let available = true
+  const c = setup(() => available
+    ? Promise.resolve({data:{revision:'7'}})
+    : Promise.reject(new Error('timeout')))
+  let cleared = 0
+  const release = c.retainPolicyRuntime(() => cleared++)
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  await flush()
+  available = false
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),true)
+  c.storage.set('user.token','second')
+  c.onPolicyTokenRotated('first','second')
+  available = true
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.equal(cleared,0)
+  assert.equal(c.reloads(),0)
+  release()
+})
+test('changed login or real authorization denial never resumes old data', async () => {
+  let denied = false
+  const c = setup(() => denied
+    ? Promise.reject({httpStatus:403})
+    : Promise.resolve({data:{revision:'7'}}))
+  let cleared = 0
+  const release = c.retainPolicyRuntime(() => cleared++)
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  await flush()
+  denied = true
+  c.events.get('focus')()
+  await flush()
   assert.equal(c.policyRuntimeBlocked(),true)
   assert.equal(cleared,1)
   assert.equal(c.reloads(),0)
+  denied = false
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),true)
+  release()
+})
+test('unverified new login cannot reuse an equal permission generation', async () => {
+  const c = setup(() => Promise.resolve({data:{revision:'7'}}))
+  let cleared = 0
+  const release = c.retainPolicyRuntime(() => cleared++)
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  await flush()
+  c.storage.set('user.token','different-login')
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),true)
+  assert.equal(cleared,1)
   release()
 })
 test('restored browser history cannot reuse previously authorized chart data', async () => {
@@ -99,5 +175,49 @@ test('restored browser history cannot reuse previously authorized chart data', a
   c.events.get('pageshow')({persisted:true})
   assert.equal(c.policyRuntimeBlocked(),true)
   assert.equal(cleared,1)
+  release()
+})
+
+test('chart heartbeat provides menu permission revision without a second timer', async () => {
+  const c = setup(() => Promise.resolve({data:{revision:'9',broad:'4'}}))
+  assert.equal(c.hasPolicyRuntime(),false)
+  const a = c.retainPolicyRuntime(()=>assert.fail('unchanged permission'))
+  const b = c.retainPolicyRuntime(()=>assert.fail('unchanged permission'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.hasPolicyRuntime(),true)
+  assert.equal(c.intervals(),1)
+  assert.deepEqual(c.heartbeats,['4'])
+  c.events.get('focus')()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.deepEqual(c.heartbeats,['4','4'])
+  a();b()
+  assert.equal(c.hasPolicyRuntime(),false)
+})
+
+test('heartbeat-only baseline can advance before any data response', async () => {
+  let version = '1'
+  const c = setup(() => Promise.resolve({data:{revision:version,broad:version}}))
+  const release = c.retainPolicyRuntime(()=>assert.fail('no old data to invalidate'))
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  await flush()
+  version = '2'
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.equal(c.observePolicyRevision('3'),true)
+  assert.equal(c.policyRuntimeBlocked(),false)
+  release()
+})
+test('unrelated dataset revision does not block already scoped charts', async () => {
+  let version = '1'
+  const c = setup(() => Promise.resolve({data:{revision:version,broad:'8',datasets:{'42':'3'}}}))
+  const release = c.retainPolicyRuntime(()=>assert.fail('unrelated data change'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.observePolicyRevision('1','8;42:3'),true)
+  version = '2'
+  c.events.get('focus')()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.policyRuntimeBlocked(),false)
   release()
 })

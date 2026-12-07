@@ -13,6 +13,7 @@ import { tryShowLoading, tryHideLoading } from '@/utils/loading'
 import { isErrorToastRecentlyShown, markErrorToastShown } from '@/utils/errorToastDedupe'
 import qs from 'qs'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
+import { useUserStoreWithOut } from '@/store/modules/user'
 import { useEmbedded } from '@/store/modules/embedded'
 import { useLinkStoreWithOut } from '@/store/modules/link'
 import { config } from './config'
@@ -43,6 +44,7 @@ type InternalAxiosRequestConfigWidthLoading<T> = T & {
   loading?: boolean
   queryRequest?: QueryRequest
   releaseCancellation?: () => void
+  shareRoute?: string | null
   loadingPath?: string
 }
 
@@ -165,10 +167,13 @@ const revalidateLink = (requestConfig: InternalAxiosRequestConfig) => {
 // request拦截器
 service.interceptors.request.use(
   async (c: InternalAxiosRequestConfigWidthLoading<InternalAxiosRequestConfig>) => {
+    const shareRoute = isLink() ? window.location.hash : null
     let config = configHandler(c)
     if (config instanceof Promise) {
       config = await config
     }
+    ;(config as InternalAxiosRequestConfigWidthLoading<InternalAxiosRequestConfig>).shareRoute =
+      shareRoute
     if (embeddedStore.baseUrl) {
       config.baseURL = PATH_URL
     }
@@ -192,7 +197,14 @@ service.interceptors.request.use(
     if (isMobile()) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-MOBILE'] = true
     }
-    if (linkStore.getLinkToken) {
+    if (shareRoute !== (isLink() ? window.location.hash : null)) {
+      throw new axios.CanceledError('Obsolete share scope', config)
+    }
+    if (!shareRoute) {
+      config.headers.delete('X-DE-LINK-TOKEN')
+      if (linkStore.getLinkToken) linkStore.$reset()
+    }
+    if (shareRoute && linkStore.getLinkToken) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-LINK-TOKEN'] = linkStore.getLinkToken
     } else if (embeddedStore.token) {
       ;(config.headers as AxiosRequestHeaders)['X-EMBEDDED-TOKEN'] = embeddedStore.token
@@ -227,7 +239,26 @@ service.interceptors.request.use(
       if (!config.queryRequest.isCurrent()) {
         throw new axios.CanceledError('Obsolete query', config)
       }
-      config.signal = config.queryRequest.signal
+      const signal = config.queryRequest.signal
+      config.signal = signal
+      const requestId = String(config.headers.get('X-DE-Request-ID'))
+      // Only authenticated local query scopes may cancel JDBC work. Old
+      // responses are still discarded even if the driver cannot cancel.
+      if (!shareRoute && !embeddedStore.token && !storedProxyInfo?.proxy) {
+        const cancel = () => {
+          if (obsoleteUserRequest(config)) return
+          void service({
+            method: 'post',
+            url: '/community/query-policy/cancel?requestId=' + encodeURIComponent(requestId),
+            timeout: 3000,
+            handleErrorLocally: true
+          }).catch(() => {
+            // Cancellation is best-effort; obsolete responses are still discarded.
+          })
+        }
+        signal.addEventListener('abort', cancel, { once: true })
+        config.releaseCancellation = () => signal.removeEventListener('abort', cancel)
+      }
     } else {
       config.releaseCancellation = registerLegacyCancellation(config)
     }
@@ -251,6 +282,9 @@ service.interceptors.response.use(
     response.config.releaseCancellation?.()
     response.config.queryRequest?.finish()
     response.config.loading && tryHideLoading(response.config.loadingPath)
+    if (response.config.shareRoute !== (isLink() ? window.location.hash : null)) {
+      return Promise.reject(new axios.CanceledError('Obsolete share scope', response.config))
+    }
     if (obsoleteUserRequest(response.config)) {
       return Promise.reject(
         new axios.CanceledError('Obsolete authentication session', response.config)
@@ -262,16 +296,32 @@ service.interceptors.response.use(
     const revision = response.headers['x-de-data-policy-revision']
     if (
       typeof revision === 'string' &&
-      !response.config.url?.includes('/community/query-policy/revision')
+      !response.config.url?.includes('/community/query-policy/') &&
+      !/^\/?(?:menu\/query|dataVisualization\/interactiveTree|user\/info)(?:\?|$)/.test(
+        response.config.url || ''
+      )
     ) {
-      observePolicyRevision(revision)
+      const scope = response.headers['x-de-data-policy-scope']
+      if (!observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined)) {
+        return Promise.reject(
+          new axios.CanceledError('Obsolete data permission revision', response.config)
+        )
+      }
     }
-    if (policyRuntimeBlocked()) {
+    // A quarantined data response must not render, but the refresh that allows
+    // a heartbeat to complete must never be rejected by the data guard itself.
+    if (
+      policyRuntimeBlocked() &&
+      !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(
+        response.config.url || ''
+      ) &&
+      !/^\/?login\/refresh(?:\?|$)/.test(response.config.url || '')
+    ) {
       return Promise.reject(new axios.CanceledError('Data permissions changed', response.config))
     }
     if (response.headers['x-de-error-contract'] === '2') markErrorContractResponse(response.data)
     executeVersionHandler(response)
-    if (response.headers['x-de-link-token']) {
+    if (response.config.shareRoute && response.headers['x-de-link-token']) {
       linkStore.setLinkToken(response.headers['x-de-link-token'])
     }
 
@@ -309,7 +359,7 @@ service.interceptors.response.use(
   }
 )
 
-const rejectBusinessResponse = (
+const rejectBusinessResponse = async (
   response: AxiosResponse & {
     config: InternalAxiosRequestConfig & {
       handleErrorLocally?: boolean | ((error: DataEaseError) => boolean)
@@ -347,7 +397,11 @@ const rejectBusinessResponse = (
       failure.presented = true
     }
     if (legacySessionFailure) {
+      const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+      if (!(await preserveEditorDraft())) return Promise.reject(failure)
+      if (obsoleteUserRequest(response.config)) return Promise.reject(failure)
       clearCache()
+      useUserStoreWithOut().clear()
       let queryRedirectPath = '/workbranch/index'
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
@@ -499,7 +553,11 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     }
     const userToken = wsCache.get('user.token')
     const inPlatformClient = !!wsCache.get('de-platform-client')
+    const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+    if (!(await preserveEditorDraft())) return Promise.reject(normalized)
+    if (obsoleteUserRequest(error.config)) return Promise.reject(normalized)
     clearCache()
+    useUserStoreWithOut().clear()
     if (!(userToken && inPlatformClient)) {
       const flag = header.get('DE-GATEWAY-FLAG') || 'Invalid%20token'
       localStorage.setItem('DE-GATEWAY-FLAG', flag.toString())
@@ -527,6 +585,9 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     }
   }
   if (forbiddenFailure) {
+    if (!isLink() && wsCache.get('user.token')) {
+      window.dispatchEvent(new Event('de-permission-invalidated'))
+    }
     if (header.get('DE-FORBIDDEN-FLAG') === 'Resource not exist' || reason === 'NOT_FOUND') {
       // 资源不存在（已删除）：直接错误提示，不弹权限框
       ElMessage({
@@ -554,8 +615,12 @@ const showMsg = (msg: string, id: string) => {
     autofocus: false,
     showClose: false
   })
-    .then(() => {
-      window['cross-permission-' + id]
+    .then(async () => {
+      const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+      if (!(await preserveEditorDraft())) {
+        ElMessage.error('本地草稿保存失败，当前编辑内容仍保留，请重试。')
+        return
+      }
       window.location.reload()
     })
     .catch(() => {

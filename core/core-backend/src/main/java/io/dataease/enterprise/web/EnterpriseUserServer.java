@@ -56,7 +56,7 @@ public class EnterpriseUserServer implements UserApi {
     @EnterpriseEndpointAccess(SESSION)
     @Override public CurIpVO ipInfo(){UserFormVO u=personInfo();CurIpVO vo=new CurIpVO();vo.setAccount(u.getAccount());vo.setName(u.getName());vo.setIp(IPUtils.get());return vo;}
     @EnterpriseEndpointAccess(MANAGE)
-    @Override public String create(UserCreator creator){return String.valueOf(users.create(creator));}
+    @Override public UserCredentialVO create(UserCreator creator){response().setHeader("Cache-Control","no-store");return users.create(creator);}
     @EnterpriseEndpointAccess(MANAGE)
     @Override public void createPlatform(PlatformUserCreator creator){
         throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
@@ -82,15 +82,15 @@ public class EnterpriseUserServer implements UserApi {
     @EnterpriseEndpointAccess(READ)
     @Override public void excelTemplate(){imports.writeTemplate(response());}
     @EnterpriseEndpointAccess(MANAGE)
-    @Override public UserImportVO batchImport(MultipartFile file){return imports.importUsers(file);}
+    @Override public UserImportVO batchImport(MultipartFile file){response().setHeader("Cache-Control","no-store");return imports.importUsers(file);}
     @EnterpriseEndpointAccess(MANAGE)
     @Override public void errorRecord(String key){imports.writeErrors(key,response());}
     @EnterpriseEndpointAccess(MANAGE)
     @Override public void clearErrorRecord(String key){imports.clearErrors(key);}
     @EnterpriseEndpointAccess(MANAGE)
-    @Override public String defaultPwd(){return users.initialPassword();}
+    @Override public String defaultPwd(){throw new IllegalArgumentException("已取消共享初始密码，请使用创建或重置操作签发独立凭据");}
     @EnterpriseEndpointAccess(MANAGE)
-    @Override public void resetPwd(Long id){users.resetPassword(id);}
+    @Override public UserCredentialVO resetPwd(Long id){response().setHeader("Cache-Control","no-store");return users.resetPassword(id);}
     @EnterpriseEndpointAccess(MANAGE)
     @Override public void unlock(Long id){users.unlock(id);}
     @EnterpriseEndpointAccess(MANAGE)

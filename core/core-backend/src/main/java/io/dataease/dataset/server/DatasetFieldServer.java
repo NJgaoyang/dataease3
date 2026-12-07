@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequestMapping("datasetField")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class DatasetFieldServer implements DatasetTableApi {
     @Resource
     private DatasetTableFieldManage datasetTableFieldManage;
@@ -30,6 +31,8 @@ public class DatasetFieldServer implements DatasetTableApi {
     private DatasetDataManage datasetDataManage;
     @Resource
     private io.dataease.enterprise.security.VisualizationResourceGuard guard;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
     @Resource
     private io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository fieldRepository;
 
@@ -48,6 +51,7 @@ public class DatasetFieldServer implements DatasetTableApi {
         else if(field.getChartId()==null)throw denied();
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public DatasetTableFieldDTO save(DatasetTableFieldDTO datasetTableFieldDTO) throws Exception {
         if(datasetTableFieldDTO==null||datasetTableFieldDTO.getId()==null||datasetTableFieldDTO.getChartId()==null)throw denied();
@@ -62,6 +66,7 @@ public class DatasetFieldServer implements DatasetTableApi {
         return datasetTableFieldManage.chartFieldSave(datasetTableFieldDTO);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public DatasetTableFieldDTO get(Long id) {
         var field=existing(id);
@@ -70,6 +75,7 @@ public class DatasetFieldServer implements DatasetTableApi {
         return datasetTableFieldManage.selectById(id);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<DatasetTableFieldDTO> listByDatasetGroup(Long id) {
         dataset(id,io.dataease.constant.AuthEnum.MANAGE);
@@ -78,6 +84,7 @@ public class DatasetFieldServer implements DatasetTableApi {
         return datasetTableFieldDTOS;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, List<DatasetTableFieldDTO>> listByDsIds(List<Long> ids) {
         if(ids==null||ids.size()>200)throw denied();
@@ -85,40 +92,62 @@ public class DatasetFieldServer implements DatasetTableApi {
         return datasetTableFieldManage.selectByDatasetGroupIds(ids);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void delete(Long id) {
         authorizeField(existing(id),true);
         datasetTableFieldManage.deleteById(id);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, List<DatasetTableFieldDTO>> listByDQ(Long id) {
+        var snapshot=queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.READ);
-        return datasetTableFieldManage.listByDQ(id);
+        var result=datasetTableFieldManage.listByDQWithPermissions(id);
+        queryPolicy.requireCurrent(snapshot,id);
+        return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, List<DatasetTableFieldDTO>> copilotFields(Long id) throws Exception {
+        var snapshot = queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.READ);
-        return datasetTableFieldManage.copilotFields(id);
+        var result = datasetTableFieldManage.copilotFields(id);
+        queryPolicy.requireCurrent(snapshot, id);
+        return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<DatasetTableFieldDTO> listFieldsWithPermissions(Long id) {
+        var snapshot = queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.READ);
-        return datasetTableFieldManage.listFieldsWithPermissionsRemoveAgg(id);
+        var result = datasetTableFieldManage.listFieldsWithPermissionsRemoveAgg(id);
+        queryPolicy.requireCurrent(snapshot, id);
+        return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> multFieldValuesForPermissions(@RequestBody MultFieldValuesRequest multFieldValuesRequest) throws Exception {
-        return datasetDataManage.getFieldEnum(multFieldValuesRequest, true);
+        var snapshot = queryPolicy.capture();
+        var result = datasetDataManage.getFieldEnum(multFieldValuesRequest, true);
+        queryPolicy.requireCurrentScoped(snapshot,datasetDataManage.policyDatasetIds(multFieldValuesRequest.getFieldIds()));
+        return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<String> multFieldValues(@RequestBody MultFieldValuesRequest multFieldValuesRequest) throws Exception {
-        return datasetDataManage.getFieldEnum(multFieldValuesRequest, false);
+        var snapshot = queryPolicy.capture();
+        var result = datasetDataManage.getFieldEnum(multFieldValuesRequest, false);
+        queryPolicy.requireCurrentScoped(snapshot,datasetDataManage.policyDatasetIds(multFieldValuesRequest.getFieldIds()));
+        return result;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<SQLFunctionDTO> getFunction() {
         SQLFunctionsEnum[] values = SQLFunctionsEnum.values();
@@ -133,6 +162,7 @@ public class DatasetFieldServer implements DatasetTableApi {
         }).collect(Collectors.toList());
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void deleteByChartId(Long id) {
         guard.editableChart(id);

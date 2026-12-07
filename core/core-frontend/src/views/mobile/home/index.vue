@@ -1,11 +1,10 @@
 <script lang="ts" setup>
-import { ref, computed, onMounted, reactive, watch, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, reactive, watch } from 'vue'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useI18n } from '@/hooks/web/useI18n'
 import { shortcutOption } from '@/views/workbranch/ShortcutOption'
 import { useRouter } from 'vue-router_2'
 import { useCache } from '@/hooks/web/useCache'
-import { useAppStoreWithOut } from '@/store/modules/app'
 import Workbranch from '@/views/mobile/components/Workbranch.vue'
 import request from '@/config/axios'
 import nothingNone from '@/assets/img/none.png'
@@ -18,16 +17,9 @@ import 'vant/es/tab/style'
 import 'vant/es/nav-bar/style'
 import 'vant/es/tabs/style'
 import { cloneDeep, map } from 'lodash-es'
-const TabPaneTable = defineAsyncComponent(
-  () => import('@/views/menu/data/data-filling/fill/TabPaneTable.vue')
-)
-const TabPane = defineAsyncComponent(
-  () => import('@/views/menu/data/data-filling/fill/TabPane.vue')
-)
 const router = useRouter()
 const { t } = useI18n()
 const { wsCache } = useCache('sessionStorage')
-const appStore = useAppStoreWithOut()
 
 const activeTab = ref('store')
 const emptyTips = ref('')
@@ -77,13 +69,8 @@ const computedBaseTablePaneNameList = computed(() => {
   return map(baseTablePaneList.value, l => l.name)
 })
 
-const dfTablePaneList = ref([])
-
 const tablePaneList = computed(() => {
   const list = cloneDeep(!!busiAuthList.length ? baseTablePaneList.value : [])
-  for (const valueElement of dfTablePaneList.value) {
-    list.push(valueElement)
-  }
   return list
 })
 
@@ -109,11 +96,6 @@ const shortName = {
   recent: '数据',
   store: '收藏',
   share: '分享'
-}
-
-const loadedDataFilling = data => {
-  dfTablePaneList.value.push(data)
-  shortName[data.name] = data.shortName
 }
 
 const setEmptyTips = () => {
@@ -196,7 +178,6 @@ const formatterTime = val => {
           :time="formatterTime(ele.lastEditTime || ele.time)"
         />
       </template>
-      <TabPaneTable v-else-if="appStore.getXpackValid && activeTab === 'data-filling'" />
     </div>
     <div class="empty-img-mobile" v-if="!!emptyTips">
       <img width="125" height="125" :src="nothingNone" alt="" />
@@ -205,8 +186,6 @@ const formatterTime = val => {
       </div>
     </div>
   </div>
-
-  <TabPane v-if="appStore.getXpackValid" @loaded="loadedDataFilling" />
 </template>
 
 <style lang="less" scoped>

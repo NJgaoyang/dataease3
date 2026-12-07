@@ -36,14 +36,24 @@ public class EnterpriseApiAuthorizationInterceptor implements HandlerInterceptor
             return true;
         }
         if(WhitelistUtils.match(request.getRequestURI()))return true;
+        if(V3UserUtil.getProxy().isProxy()){
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);return false;
+        }
         boolean explicitController = AnnotatedElementUtils.hasAnnotation(controllerType, EnterpriseEndpointAccess.class);
         DeApiPath apiPath=findApiPath(method);
+        EnterpriseEndpointAccess.Mode explicit = explicitMode(controllerType, method.getMethod());
         if(apiPath==null||apiPath.rt().getMenuId()<=0){
-            if(explicitController){response.setStatus(HttpServletResponse.SC_FORBIDDEN);return false;}
+            if(explicitController){
+                // Resource-only controllers declare SESSION and enforce object-level access in their services.
+                if(explicit == EnterpriseEndpointAccess.Mode.SESSION){
+                    EnterpriseIdentityContext.require();
+                    return true;
+                }
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);return false;
+            }
             return true;
         }
         EnterpriseIdentityContext.Identity identity = EnterpriseIdentityContext.require();
-        EnterpriseEndpointAccess.Mode explicit = explicitMode(controllerType, method.getMethod());
         if(explicitController && explicit == EnterpriseEndpointAccess.Mode.UNCLASSIFIED){
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);return false;
         }

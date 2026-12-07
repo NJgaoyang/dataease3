@@ -4,7 +4,6 @@ import io.dataease.api.menu.vo.MenuMeta;
 import io.dataease.api.menu.vo.MenuVO;
 import io.dataease.i18n.Translator;
 import io.dataease.enterprise.service.MenuPermissionService;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.menu.bo.MenuTreeNode;
 import io.dataease.menu.dao.auto.entity.CoreMenu;
 import io.dataease.menu.dao.auto.mapper.CoreMenuRepository;
@@ -37,12 +36,10 @@ public class MenuManage {
     @Autowired
     private ObjectProvider<MenuPermissionService> menuPermissions;
 
-    @XpackInteract(value = "menuApi")
     public List<MenuVO> query(List<CoreMenu> coreMenus) {
         MenuPermissionService permissionService = menuPermissions.getIfAvailable();
-        if (permissionService != null) {
-            coreMenus = permissionService.filterVisible(coreMenus);
-        }
+        if (permissionService == null) return List.of();
+        coreMenus = permissionService.filterVisible(coreMenus);
         List<MenuTreeNode> menuTreeNodes = new ArrayList<>(coreMenus.stream().map(menu -> BeanUtils.copyBean(new MenuTreeNode(), menu)).toList());
         menuTreeNodes.sort(Comparator.comparing(MenuTreeNode::getMenuSort));
         List<MenuTreeNode> treeNodes = buildPOTree(menuTreeNodes);

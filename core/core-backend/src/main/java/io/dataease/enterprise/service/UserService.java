@@ -12,7 +12,6 @@ import io.dataease.permission.util.V3UserUtil;
 import io.dataease.result.PageResult;
 import io.dataease.utils.IDUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -40,7 +39,6 @@ public class UserService {
     private final RowPolicyRepository rowPolicies;
     private final ColumnPolicyRepository columnPolicies;
     private final MfaChallengeRepository mfaChallenges;
-    private final String initialPassword;
 
     public UserService(UserRepository users, UserSecurityRepository security, OrganizationRepository organizations,
                        MembershipRepository memberships, OrgMemberRepository orgMembers,
@@ -48,17 +46,16 @@ public class UserService {
                        EnterpriseJwtService sessions, PasswordEncoder passwords, PasswordPolicy passwordPolicy,
                        SysVariableService sysVariables, ResourceRepository resources,
                        ResourceGrantRepository resourceGrants, RowPolicyRepository rowPolicies,
-                       ColumnPolicyRepository columnPolicies, MfaChallengeRepository mfaChallenges,
-                       @Value("${dataease.security.initial-user-password:}") String initialPassword) {
+                       ColumnPolicyRepository columnPolicies, MfaChallengeRepository mfaChallenges) {
         this.users=users; this.security=security; this.organizations=organizations; this.memberships=memberships;
         this.orgMembers=orgMembers; this.membershipService=membershipService; this.access=access; this.sessions=sessions; this.passwords=passwords;
         this.passwordPolicy=passwordPolicy; this.sysVariables=sysVariables; this.resources=resources;
         this.resourceGrants=resourceGrants; this.rowPolicies=rowPolicies; this.columnPolicies=columnPolicies;
-        this.mfaChallenges=mfaChallenges; this.initialPassword=initialPassword;
+        this.mfaChallenges=mfaChallenges;
     }
 
     @Transactional
-    public Long create(UserCreator request) {
+    public UserCredentialVO create(UserCreator request) {
         dataPolicyRevision.bump();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         if (request == null) throw new IllegalArgumentException("用户不能为空");
@@ -68,7 +65,8 @@ public class UserService {
         if (users.findByAccountIgnoreCase(account).isPresent()) throw new IllegalArgumentException("账号已存在");
         Long orgId = request.getDefaultOid() == null ? EnterpriseIdentityContext.require().organizationId() : request.getDefaultOid();
         access.requireOrganizationAccess(orgId, true);
-        String password = requireInitialPassword();
+        String password = TemporaryCredential.generate();
+        passwordPolicy.validateInitial(password);
         UserEntity user = new UserEntity();
         long now = System.currentTimeMillis();
         user.setId(IDUtils.snowID()); user.setAccount(account); user.setName(StringUtils.defaultIfBlank(request.getName(), account).trim());
@@ -76,14 +74,14 @@ public class UserService {
         user.setPhone(request.getPhone()); user.setEnabled(!Boolean.FALSE.equals(request.getEnable())); user.setDefaultOrgId(orgId);
         user.setOrigin(0); user.setCreatedAt(now); user.setUpdatedAt(now);
         users.save(user);
-        UserSecurityEntity state = new UserSecurityEntity(); state.setUserId(user.getId()); state.setMustChangePassword(true); security.save(state);
+        UserSecurityEntity state = new UserSecurityEntity(); state.setUserId(user.getId()); TemporaryCredential.issue(state,now); security.save(state);
         membershipService.assign(user.getId(), orgId, request.getRoleIds());
         if (EnterpriseIdentityContext.require().systemAdmin()) {
             sysVariables.bindUser(user.getId(), request.getVariables());
         } else if (request.getVariables() != null && request.getVariables().stream().anyMatch(v -> v != null && v.isValid())) {
             throw access.forbidden();
         }
-        return user.getId();
+        return new UserCredentialVO(user.getId().toString(),user.getAccount(),password,state.getTemporaryExpiresAt());
     }
 
     @Transactional
@@ -166,14 +164,20 @@ public class UserService {
     }
 
     @Transactional
-    public void resetPassword(Long userId) {
+    public UserCredentialVO resetPassword(Long userId) {
         dataPolicyRevision.bump();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         UserEntity user=users.findByIdForUpdate(userId).orElseThrow(access::forbidden); requireManage(user);
-        String password=requireInitialPassword(); user.setPasswordHash(passwords.encode(password)); user.setUpdatedAt(System.currentTimeMillis()); users.save(user);
-        UserSecurityEntity state=securityState(userId); state.setMustChangePassword(true); state.setPasswordChangedAt(null); security.save(state);
+        String password=TemporaryCredential.generate();
+        passwordPolicy.validateInitial(password);
+        long now=System.currentTimeMillis();
+        user.setPasswordHash(passwords.encode(password)); user.setUpdatedAt(now); users.save(user);
+        UserSecurityEntity state=securityState(userId);
+        TemporaryCredential.issue(state,now); state.setPasswordChangedAt(null);
+        state.setMfaFailedAttempts(0); state.setMfaFailureWindow(0); security.save(state);
         mfaChallenges.deleteByUserId(userId);
         sessions.revokeUser(userId);
+        return new UserCredentialVO(userId.toString(),user.getAccount(),password,state.getTemporaryExpiresAt());
     }
 
     @Transactional
@@ -188,7 +192,7 @@ public class UserService {
         passwordPolicy.validate(request.getNewPwd());
         if (passwords.matches(request.getNewPwd(),user.getPasswordHash())) throw new IllegalArgumentException("新密码不能与旧密码相同");
         user.setPasswordHash(passwords.encode(request.getNewPwd())); user.setUpdatedAt(System.currentTimeMillis()); users.save(user);
-        UserSecurityEntity state=securityState(userId); state.setMustChangePassword(false); state.setPasswordChangedAt(System.currentTimeMillis()); security.save(state);
+        UserSecurityEntity state=securityState(userId); state.setMustChangePassword(false); TemporaryCredential.clear(state); state.setPasswordChangedAt(System.currentTimeMillis()); security.save(state);
         mfaChallenges.deleteByUserId(userId);
         sessions.revokeUser(userId);
     }
@@ -218,6 +222,25 @@ public class UserService {
         return users.findAll().stream()
                 .filter(u->orgMembers.findByUserId(u.getId()).stream().anyMatch(m->orgs.contains(m.getOrganizationId())))
                 .distinct().toList();
+    }
+
+    /** Minimal policy identity; not an administrative user-directory lookup. */
+    public UserFormVO policyForm(Long userId) {
+        var subject=io.dataease.enterprise.security.DataPolicySubject.resolve(userId);
+        UserEntity user=access.requireUser(subject.userId());
+        if(!user.isEnabled()||user.isLocked())throw access.forbidden();
+        Long org=subject.organizationId();
+        UserFormVO vo=new UserFormVO();
+        vo.setId(user.getId());
+        vo.setDefaultOid(org);
+        vo.setAccount(user.getAccount());
+        vo.setName(user.getName());
+        vo.setEmail(user.getEmail());
+        vo.setPhone(user.getPhone());
+        vo.setOrgName(access.requireOrganization(org).getName());
+        vo.setRoleIds(membershipService.roleIds(user.getId(),org).stream().map(String::valueOf).toList());
+        vo.setEffectiveVariables(sysVariables.effectiveBindings(user.getId(),org));
+        return vo;
     }
 
     public UserFormVO form(Long userId) {
@@ -291,7 +314,6 @@ public class UserService {
         return slice(values,page,size);
     }
 
-    public String initialPassword() { access.requireSystemAdmin(); return requireInitialPassword(); }
     public UserSecurityEntity securityState(Long userId) {
         return security.findById(userId).orElseGet(()->{UserSecurityEntity s=new UserSecurityEntity();s.setUserId(userId);s.setMustChangePassword(false);return security.save(s);});
     }
@@ -318,7 +340,6 @@ public class UserService {
         }
         for(MembershipEntity m:memberships.findByUserId(userId)) membershipService.protectLastAdministrator(userId,m.getOrganizationId(),m.getRoleId());
     }
-    private String requireInitialPassword() { if(StringUtils.isBlank(initialPassword))throw new IllegalStateException("dataease.security.initial-user-password is not configured");passwordPolicy.validateInitial(initialPassword);return initialPassword; }
     private String required(String value,String message){if(StringUtils.isBlank(value))throw new IllegalArgumentException(message);return value.trim();}
-    private <T> PageResult<T> slice(List<T> values,int page,int size){int p=Math.max(1,page),s=Math.max(1,Math.min(500,size));int from=Math.min((p-1)*s,values.size()),to=Math.min(from+s,values.size());return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));}
+    private <T> PageResult<T> slice(List<T> values,int page,int size){int p=Math.max(1,page),s=Math.max(1,Math.min(500,size));int from=(int)Math.min((long)(p-1)*s,values.size()),to=(int)Math.min((long)from+s,values.size());return new PageResult<>(values.subList(from,to),(long)values.size(),PageRequest.of(p-1,s));}
 }

@@ -10,5 +10,7 @@ import java.util.List;
 public interface VisualizationTemplateExtendDataRepository extends JpaRepository<VisualizationTemplateExtendData, Long>, JpaSpecificationExecutor<VisualizationTemplateExtendData> {
 
     List<VisualizationTemplateExtendData> findByViewId(Long viewId);
+    List<VisualizationTemplateExtendData> findByDvIdAndViewId(Long dvId, Long viewId);
+    boolean existsByDvId(Long dvId);
 
 }

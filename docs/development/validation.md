@@ -14,6 +14,29 @@
 - 只读分析、审查任务不执行格式化。完成后检查差异和 `git diff --check`，报告实际执行的检查；工具缺失、检查失败或未覆盖的文件类型应明确说明。
 - 主前端在 `core/core-frontend` 目录使用 `./node_modules/.bin/prettier --write <本次修改的文件路径>`，随后对适用文件执行 `./node_modules/.bin/eslint <本次修改的 JS、TS、JSX、TSX、Vue 文件路径>`；占位符替换为明确的文件列表，不使用全目录通配符。
 
+## 提交前定向检查
+
+以下命令从仓库根目录运行，使用项目已安装的工具，不安装依赖、不构建：
+
+```bash
+# 未提交的本次前端改动（含暂存及非忽略新文件）
+bash scripts/check-changed-frontend.sh
+
+# 已提交的改动，指定修改前的准确提交 SHA
+bash scripts/check-changed-frontend.sh --base <修改前提交SHA>
+
+# 全量生产包前端 lint 入口，仅检查不构建
+bash scripts/check-changed-frontend.sh --all
+
+bash scripts/verify-standalone-source.sh
+git diff --check
+git diff --cached --check
+```
+
+定向脚本检查当前工作树相对基线的文件，包含暂存和非忽略的新文件，跳过删除文件及生成物。被 Git 忽略的新源码需先按明确任务路径纳入跟踪（例如 git add -N）。前端 src 内 JS/TS/Vue/JSX/TSX 使用 ESLint --no-ignore，包括历史忽略目录；Prettier 使用项目现有配置与忽略规则。已有历史错误应与本次新增错误区分，不得扩大忽略范围规避错误。配置或依赖清单变更另执行全量 lint；锁文件由现有锁文件检查负责。
+
+定向检查发现同一前端文件的暂存与工作树内容不同，会直接失败，避免检查了未拟提交的版本；全量 lint 仍只检查工作树。不要为通过检查擅自丢弃用户改动。缺少工具或检查失败时非零退出；没有适用文件时报告 SKIP，不得将其写成 lint 通过。使用已有 prettier --write 修复明确文件后重新检查，禁止全仓库自动修复。远端完整构建、CI 和部署不在本 Fork 的源码交付范围内。
+
 ## 前端
 
 以下命令在 `core/core-frontend` 执行，依赖需已安装：
@@ -41,7 +64,7 @@
 - 后端局部编译可使用 `mvn -f core/core-backend/pom.xml compile -Pstandalone`，前提是父 POM、SDK 和所需前端产物已就绪。Maven 生命周期可能复制资源、生成 Q 类和 flattened POM；它不是无副作用的语法检查。
 - `standalone` 默认启用；`desktop` 使用桌面配置；`distributed` 需要相应依赖并排除替补权限代码。以实际 POM 为准，不使用未定义的 Profile。
 - 前端 Maven 当前固定执行 `build:distributed`，不要认为后端 `-Pdesktop` 或 `-Pstandalone` 会自动切换前端模式。
-- 后端 Surefire 当前有显式 `<skip>true</skip>`。普通 `mvn test` 成功不代表测试执行；必须核对有效配置、实际日志和本次生成的测试报告。不要假定添加 `-DskipTests=false` 就能覆盖该配置。
+- 后端 POM 当前 Surefire 的 `<skip>` 配置为 `false`；仍须核对所选 Profile 的有效 POM、命令行参数、实际日志和本次生成的测试报告，不得仅凭 `mvn test` 成功判断测试已执行。
 - 行为测试需要启用时，先确认可行的项目测试入口；若需调整构建配置，保持改动明确且符合任务范围。无法执行时说明原因，不把编译结果写成测试通过。
 - 不默认执行 `mvn clean`：前端 Maven clean 会清理依赖和锁文件，后端部分 Profile 会清理生成的静态资源。只在确实需要清理时使用。
 - 不直接修改已有 SDK 二进制或生成类来绕过编译错误；修复源码及依赖关系后重新生成。

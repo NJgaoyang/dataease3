@@ -12,6 +12,7 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/enterprise/session")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class EnterpriseSessionServer {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.service.AuthenticationService authentication;
@@ -31,17 +32,35 @@ public class EnterpriseSessionServer {
     }
 
     @GetMapping("/page/{page}/{size}")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public PageResult<SessionView> page(@PathVariable int page,@PathVariable int size){
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
-        List<UserSessionEntity> visible=sessions.findAll().stream()
-                .filter(s->actor.systemAdmin()||Objects.equals(s.getUserId(),actor.userId())||actor.organizationAdmin()&&access.hasOrganization(actor.userId(),s.getOrganizationId())&&access.isDescendantOrSelf(s.getOrganizationId(),actor.organizationId()))
-                .sorted(Comparator.comparingLong(UserSessionEntity::getCreatedAt).reversed()).toList();
-        int p=Math.max(1,page),z=Math.max(1,Math.min(size,500)),from=(int)Math.min((long)(p-1)*z,visible.size()),to=Math.min(from+z,visible.size());
-        return new PageResult<>(visible.subList(from,to).stream().map(this::view).toList(),(long)visible.size(),PageRequest.of(p-1,z));
+        int p=Math.max(1,page),z=Math.max(1,Math.min(size,500));
+        var paging=PageRequest.of(p-1,z,org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Order.desc("createdAt"),
+                org.springframework.data.domain.Sort.Order.desc("id")));
+        Set<Long> orgIds=new HashSet<>();
+        if(!actor.systemAdmin()&&actor.organizationAdmin()){
+            for(var member:orgMembers.findByUserId(actor.userId()))
+                if(access.isDescendantOrSelf(member.getOrganizationId(),actor.organizationId()))
+                    orgIds.add(member.getOrganizationId());
+        }
+        if(paging.getOffset()>Integer.MAX_VALUE){
+            long total=actor.systemAdmin()?sessions.count():orgIds.isEmpty()?sessions.countByUserId(actor.userId())
+                    :sessions.countVisible(actor.userId(),orgIds);
+            return new PageResult<>(List.of(),total,paging);
+        }
+        var result=actor.systemAdmin()?sessions.findAll(paging):orgIds.isEmpty()?sessions.findByUserId(actor.userId(),paging)
+                :sessions.visible(actor.userId(),orgIds,paging);
+        var ids=result.getContent().stream().map(UserSessionEntity::getUserId).collect(java.util.stream.Collectors.toSet());
+        Map<Long,String> names=new HashMap<>();
+        users.findAllById(ids).forEach(user->names.put(user.getId(),user.getName()));
+        return new PageResult<>(result.getContent().stream().map(session->view(session,names)).toList(),result.getTotalElements(),paging);
     }
 
     @DeleteMapping("/{sessionId}")
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void revoke(@PathVariable String sessionId){
         dataPolicyRevision.bump();
         access.requireFreshActor(EnterpriseIdentityContext.require());
@@ -53,6 +72,7 @@ public class EnterpriseSessionServer {
     }
 
     @GetMapping("/organizations")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public List<OrganizationView> organizations(){
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
         java.util.stream.Stream<OrganizationEntity> stream;
@@ -68,6 +88,7 @@ public class EnterpriseSessionServer {
     }
 
     @PostMapping("/switch-org/{orgId}")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public TokenVO switchOrganization(@PathVariable Long orgId){
         EnterpriseJwtService.IssuedToken issued=authentication.switchOrganization(orgId);
         return new TokenVO(issued.token(),issued.expiresAt());
@@ -75,6 +96,7 @@ public class EnterpriseSessionServer {
 
     @PostMapping("/user/{userId}/revoke-all")
     @org.springframework.transaction.annotation.Transactional
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void revokeUser(@PathVariable Long userId){
         dataPolicyRevision.bump();
         access.requireFreshActor(EnterpriseIdentityContext.require());
@@ -91,7 +113,7 @@ public class EnterpriseSessionServer {
         }
     }
 
-    private SessionView view(UserSessionEntity s){return new SessionView(s.getId(),s.getUserId(),users.findById(s.getUserId()).map(UserEntity::getName).orElse(""),s.getOrganizationId(),s.getCreatedAt(),s.getExpiresAt(),s.getRevokedAt(),s.getRemoteIp(),s.getUserAgent());}
+    private SessionView view(UserSessionEntity s,Map<Long,String> names){return new SessionView(s.getId(),s.getUserId(),names.getOrDefault(s.getUserId(),""),s.getOrganizationId(),s.getCreatedAt(),s.getExpiresAt(),s.getRevokedAt(),s.getRemoteIp(),s.getUserAgent());}
     public record SessionView(String id,Long userId,String userName,Long organizationId,long createdAt,long expiresAt,Long revokedAt,String remoteIp,String userAgent){}
     public record OrganizationView(Long id,String name,boolean current){}
 }

@@ -72,9 +72,9 @@ const resourceKeyword = ref("");
 const selectedTarget = ref("");
 const selectedSubjectOid = ref<number>();
 const rootRole = ref(false);
+const implicitAdministrator = ref(false);
 const selectedResourceType = ref("panel");
 const emptyDescription = ref(t("auth.loading"));
-const selectedRoleTypeCode = ref(999);
 const loading = ref(false);
 const leftLoading = ref(false);
 const subjectTreeRef = ref<any>(null);
@@ -88,18 +88,9 @@ interface PermissionRequest {
 }
 const activeNameChange = (tabName) => {
   rootRole.value = false;
+  implicitAdministrator.value = false;
   nickName.value = "";
   selectedTarget.value = "";
-  if (!isSystem && activeAuth.value === "menu" && tabName === "user") {
-    activeAuth.value = "resource";
-    const id = selectedResourceType.value;
-    state.tableData = state.treeMap[id] || [];
-  }
-  if (isSystem && activeAuth.value === "menu" && tabName === "role") {
-    activeAuth.value = "resource";
-    const id = selectedResourceType.value;
-    state.tableData = state.treeMap[id] || [];
-  }
   filterTarget("");
   resourceKeyword.value = "";
   resourceFilter("");
@@ -166,8 +157,6 @@ const resourceTypeList = [
   { id: "screen", name: t("auth.screen") },
   { id: "dataset", name: t("auth.dataset") },
   { id: "datasource", name: t("auth.datasource") },
-  { id: "data_filling", name: t("data_fill.data_fill") },
-  { id: "spreadsheet", name: t("spreadsheet.title") },
 ];
 const state = reactive({
   treeData: [] as any[],
@@ -210,7 +199,7 @@ onUnmounted(() => {
 
 state.globalColumn = [
   {
-    type: "dataset, menu, data_filling, spreadsheet",
+    type: "dataset, menu",
     label: t("auth.use"),
     weightLevel: 1,
   },
@@ -229,7 +218,7 @@ state.globalColumn = [
 
   { type: "dataset", label: t("auth.export"), weightLevel: 4 },
   {
-    type: "datasource, dataset, panel, screen, data_filling, spreadsheet",
+    type: "datasource, dataset, panel, screen, menu",
     label: t("auth.manage"),
     weightLevel: 7,
   },
@@ -249,10 +238,10 @@ const subjectNodeClick = async (nodeData: any) => {
 
     if (data.type === 1) {
       rootRole.value = data.attrs?.root || false;
-      selectedRoleTypeCode.value = data.attrs?.typeCode || 0;
+      implicitAdministrator.value = rootRole.value || data.attrs?.typeCode === 9;
     } else {
       rootRole.value = false;
-      selectedRoleTypeCode.value = 999;
+      implicitAdministrator.value = false;
     }
     selectedTarget.value = id;
     selectedSubjectOid.value = data.pid;
@@ -271,7 +260,6 @@ const subjectNodeClick = async (nodeData: any) => {
 /* const targetClick = async (id: string) => {
   const change = (id: string) => {
     if (selectedTarget.value === id) return;
-    selectedRoleTypeCode.value = 999;
     getColumn(
       activeAuth.value === "resource" ? selectedResourceType.value : "menu"
     );
@@ -312,14 +300,9 @@ const resourceTypeClick = async (id: string) => {
 };
 
 const getColumn = (type: string) => {
-  let array = state.globalColumn.filter(
+  state.tableColumn = state.globalColumn.filter(
     (item) => !item.type || item.type.includes(type),
   );
-  if (selectedRoleTypeCode.value < 9 && array?.length) {
-    const maxLevel = selectedRoleTypeCode.value === 0 ? 3 : 9;
-    array = array.filter((item) => item.weightLevel < maxLevel);
-  }
-  state.tableColumn = array;
 };
 
 const loadResourceTree = (resolve, reject) => {
@@ -359,31 +342,18 @@ const loadTree = async (type: number, selectFirst = true) => {
   leftLoading.value = false;
   if (selectFirst) nextTick(() => selectFirstSubject());
 };
-const hideSysMenu = () => {
-  const hiddenMenuIds = ["7"];
-  if (selectedRoleTypeCode.value === 0) {
-    hiddenMenuIds.push("13", "62", "63");
-  }
-  const traverse = (nodes) => {
-    nodes.forEach((row) => {
-      if (hiddenMenuIds.includes(row["id"])) {
-        row["dataHidden"] = true;
-        row["children"]?.forEach((kid) => {
-          kid["dataHidden"] = true;
-        });
-      }
-      if (row.children?.length) {
-        traverse(row.children);
-      }
-    });
-  };
-  traverse(state.tableData);
-};
 const getSubjectType = () => (activeName.value === "user" ? 0 : 1);
 
 const loadPermission = async (type: number) => {
   if (disposed) return
   const requestId = ++permissionRequestId
+  if (type === 1 && implicitAdministrator.value) {
+    state.uncommitted = []
+    state.expandedKeys = []
+    emptyDescription.value = t('auth.admin_implicit_scope')
+    loading.value = false
+    return
+  }
   loading.value = true
   const isMenuAuth = activeAuth.value === 'menu'
   const param: PermissionRequest = {
@@ -407,9 +377,6 @@ const loadPermission = async (type: number) => {
     emptyDescription.value = ''
     if (stopExecuteRoot(vo, type)) return
     const permissionMap = groupPermission(vo)
-    if (isMenuAuth && (!selectedRoleTypeCode.value || selectedRoleTypeCode.value < 9)) {
-      hideSysMenu()
-    }
     fillTableData(state.tableData, permissionMap)
     await nextTick()
     if (requestId !== permissionRequestId) return
@@ -469,15 +436,6 @@ const stopExecuteRoot = (vo, type) => {
   }
   return needStop;
 };
-/* const getRoleNameByLevel = (level: number) => {
-  if (level === 9) {
-    return t("role.org_admin");
-  } else if (level === 7) {
-    return t("role.org_analyst");
-  } else {
-    return t("role.average_role");
-  }
-} */
 const findNodeById = (nodes: any[], targetId: string): any | null => {
   for (const node of nodes) {
     if (node.id === targetId) return node;
@@ -526,12 +484,10 @@ const generateInnerPermissions = (vo) => {
         const stack = [...rootNodes];
         while (stack.length > 0) {
           const node = stack.pop();
-          const restrictedMenuIds = ["13", "62", "63"];
           if (
             isMenuAuth &&
             (node.id === "15" ||
-              (node.id === "7" && origin.originFlag.typeCode !== 9) ||
-              (restrictedMenuIds.includes(node.id) && origin.originFlag.typeCode === 0))
+              (node.id === "7" && origin.originFlag.typeCode !== 9))
           ) {
             continue;
           }
@@ -853,7 +809,7 @@ const save = (callback) => {
   };
   const method = subjectPermissionSaveApi;
   if (activeAuth.value === "menu") {
-    param["type"] = isSystem ? getSubjectType() : 1;
+    param["type"] = getSubjectType();
     param["flag"] = "menu";
   }
   method(param).then(() => {
@@ -1159,9 +1115,7 @@ defineExpose({
               <span v-else class="de-mark flex-center">{{
                 data.attrs?.typeCode === 9
                   ? t("role.manager")
-                  : data.attrs?.typeCode === 7
-                    ? t("role.analyst")
-                    : t("role.staff")
+                  : t("role.custom_role")
               }}</span>
             </span>
             <span v-else class="label-tooltip" :title="data.name">
@@ -1176,22 +1130,12 @@ defineExpose({
     <div class="tab-search">
       <el-tabs
         class="tabs-mr"
-        :class="{
-          'single-panel-tab': !(
-            (isSystem && activeName === 'user') ||
-            (!isSystem && activeName === 'role')
-          ),
-        }"
         v-model="activeAuth"
         @tab-change="authActiveChange"
         :before-leave="beforeActiveAuthChange"
       >
         <el-tab-pane :label="t('auth.resource')" name="resource"></el-tab-pane>
         <el-tab-pane
-          v-if="
-            (isSystem && activeName === 'user') ||
-            (!isSystem && activeName === 'role')
-          "
           :label="t('auth.menu')"
           name="menu"
         ></el-tab-pane>

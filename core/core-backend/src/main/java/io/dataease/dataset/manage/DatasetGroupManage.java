@@ -7,7 +7,6 @@ import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
 import io.dataease.api.dataset.vo.DataSetBarVO;
-import io.dataease.api.permissions.relation.api.RelationApi;
 import io.dataease.commons.constants.OptConstants;
 import io.dataease.dao.auto.entity.CoreDatasetGroup;
 import io.dataease.dao.auto.entity.CoreDatasetTable;
@@ -32,8 +31,6 @@ import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.extensions.view.dto.SqlVariableDetails;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
@@ -84,8 +81,10 @@ public class DatasetGroupManage {
     private CoreUserManage coreUserManage;
     @Resource
     private CoreOptRecentManage coreOptRecentManage;
-    @Autowired(required = false)
-    private RelationApi relationManage;
+    @Resource
+    private io.dataease.chart.dao.auto.mapper.CoreChartViewRepository chartViews;
+    @Resource
+    private io.dataease.visualization.dao.auto.mapper.SnapshotCoreChartViewRepository snapshotChartViews;
     @Autowired
     private CoreDatasourceRepository coreDatasourceRepository;
     @Autowired(required = false)
@@ -103,14 +102,23 @@ public class DatasetGroupManage {
     private Lock lock = new ReentrantLock();
 
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DatasetGroupInfoDTO save(DatasetGroupInfoDTO datasetGroupInfoDTO, boolean rename, boolean encode) throws Exception {
+        if (datasetGroupInfoDTO == null || Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())
+                || !("dataset".equals(datasetGroupInfoDTO.getNodeType()) || "folder".equals(datasetGroupInfoDTO.getNodeType())))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        communityCatalog.lockBusinessMutation();
         try {
             boolean isCreate;
             // 用于重命名获取pid
             if (ObjectUtils.isEmpty(datasetGroupInfoDTO.getPid()) && ObjectUtils.isNotEmpty(datasetGroupInfoDTO.getId())) {
                 CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(datasetGroupInfoDTO.getId()).orElse(null);
+                if (coreDatasetGroup == null) throw missingDataset();
                 datasetGroupInfoDTO.setPid(coreDatasetGroup.getPid());
+            }
+            checkMove(datasetGroupInfoDTO);
+            if (!rename && datasetGroupInfoDTO.getId() != null && leafType.equals(datasetGroupInfoDTO.getNodeType())) {
+                datasetDataManage.requireUnrestrictedDraft(datasetGroupInfoDTO.getId());
             }
             datasetGroupInfoDTO.setUpdateBy(V3UserUtil.getUid() + "");
             datasetGroupInfoDTO.setLastUpdateTime(System.currentTimeMillis());
@@ -166,17 +174,24 @@ public class DatasetGroupManage {
                 datasetGroupInfoDTO.setUnionSql(DatasetUtils.getEncode(datasetGroupInfoDTO.getUnionSql()));
             }
             return datasetGroupInfoDTO;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             DEException.throwException(e.getMessage());
         }
         return null;
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public void innerEdit(DatasetGroupInfoDTO datasetGroupInfoDTO) {
         if (Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())) {
-            return;
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         }
+        CoreDatasetGroup stored=coreDatasetGroupRepository.findById(datasetGroupInfoDTO.getId())
+                .orElseThrow(DatasetGroupManage::missingDataset);
+        if(!Objects.equals(stored.getNodeType(),datasetGroupInfoDTO.getNodeType()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        datasetGroupInfoDTO.setCreateBy(stored.getCreateBy());
+        datasetGroupInfoDTO.setCreateTime(stored.getCreateTime());
         checkName(datasetGroupInfoDTO);
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroup.setLastUpdateTime(System.currentTimeMillis());
@@ -185,8 +200,9 @@ public class DatasetGroupManage {
         coreOptRecentManage.saveOpt(datasetGroupInfoDTO.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.UPDATE);
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public void innerSave(DatasetGroupInfoDTO datasetGroupInfoDTO) {
+        if(datasetGroupInfoDTO==null||datasetGroupInfoDTO.getId()==null||coreDatasetGroupRepository.existsById(datasetGroupInfoDTO.getId()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
         checkName(datasetGroupInfoDTO);
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroupRepository.saveAndFlush(coreDatasetGroup);
@@ -194,35 +210,60 @@ public class DatasetGroupManage {
         coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.NEW);
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public DatasetGroupInfoDTO move(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        checkName(datasetGroupInfoDTO);
-        if (datasetGroupInfoDTO.getPid() != 0) {
-            checkMove(datasetGroupInfoDTO);
+        return patchMetadata(datasetGroupInfoDTO,true);
+    }
+
+    public DatasetGroupInfoDTO renamePersisted(DatasetGroupInfoDTO request){
+        return patchMetadata(request,false);
+    }
+
+    private DatasetGroupInfoDTO patchMetadata(DatasetGroupInfoDTO request,boolean move){
+        if(request==null||request.getId()==null)throw missingDataset();
+        if(Boolean.TRUE.equals(request.getOrgRoot()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+        var stored=coreDatasetGroupRepository.findById(request.getId()).orElseThrow(DatasetGroupManage::missingDataset);
+        var candidate=BeanUtils.copyBean(new DatasetGroupInfoDTO(),stored);
+        if(move){
+            if(request.getPid()==null||request.getPid()<0)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            candidate.setPid(request.getPid());
+            if(request.getLevel()!=null)candidate.setLevel(request.getLevel());
+            checkMove(candidate);
         }
-        // save dataset/group
-        long time = System.currentTimeMillis();
-        CoreDatasetGroup coreDatasetGroup = new CoreDatasetGroup();
-        BeanUtils.copyBean(coreDatasetGroup, datasetGroupInfoDTO);
-        datasetGroupInfoDTO.setUpdateBy(V3UserUtil.getUid() + "");
-        coreDatasetGroup.setLastUpdateTime(time);
-        coreDatasetGroupRepository.saveAndFlush(coreDatasetGroup);
-        communityCatalog.recordPersisted(BusiResourceEnum.DATASET,coreDatasetGroup.getId(),coreDatasetGroup.getPid(),coreDatasetGroup.getName(),"dataset".equals(coreDatasetGroup.getNodeType()),false);
-        coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.UPDATE);
-        return datasetGroupInfoDTO;
+        if(request.getName()!=null)candidate.setName(request.getName().trim());
+        if(StringUtils.isBlank(candidate.getName()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        checkName(candidate);
+        stored.setName(candidate.getName());
+        stored.setPid(candidate.getPid());
+        stored.setLevel(candidate.getLevel());
+        stored.setUpdateBy(String.valueOf(V3UserUtil.getUid()));
+        stored.setLastUpdateTime(System.currentTimeMillis());
+        communityCatalog.recordPersisted(BusiResourceEnum.DATASET,stored.getId(),stored.getPid(),stored.getName(),"dataset".equals(stored.getNodeType()),false);
+        coreDatasetGroupRepository.saveAndFlush(stored);
+        coreOptRecentManage.saveOpt(stored.getId(),OptConstants.OPT_RESOURCE_TYPE.DATASET,OptConstants.OPT_TYPE.UPDATE);
+        return BeanUtils.copyBean(candidate,stored);
+    }
+
+    private static DEException missingDataset(){
+        return DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_not_found");
     }
 
     public boolean perDelete(Long id) {
-        if (LicenseUtil.licenseValid()) {
-            try {
-                relationManage.checkAuth();
-            } catch (Exception e) {
-                return false;
-            }
-            Long count = relationManage.getDatasetResource(id);
-            if (count > 0) {
-                return true;
-            }
+        // Warn about persisted chart dependencies even without a commercial license.
+        // No chart names or foreign-organization metadata are returned.
+        var pending = new java.util.ArrayDeque<Long>();
+        var seen = new HashSet<Long>();
+        pending.add(id);
+        while (!pending.isEmpty()) {
+            Long current = pending.removeFirst();
+            if (!seen.add(current) || seen.size() > 10000)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            if (chartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), current))
+                    || snapshotChartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), current))) return true;
+            coreDatasetGroupRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),current))
+                    .forEach(child -> pending.addLast(child.getId()));
         }
         return false;
     }
@@ -231,22 +272,22 @@ public class DatasetGroupManage {
         delete(id, false);
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public void delete(Long id, boolean rootOrgNode) {
         if (!rootOrgNode) {
             CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(id).orElse(null);
             if (ObjectUtils.isEmpty(coreDatasetGroup)) {
                 return;
             }
-            Objects.requireNonNull(CommonBeanFactory.getBean(this.getClass())).recursionDel(id);
+            if (perDelete(id)) throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
+            recursionDel(id);
             coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.DELETE);
             return;
         }
         // 组织同名根目录为虚拟目录：自身 deleteById 幂等，同时删除挂载其下的数据集并递归子组
-        Objects.requireNonNull(CommonBeanFactory.getBean(this.getClass())).recursionDel(id);
+        throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
     }
 
-    public void recursionDel(Long id) {
+    private void recursionDel(Long id) {
         coreDatasetGroupRepository.deleteById(id);
         communityCatalog.forgetPersisted(BusiResourceEnum.DATASET,id);
         lineageInputIndex.invalidateDataset(id);
@@ -266,7 +307,6 @@ public class DatasetGroupManage {
     }
 
 
-    @XpackInteract(value = "authResourceTree", replace = true, invalid = true)
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         QCoreDatasetGroup coreDatasetGroup = QCoreDatasetGroup.coreDatasetGroup;
         JPAQuery<DataSetNodePO> jpaQuery = queryFactory.select(
@@ -278,9 +318,7 @@ public class DatasetGroupManage {
                         )
                 )
                 .from(coreDatasetGroup);
-        if (CommunityUtils.isCommunityMode()) {
-            jpaQuery.where(CommunityUtils.buildNotExistsCondition(coreDatasetGroup, BusiResourceEnum.DATASET.getFlag()));
-        }
+        // Community RBAC is enforced by filterBusinessTree after loading the business rows.
         if (ObjectUtils.isNotEmpty(request.getLeaf()) && !request.getLeaf()) {
             jpaQuery.where(coreDatasetGroup.nodeType.eq(request.getLeaf() ? "dataset" : "folder"));
         }
@@ -347,31 +385,11 @@ public class DatasetGroupManage {
     }
 
     public void checkName(DatasetGroupInfoDTO dto) {
-        if (!LicenseUtil.licenseValid()) {
-            Specification<CoreDatasetGroup> spec = (root, query, cb) -> {
-                List<Predicate> predicates = new ArrayList<>();
-                if (dto.getPid() != null) {
-                    predicates.add(cb.equal(root.get("pid"), dto.getPid()));
-                }
-                if (dto.getName() != null && !dto.getName().isEmpty()) {
-                    predicates.add(cb.equal(root.get("name"), dto.getName()));
-                }
-                if (dto.getId() != null) {
-                    predicates.add(cb.notEqual(root.get("id"), dto.getId()));
-                }
-                if (dto.getLevel() != null) {
-                    predicates.add(cb.equal(root.get("level"), dto.getLevel()));
-                }
-                if (dto.getNodeType() != null) {
-                    predicates.add(cb.equal(root.get("nodeType"), dto.getNodeType()));
-                }
-                return cb.and(predicates.toArray(new Predicate[0]));
-            };
-            List<CoreDatasetGroup> list = coreDatasetGroupRepository.findAll(spec);
-            if (CollectionUtils.isNotEmpty(list)) {
-                DEException.throwException(Translator.get("i18n_ds_name_exists"));
-            }
-        }
+        if (dto == null || StringUtils.isBlank(dto.getName()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        Boolean leaf = dto.getNodeType() == null ? null : leafType.equalsIgnoreCase(dto.getNodeType());
+        communityCatalog.requireAvailableBusinessName(BusiResourceEnum.DATASET, dto.getId(),
+                dto.getPid(), dto.getName(), leaf);
     }
 
     public void saveTable(DatasetGroupInfoDTO datasetGroupInfoDTO, List<UnionDTO> union, List<Long> tableIds, boolean isCreate) {
@@ -381,7 +399,7 @@ public class DatasetGroupManage {
             for (UnionDTO unionDTO : union) {
                 DatasetTableDTO currentDs = unionDTO.getCurrentDs();
                 CoreDatasetTable coreDatasetTable = datasetTableManage.selectById(currentDs.getId());
-                if (coreDatasetTable != null && isCreate) {
+                if (tableIds.contains(currentDs.getId()) || (coreDatasetTable != null && (isCreate || !Objects.equals(coreDatasetTable.getDatasetGroupId(), datasetGroupId)))) {
                     DEException.throwException(Translator.get("i18n_table_duplicate"));
                 }
                 currentDs.setDatasetGroupId(datasetGroupId);
@@ -408,6 +426,9 @@ public class DatasetGroupManage {
 
             for (DatasetTableFieldDTO datasetTableFieldDTO : allFields) {
                 DatasetTableFieldDTO dto = datasetTableFieldManage.selectById(datasetTableFieldDTO.getId());
+                if (datasetTableFieldDTO.getChartId() != null || fieldIds.contains(datasetTableFieldDTO.getId()) || (dto != null && (dto.getChartId() != null || !Objects.equals(dto.getDatasetGroupId(), datasetGroupId)))) {
+                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_no_dataset_permission");
+                }
                 if (ObjectUtils.isEmpty(dto)) {
                     if (Objects.equals(datasetTableFieldDTO.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                         for (DatasetTableFieldDTO fieldDTO : unionFields) {
@@ -438,6 +459,7 @@ public class DatasetGroupManage {
                     datasetTableFieldDTO.setDataeaseName(dto.getDataeaseName());
                     datasetTableFieldDTO.setFieldShortName(dto.getFieldShortName());
                 }
+                datasetTableFieldDTO.setDatasetGroupId(datasetGroupId);
                 datasetTableFieldDTO = datasetTableFieldManage.save(datasetTableFieldDTO);
                 fieldIds.add(datasetTableFieldDTO.getId());
             }
@@ -486,11 +508,15 @@ public class DatasetGroupManage {
         return dto;
     }
 
+    public DatasetGroupInfoDTO getQueryDatasetInfo(Long id) {
+        return datasetQueryManage.getQueryDatasetInfo(id);
+    }
+
     public DatasetGroupInfoDTO getDatasetGroupInfoDTO(Long id, String type) throws Exception {
         DatasetGroupInfoDTO dto = datasetQueryManage.getDatasetGroupInfoDTO(id, type);
         if (dto != null && StringUtils.equalsIgnoreCase(dto.getNodeType(), "dataset") && "preview".equalsIgnoreCase(type)) {
             // 请求数据
-            Map<String, Object> map = datasetDataManage.previewDataWithLimit(dto, 0, 100, true, false);
+            Map<String, Object> map = datasetDataManage.previewStoredDataset(id, 0, 100);
             // 获取data,sql
             Map<String, List> data = (Map<String, List>) map.get("data");
             String sql = (String) map.get("sql");
@@ -498,6 +524,7 @@ public class DatasetGroupManage {
             dto.setData(data);
             dto.setSql(Base64.getEncoder().encodeToString(sql.getBytes()));
             dto.setTotal(total);
+            dto.setAllFields(datasetTableFieldManage.listFieldsWithPermissions(id));
         }
         return dto;
     }
@@ -514,8 +541,9 @@ public class DatasetGroupManage {
             } else {
                 DatasetTableDTO dto = new DatasetTableDTO();
                 BeanUtils.copyBean(dto, coreDatasetGroup);
-                Map<String, List<DatasetTableFieldDTO>> listByDQ = datasetTableFieldManage.listByDQ(id);
+                Map<String, List<DatasetTableFieldDTO>> listByDQ = datasetTableFieldManage.listByDQWithPermissions(id);
                 dto.setFields(listByDQ);
+                dto.setInfo(null);
                 list.add(dto);
             }
         }
@@ -527,21 +555,23 @@ public class DatasetGroupManage {
     }
 
     public void checkMove(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        if (Objects.equals(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid())) {
+        if (datasetGroupInfoDTO.getId()!=null && Objects.equals(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid())) {
             DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
         }
-        List<Long> ids = new ArrayList<>();
-        getParents(datasetGroupInfoDTO.getPid(), ids);
-        if (ids.contains(datasetGroupInfoDTO.getId())) {
-            DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
-        }
-    }
-
-    private void getParents(Long pid, List<Long> ids) {
-        CoreDatasetGroup parent = coreDatasetGroupRepository.findById(pid).orElse(null);// 查找父级folder
-        ids.add(parent.getId());
-        if (parent.getPid() != null && parent.getPid() != 0) {
-            getParents(parent.getPid(), ids);
+        Set<Long> seen=new HashSet<>();
+        Long parentId=datasetGroupInfoDTO.getPid();
+        while(parentId!=null&&parentId!=0L){
+            if(Objects.equals(parentId,datasetGroupInfoDTO.getId())||!seen.add(parentId)||seen.size()>10000)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            var parent=coreDatasetGroupRepository.findById(parentId).orElse(null);
+            if(parent==null){
+                // The organization root has no business row.
+                if(Objects.equals(parentId,io.dataease.enterprise.security.EnterpriseIdentityContext.require().organizationId()))break;
+                throw missingDataset();
+            }
+            if(!"folder".equals(parent.getNodeType()))
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            parentId=parent.getPid();
         }
     }
 
@@ -559,6 +589,7 @@ public class DatasetGroupManage {
                 dsList.forEach(ds -> {
                     DatasetTableDTO dto = new DatasetTableDTO();
                     BeanUtils.copyBean(dto, ds);
+                    dto.setInfo(null);
                     var fields = datasetTableFieldManage.listFieldsWithPermissions(ds.getId());
                     var p_fields = fields.stream().filter(ele -> {
                         boolean flag = true;

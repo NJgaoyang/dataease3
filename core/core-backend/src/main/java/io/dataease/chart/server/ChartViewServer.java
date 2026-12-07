@@ -22,6 +22,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("chart")
+@io.dataease.enterprise.security.EnterpriseEndpointAccess
 public class ChartViewServer implements ChartViewApi {
     @Resource
     private ChartViewManege chartViewManege;
@@ -30,6 +31,7 @@ public class ChartViewServer implements ChartViewApi {
     @Resource
     private io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository fields;
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartViewDTO getData(Long id) throws Exception {
         guard.chart(id, "core", io.dataease.constant.AuthEnum.READ);
@@ -41,22 +43,24 @@ public class ChartViewServer implements ChartViewApi {
         return null;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, List<ChartViewFieldDTO>> listByDQ(Long id, Long chartId, ChartViewDTO dto) {
-        guard.dataset(id, io.dataease.constant.AuthEnum.READ);
-        if (dto != null) guard.checkChartInput(chartId, dto.getSceneId(), id, false);
-        Map<String, List<ChartViewFieldDTO>> stringListMap = chartViewManege.listByDQ(id, chartId, dto);
+        Long authorizedChartId = guard.authorizeFieldLookup(chartId, dto == null ? null : dto.getSceneId(), id);
+        Map<String, List<ChartViewFieldDTO>> stringListMap = chartViewManege.listByDQ(id, authorizedChartId, dto);
         DatasetUtils.listEncode(stringListMap.get("dimensionList"));
         DatasetUtils.listEncode(stringListMap.get("quotaList"));
         return stringListMap;
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartViewDTO save(ChartViewDTO dto) throws Exception {
         guard.checkChartInput(dto.getId(), dto.getSceneId(), dto.getTableId(), true);
         return chartViewManege.save(dto);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public String checkSameDataSet(String viewIdSource, String viewIdTarget) {
         guard.editableChart(Long.valueOf(viewIdSource));
@@ -64,18 +68,21 @@ public class ChartViewServer implements ChartViewApi {
         return chartViewManege.checkSameDataSet(viewIdSource, viewIdTarget);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartViewDTO getDetail(Long id, String resourceTable) {
         guard.chart(id, resourceTable, io.dataease.constant.AuthEnum.READ);
         return chartViewManege.getDetails(id, resourceTable);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<ViewSelectorVO> viewOption(Long resourceId) {
         guard.canvas(resourceId, io.dataease.constant.AuthEnum.READ);
         return chartViewManege.viewOption(resourceId);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void copyField(Long id, Long chartId) {
         guard.editableChart(chartId);
@@ -85,6 +92,7 @@ public class ChartViewServer implements ChartViewApi {
         chartViewManege.copyField(id, chartId);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void deleteField(Long id) {
         var field = fields.findById(id).orElseThrow(() -> io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
@@ -92,12 +100,14 @@ public class ChartViewServer implements ChartViewApi {
         chartViewManege.deleteField(id);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public void deleteFieldByChart(Long chartId) {
         guard.editableChart(chartId);
         chartViewManege.deleteFieldByChartId(chartId);
     }
 
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartBaseVO chartBaseInfo(Long id, String resourceTable) {
         guard.chart(id, resourceTable, io.dataease.constant.AuthEnum.READ);

@@ -4,7 +4,6 @@ import io.dataease.constant.DeTypeConstants;
 import io.dataease.utils.ConfigUtils;
 import io.dataease.utils.FileUtils;
 import io.dataease.utils.LogUtil;
-import io.dataease.utils.LocalModelUtils;
 import io.dataease.visualization.bo.ExcelSheetModel;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -28,7 +27,6 @@ import java.util.regex.Pattern;
 public class VisualizationExcelUtils {
 
     private static final String suffix = ".xlsx";
-    private static final String BASE_ROOT = getBaseRoot();
     // POI 在 createSheet 时会直接抛 IllegalArgumentException：除已有的非法字符外，[ 和 ] 同样不被接受
     private static final Pattern SHEET_NAME_PATTERN = Pattern.compile("[\\s\\\\/:\\*\\?\\\"<>\\|\\[\\]]");
     // POI 与工作表规范的名字长度上限，超出会被静默截断
@@ -52,11 +50,8 @@ public class VisualizationExcelUtils {
     }
 
     public static String getBaseRoot() {
-        if (LocalModelUtils.isDesktop()) {
-            return ConfigUtils.getConfig("dataease.path.report", "/opt/dataease3.0/data/report/");
-        } else {
-            return io.dataease.standalone.StandalonePaths.home().resolve("data/report").toString() + File.separator;
-        }
+        var data = ConfigUtils.runtimePath("dataease.path.data", ConfigUtils.installationHome().resolve("data"));
+        return ConfigUtils.runtimePath("dataease.path.report", data.resolve("report")).toString() + File.separator;
     }
 
     /**
@@ -184,9 +179,9 @@ public class VisualizationExcelUtils {
             }
         }
         realFileName.set(realFileName.get() + suffix);
-        String folderPath = BASE_ROOT;
+        String folderPath = getBaseRoot();
         if (StringUtils.isNotBlank(folderId)) {
-            folderPath = BASE_ROOT + folderId + "/";
+            folderPath += folderId + "/";
         }
 
         folderPath += Thread.currentThread().getId() + "/";

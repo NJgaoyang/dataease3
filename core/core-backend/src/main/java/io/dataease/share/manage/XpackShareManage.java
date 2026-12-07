@@ -18,7 +18,6 @@ import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.result.PageResult;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
@@ -29,7 +28,6 @@ import io.dataease.share.dao.ext.po.XpackSharePO;
 import io.dataease.share.util.LinkTokenUtil;
 import io.dataease.system.manage.SysParameterManage;
 import io.dataease.utils.CommonBeanFactory;
-import io.dataease.utils.CommunityUtils;
 import io.dataease.utils.IDUtils;
 import io.dataease.utils.RsaUtils;
 import io.dataease.utils.ServletUtils;
@@ -155,6 +153,8 @@ public class XpackShareManage {
             exists.forEach(item -> shareTicketManage.deleteByShare(item.getUuid()));
             return;
         }
+        // Existing links may always be closed; new anonymous links require a restricted creator.
+        shareAuthorizationManage.requirePublicCreator(userId);
         XpackShare xpackShare = new XpackShare();
         xpackShare.setId(IDUtils.snowID());
         xpackShare.setVisitorPermissions(0);
@@ -243,7 +243,10 @@ public class XpackShareManage {
 
 
     public Page<XpackSharePO> querySharePage(int goPage, int pageSize, VisualizationWorkbranchQueryRequest request) {
-        Long uid = V3UserUtil.getUid();
+        var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        Long uid = actor.userId();
+        if(request==null||goPage<1||pageSize<1||pageSize>200)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         QXpackShare xpackShare = QXpackShare.xpackShare;
         QDataVisualizationInfo dataVisualizationInfo = QDataVisualizationInfo.dataVisualizationInfo;
         JPAQuery<XpackSharePO> query = queryFactory.select(
@@ -261,7 +264,10 @@ public class XpackShareManage {
 
                 ).from(xpackShare)
                 .join(dataVisualizationInfo).on(dataVisualizationInfo.id.eq(xpackShare.resourceId))
-                .where(xpackShare.creator.eq(uid));
+                .where(xpackShare.creator.eq(uid)
+                        .and(dataVisualizationInfo.orgId.eq(actor.organizationId()))
+                        .and(xpackShare.oid.eq(actor.organizationId()).or(xpackShare.oid.isNull()))
+                        .and(dataVisualizationInfo.deleteFlag.isFalse().or(dataVisualizationInfo.deleteFlag.isNull())));
         if (StringUtils.isNotBlank(request.getType())) {
             BusiResourceEnum busiResourceEnum = BusiResourceEnum.valueOf(request.getType().toUpperCase());
             if (ObjectUtils.isEmpty(busiResourceEnum)) {
@@ -277,21 +283,20 @@ public class XpackShareManage {
             query.where(dataVisualizationInfo.name.like("%" + request.getKeyword() + "%"));
         }
 
-        if (CommunityUtils.isCommunityMode()) {
-            if (StringUtils.isNotBlank(request.getType())) {
-                int rtId = BusiResourceEnum.valueOf(request.getType().toUpperCase()).getFlag();
-                query.where(CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, rtId));
-            } else {
-                query.where(
-                        CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, BusiResourceEnum.PANEL.getFlag())
-                                .and(CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, BusiResourceEnum.SCREEN.getFlag()))
-                );
-            }
-        }
-        query.orderBy(request.isAsc() ? xpackShare.time.asc() : xpackShare.time.desc());
+        query.orderBy(request.isAsc() ? xpackShare.time.asc() : xpackShare.time.desc(),xpackShare.id.asc());
         Pageable pageable = PageRequest.of(goPage - 1, pageSize);
-        long total = query.fetchCount();
-        return new PageImpl<>(query.offset(pageable.getOffset()).limit(pageable.getPageSize()).fetch(), pageable, total);
+        // Filter revoked permissions before counting or returning share metadata.
+        // Bound the candidate set rather than silently returning an inaccurate total.
+        var candidates=query.limit(10001).fetch();
+        if(candidates.size()>10000)
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var allowed=candidates.stream().filter(row->{
+            try{return Objects.equals(shareAuthorizationManage.requireManage(row.getResourceId()),actor.organizationId());}
+            catch(DEException denied){return false;}
+        }).toList();
+        int from=(int)Math.min(pageable.getOffset(),allowed.size());
+        int to=Math.min(from+pageSize,allowed.size());
+        return new PageImpl<>(allowed.subList(from,to),pageable,allowed.size());
     }
 
     private String convertResourceType(String busiFlag) {
@@ -302,7 +307,6 @@ public class XpackShareManage {
         };
     }
 
-    @XpackInteract(value = "perFilterShareManage", recursion = true, invalid = true)
     public PageResult<XpackShareGridVO> query(int pageNum, int pageSize, VisualizationWorkbranchQueryRequest request) {
         Page<XpackSharePO> poiPage = proxy().querySharePage(pageNum, pageSize, request);
         List<XpackShareGridVO> vos = proxy().formatResult(poiPage.getContent());
@@ -361,10 +365,9 @@ public class XpackShareManage {
         }
         Integer type = xpackShare.getType();
         String typeText = (ObjectUtils.isNotEmpty(type) && type == 1) ? "dashboard" : "dataV";
-        TicketValidVO validVO = shareTicketManage.validateTicket(request.getTicket(), xpackShare);
-
         boolean linkExp = linkExp(xpackShare);
         boolean pwdValid = pwdValid(xpackShare, request.getCiphertext());
+        TicketValidVO validVO = shareTicketManage.validateTicket(request.getTicket(), xpackShare, !linkExp && pwdValid);
 
         boolean authorized = !linkExp && pwdValid && validVO.isTicketValid() && !validVO.isTicketExp();
         if (authorized) {
@@ -381,13 +384,15 @@ public class XpackShareManage {
 
     private boolean linkExp(XpackShare xpackShare) {
         if (ObjectUtils.isEmpty(xpackShare.getExp()) || xpackShare.getExp().equals(0L)) return false;
-        return System.currentTimeMillis() > xpackShare.getExp();
+        return System.currentTimeMillis() >= xpackShare.getExp();
     }
 
     private boolean pwdValid(XpackShare xpackShare, String ciphertext) {
         if (StringUtils.isBlank(xpackShare.getPwd())) return true;
         if (StringUtils.isBlank(ciphertext)) return false;
-        String text = RsaUtils.decryptStr(ciphertext);
+        String text;
+        try{text=RsaUtils.decryptStr(ciphertext);}catch(RuntimeException e){return false;}
+        if(text==null||text.length()<8)return false;
         int splitIndex = text.indexOf(",");
         String pwd;
         if (splitIndex == -1) {
@@ -401,7 +406,10 @@ public class XpackShareManage {
     }
 
     public boolean validatePwd(XpackSharePwdValidator validator) {
-        String ciphertext = RsaUtils.decryptStr(validator.getCiphertext());
+        if(validator==null||StringUtils.isBlank(validator.getCiphertext()))return false;
+        String ciphertext;
+        try{ciphertext=RsaUtils.decryptStr(validator.getCiphertext());}catch(RuntimeException e){return false;}
+        if(ciphertext==null||ciphertext.length()<8)return false;
         String pwd;
         int splitIndex = ciphertext.indexOf(",");
         if (splitIndex == -1) {
@@ -446,18 +454,21 @@ public class XpackShareManage {
         if (ObjectUtils.isEmpty(xpackShare)) {
             return new XpackShareSubVO(false, null, false, false);
         }
+        try{shareAuthorizationManage.requireValidShare(xpackShare);}
+        catch(DEException e){return new XpackShareSubVO(false,null,false,false);}
         boolean expired = linkExp(xpackShare);
         boolean pwdRequired = StringUtils.isNotBlank(xpackShare.getPwd());
         return new XpackShareSubVO(true, xpackShare.getUuid(), expired, pwdRequired);
     }
 
     public Map<String, String> queryRelationByUserId(Long uid) {
-        Long currentUid = V3UserUtil.getUid();
-        if (V3UserUtil.getLink() != null || currentUid == null || !Objects.equals(uid, currentUid)) {
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        Long currentUid = actor.userId();
+        if (!Objects.equals(uid, currentUid)) {
             DEException.throwException(io.dataease.result.ResultCode.PERMISSION_NO_ACCESS.code(),
                     Translator.get("i18n_share_operation_denied"));
         }
-        Long currentOid = V3UserUtil.getUser().getOid();
+        Long currentOid = actor.organizationId();
         Specification<XpackShare> xpackShareSpec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("creator"), currentUid));

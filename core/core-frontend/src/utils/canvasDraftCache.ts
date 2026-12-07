@@ -269,11 +269,11 @@ const startPending = (resourceId: string) => {
   })
 }
 
-export const queueCanvasDraft = (snapshot: CanvasDraftSnapshot): void => {
+export const queueCanvasDraft = (snapshot: CanvasDraftSnapshot): boolean => {
   const id = resourceKey(snapshot?.dvInfo?.id)
-  if (!id || !isSnapshot(snapshot, id)) return
+  if (!id || !isSnapshot(snapshot, id)) return false
   const resourceId = scopedResourceKey(id)
-  if (!resourceId) return
+  if (!resourceId) return false
   const previous = pending.get(resourceId)
   clearTimeout(previous?.timer)
   const generation = (generations.get(resourceId) || 0) + 1
@@ -297,6 +297,7 @@ export const queueCanvasDraft = (snapshot: CanvasDraftSnapshot): void => {
     Math.max(0, Math.min(WRITE_DELAY, entry.firstQueuedAt + MAX_WRITE_DELAY - Date.now()))
   )
   pending.set(resourceId, entry)
+  return true
 }
 
 export const flushCanvasDraft = async (): Promise<void> => {

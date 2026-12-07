@@ -7,6 +7,8 @@ VERSION="$(sed -n 's/.*<dataease.version>\([^<]*\)<\/dataease.version>.*/\1/p' "
 
 FRONT="$ROOT/core/core-frontend"
 BACK="$ROOT/core/core-backend"
+# One production build; database initialization belongs to runtime startup.
+[[ $# == 0 ]] || { echo "Usage: $0" >&2; exit 2; }
 FINAL_DIST_ROOT="$ROOT/target/dataease-$VERSION"
 ARCHIVE="$ROOT/target/dataease-$VERSION-bin.tar.gz"
 
@@ -55,16 +57,33 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);if (!(a===20&&
 # Always perform the offline source checks before resolving dependencies.
 bash "$ROOT/scripts/verify-standalone-source.sh"
 bash "$ROOT/scripts/test-standalone-lineage.sh"
+# Local vendor JDBC inputs: fail before expensive frontend/backend builds.
+DRIVER_DIR="$ROOT/drivers"
+BUILTIN_DRIVER_NAMES=(
+  DmJdbcDriver18.jar
+  ImpalaJDBC42-2.6.26.1031.jar
+  clickhouse-jdbc-0.4.6.jar
+  db2jcc-db2jcc4.jar
+  gaussdbjdbc.jar
+  kingbase8-9.0.1.jar
+  mariadb-java-client-3.3.7.jar
+  mssql-jdbc-13.4.0.jre11.jar
+  ojdbc10-19.19.0.0.jar
+  postgresql-42.7.11.jar
+  redshift-jdbc42-2.1.0.34.jar
+)
+for name in "${BUILTIN_DRIVER_NAMES[@]}"; do
+  [[ -f "$DRIVER_DIR/$name" && ! -L "$DRIVER_DIR/$name" && -s "$DRIVER_DIR/$name" ]] || {
+    echo "Missing or invalid local JDBC driver: $DRIVER_DIR/$name" >&2
+    exit 1
+  }
+done
 echo "[1/6] prepare frontend dependencies"
 if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
-  if [[ "${DATAEASE_REQUIRE_LOCKS:-0}" == 1 ]]; then
-    echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
-    exit 1
-  fi
-  echo "Warning: creating missing frontend lockfiles; commit both files to reproduce this dependency set" >&2
-  bash "$ROOT/scripts/generate-frontend-locks.sh" --missing-only
+  echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
+  exit 1
 fi
-bash "$ROOT/scripts/generate-frontend-locks.sh" --check
+bash "$ROOT/scripts/verify-standalone-source.sh" --release
 (cd "$FRONT" && npm ci --include=dev --no-audit --no-fund)
 [[ -x "$FRONT/node_modules/.bin/vite" ]] || {
   echo "Vite was not installed under $FRONT/node_modules/.bin" >&2
@@ -132,22 +151,23 @@ mvn -f "$BACK/pom.xml" dependency:copy-dependencies \
   -DoutputDirectory="$DIST_ROOT/lib" \
   -DexcludeArtifactIds=core-backend
 
-# DataEase keeps vendor JDBC drivers outside Maven. Production distribution flattens
-# them into lib/ so there is only one runtime JAR directory.
-if [[ -d "$ROOT/drivers" ]]; then
-  while IFS= read -r -d '' driver; do
-    name="$(basename "$driver")"
-    # Prefer the Maven-managed version of a vendor driver if already present.
-    family="$(sed -E 's/-[0-9].*\.jar$//' <<< "$name")"
-    if [[ "$family" != "$name" ]] && compgen -G "$DIST_ROOT/lib/$family-[0-9]*.jar" >/dev/null; then
-      echo "Using Maven-managed driver: $family"
-    elif [[ -e "$DIST_ROOT/lib/$name" ]]; then
-      echo "Using existing runtime driver: $name"
-    else
-      cp "$driver" "$DIST_ROOT/lib/$name"
-    fi
-  done < <(find "$ROOT/drivers" -maxdepth 1 -type f -name '*.jar' -print0)
-fi
+# Use only the explicitly listed local vendor drivers. Never download or restore them.
+# Remove Maven copies of these connector families before using the local files.
+for name in "${BUILTIN_DRIVER_NAMES[@]}"; do
+  family="$(sed -E 's/-[0-9].*\.jar$|\.jar$//' <<< "$name")"
+  for existing in "$DIST_ROOT/lib/$family.jar" "$DIST_ROOT/lib/$family"-[0-9]*.jar; do
+    [[ ! -f "$existing" ]] || rm -- "$existing"
+  done
+  cp -- "$DRIVER_DIR/$name" "$DIST_ROOT/lib/$name"
+done
+# DB2's Maven artifact uses a different basename from the original vendor file.
+for existing in "$DIST_ROOT/lib"/jcc-[0-9]*.jar; do
+  [[ ! -f "$existing" ]] || rm -- "$existing"
+done
+# Record the exact local inputs included in this release.
+(cd "$DIST_ROOT/lib" && sha256sum "${BUILTIN_DRIVER_NAMES[@]}") > "$DIST_ROOT/licenses/builtin-drivers.sha256"
+# Verify every declared built-in class against the assembled runtime classpath.
+java --class-path "$DIST_ROOT/lib/*" "$ROOT/scripts/VerifyJdbcDrivers.java"
 
 # Record the exact runtime JAR set. check-env.sh uses this to reject stale JARs
 # left behind when a new distribution is extracted over an older installation.
@@ -183,6 +203,20 @@ tar -czf "$STAGING/$archive_name" -C "$STAGING" "dataease-$VERSION"
 ( cd "$STAGING" && sha256sum "$archive_name" > "$archive_name.sha256" && sha256sum --check --strict "$archive_name.sha256" )
 # Refuse to replace an existing symlink or an actual running installation.
 [[ ! -L "$FINAL_DIST_ROOT" ]] || { echo "Refusing to replace symlink: $FINAL_DIST_ROOT" >&2; exit 1; }
+# A clean previous build may contain an older version of the shipped config.
+# Compare it with its own recorded Git revision before treating it as customized.
+unmodified_target_conf() {
+  if diff -qr "$ROOT/distribution/conf" "$FINAL_DIST_ROOT/conf" >/dev/null 2>&1; then
+    return 0
+  fi
+  local previous_revision
+  [[ -f "$FINAL_DIST_ROOT/SOURCE-REVISION" && ! -L "$FINAL_DIST_ROOT/SOURCE-REVISION" ]] || return 1
+  previous_revision="$(sed -n 's/^commit=//p' "$FINAL_DIST_ROOT/SOURCE-REVISION")"
+  [[ "$previous_revision" =~ ^[0-9a-f]{40}$ ]] || return 1
+  mkdir -p "$STAGING/previous-config" || return 1
+  git -C "$ROOT" archive "$previous_revision" distribution/conf | tar -x -C "$STAGING/previous-config" || return 1
+  diff -qr "$STAGING/previous-config/distribution/conf" "$FINAL_DIST_ROOT/conf" >/dev/null 2>&1
+}
 if [[ -e "$FINAL_DIST_ROOT" ]]; then
   # Never replace a stopped instance containing user data, generated secrets,
   # custom configuration or logs. The target directory is build output only.
@@ -192,7 +226,7 @@ if [[ -e "$FINAL_DIST_ROOT" ]]; then
         -e "$FINAL_DIST_ROOT/conf/initial-user-password" ||
         -e "$FINAL_DIST_ROOT/conf/bootstrap-admin-password" ]] ||
      [[ -n "$(find "$FINAL_DIST_ROOT/data" "$FINAL_DIST_ROOT/logs" -mindepth 1 -print -quit 2>/dev/null || true)" ]] ||
-     ! diff -qr "$ROOT/distribution/conf" "$FINAL_DIST_ROOT/conf" >/dev/null 2>&1; then
+     ! unmodified_target_conf; then
     echo "Existing target contains runtime state or customized configuration. Move it before packaging." >&2
     exit 1
   fi

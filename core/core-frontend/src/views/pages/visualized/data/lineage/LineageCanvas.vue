@@ -25,7 +25,7 @@ const height = 52
 const pitch = 244
 const rowPitch = 72
 const padding = 24
-const headings = ['数据源', '表 / SQL', '数据集 / 字段', '图表', '仪表板 / 大屏']
+const headings = ['数据源', '表 / SQL', '数据集', '图表', '仪表板 / 大屏']
 
 const layout = computed(() => {
   const groups = headings.map((_, layer) => props.nodes.filter(node => node.layer === layer))
@@ -224,7 +224,6 @@ watch(
     <div class="canvas-legend">
       <span><i class="legend-node"></i>数据源 / 表 / SQL / 数据集 / 图表 / 报表</span>
       <span><i class="legend-line"></i>数据依赖（箭头指向下游）</span>
-      <span><i class="legend-line dashed"></i>字段依赖</span>
     </div>
   </section>
 </template>

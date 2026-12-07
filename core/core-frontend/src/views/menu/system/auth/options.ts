@@ -127,9 +127,7 @@ export const customSort = (data, busiFlag) => {
     'panel': 'dashboard',
     'screen': 'dataV',
     'dataset': 'dataset',
-    'datasource': 'datasource',
-    'data_filling': 'dataFillingForm',
-    'spreadsheet': 'spreadsheet'
+    'datasource': 'datasource'
   }
   const sortBusi = busiMapping[busiFlag]
   if (!sortBusi) {
@@ -147,19 +145,11 @@ export const customSort = (data, busiFlag) => {
 
 export const isRoleCheckboxHidden = (
   row: any,
-  weightLevel: number,
-  activeAuth: string
+  _weightLevel: number,
+  _activeAuth: string
 ): boolean => {
-  if (row.type === 2) return false;
-  if (activeAuth === 'menu') {
-    return weightLevel > 2 && row.attrs.typeCode < 9;
-  }
-  // if (row.root) return false;
-  if (row.attrs?.typeCode === 9) return false;
-  if (row.attrs?.typeCode === 7) {
-    return weightLevel === 9;
-  }
-  return weightLevel > 2;
+  // Both legacy business types use identical editable grants.
+  return row.type !== 2 && (row.attrs?.root === true || row.attrs?.typeCode === 9 || row.attrs?.typeCode === 10)
 };
 
 export const getStringWidth = (value, fontSize) => {

@@ -78,7 +78,7 @@ public class Regression {
                 return null;
             }).when(auth).checkWriteDestination(any());
             for (BusiResourceEnum type : List.of(BusiResourceEnum.DATASOURCE, BusiResourceEnum.DATASET,
-                    BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN, BusiResourceEnum.SPREADSHEET,
+                    BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN,
                     BusiResourceEnum.DATA_FILLING)) {
                 denied(() -> guard.check(0L, type), type + " root delegates denial");
                 denied(() -> guard.check(null, type), type + " null parent delegates denial");

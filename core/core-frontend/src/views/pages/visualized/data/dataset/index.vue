@@ -81,6 +81,7 @@ import {
 import type { TabPaneName } from 'element-plus-secondary'
 import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
+import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { useCache } from '@/hooks/web/useCache'
 import { RefreshLeft } from '@element-plus/icons-vue'
 import { iconFieldMap } from '@/components/icon-group/field-list'
@@ -96,6 +97,7 @@ const DatasetColumnPermissions = defineAsyncComponent(
 )
 const { t } = useI18n()
 const interactiveStore = interactiveStoreWithOut()
+const permissionStore = usePermissionStoreWithOut()
 const { wsCache } = useCache()
 interface Field {
   fieldShortName: string
@@ -355,6 +357,7 @@ const generateColumns = (arr: Field[]) =>
 const dtLoading = ref(false)
 const isCreated = ref(false)
 const getData = () => {
+  const permissionGeneration = interactiveStore.generation
   dtLoading.value = true
   let curSortType = sortList[Number(wsCache.get('TreeSort-backend')) ?? 1].value
   curSortType = wsCache.get('TreeSort-dataset') ?? curSortType
@@ -362,6 +365,7 @@ const getData = () => {
   interactiveStore
     .setInteractive(request)
     .then(res => {
+      if (permissionGeneration !== interactiveStore.generation || res === undefined) return
       const nodeData = (res as unknown as BusiTreeNode[]) || []
       if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
@@ -375,6 +379,7 @@ const getData = () => {
       sortTypeChange(curSortType)
     })
     .finally(() => {
+      if (permissionGeneration !== interactiveStore.generation) return
       dtLoading.value = false
       mounted.value = true
       nextTick(() => {
@@ -473,6 +478,37 @@ const handleNodeClick = (data: BusiTreeNode) => {
   dataPreviewLoading.value = true
   loadSelectedDataset(data, sequence)
 }
+
+watch(
+  () => interactiveStore.generation,
+  () => {
+    selectionSequence++
+    loadSelectedDataset.cancel()
+    selectionController?.abort()
+    previewController?.abort()
+    rootManage.value = false
+    state.datasetTree = []
+    originResourceTree.value = []
+    Object.assign(nodeInfo, cloneDeep(defaultNode))
+    columnsPreview = []
+    dataPreview = []
+    allFields = []
+    datasetTableFiled.value = []
+    columns.value = []
+    tableData.value = []
+    total.value = null
+    selectionLoading.value = false
+    dataPreviewLoading.value = false
+    previewPending = false
+    previewLoaded = false
+  }
+)
+watch(
+  () => permissionStore.getIsAddRouters,
+  ready => {
+    if (ready && mounted.value) getData()
+  }
+)
 
 onBeforeUnmount(() => {
   selectionSequence++
@@ -712,61 +748,46 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
       delete options.tip
     }
 
-    if (nodeType !== 'folder') {
-      perDelete(data.id).then(res => {
-        if (res === true) {
-          const onClick = () => {
-            relationChartRef.value.getChartData({
-              queryType: 'dataset',
-              num: data.id,
-              label: data.name
-            })
-          }
-
-          ElMessageBox.confirm('', {
-            confirmButtonType: 'danger',
-            type: 'warning',
-            autofocus: false,
-            confirmButtonText: t('userimport.sure'),
-            showClose: false,
-            dangerouslyUseHTMLString: true,
-            message: h('div', null, [
-              h('p', { style: 'margin-bottom: 8px;' }, t('data_set.this_data_set')),
-              h('p', { class: 'tip' }, t('data_set.to_delete_them')),
-              h(
-                ElButton,
-                { text: true, onClick: onClick, style: 'margin-left: -4px;' },
-                t('data_set.check_blood_relationship')
-              )
-            ])
-          }).then(() => {
-            delDatasetTree({ id: data.id, rootOrgNode: !!data.orgRoot }).then(() => {
-              getData()
-              ElMessage.success(t('dataset.delete_success'))
-            })
-          })
-        } else {
-          ElMessageBox.confirm(
-            t('datasource.delete_this_dataset'),
-            options as ElMessageBoxOptions
-          ).then(() => {
-            delDatasetTree({ id: data.id, rootOrgNode: !!data.orgRoot }).then(() => {
-              getData()
-              ElMessage.success(t('dataset.delete_success'))
-            })
+    perDelete(data.id).then(res => {
+      if (res === true) {
+        const onClick = () => {
+          relationChartRef.value.getChartData({
+            queryType: 'dataset',
+            num: data.id,
+            label: data.name
           })
         }
-      })
-    } else {
-      ElMessageBox.confirm(t('data_set.delete_this_folder'), options as ElMessageBoxOptions).then(
-        () => {
+
+        ElMessageBox.alert('', {
+          confirmButtonType: 'primary',
+          type: 'warning',
+          autofocus: false,
+          confirmButtonText: t('userimport.sure'),
+          showClose: false,
+          dangerouslyUseHTMLString: true,
+          message: h('div', null, [
+            h('p', { style: 'margin-bottom: 8px;' }, t('data_set.this_data_set')),
+            h(
+              ElButton,
+              { text: true, onClick: onClick, style: 'margin-left: -4px;' },
+              t('data_set.check_blood_relationship')
+            )
+          ])
+        }).catch(() => undefined)
+      } else {
+        ElMessageBox.confirm(
+          t(
+            nodeType === 'folder' ? 'data_set.delete_this_folder' : 'datasource.delete_this_dataset'
+          ),
+          options as ElMessageBoxOptions
+        ).then(() => {
           delDatasetTree({ id: data.id, rootOrgNode: !!data.orgRoot }).then(() => {
             getData()
             ElMessage.success(t('dataset.delete_success'))
           })
-        }
-      )
-    }
+        })
+      }
+    })
   } else {
     creatDsFolder.value.createInit(nodeType, data, cmd)
   }

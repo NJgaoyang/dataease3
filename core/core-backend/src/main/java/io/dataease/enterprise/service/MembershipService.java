@@ -31,10 +31,7 @@ public class MembershipService {
     }
 
     public List<RoleEntity> rolesFor(Long userId, Long orgId) {
-        return roleAssignments.findByUserId(userId).stream()
-                .filter(m -> orgId == null || Objects.equals(orgId, m.getOrganizationId()))
-                .map(MembershipEntity::getRoleId).map(roles::findById).flatMap(Optional::stream)
-                .distinct().toList();
+        return access.rolesFor(userId, orgId);
     }
 
     public List<Long> roleIds(Long userId, Long orgId) {
@@ -43,6 +40,7 @@ public class MembershipService {
 
     public RoleEntity defaultRole(Long orgId) {
         return roles.findByOrganizationIdOrderByBuiltInDescNameAsc(orgId).stream()
+                .filter(RoleEntity::isBuiltIn)
                 .filter(r -> r.getTypeCode() == EnterpriseRoles.USER)
                 .findFirst().orElseThrow(() -> new DEException(ResultCode.RESOURCE_NOT_EXIST.code(), "组织默认角色不存在"));
     }
@@ -63,7 +61,7 @@ public class MembershipService {
     @Transactional
     public RoleEntity ensureSystemAdminRole() {
         return roles.findByOrganizationIdIsNullOrderByBuiltInDescNameAsc().stream()
-                .filter(r -> r.getTypeCode() == EnterpriseRoles.SYSTEM_ADMIN).findFirst()
+                .filter(EnterpriseRoles::systemAdministrator).findFirst()
                 .orElseGet(() -> createRole(null, "系统管理员", EnterpriseRoles.SYSTEM_ADMIN, true));
     }
 
@@ -74,6 +72,7 @@ public class MembershipService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireUser(userId);
         access.requireOrganization(orgId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         ensureOrgMember(userId, orgId);
         List<Long> roleIds = requestedRoleIds == null || requestedRoleIds.isEmpty()
@@ -92,6 +91,7 @@ public class MembershipService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireUser(userId);
         access.requireOrganization(orgId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         ensureOrgMember(userId, orgId);
         List<Long> next = requestedRoleIds == null ? List.of()
@@ -111,6 +111,8 @@ public class MembershipService {
     public void removeUserFromOrg(Long userId, Long orgId) {
         dataPolicyRevision.bump();
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
+        access.requireUser(userId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         roleAssignments.findByUserId(userId).stream()
                 .filter(m -> Objects.equals(m.getOrganizationId(), orgId))
@@ -126,6 +128,7 @@ public class MembershipService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         access.requireUser(userId);
         access.requireOrganization(orgId);
+        access.requireOrganizationAccess(orgId, true);
         protectSystemAdministrator(userId);
         ensureOrgMember(userId, orgId);
         ensureRoleAssignment(userId, orgId, roleId, false);
@@ -193,11 +196,9 @@ public class MembershipService {
 
     private void ensureRoleAssignment(Long userId, Long orgId, Long roleId, boolean bootstrap) {
         RoleEntity role = access.requireRole(roleId);
-        if (role.getTypeCode() == EnterpriseRoles.SYSTEM_ADMIN) {
-            if (!bootstrap && !EnterpriseIdentityContext.require().systemAdmin()) throw access.forbidden();
-        } else if (!Objects.equals(role.getOrganizationId(), orgId)) {
-            throw access.forbidden();
-        }
+        if (!EnterpriseRoles.appliesToAssignment(role, orgId)) throw access.forbidden();
+        if (EnterpriseRoles.systemAdministrator(role)
+                && !bootstrap && !EnterpriseIdentityContext.requireVerifiedActor().systemAdmin()) throw access.forbidden();
         if (roleAssignments.existsByUserIdAndOrganizationIdAndRoleId(userId, orgId, roleId)) return;
         MembershipEntity assignment = new MembershipEntity();
         assignment.setId(IDUtils.snowID());
@@ -210,6 +211,7 @@ public class MembershipService {
 
     private RoleEntity ensureBuiltInRole(Long orgId, String name, int type) {
         return roles.findByOrganizationIdOrderByBuiltInDescNameAsc(orgId).stream()
+                .filter(RoleEntity::isBuiltIn)
                 .filter(r -> r.getTypeCode() == type).findFirst()
                 .orElseGet(() -> createRole(orgId, name, type, true));
     }

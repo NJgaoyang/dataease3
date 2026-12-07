@@ -31,9 +31,9 @@ spring:
       config: classpath:ehcache/ehcache.xml
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: ${DATAEASE_DB_URL:jdbc:mysql://127.0.0.1:3306/dataease3?autoReconnect=false&useUnicode=true&characterEncoding=UTF-8&characterSetResults=UTF-8&zeroDateTimeBehavior=convertToNull&useSSL=false&allowPublicKeyRetrieval=true}
-    username: ${DATAEASE_DB_USER:root}
-    password: ${DATAEASE_DB_PASSWORD:123456}
+    url: ${DATAEASE_DB_URL:jdbc:mysql://127.0.0.1:3306/dataease3?autoReconnect=false&useUnicode=true&characterEncoding=UTF-8&characterSetResults=UTF-8&zeroDateTimeBehavior=convertToNull&sslMode=REQUIRED}
+    username: ${DATAEASE_DB_USER}
+    password: ${DATAEASE_DB_PASSWORD}
   flyway:
     enabled: false
   jpa:
@@ -58,6 +58,16 @@ spring:
 
 dataease:
   login_timeout: 2880
+  jdbc:
+    pool:
+      max-wait-ms: 10000
+      starrocks-idle-check-ms: 15000
+      max-lifetime-ms: 1800000
+  # Opt in only after the isolated StarRocks and multi-user regression passes.
+  query:
+    reuse:
+      enabled: false
+      ttl-ms: 0 # 0 = concurrent reuse only; maximum 3000 ms
   sqlbot:
     encrypt: false
     log: false
@@ -71,7 +81,6 @@ dataease:
   security:
     jwt-secret: ${DATAEASE_SECURITY_JWT_SECRET:}
     encryption-secret: ${DATAEASE_SECURITY_ENCRYPTION_SECRET:${DATAEASE_SECURITY_JWT_SECRET:}}
-    initial-user-password: ${DATAEASE_INITIAL_USER_PASSWORD:}
     session-ttl-ms: 28800000
     password:
       min-length: 10
@@ -89,16 +98,19 @@ dataease:
       enabled: true
   path:
     data: ${DATAEASE_HOME}/data
-    upload: ${DATAEASE_HOME}/data/upload
-    excel: ${DATAEASE_HOME}/data/excel
-    export: ${DATAEASE_HOME}/data/export
-    exportData: ${DATAEASE_HOME}/data/export
-    cache: ${DATAEASE_HOME}/data/cache
-    ehcache: ${DATAEASE_HOME}/data/cache/ehcache
-    temp: ${DATAEASE_HOME}/data/temp
+    upload: ${dataease.path.data}/upload
+    excel: ${dataease.path.data}/excel
+    export: ${dataease.path.data}/export
+    exportData: ${dataease.path.export}
+    cache: ${dataease.path.data}/cache
+    ehcache: ${dataease.path.cache}/ehcache
+    temp: ${dataease.path.data}/temp
+    font: ${dataease.path.data}/font
+    report: ${dataease.path.data}/report
+    static-resource: ${dataease.path.data}/static-resource
     share-secret: ${DATAEASE_HOME}/conf/share-secret.json
     driver: ${DATAEASE_HOME}/lib
-    i18n: file:${DATAEASE_HOME}/data/i18n/custom
+    i18n: file:${dataease.path.data}/i18n/custom
 
 mybatis:
   configuration:

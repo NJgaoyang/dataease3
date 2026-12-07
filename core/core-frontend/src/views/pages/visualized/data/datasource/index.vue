@@ -97,6 +97,7 @@ import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { useMoveLine } from '@/hooks/web/useMoveLine'
 import { cloneDeep } from 'lodash-es'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
+import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import treeSort from '@/utils/treeSortUtils'
 import { useResourceTreeSearch } from '@/utils/resourceTreeSearch'
 import { useCache } from '@/hooks/web/useCache'
@@ -105,14 +106,12 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import { iconDatasourceMap } from '@/components/icon-group/datasource-list'
 import { getHighlightSegments, isFreeFolder } from '@/utils/utils'
 import { AnyColumns } from 'element-plus-secondary/es/components/table-v2/src/types'
-const DatasourceDataFillingInfo = defineAsyncComponent(
-  () => import('@/views/component/data-filling/DatasourceDataFillingInfo.vue')
-)
 const DsCategoryHandler = defineAsyncComponent(
   () => import('@/views/component/plugins-handler/DsCategoryHandler.vue')
 )
 const route = useRoute()
 const interactiveStore = interactiveStoreWithOut()
+const permissionStore = usePermissionStoreWithOut()
 interface Field {
   fieldShortName: string
   name: string
@@ -298,10 +297,12 @@ const generateColumns = (arr: Field[]) =>
 const dataPreviewLoading = ref(false)
 const columns = ref<any[]>([])
 const handleLoadExcel = (data: Record<string, unknown>) => {
+  const permissionGeneration = interactiveStore.generation
   dataPreviewLoading.value = true
   let num = +new Date()
   previewData(data)
     .then(res => {
+      if (permissionGeneration !== interactiveStore.generation) return
       columns.value = generateColumns((res?.data?.fields as Field[]) || [])
       tabData.value = ((res?.data?.data as any) || []).map(ele => {
         return { ...ele, ids: ele.id, id: num++ }
@@ -505,6 +506,7 @@ const mounted = ref(false)
 const isSupportSetKey = ref(false)
 
 const listDs = () => {
+  const permissionGeneration = interactiveStore.generation
   rawDatasourceList.value = []
   dsLoading.value = true
   let curSortType = sortList[Number(wsCache.get('TreeSort-backend')) ?? 1].value
@@ -513,6 +515,7 @@ const listDs = () => {
   interactiveStore
     .setInteractive(request)
     .then(res => {
+      if (permissionGeneration !== interactiveStore.generation || res === undefined) return
       const nodeData = (res as unknown as BusiTreeNode[]) || []
       if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
@@ -521,11 +524,13 @@ const listDs = () => {
         sortTypeChange(curSortType)
         return
       }
-      originResourceTree.value = cloneDeep(unref(state.datasourceTree))
+      rootManage.value = false
       state.datasourceTree = nodeData
+      originResourceTree.value = cloneDeep(unref(state.datasourceTree))
       sortTypeChange(curSortType)
     })
     .finally(() => {
+      if (permissionGeneration !== interactiveStore.generation) return
       mounted.value = true
       dsLoading.value = false
       updateTreeExpand()
@@ -613,7 +618,9 @@ const handleNodeClick = data => {
   if (data.weight < 7) {
     method = getSimpleDs
   }
+  const permissionGeneration = interactiveStore.generation
   return method(data.id).then(async res => {
+    if (permissionGeneration !== interactiveStore.generation) return
     let {
       name,
       createBy,
@@ -668,6 +675,26 @@ const handleNodeClick = data => {
     handleClick(activeName.value)
   })
 }
+watch(
+  () => interactiveStore.generation,
+  () => {
+    rootManage.value = false
+    state.datasourceTree = []
+    originResourceTree.value = []
+    rawDatasourceList.value = []
+    Object.assign(nodeInfo, cloneDeep(defaultInfo))
+    columns.value = []
+    tabData.value = []
+    showRecord.value = false
+    recordData.value = []
+  }
+)
+watch(
+  () => permissionStore.getIsAddRouters,
+  ready => {
+    if (ready && mounted.value) listDs()
+  }
+)
 const createDatasource = (data?: Tree) => {
   datasourceEditor.value.init(null, data?.id, null, isSupportSetKey.value)
 }
@@ -924,60 +951,37 @@ const operation = (cmd: string, data: Tree, nodeType: string) => {
       delete options.tip
     }
 
-    if (nodeType !== 'folder') {
-      perDeleteDatasource(data.id).then(res => {
-        if (res === true) {
-          const onClick = () => {
-            relationChartRef.value.getChartData({
-              queryType: 'datasource',
-              num: data.id,
-              label: data.name
-            })
-          }
-
-          ElMessageBox.confirm('', {
-            confirmButtonType: 'danger',
-            type: 'warning',
-            autofocus: false,
-            confirmButtonText: t('common.sure'),
-            showClose: false,
-            dangerouslyUseHTMLString: true,
-            message: h('div', null, [
-              h('p', { style: 'margin-bottom: 8px;' }, t('datasource.this_data_source')),
-              h('p', { class: 'tip' }, t('data_source.confirm_to_delete')),
-              h(
-                ElButton,
-                { text: true, onClick: onClick, style: 'margin-left: -4px;' },
-                t('data_source.view_blood_relationship')
-              )
-            ])
-          }).then(() => {
-            deleteById({ id: data.id as number, rootOrgNode: !!data.orgRoot }).then(() => {
-              if (data.id === nodeInfo.id) {
-                Object.assign(nodeInfo, cloneDeep(defaultInfo))
-              }
-              listDs()
-              ElMessage.success(t('dataset.delete_success'))
-            })
-          })
-        } else {
-          ElMessageBox.confirm(
-            t('datasource.this_data_source'),
-            options as ElMessageBoxOptions
-          ).then(() => {
-            deleteById({ id: data.id as number, rootOrgNode: !!data.orgRoot }).then(() => {
-              if (data.id === nodeInfo.id) {
-                Object.assign(nodeInfo, cloneDeep(defaultInfo))
-              }
-              listDs()
-              ElMessage.success(t('dataset.delete_success'))
-            })
+    perDeleteDatasource(data.id).then(res => {
+      if (res === true) {
+        const onClick = () => {
+          relationChartRef.value.getChartData({
+            queryType: 'datasource',
+            num: data.id,
+            label: data.name
           })
         }
-      })
-    } else {
-      ElMessageBox.confirm(t('data_set.delete_this_folder'), options as ElMessageBoxOptions).then(
-        () => {
+
+        ElMessageBox.alert('', {
+          confirmButtonType: 'primary',
+          type: 'warning',
+          autofocus: false,
+          confirmButtonText: t('common.sure'),
+          showClose: false,
+          dangerouslyUseHTMLString: true,
+          message: h('div', null, [
+            h('p', { style: 'margin-bottom: 8px;' }, t('datasource.this_data_source')),
+            h(
+              ElButton,
+              { text: true, onClick: onClick, style: 'margin-left: -4px;' },
+              t('data_source.view_blood_relationship')
+            )
+          ])
+        }).catch(() => undefined)
+      } else {
+        ElMessageBox.confirm(
+          t(nodeType === 'folder' ? 'data_set.delete_this_folder' : 'datasource.this_data_source'),
+          options as ElMessageBoxOptions
+        ).then(() => {
           deleteById({ id: data.id as number, rootOrgNode: !!data.orgRoot }).then(() => {
             if (data.id === nodeInfo.id) {
               Object.assign(nodeInfo, cloneDeep(defaultInfo))
@@ -985,9 +989,9 @@ const operation = (cmd: string, data: Tree, nodeType: string) => {
             listDs()
             ElMessage.success(t('dataset.delete_success'))
           })
-        }
-      )
-    }
+        })
+      }
+    })
   } else {
     creatDsFolder.value.createInit(nodeType, data, cmd)
   }
@@ -1844,7 +1848,6 @@ const getMenuList = (val: boolean, data?: any) => {
                 </template>
 
                 <!--    数据填报      -->
-                <DatasourceDataFillingInfo v-if="appStore.getXpackValid" :nodeInfo="nodeInfo" />
               </template>
               <template v-if="['es'].includes(nodeInfo.type) && nodeInfo.weight >= 7">
                 <el-row :gutter="24">

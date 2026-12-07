@@ -83,6 +83,13 @@ public class EnterpriseBootstrap implements ApplicationRunner {
             memberships.ensureBootstrapMembership(admin.getId(), root.getId(), systemAdmin.getId());
             memberships.ensureBootstrapMembership(admin.getId(), root.getId(), memberships.orgAdminRole(root.getId()).getId());
             memberships.ensureBootstrapMembership(admin.getId(), root.getId(), memberships.defaultRole(root.getId()).getId());
+        } else {
+            // Restore a missing binding only for the reserved bootstrap account, not
+            // for an arbitrary user named admin. Never reset credentials or unlock it.
+            users.findById(EnterpriseConstants.BOOTSTRAP_ADMIN_USER_ID)
+                    .filter(admin -> "admin".equals(admin.getAccount()))
+                    .ifPresent(admin -> memberships.ensureBootstrapMembership(
+                            admin.getId(), root.getId(), systemAdmin.getId()));
         }
     }
 

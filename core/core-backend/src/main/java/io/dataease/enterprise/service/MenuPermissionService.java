@@ -15,13 +15,13 @@ public class MenuPermissionService {
 
     public boolean canRead(Long menuId){
         if(menuId==null||io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(menuId))return false;
-        EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.get();
+        EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.verifiedActor();
         return identity!=null&&(identity.systemAdmin()||authorization.check(new BusiPerCheckDTO(menuId,BusiResourceEnum.MENU,AuthEnum.READ)));
     }
 
     public List<CoreMenu> filterVisible(List<CoreMenu> menus){
         menus=menus.stream().filter(m->!io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(m.getId())).toList();
-        EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.get();
+        EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.verifiedActor();
         if(identity==null)return List.of();
         if(identity.systemAdmin())return menus;
         Map<Long,CoreMenu> byId=new HashMap<>();

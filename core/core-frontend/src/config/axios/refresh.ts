@@ -1,5 +1,6 @@
 import { useCache } from '@/hooks/web/useCache'
 import { refreshApi } from '@/api/login'
+import { onPolicyTokenRotated } from './policyRuntime'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useRequestStoreWithOut } from '@/store/modules/request'
 
@@ -9,20 +10,13 @@ const userStore = useUserStoreWithOut()
 const requestStore = useRequestStoreWithOut()
 const refreshUrl = '/login/refresh'
 
-const expConstants = 10000
-
-const expTimeConstants = 90000
+// Refresh near actual expiry, not every 90 seconds. Rotation invalidates
+// the previous session and must not interrupt in-flight chart queries.
+const expConstants = 60000
 
 const isExpired = () => {
-  const exp = wsCache.get('user.exp')
-  if (!exp) {
-    return false
-  }
-  const time = wsCache.get('user.time')
-  if (!time) {
-    return exp - Date.now() < expConstants
-  }
-  return Date.now() - time > expTimeConstants
+  const exp = Number(wsCache.get('user.exp'))
+  return Number.isFinite(exp) && exp > 0 && exp - Date.now() < expConstants
 }
 
 const takeCachedRequests = () => {
@@ -117,7 +111,8 @@ export const configHandler = config => {
               return
             }
             if (res?.data?.token) {
-              userStore.setToken(res.data.token)
+              userStore.setToken(res.data.token, true)
+              onPolicyTokenRotated(flight.token, res.data.token)
               userStore.setExp(res.data.exp)
               userStore.setTime(Date.now())
               config.headers['X-DE-TOKEN'] = res.data.token

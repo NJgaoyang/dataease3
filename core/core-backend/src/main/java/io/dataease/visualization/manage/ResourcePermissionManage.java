@@ -55,7 +55,7 @@ public class ResourcePermissionManage {
     }
 
     private static boolean isParams(String paramId) {
-        if (Arrays.asList("sysParams.userId", "sysParams.userEmail", "sysParams.userName", "sysParams.orgName").contains(paramId)) {
+        if (Arrays.asList("sysParams.userId", "sysParams.userEmail", "sysParams.userName", "sysParams.userPhone", "sysParams.orgName", "sysParams.systemAdmin").contains(paramId)) {
             return true;
         }
         boolean isLong = false;

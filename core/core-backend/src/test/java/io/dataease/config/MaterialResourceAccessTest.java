@@ -19,6 +19,8 @@ import io.dataease.result.ResultCode;
 import io.dataease.share.dao.auto.entity.XpackShare;
 import io.dataease.share.dao.auto.mapper.XpackShareRepository;
 import io.dataease.share.manage.LinkTokenValidationManage;
+import io.dataease.share.manage.ShareAuthorizationManage;
+import io.dataease.enterprise.service.ResourceAuthorizationService;
 import io.dataease.share.manage.ShareVisitorPermissionManage;
 import io.dataease.utils.CommonBeanFactory;
 import io.dataease.utils.ServletUtils;
@@ -254,7 +256,14 @@ class MaterialResourceAccessTest {
         when(shares.findById(301L)).thenReturn(Optional.of(share));
         var permissions = new ShareVisitorPermissionManage();
         ReflectionTestUtils.setField(permissions, "repository", shares);
-        when(auth.queryAuth(101L)).thenReturn(new PermissionValVO(9, 0));
+        var shareAuthorization = mock(ShareAuthorizationManage.class);
+        var authorization = mock(ResourceAuthorizationService.class);
+        ReflectionTestUtils.setField(permissions, "shareAuthorization", shareAuthorization);
+        ReflectionTestUtils.setField(permissions, "visualizations", resources);
+        ReflectionTestUtils.setField(permissions, "authorization", authorization);
+        when(shareAuthorization.requireValidShare(share)).thenReturn(10L);
+        when(authorization.permissionFor(11L, 10L, 101L, BusiResourceEnum.PANEL))
+                .thenReturn(new PermissionValVO(9, 0));
         var context = resourceContext(101L, "core");
         V3UserUtil.setLink(new LinkIdentity(301L, 11L, 101L, 10L));
 
@@ -269,7 +278,11 @@ class MaterialResourceAccessTest {
             published.setDeleteFlag(true);
             assertThrows(DEException.class, () -> access.authorize(context, false));
             published.setDeleteFlag(false);
-            when(auth.queryAuth(101L)).thenReturn(new PermissionValVO(0, 0));
+            doThrow(permissionDenied()).when(shareAuthorization).requireValidShare(share);
+            assertThrows(DEException.class, () -> access.authorize(context, false));
+            doReturn(10L).when(shareAuthorization).requireValidShare(share);
+            when(authorization.permissionFor(11L, 10L, 101L, BusiResourceEnum.PANEL))
+                    .thenReturn(new PermissionValVO(0, 0));
             assertThrows(DEException.class, () -> access.authorize(context, false));
         }
         verify(auth, never()).checkAuth(any());

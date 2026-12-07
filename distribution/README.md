@@ -10,6 +10,10 @@
 
 ## 运行目录
 
+内置 JDBC 驱动仅从启动进程的 `lib/*` classpath 加载；不再扫描自定义驱动目录或创建同步插件类加载器。同步 SDK 保留必要兼容签名，不允许注册外部同步插件。Excel 报表文件默认位于 `data/report/`。H2 默认本地数据库路径同样相对于安装目录。
+
+独立发行包默认以 `DATAEASE_HOME`（启动脚本所在安装目录）为根。静态素材、字体、地图、外观、国际化、Excel、导出及缓存均默认写入 `data/`，分享密钥位于 `conf/`。运行目录配置使用 Spring 实际加载的 `conf/application.yml`，不再读取旧安装目录的第二份 YAML。相对路径以安装目录解析；显式指定的绝对路径仍由运维负责。升级时先停止服务并备份旧目录；如之前有旧目录中的静态素材等持久化数据，检查后复制到新安装目录的对应子目录，勿覆盖现有文件或重新生成加密密钥。程序不会自动删除或移动旧目录。
+
 ```text
 dataease-<version>/
 ├── bin/         # start/stop/restart/status/check-env
@@ -24,8 +28,11 @@ dataease-<version>/
 └── VERSION
 ```
 
-最终包不包含独立 `drivers/`、`run/`、`runtime/` 目录。仓库源码中的 JDBC
-驱动会在打包阶段统一复制到 `lib/`。
+最终包不包含独立 `drivers/`、`run/`、`runtime/` 目录。本地源码根目录 `drivers/` 提供 11 个原内置厂商 JDBC JAR，打包时复制至 `lib/`；MySQL、H2、SQLite 仍由 Maven 提供。
+
+`package.sh` 在构建前检查本地 `drivers/` 中的 11 个指定文件（文件名见脚本），不从 GitHub 或 Maven 下载这些厂商连接器，也不自动恢复文件。组装时优先使用本地文件，记录 `licenses/builtin-drivers.sha256`，并检查最终 lib classpath 的全部 14 个驱动类；失败不发布。请遵守厂商许可。
+
+驱动版本以本地恢复的原始 JAR 为准；MySQL、H2、SQLite 保留 Maven 依赖以满足应用运行和原目录未包含的驱动。仍需本地验证 Java 21 类加载与真实连接。
 
 ## 运行前提
 
@@ -51,15 +58,19 @@ jdbc:mysql://127.0.0.1:3306/dataease3
 推荐通过环境变量提供连接信息：
 
 ```bash
-export DATAEASE_DB_URL='jdbc:mysql://10.0.0.10:3306/dataease3?...'
+export DATAEASE_DB_URL='jdbc:mysql://db.example.internal:3306/dataease3?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/opt/dataease/conf/mysql-truststore.p12&trustCertificateKeyStoreType=PKCS12'
 export DATAEASE_DB_USER='dataease'
 export DATAEASE_DB_PASSWORD='change-me'
 ```
+
+账号和密码必须显式设置，不能使用 root 或模板口令作为默认值。默认本机 URL 要求 TLS；远程数据库使用 VERIFY_IDENTITY 并预先配置受信任的 CA/证书及信任库凭据。使用专属数据库账号，将权限限制在 dataease3；初始化及升级需要该库的建表、索引、修改表及种子数据权限，日常运行仅授予实际使用的数据读写权限（若启动检查发现需要迁移，先由维护账号执行升级）。不授予全局管理员权限。
 
 也可以直接修改 `conf/application.yml`。业务 StarRocks 等数据源继续通过 DataEase
 页面配置，不写死在发行配置中。
 
 ## 首次启动
+
+一次 `bash package.sh` 即可生成正式 TAR，不需要数据库连接、数据库基线或候选包。解压到独立安装目录，预先创建空的 MySQL 8 数据库并配置专用账号（应用不会自动创建数据库本身），再执行：
 
 ```bash
 ./bin/check-env.sh
@@ -71,12 +82,11 @@ export DATAEASE_DB_PASSWORD='change-me'
 
 - `jwt-secret`：会话签名主密钥
 - `encryption-secret`：业务敏感配置加密主密钥（独立备份；旧部署首次升级沿用旧加密密钥，不要直接替换）
-- `initial-user-password`：新用户/密码重置的一次性初始密码
 
 文件权限会尽量设置为 `0600`。第一次初始化空库时会创建 `admin` 管理员，默认初始密码为
 `DataEase@123456`（与 DataEase V3 社区版一致），首次登录必须修改密码。可在首次初始化前通过
 `DATAEASE_BOOTSTRAP_ADMIN_PASSWORD` 覆盖默认值。请在受控网络完成首次登录并立即修改密码。
-`conf/initial-user-password` 仅用于新建普通用户及管理员执行的密码重置，不再作为新库管理员的默认密码。
+普通用户创建、批量导入及重置时独立生成随机临时凭据，仅在本次操作响应中返回；有效期 24 小时，首次成功认证后只允许该受限会话在 15 分钟内改密，不能再次登录。管理员需通过受控渠道交付，不在日志或服务器文件保存明文。升级后，仍未完成首次改密的旧普通账号须重新签发凭据；已完成改密的账户不受影响。旧的 `conf/initial-user-password` 不再读取，确认完成升级后由运维清理。
 已有数据库中的管理员密码不随安装包更新或服务重启而覆盖。
 
 不要把上述密钥文件提交到 Git，也不要在多台独立实例之间随意复制 JWT 密钥，除非这些
@@ -135,7 +145,7 @@ target/
 
 ### 可复现构建及本地验证
 
-首次生成依赖锁：在仓库根目录执行 `bash scripts/generate-frontend-locks.sh`，审核并提交两个 package-lock.json。锁文件缺失时 package.sh 默认先生成缺失锁，再通过 npm ci 安装；设置 DATAEASE_REQUIRE_LOCKS=1 可禁止临时解析依赖。已存在的锁文件不会被自动改写。注意本轮仅提交生成工具及构建逻辑，尚未实际解析依赖生成锁文件。
+首次生成依赖锁：在仓库根目录执行 `bash scripts/generate-frontend-locks.sh`，审核并提交两个 package-lock.json。生产打包要求两个锁文件均已存在且与依赖清单一致；缺失时 package.sh 会直接失败，不在打包过程中临时解析依赖。生成或更新依赖锁后必须提交审核过的锁文件，以便其他构建机器复现相同依赖。
 
 完整生命周期验证仍需在独立 MySQL 8 测试库与 StarRocks 只读测试环境中进行，包括首次安装、登录、权限隔离、查询及导出、重启与数据库断开恢复。不要使用生产库进行破坏性测试。
 
@@ -201,7 +211,7 @@ StarRocks 视图血缘补充 information_schema.materialized_views 查询（绑�
 
 会话刷新由数据库条件更新原子消费原会话，账号修改及密码变更使用用户行锁；分享访问禁止行列权限管理控制器，权限心跳失败后阻止展示旧数据但不自动无限刷新。StarRocks SQL 输出字段血缘支持跨库/跨 Catalog 元数据，使用绑定数据库/表名和严格限定的 Catalog，列索引指纹含当前 Catalog/数据库。尚需真实集群验证。
 
-package.sh 持构建锁，使用临时发行目录生成完整运行库清单、校验文件及压缩包；仅在准备成功后发布，打包不会删除旧运行中的发行目录。构建完成后仍应检查 archive SHA-256 并在空 MySQL 8 测试库启动。前端依赖锁仍需要实际 npm 解析，MySQL DDL 基线仍需成功启动生成。没有执行远程 CI。
+package.sh 持构建锁，使用临时发行目录生成完整运行库清单、校验文件及压缩包；仅在准备成功后发布，打包不会删除旧运行中的发行目录。构建完成后仍应检查 archive SHA-256 并在空 MySQL 8 测试库启动。缺失的前端锁在打包时自动解析；MySQL DDL 在首次启动空库时生成，与打包解耦。没有执行远程 CI。
 
 ### 递归、参数及控制依赖血缘
 
@@ -219,7 +229,7 @@ package.sh 持构建锁，使用临时发行目录生成完整运行库清单、
 
 ### 本地交付检查（不触发 GitHub Actions）
 
-`bash scripts/generate-frontend-locks.sh --check` 离线核对两个真实锁文件与 package.json；`bash scripts/verify-standalone-source.sh --release` 要求两个锁文件及审核后的 MySQL 基线均存在且已经提交。普通 `package.sh` 保留空库首次生成基线的流程，并在安装依赖前执行静态检查。正式基线必须使用真实 Java/Hibernate/MySQL 8 生成并在第二个空库验证，不能手写占位文件。`--release` 只是输入门禁，不等于测试通过。
+正常构建只执行 `bash package.sh`。构建读取本地 drivers/ 并自动准备缺失的前端锁文件，执行 `bash scripts/verify-standalone-source.sh --release` 检查源码和前端锁；驱动由本地输入检查及最终类加载检查验证，JAR 不需要提交 Git。没有 SQL 升级脚本时，`conf/schema/baseline.sql` 是可选的：首次启动空库由当前 JPA 元数据自动创建表并生成诊断用 DDL。若将来加入版本化 SQL 升级脚本，必须提供与其匹配的经审核的升级前基线，以保证空库可重放；这属于版本维护工作，不是每次构建的操作。发行包仍需实际首次启动、重启及业务回归验收。
 
 本轮补齐动态条件的限定 AND/OR 组合、XLSX 整行整列与共享公式平移、会话撤销入口实时复核，及旧外部身份映射超长索引修复。旧外部身份表不再提供绑定能力；兼容实体暂留，移除原 utf8mb4 下可能超过 InnoDB 长度上限的联合索引定义，已有库不执行删索引。首次空库初始化显式启用 JPA create-only 语义和脚本生成，正常启动清除继承的 JPA schema-generation 操作，强制 validate；基线文件仅在已创建元数据库后原子发布。实际 DDL、依赖锁和运行结果仍须在本地环境验证。
 
@@ -230,3 +240,5 @@ package.sh 持构建锁，使用临时发行目录生成完整运行库清单、
 源码收尾：公开资源目录同步不允许认领未登记 ID；分享访客只允许必要能力信息和策略心跳，不访问管理及血缘控制器；行列权限候选主体要求数据集 AUTH。PC/移动端采用本地账号、强制改密及 MFA，不再执行外部认证跳转。SAML 配置 DTO 删除不参与 JSON 序列化的外部协议运行时字段，移除 OpenSAML 直接依赖；原协议中性兼容契约保留。删除已经失效的 Redis 专项回归及启动入口，保留 Ehcache、AI 本地准入回归。完整构建前须执行全仓引用扫描；本轮未运行编译、打包和测试。
 
 本次源码收尾删除最后一组外部身份绑定 JPA 实体和 Repository，新库不再创建 core_user_identity；不执行历史库删表。源码审查边界、权限验证矩阵及本地交付步骤见 SOURCE-CLOSEOUT.md。原社区兼容契约和未经实际依赖图确认的版本管理项不盲目删除。没有执行任何编译、测试、打包或远程 CI。
+
+电子表格补齐独立社区持久化：创建文件夹和工作簿、草稿保存、发布快照、取消发布、恢复到发布版本、组织内资源树、移动/重命名/递归删除及外部参数配置均使用新建的 community_spreadsheet 元数据表与独立内容表；所有读取/写入经过资源授权，草稿不会通过预览接口返回。当前提交不包含商业电子表格后端源码，也不能据此认定实时明细表和透视表查询已经实现。

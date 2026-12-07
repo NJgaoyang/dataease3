@@ -73,6 +73,9 @@ public class CoreExportTask {
     @Column(name = "security_revision")
     private Long securityRevision;
 
+    @Column(name = "session_family", length = 64)
+    private String sessionFamily;
+
     @NotNull
     @Column(name = "params", nullable = false, length = 16777216)
     private String params;

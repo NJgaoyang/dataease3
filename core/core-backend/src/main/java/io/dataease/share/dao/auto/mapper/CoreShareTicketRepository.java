@@ -11,6 +11,10 @@ import java.util.List;
 
 public interface CoreShareTicketRepository extends JpaRepository<CoreShareTicket, Long>, JpaSpecificationExecutor<CoreShareTicket> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select t from CoreShareTicket t where t.ticket = :ticket")
+    java.util.Optional<CoreShareTicket> findForActivation(@org.springframework.data.repository.query.Param("ticket") String ticket);
+
     @Transactional
     default void deleteByUuid(String uuid) {
         Specification<CoreShareTicket> spec = (root, query, cb) ->

@@ -1,16 +1,149 @@
+import { useCache } from '@/hooks/web/useCache'
+
 // Shared by mounted built-in chart runtimes, not by persisted draft data.
 const listeners = new Set<() => void>()
 let revision: string | undefined
+let broadRevision: string | undefined
+let unscoped = false
+const datasets = new Map<string, string>()
+
+const validRevision = (value: unknown): value is string =>
+  typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
+const older = (a: string, b: string) => a.length < b.length || (a.length === b.length && a < b)
+const heartbeatPath = '/community/query-policy/'
 let blocked = false
 let timer: ReturnType<typeof setInterval> | undefined
 let pendingGeneration: number | undefined
 let generation = 0
 
-export const policyRuntimeBlocked = () => blocked
+let suspended = false
+let suspendedIdentity: unknown[] | undefined
+let runtimeIdentity: unknown[] | undefined
+let notice: HTMLDivElement | undefined
+let noticeMessage: HTMLParagraphElement | undefined
+let retryButton: HTMLButtonElement | undefined
+let hiddenObserver: MutationObserver | undefined
+const hidden = new Map<HTMLElement | SVGElement, { display: string; inert?: boolean }>()
 
-const invalidate = (autoReload = true) => {
+const identity = () => {
+  const { wsCache } = useCache()
+  return [wsCache.get('user.uid'), wsCache.get('user.oid'), wsCache.get('user.token')]
+}
+const sameIdentity = (before: unknown[] | undefined, current = identity()) =>
+  !!before && !!before[2] && before.every((value, index) => value === current[index])
+
+// Only the successful, owned refresh flight may advance the tracked credential.
+// A new login, organization switch or token from another tab is not a refresh.
+export const onPolicyTokenRotated = (previous: string, next: string) => {
+  const current = identity()
+  const advance = (tracked: unknown[] | undefined) =>
+    tracked?.[2] === previous &&
+    current[2] === next &&
+    tracked[0] === current[0] &&
+    tracked[1] === current[1]
+      ? current
+      : tracked
+  runtimeIdentity = advance(runtimeIdentity)
+  suspendedIdentity = advance(suspendedIdentity)
+}
+
+export const policyRuntimeBlocked = () => blocked || suspended
+export const hasPolicyRuntime = () => listeners.size > 0
+
+const hideRenderedData = () => {
+  if (!document.body || notice) return
+  const body = document.body
+  const cover = document.createElement('div')
+  notice = cover
+  cover.style.cssText =
+    'position:fixed;inset:0;z-index:2147483647;background:#f5f7fa;color:#303133;display:grid;place-items:center;visibility:visible;pointer-events:auto;font-family:inherit'
+  const panel = document.createElement('div')
+  panel.style.cssText =
+    'box-sizing:border-box;width:min(460px,calc(100vw - 32px));padding:32px;background:#fff;border:1px solid #e4e7ed;border-radius:12px;box-shadow:0 8px 32px #172b4d12;text-align:left'
+  const title = document.createElement('h2')
+  title.textContent = '权限与会话验证'
+  title.style.cssText = 'font-size:18px;font-weight:600;margin:0 0 12px'
+  noticeMessage = document.createElement('p')
+  noticeMessage.setAttribute('role', 'status')
+  noticeMessage.style.cssText = 'font-size:14px;line-height:1.7;color:#606266;margin:0 0 24px'
+  const actions = document.createElement('div')
+  actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px'
+  const buttonStyle =
+    'padding:9px 16px;border:1px solid #dcdfe6;border-radius:6px;font-size:14px;cursor:pointer'
+  retryButton = document.createElement('button')
+  retryButton.textContent = '立即重试'
+  retryButton.style.cssText = buttonStyle + ';background:#fff;color:#303133'
+  retryButton.onclick = () => void poll()
+  const reload = document.createElement('button')
+  reload.textContent = '保存草稿并重新验证'
+  reload.style.cssText = buttonStyle + ';background:#3370ff;border-color:#3370ff;color:#fff'
+  reload.onclick = async () => {
+    reload.disabled = true
+    try {
+      const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+      if (!(await preserveEditorDraft())) {
+        if (noticeMessage)
+          noticeMessage.textContent = '本地草稿尚未写入成功，请重试，当前编辑内容仍保留在内存中。'
+        return
+      }
+      window.location.reload()
+    } finally {
+      reload.disabled = false
+    }
+  }
+  actions.append(retryButton, reload)
+  panel.append(title, noticeMessage, actions)
+  cover.append(panel)
+  const conceal = () => {
+    for (const child of Array.from(body.children)) {
+      if (child === cover || !(child instanceof HTMLElement || child instanceof SVGElement))
+        continue
+      if (!hidden.has(child)) {
+        hidden.set(child, {
+          display: child.style.display,
+          inert: child instanceof HTMLElement ? child.inert : undefined
+        })
+      }
+      child.style.display = 'none'
+      if (child instanceof HTMLElement) child.inert = true
+    }
+  }
+  conceal()
+  body.append(cover)
+  hiddenObserver = new MutationObserver(conceal)
+  hiddenObserver.observe(body, { childList: true })
+}
+
+const resumeEditor = () => {
+  if (blocked || !suspended) return
+  hiddenObserver?.disconnect()
+  hiddenObserver = undefined
+  hidden.forEach((state, child) => {
+    child.style.display = state.display
+    if (child instanceof HTMLElement && state.inert !== undefined) child.inert = state.inert
+  })
+  hidden.clear()
+  notice?.remove()
+  notice = undefined
+  noticeMessage = undefined
+  retryButton = undefined
+  suspended = false
+  suspendedIdentity = undefined
+}
+
+const checkpoint = () => {
+  void import('@/utils/preserveEditorDraft')
+    .then(({ preserveEditorDraft }) => preserveEditorDraft())
+    .catch(() => {
+      // Explicit recovery retries draft persistence before any navigation.
+    })
+}
+
+const invalidate = (reason = 'unknown') => {
   if (blocked) return
   blocked = true
+  console.warn('[DataEase policy] verification blocked:', reason)
+  suspended = false
   for (const clear of listeners) {
     try {
       clear()
@@ -18,64 +151,171 @@ const invalidate = (autoReload = true) => {
       /* one chart must not prevent clearing the others */
     }
   }
-  // Hide rendered data before navigating, including legacy DOM or canvas snapshots.
-  // A canceled beforeunload must not reveal the previously authorized data again.
-  const body = document.body
-  if (body) {
-    for (const child of Array.from(body.children)) {
-      if (child instanceof HTMLElement || child instanceof SVGElement) child.style.display = 'none'
-      if (child instanceof HTMLElement) child.inert = true
-    }
-    const notice = document.createElement('div')
-    notice.style.cssText =
-      'position:fixed;inset:0;z-index:2147483647;background:white;color:#303133;display:grid;place-content:center;text-align:center;visibility:visible;pointer-events:auto'
-    const message = document.createElement('p')
-    message.textContent = '数据访问权限或登录会话已变化，请刷新页面重新验证。'
-    const reload = document.createElement('button')
-    reload.textContent = '刷新页面'
-    reload.onclick = () => window.location.reload()
-    notice.append(message, reload)
-    body.append(notice)
-  }
-  // Network failures may persist across reloads. Keep the blocking notice and
-  // allow the user to retry explicitly instead of creating an automatic loop.
-  if (autoReload) window.location.reload()
+  hideRenderedData()
+  if (retryButton) retryButton.hidden = true
+  if (noticeMessage)
+    noticeMessage.textContent =
+      '权限或会话需要重新验证（' + reason + '）。编辑内容仍保留，确认草稿写入后可安全刷新。'
+  checkpoint()
 }
 
-export const observePolicyRevision = (value: string) => {
-  if (!listeners.size || blocked || !/^[0-9]+$/.test(value)) return
-  if (revision !== undefined && revision !== value) {
-    invalidate()
+// Failed verification is not evidence of a policy change. Hide old data and
+// reject in-flight responses until the SAME session and policy are verified.
+const suspendEditor = () => {
+  if (blocked || suspended) return
+  const current = identity()
+  // A missing initial heartbeat is not a permission change. Keep the data
+  // quarantined and retry instead of permanently blocking a healthy login.
+  if (!current[2] || (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity, current))) {
+    invalidate('会话身份变化')
     return
   }
+  suspendedIdentity = current
+  suspended = true
+  hideRenderedData()
+  if (noticeMessage)
+    noticeMessage.textContent =
+      '暂时无法验证权限，数据已隐藏。系统会自动重试；权限未变化时将原地恢复，无需刷新页面。'
+  checkpoint()
+}
+
+// Return false for obsolete responses; a delayed response must never reset a
+// newer observation or resurrect previously authorized data.
+export const observePolicyRevision = (value: string, scope?: string): boolean => {
+  if (policyRuntimeBlocked()) return false
+  if (!listeners.size || !validRevision(value)) return true
+  if (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity)) {
+    invalidate('会话身份变化')
+    return false
+  }
+  if (revision !== undefined && older(value, revision)) return false
+  if (scope) {
+    const [broad, encoded, ...extra] = scope.split(';')
+    const entries = encoded?.split(',').map(item => item.split(':')) || []
+    if (
+      !validRevision(broad) ||
+      extra.length ||
+      !entries.length ||
+      entries.some(
+        ([id, version, ...rest]) =>
+          !validRevision(id) || id === '0' || !validRevision(version) || rest.length
+      )
+    ) {
+      invalidate('权限范围格式异常')
+      return false
+    }
+    if (
+      (broadRevision !== undefined && broadRevision !== broad) ||
+      entries.some(([id, version]) => datasets.has(id) && datasets.get(id) !== version) ||
+      (unscoped && revision !== undefined && revision !== value)
+    ) {
+      invalidate('资源或数据集权限版本变化')
+      return false
+    }
+    broadRevision = broad
+    entries.forEach(([id, version]) => datasets.set(id, version))
+    if (datasets.size > 256) unscoped = true
+  } else {
+    // Unknown data dependencies (legacy APIs, links, previews) retain the global guard.
+    if ((unscoped || datasets.size > 0) && revision !== undefined && revision !== value) {
+      invalidate('全局安全版本变化')
+      return false
+    }
+    unscoped = true
+  }
   revision = value
+  return true
 }
 
 const poll = async () => {
   if (!listeners.size || pendingGeneration === generation || blocked) return
   const started = generation
+  const requestIdentity = identity()
+  let retryRotatedSession = false
   pendingGeneration = started
   try {
     const { service } = await import('./service')
     if (started !== generation || !listeners.size || blocked) return
-    const response = await service<{ data: { revision: string } }, { data: { revision: string } }>({
-      url: '/community/query-policy/revision',
-      method: 'get',
+    const ids = [...datasets.keys()]
+    const scoped = !unscoped && ids.length > 0 && ids.length <= 256
+    type Heartbeat = { revision: string; broad?: string; datasets?: Record<string, string> }
+    const response = await service<{ data: Heartbeat }, { data: Heartbeat }>({
+      url: heartbeatPath + (scoped ? 'scoped-revision' : 'revision'),
+      method: scoped ? 'post' : 'get',
+      ...(scoped ? { data: ids } : {}),
       timeout: 8000,
       handleErrorLocally: true
     })
-    if (started === generation && listeners.size) {
-      const value = response.data?.revision
-      if (typeof value !== 'string' || !/^[0-9]+$/.test(value))
-        throw new Error('Invalid policy revision')
-      observePolicyRevision(value)
+    if (started !== generation || !listeners.size || blocked) return
+    const value = response.data?.revision
+    if (!validRevision(value)) throw new Error('Invalid policy revision')
+    if (revision !== undefined && older(value, revision)) return
+    if (
+      (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity)) ||
+      (suspended && !sameIdentity(suspendedIdentity))
+    ) {
+      invalidate('会话身份变化')
+      return
+    }
+    if (!scoped && !unscoped && datasets.size > 0) {
+      // A chart response established a narrower baseline while the first
+      // global heartbeat was in flight; verify those scopes on the next poll.
+      return
+    }
+    if (scoped && !unscoped) {
+      const broad = response.data?.broad
+      const versions = response.data?.datasets
+      if (!validRevision(broad) || !versions || ids.some(id => !validRevision(versions[id])))
+        throw new Error('Invalid scoped policy revision')
+      if (broadRevision !== broad || ids.some(id => datasets.get(id) !== versions[id])) {
+        invalidate('心跳检测到资源或数据集权限变化')
+        return
+      }
+      // A scope added while the heartbeat was in flight was validated by its
+      // own response. Never replace or discard its observation here.
+      revision = value
+    } else if ((unscoped || datasets.size > 0) && revision !== undefined && revision !== value) {
+      // Only previously observed data can become stale. A heartbeat baseline alone
+      // must not block an empty/new chart editor when another user changes a resource.
+      invalidate('心跳检测到全局安全版本变化')
+    } else {
+      revision = value
+    }
+    if (suspended) resumeEditor()
+    // Let the navigation/menus consume the same authenticated heartbeat.
+    // Older servers without a broad version still work, but cannot share it.
+    if (!blocked && validRevision(response.data?.broad) && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('de-policy-heartbeat', { detail: response.data.broad }))
     }
   } catch (error) {
-    // This standalone distribution ships the heartbeat with the frontend.
-    // Even the first failed verification cannot establish authorization.
-    if (started === generation && listeners.size) invalidate(false)
+    if (started !== generation || !listeners.size || blocked) return
+    const current = identity()
+    // A heartbeat sent with a consumed token can be canceled by the response
+    // interceptor. A verified same-session rotation just needs a fresh poll.
+    if (
+      requestIdentity[2] &&
+      requestIdentity[2] !== current[2] &&
+      requestIdentity[0] === current[0] &&
+      requestIdentity[1] === current[1] &&
+      sameIdentity(runtimeIdentity, current)
+    ) {
+      retryRotatedSession = true
+    } else {
+      const failure = error as { httpStatus?: number; category?: string } | undefined
+      if (
+        failure?.httpStatus === 401 ||
+        failure?.httpStatus === 403 ||
+        failure?.category === 'UNAUTHENTICATED' ||
+        failure?.category === 'FORBIDDEN'
+      ) {
+        invalidate('服务端拒绝会话或权限验证')
+      } else {
+        suspendEditor()
+      }
+    }
   } finally {
     if (pendingGeneration === started) pendingGeneration = undefined
+    if (retryRotatedSession) void poll()
   }
 }
 
@@ -84,13 +324,14 @@ const onVisibility = () => {
 }
 // A restored browser history entry may contain data authorized before logout.
 const onPageShow = (event: PageTransitionEvent) => {
-  if (event.persisted && listeners.size) invalidate()
+  if (event.persisted && listeners.size) invalidate('浏览器恢复历史页面')
 }
 
 export const retainPolicyRuntime = (clear: () => void) => {
   listeners.add(clear)
   if (blocked) clear()
   if (listeners.size === 1) {
+    runtimeIdentity = identity()
     generation++
     timer = setInterval(() => {
       void poll()
@@ -103,8 +344,15 @@ export const retainPolicyRuntime = (clear: () => void) => {
   return () => {
     listeners.delete(clear)
     if (listeners.size) return
+    // Losing every runtime while data is quarantined cannot establish a
+    // trustworthy new baseline. Keep the fail-closed recovery screen.
+    if (suspended) invalidate('验证期间图表已卸载')
     generation++
     revision = undefined
+    runtimeIdentity = undefined
+    broadRevision = undefined
+    unscoped = false
+    datasets.clear()
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
     document.removeEventListener('visibilitychange', onVisibility)

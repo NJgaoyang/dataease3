@@ -30,8 +30,10 @@ public class TreeUtils {
             return treeModel;
         }).toList();
         List<TreeModel> modelResult = new ArrayList<>();
-        Map<Long, List<TreeModel>> childMap = modelList.stream().collect(Collectors.groupingBy(TreeModel::getPid));
-        List<Long> existedList = new ArrayList<>();
+        Map<Long, List<TreeModel>> childMap = modelList.stream()
+                .filter(node -> node.getPid() != null && !Objects.equals(node.getId(), node.getPid()))
+                .collect(Collectors.groupingBy(TreeModel::getPid));
+        Set<Long> existedList = new HashSet<>();
         modelList.forEach(po -> {
             List<TreeModel> children = null;
             if (CollectionUtils.isNotEmpty(children = childMap.get(po.getId()))) {
@@ -169,13 +171,11 @@ public class TreeUtils {
     public static List<BusiNodeVO> customSortVO(List<BusiNodeVO> list, String sortType) {
         Collator collator = Collator.getInstance(Locale.CHINA);
         if (StringUtils.equalsIgnoreCase(SortConstants.NAME_DESC, sortType)) {
-            Set<BusiNodeVO> poSet = new TreeSet<>(Comparator.comparing(BusiNodeVO::getName, collator));
-            poSet.addAll(list);
-            return poSet.stream().collect(Collectors.toList());
+            return list.stream().sorted(Comparator.comparing(BusiNodeVO::getName, collator)
+                    .thenComparing(BusiNodeVO::getId)).collect(Collectors.toList());
         } else if (StringUtils.equalsIgnoreCase(SortConstants.NAME_ASC, sortType)) {
-            Set<BusiNodeVO> poSet = new TreeSet<>(Comparator.comparing(BusiNodeVO::getName, collator).reversed());
-            poSet.addAll(list);
-            return poSet.stream().collect(Collectors.toList());
+            return list.stream().sorted(Comparator.comparing(BusiNodeVO::getName, collator).reversed()
+                    .thenComparing(BusiNodeVO::getId)).collect(Collectors.toList());
         } else if (StringUtils.equalsIgnoreCase(SortConstants.TIME_ASC, sortType)) {
             Collections.reverse(list);
             return list;

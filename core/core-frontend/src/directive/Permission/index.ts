@@ -1,30 +1,54 @@
+import { shallowRef, watchEffect, type DirectiveBinding, type ObjectDirective } from 'vue'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
+
 const interactiveStore = interactiveStoreWithOut()
 const flagArray = ['panel', 'screen', 'dataset', 'datasource']
+const instances = new WeakMap<HTMLElement, { update: (value: unknown) => void; stop: () => void }>()
 
-export const checkPermission = (el, binding) => {
-  const { value } = binding
-  if (!Array.isArray(value) || value.length === 0) {
-    el.parentNode?.removeChild(el)
-    return
-  }
-  const data = interactiveStore.getData
-  const permissionData = {}
-  flagArray.forEach((item, index) => {
-    permissionData[item] = data[index]
+export const allowsPermission = (value: unknown, data): boolean =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every(flag => {
+    const index = flagArray.indexOf(flag)
+    const item = index < 0 ? undefined : data[index]
+    return !!item?.menuAuth && !!item?.anyManage
   })
-  const needPermissions = value
-  // 满足指令中的每个权限才可放行 而不是 满足任意一个即可
-  const hasPermission = Array.from(needPermissions).every(needP => {
-    if (!flagArray.includes(needP)) return false
-    const result =
-      permissionData &&
-      permissionData[needP] &&
-      permissionData[needP]['menuAuth'] &&
-      permissionData[needP]['anyManage']
-    return result
-  })
-  if (!hasPermission) {
-    el.parentNode && el.parentNode.removeChild(el)
+
+export const checkPermission: ObjectDirective<HTMLElement> = {
+  mounted(el, binding: DirectiveBinding) {
+    const value = shallowRef(binding.value)
+    let original: { display: string; priority: string } | undefined
+    const restore = () => {
+      if (!original) return
+      el.style.setProperty('display', original.display, original.priority)
+      original = undefined
+    }
+    const stop = watchEffect(() => {
+      if (allowsPermission(value.value, interactiveStore.getData)) {
+        restore()
+      } else {
+        original ||= {
+          display: el.style.getPropertyValue('display'),
+          priority: el.style.getPropertyPriority('display')
+        }
+        el.style.setProperty('display', 'none', 'important')
+      }
+    })
+    instances.set(el, {
+      update: next => {
+        value.value = next
+      },
+      stop: () => {
+        stop()
+        restore()
+      }
+    })
+  },
+  updated(el, binding) {
+    instances.get(el)?.update(binding.value)
+  },
+  unmounted(el) {
+    instances.get(el)?.stop()
+    instances.delete(el)
   }
 }

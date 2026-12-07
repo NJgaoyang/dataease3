@@ -20,6 +20,7 @@ const setup = () => {
   }
   const context = { exports: {}, require: name => {
     if (name.includes('useCache')) return { useCache: () => ({ wsCache: { get: key => storage.get(key) } }) }
+    if (name === './policyRuntime') return { onPolicyTokenRotated: () => undefined }
     if (name.includes('api/login')) return { refreshApi: () => new Promise((resolve,reject) => calls.push({resolve,reject})) }
     if (name.includes('modules/user')) return { useUserStoreWithOut: () => userStore }
     if (name.includes('modules/request')) return { useRequestStoreWithOut: () => requestStore }

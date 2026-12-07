@@ -34,12 +34,19 @@ public class DataSourceInitStartListener implements ApplicationListener<Applicat
     @Resource
     private EngineManage engineManage;
     @Resource
+    private io.dataease.enterprise.init.DemoResourceBootstrap demoResourceBootstrap;
+    @Resource
     private SysParameterManage sysParameterManage;
 
     @Override
     public void onApplicationEvent(ApplicationReadyEvent applicationReadyEvent) {
         try {
             engineManage.initSimpleEngine();
+        } catch (Exception e) {
+            LogUtil.error(e);
+        }
+        try {
+            demoResourceBootstrap.reconcile();
         } catch (Exception e) {
             LogUtil.error(e);
         }

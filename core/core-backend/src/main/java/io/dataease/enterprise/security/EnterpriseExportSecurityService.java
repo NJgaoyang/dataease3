@@ -27,6 +27,8 @@ public class EnterpriseExportSecurityService {
     private final ResourceAuthorizationService authorization;
     @jakarta.annotation.Resource
     private DataPolicyRevision dataPolicyRevision;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.repository.UserSessionRepository sessions;
     private final io.dataease.chart.dao.auto.mapper.CoreChartViewRepository charts;
     private final io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository canvases;
 
@@ -39,10 +41,11 @@ public class EnterpriseExportSecurityService {
     }
 
     public void captureAndRequire(CoreExportTask task) {
-        Long uid=V3UserUtil.getUid();
-        V3BaseUser current=uid==null?null:V3UserUtil.getUser(uid);
-        Long oid=current==null?null:current.getOid();
-        if(uid==null||oid==null||V3UserUtil.getLink()!=null) throw access.forbidden();
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
+        Long uid = actor.userId();
+        Long oid = actor.organizationId();
+        if (uid == null || oid == null || V3UserUtil.getLink() != null
+                || V3UserUtil.getProxy().isProxy() || !actor.mfaVerified()) throw access.forbidden();
         task.setUserId(uid);
         task.setOrganizationId(oid);
         captureRevision(task,uid,oid);
@@ -56,6 +59,7 @@ public class EnterpriseExportSecurityService {
     }
 
     public void installAndRequire(CoreExportTask task) {
+        if (task == null || task.getUserId() == null) throw access.forbidden();
         Long uid=task.getUserId();
         UserEntity user=users.findById(uid).orElseThrow(SecurityException::new);
         if(!user.isEnabled()||user.isLocked()) throw new SecurityException("导出用户不可用");
@@ -78,16 +82,35 @@ public class EnterpriseExportSecurityService {
     }
 
     public void captureRevision(CoreExportTask task,Long uid,Long oid){
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
+        if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy() || !actor.mfaVerified()
+                || !java.util.Objects.equals(actor.userId(), uid) || !java.util.Objects.equals(actor.organizationId(), oid)
+                || !java.util.Objects.equals(task.getUserId(), uid) || !java.util.Objects.equals(task.getOrganizationId(), oid))
+            throw access.forbidden();
+        access.requireFreshActor(actor);
+        var session = sessions.findById(actor.sessionId()).orElseThrow(access::forbidden);
+        task.setSessionFamily(session.getSessionFamily() == null ? session.getId() : session.getSessionFamily());
         long before=dataPolicyRevision.current();
         require(task,uid,oid);
         if(before!=dataPolicyRevision.current())throw stale();
         task.setSecurityRevision(before);
     }
 
+    // Never reuse the caller's repeatable-read snapshot after a long export or ticket lookup.
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,
+            propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireSnapshot(CoreExportTask task,Long uid,Long oid){
         if(task==null||!DataPolicyRevision.matches(task.getSecurityRevision(),dataPolicyRevision.current()))throw stale();
+        requireActiveSession(task, uid, oid);
         require(task,uid,oid);
         if(!DataPolicyRevision.matches(task.getSecurityRevision(),dataPolicyRevision.current()))throw stale();
+    }
+
+    private void requireActiveSession(CoreExportTask task, Long uid, Long oid) {
+        if (!java.util.Objects.equals(task.getUserId(), uid) || !java.util.Objects.equals(task.getOrganizationId(), oid)
+                || uid == null || oid == null || StringUtils.isBlank(task.getSessionFamily())
+                || sessions.countActiveFamily(uid, oid, task.getSessionFamily(), System.currentTimeMillis()) == 0)
+            throw access.forbidden();
     }
 
     private RuntimeException stale(){
@@ -96,16 +119,20 @@ public class EnterpriseExportSecurityService {
     }
 
     public void require(CoreExportTask task, Long userId, Long organizationId) {
-        if(task==null||userId==null||organizationId==null)throw access.forbidden();
+        if(task==null||userId==null||organizationId==null
+                || !java.util.Objects.equals(task.getUserId(),userId)
+                || !java.util.Objects.equals(task.getOrganizationId(),organizationId))throw access.forbidden();
         UserEntity subject=users.findById(userId).orElseThrow(access::forbidden);
         if(!subject.isEnabled()||subject.isLocked())throw access.forbidden();
         access.requireOrganization(organizationId);
-        if(!access.isSystemAdmin(userId)&&!access.hasOrganization(userId,organizationId))throw access.forbidden();
+        boolean systemAdmin = access.isSystemAdmin(userId);
+        if(!systemAdmin&&!access.hasOrganization(userId,organizationId))throw access.forbidden();
         String type=StringUtils.defaultString(task.getExportFromType()).toLowerCase(Locale.ROOT);
         boolean allowed;
         switch(type){
             case "dataset" -> {
                 var request=JsonUtil.parseObject(task.getParams(),io.dataease.api.dataset.dto.DataSetExportRequest.class);
+                if(request!=null&&java.util.Objects.equals(task.getExportFrom(),request.getId()))authorization.requireExportDatasetScope(request.getId(),userId,organizationId);
                 allowed=request!=null&&java.util.Objects.equals(task.getExportFrom(),request.getId())
                     &&authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(task.getExportFrom(), BusiResourceEnum.DATASET, AuthEnum.EXPORT));
             }
@@ -121,18 +148,20 @@ public class EnterpriseExportSecurityService {
                         ||!java.util.Objects.equals(chart.getSceneId(),parseLong(request.getDvId()))
                         ||!java.util.Objects.equals(chart.getTableId(),request.getViewInfo().getTableId()))break;
                 var canvas=canvases.findById(chart.getSceneId()).orElse(null);
-                if(canvas==null||Boolean.TRUE.equals(canvas.getDeleteFlag())
+                if(canvas==null||Boolean.TRUE.equals(canvas.getDeleteFlag())||canvas.getStatus()==null||canvas.getStatus()==0
+                        ||canvas.getOrgId()==null||(!systemAdmin&&!java.util.Objects.equals(canvas.getOrgId(),organizationId))
                         ||!io.dataease.visualization.utils.VisualizationUtils.canvasViewIds(canvas.getComponentData()).contains(chartId))break;
                 BusiResourceEnum resourceType="dashboard".equals(canvas.getType())?BusiResourceEnum.PANEL:
                         "dataV".equals(canvas.getType())?BusiResourceEnum.SCREEN:null;
                 if(resourceType==null)break;
+                authorization.requireReferenceOrganization(resourceType,canvas.getId(),canvas.getOrgId());
+                authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,chart.getTableId(),canvas.getOrgId());
                 boolean detail="dataset".equalsIgnoreCase(request.getDownloadType());
                 AuthEnum required=detail?AuthEnum.EXPORT_DETAIL:AuthEnum.EXPORT_VIEW;
                 allowed=authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getSceneId(),resourceType,required))
                         &&authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getTableId(),BusiResourceEnum.DATASET,detail?AuthEnum.EXPORT:AuthEnum.READ));
             }
-            case "data_filling" -> allowed=authorization.checkFor(userId,organizationId,
-                    new BusiPerCheckDTO(task.getExportFrom(),BusiResourceEnum.DATA_FILLING,AuthEnum.EXPORT));
+            case "data_filling" -> allowed=false; // Retired feature, never authorize legacy artifacts.
             case "log" -> allowed=access.isSystemAdmin(userId)||access.isOrganizationAdmin(userId,organizationId);
             default -> allowed=false;
         }

@@ -19,7 +19,7 @@ import java.util.function.Supplier;
 /** Canonical saved-metadata graph. Scope describes what must be checked, never who is allowed. */
 @Service
 public class LineageGraphIndex {
-    private static final String VERSION="graph-v8";
+    private static final String VERSION="graph-v11-resource-only";
     private static final int MAX_JSON=8_000_000;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -85,7 +85,6 @@ public class LineageGraphIndex {
             if(!validScope(scope,dataset))return false;
             boolean scoped=switch(n.type()){
                 case "DATASET" -> n.id().equals("dataset:"+dataset)&&scope.type()==BusiResourceEnum.DATASET&&scope.permission()==AuthEnum.READ;
-                case "FIELD","CALCULATED_FIELD","GROUP_FIELD" -> n.id().startsWith("field:")&&scope.type()==BusiResourceEnum.DATASET&&scope.permission()==AuthEnum.AUTH;
                 case "DATASOURCE" -> n.id().equals("source:"+scope.resource())&&scope.type()==BusiResourceEnum.DATASOURCE;
                 case "TABLE","SQL_TABLE","EXCEL_SHEET" -> n.id().startsWith("table:"+scope.resource()+":")&&scope.type()==BusiResourceEnum.DATASOURCE;
                 case "SQL","INPUT" -> n.id().startsWith("input:")&&scope.type()==BusiResourceEnum.DATASOURCE;
@@ -100,7 +99,8 @@ public class LineageGraphIndex {
             if(!scoped)return false;
         }
         if(!ids.contains("dataset:"+dataset)||graph.scopes().size()!=ids.size())return false;
-        for(var edge:graph.edges())if(edge==null||!ids.contains(edge.source())||!ids.contains(edge.target())||edge.relation()==null)return false;
+        for(var edge:graph.edges())if(edge==null||!ids.contains(edge.source())||!ids.contains(edge.target())
+                ||edge.relation()==null||!Set.of("CONTAINS","INPUT","SQL_REFERENCE","USES_DATASET","CONTAINS_CHART").contains(edge.relation()))return false;
         for(var warning:graph.warnings())if(warning==null||warning.code()==null||!validScope(warning.scope(),dataset)
                 ||warning.visibleNode()!=null&&!ids.contains(warning.visibleNode()))return false;
         return true;
@@ -109,7 +109,7 @@ public class LineageGraphIndex {
     private static boolean validScope(Scope scope,long dataset){
         if(scope==null||scope.resource()<=0||scope.type()==null||scope.permission()==null)return false;
         return switch(scope.type()){
-            case DATASET -> scope.resource()==dataset&&(scope.permission()==AuthEnum.READ||scope.permission()==AuthEnum.AUTH);
+            case DATASET -> scope.resource()==dataset&&scope.permission()==AuthEnum.READ;
             case DATASOURCE -> scope.permission()==AuthEnum.READ;
             case PANEL,SCREEN -> scope.permission()==AuthEnum.READ||scope.permission()==AuthEnum.MANAGE;
             default -> false;
@@ -119,21 +119,6 @@ public class LineageGraphIndex {
     static LineageService.Graph visible(IndexedGraph graph,Predicate<Scope> allowed){
         Set<String> visible=new LinkedHashSet<>();
         for(var node:graph.nodes())if(allowed.test(graph.scopes().get(node.id())))visible.add(node.id());
-        // Field definitions may be visible only when *every* upstream input and
-        // derived field is visible; a missing origin must never disclose a label.
-        Map<String,List<String>> dependents=new HashMap<>();
-        for(var edge:graph.edges()){
-            if("FIELD_SOURCE".equals(edge.relation())||"FIELD_REFERENCE".equals(edge.relation())
-                    ||"FIELD_REFERENCE_PARTIAL".equals(edge.relation()))
-                dependents.computeIfAbsent(edge.source(),key->new ArrayList<>()).add(edge.target());
-        }
-        ArrayDeque<String> hidden=new ArrayDeque<>();
-        for(var node:graph.nodes())if(!visible.contains(node.id()))hidden.add(node.id());
-        // Each hidden node is queued at most once, independent of edge order.
-        while(!hidden.isEmpty()){
-            for(String target:dependents.getOrDefault(hidden.removeFirst(),List.of()))
-                if(visible.remove(target))hidden.addLast(target);
-        }
         return new LineageService.Graph(graph.nodes().stream().filter(n->visible.contains(n.id())).toList(),
                 graph.edges().stream().filter(e->visible.contains(e.source())&&visible.contains(e.target())).toList(),
                 graph.warnings().stream().filter(w->allowed.test(w.scope())&&(w.visibleNode()==null||visible.contains(w.visibleNode())))

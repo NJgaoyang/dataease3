@@ -147,17 +147,7 @@ defineExpose({
       </el-form-item>
 
       <el-form-item :label="$t('role.type')" prop="type">
-        <el-radio-group v-model="form.typeCode" :disabled="formType === 'modify'">
-          <el-radio v-if="formType === 'add' || form.typeCode === 0" :label="0">{{
-            t('role.average_role')
-          }}</el-radio>
-          <el-radio v-if="formType === 'add' || form.typeCode === 7" :label="7">{{
-            t('role.org_analyst')
-          }}</el-radio>
-          <el-radio v-if="formType === 'add' || form.typeCode === 9" :label="9">{{
-            t('role.org_admin')
-          }}</el-radio>
-        </el-radio-group>
+        <span>{{ form.typeCode === 9 ? t('role.org_admin') : t('role.custom_role') }}</span>
       </el-form-item>
 
       <!-- <el-form-item :label="$t('role.desc')" prop="desc">

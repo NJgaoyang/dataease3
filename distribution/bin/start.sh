@@ -6,7 +6,9 @@ set -euo pipefail
 source "$(dirname "$0")/dataease-env.sh"
 dataease_lifecycle_lock
 "$DATAEASE_HOME/bin/check-env.sh"
-mkdir -p "$DATAEASE_HOME/data"/{upload,excel,export,cache,temp} "$DATAEASE_HOME/conf"
+mkdir -p "$DATAEASE_HOME/data"/{upload,excel,export,cache,temp,font,static-resource,map,map-origin,geo,appearance,i18n/custom,i18n/front} "$DATAEASE_HOME/conf"
+# Relative third-party paths must also resolve inside the installation.
+cd "$DATAEASE_HOME"
 
 if [[ -z "${DATAEASE_VERSION:-}" && -r "$DATAEASE_HOME/VERSION" ]]; then
   export DATAEASE_VERSION="$(tr -d '\r\n' < "$DATAEASE_HOME/VERSION")"
@@ -43,7 +45,6 @@ if [[ -z "${DATAEASE_SECURITY_ENCRYPTION_SECRET:-}" && ! -s "$DATAEASE_HOME/conf
 fi
 secure_value DATAEASE_SECURITY_ENCRYPTION_SECRET "$DATAEASE_HOME/conf/encryption-secret" 64
 unset legacy_key
-secure_value DATAEASE_INITIAL_USER_PASSWORD "$DATAEASE_HOME/conf/initial-user-password" 16 "DE-A9-"
 # The community default applies only when the bootstrap administrator is first created.
 # New-user/reset credentials remain independent; existing database passwords are not changed.
 export DATAEASE_BOOTSTRAP_ADMIN_PASSWORD="${DATAEASE_BOOTSTRAP_ADMIN_PASSWORD:-DataEase@123456}"
@@ -69,6 +70,7 @@ rm -f "$DATAEASE_HOME/logs/dataease.ready"
 mapfile -t JVM_OPTS < <(grep -Ev '^\s*(#|$)' "$DATAEASE_HOME/conf/jvm.options")
 nohup "$JAVA_BIN" "${JVM_OPTS[@]}" \
   -Ddataease.home="$DATAEASE_HOME" \
+  -Djava.io.tmpdir="$DATAEASE_HOME/data/temp" \
   -Dspring.config.additional-location="file:$DATAEASE_HOME/conf/" \
   -Dspring.profiles.active=standalone \
   -cp "$DATAEASE_HOME/lib/*" \

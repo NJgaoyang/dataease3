@@ -11,6 +11,7 @@ import { useLinkStoreWithOut } from '@/store/modules/link'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useLoading } from '@/hooks/web/useLoading'
 import { h } from 'vue'
+import { captureAuthScope } from '@/utils/authSessionScope'
 
 const permissionStore = usePermissionStoreWithOut()
 const { wsCache } = useCache()
@@ -68,9 +69,11 @@ let xpackChecked = false
 let initPermissionPromise: Promise<void> | undefined
 // 会话代次：登出/登录失效时递增，使进行中的旧任务不再回写完成标志
 let initGeneration = 0
+let permissionScope: (() => boolean) | undefined
 
 const initializePermissionState = async (generation: number) => {
-  const isCurrent = () => generation === initGeneration
+  const scope = captureAuthScope()
+  const isCurrent = () => generation === initGeneration && scope()
   const roleRouters = (await getRoleRouters()) || []
   // 应用响应前校验会话：旧会话的响应不得覆盖新会话
   if (!isCurrent()) return
@@ -87,6 +90,10 @@ const initializePermissionState = async (generation: number) => {
 }
 
 const ensurePermissionInitialized = (): Promise<void> => {
+  if (!permissionScope?.()) {
+    invalidatePermissionInitialization()
+    permissionScope = captureAuthScope()
+  }
   if (permissionStore.getIsAddRouters) return Promise.resolve()
   if (initPermissionPromise) return initPermissionPromise
   const generation = initGeneration
@@ -109,8 +116,12 @@ const ensurePermissionInitialized = (): Promise<void> => {
 const invalidatePermissionInitialization = () => {
   initGeneration++
   initPermissionPromise = undefined
-  if (permissionStore.getIsAddRouters) permissionStore.setIsAddRouters(false)
+  permissionScope = undefined
+  permissionStore.clear()
+  interactiveStore.clear()
 }
+
+window.addEventListener('de-permission-invalidated', invalidatePermissionInitialization)
 
 router.beforeEach(async (to, _, next) => {
   if (to.path.startsWith('/de-link/')) {
@@ -137,9 +148,7 @@ router.beforeEach(async (to, _, next) => {
     if (to.path === '/login') {
       next({ path: '/index' })
     } else {
-      if (!permissionStore.getIsAddRouters) {
-        await ensurePermissionInitialized()
-      }
+      await ensurePermissionInitialized()
       next()
     }
   } else {

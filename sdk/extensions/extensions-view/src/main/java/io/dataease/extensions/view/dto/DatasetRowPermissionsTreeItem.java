@@ -34,6 +34,13 @@ public class DatasetRowPermissionsTreeItem implements Serializable {
     private String timeValue;// 'a'
     private List<String> enumValue;// ['a','b']
 
+    // Internal, server-resolved IN/NOT IN values; never accepted from API JSON.
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private List<String> resolvedPermissionValues;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private List<DatasetTableFieldDTO> trustedPolicyFields;
+
     private String timeType; // 时间细粒度
 
     private DatasetRowPermissionsTreeObj subTree;

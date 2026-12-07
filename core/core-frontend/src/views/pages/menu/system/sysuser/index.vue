@@ -11,6 +11,7 @@ import { Icon } from '@/components/icon-custom'
 import { FilterText, convertFilterText } from '@/components/filter-text'
 import DrawerMain from '@/components/drawer-main/src/DrawerMain.vue'
 import UserForm from '@/views/menu/system/sysuser/UserForm.vue'
+import { showTemporaryCredential } from '@/views/menu/system/sysuser/temporaryCredential'
 import { useI18n } from '@/hooks/web/useI18n'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
 import request from '@/config/axios'
@@ -19,7 +20,6 @@ import {
   userPageApi,
   userDelApi,
   batchDelApi,
-  defaultPwdApi,
   resetPwdApi,
   switchEnableApi,
   roleOptionForUserApi,
@@ -44,7 +44,6 @@ const userFormDialog = ref(null)
 const loading = ref(false)
 const queryLoading = ref(false)
 const multipleTableRef = ref(null)
-const defaultPwd = ref(null)
 interface FieldSort {
   field: string
   type: boolean
@@ -413,17 +412,11 @@ const batchDel = () => {
   })
 }
 
-const loadRestInfo = async () => {
-  if (defaultPwd.value) {
-    return
-  }
-  const res = await defaultPwdApi()
-  defaultPwd.value = res.data
-}
 const resetPwd = row => {
-  resetPwdApi(row.id).then(() => {
+  resetPwdApi(row.id).then(async res => {
     ElMessage.success(t('user.reset_success'))
     closeResetInfo(row)
+    await showTemporaryCredential(res.data, t, toClipboard)
     if (row.id === curUid.value) {
       logoutHandler()
     }
@@ -432,14 +425,6 @@ const resetPwd = row => {
 const closeResetInfo = row => {
   row.popoverRef?.hide()
   row.resetInfoShow = false
-}
-const copyPwd = async () => {
-  try {
-    await toClipboard(defaultPwd.value)
-    ElMessage.success(t('common.copy_success'))
-  } catch (e) {
-    ElMessage.warning(t('common.copy_unsupported'), e)
-  }
 }
 const rowCheckStatus = row => {
   return row.id !== curUid.value && row.id !== '1'
@@ -718,7 +703,6 @@ const unlockHandler = row => {
                       setPopoverRef(el, scope.row)
                     }
                   "
-                  @show="loadRestInfo"
                   :show-arrow="true"
                 >
                   <!-- <template #reference>
@@ -736,8 +720,7 @@ const unlockHandler = row => {
                       <span class="header-span">{{ t('user.reset_confirm') }}</span>
                     </div>
                     <div class="confirm-content">
-                      <span>{{ defaultPwd }}</span>
-                      <el-button text @click="copyPwd">{{ t('common.copy') }}</el-button>
+                      <span>{{ t('user.temporary_pwd_notice') }}</span>
                     </div>
                     <div v-if="scope.row.id === curUid" class="confirm-warning">
                       <span>{{ t('user.modify_cur_pwd') }}</span>

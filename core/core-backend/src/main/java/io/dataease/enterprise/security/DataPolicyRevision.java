@@ -13,10 +13,48 @@ public class DataPolicyRevision {
 
     @Transactional(propagation=Propagation.MANDATORY)
     public void bump(){
-        jdbc.update("""
-                INSERT INTO core_data_policy_revision(id,revision) VALUES(1,1)
-                ON DUPLICATE KEY UPDATE revision=revision+1
-                """);
+        increment(1L);
+        increment(0L);
+        increment(2L);
+    }
+
+    // Row 1 remains the global export/query generation. Row 0 covers changes whose
+    // impact cannot safely be narrowed; negative keys are dataset generations.
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void bumpDataset(Long datasetId){
+        if(datasetId==null||datasetId<=0)throw new IllegalArgumentException("Invalid dataset id");
+        increment(1L);
+        increment(-datasetId);
+        increment(2L);
+    }
+
+    /** Draft changes invalidate query/export artifacts, not the browser's authorization baseline. */
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void bumpBusiness(){
+        increment(1L);
+    }
+
+    private void increment(long id){
+        jdbc.update("INSERT INTO core_data_policy_revision(id,revision) VALUES(?,1) "
+                +"ON DUPLICATE KEY UPDATE revision=revision+1",id);
+    }
+
+    public record Versions(long global,long broad,long security,java.util.Map<Long,Long> datasets){}
+
+    @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
+    public Versions versions(java.util.Collection<Long> datasets){
+        if(datasets==null||datasets.size()>256||datasets.stream().anyMatch(id->id==null||id<=0))
+            throw new IllegalArgumentException("Invalid policy scope");
+        var keys=new java.util.LinkedHashSet<Long>();
+        keys.add(1L);keys.add(0L);keys.add(2L);
+        datasets.forEach(id->keys.add(-id));
+        String placeholders=String.join(",",java.util.Collections.nCopies(keys.size(),"?"));
+        var values=new java.util.HashMap<Long,Long>();
+        jdbc.query("SELECT id,revision FROM core_data_policy_revision WHERE id IN ("+placeholders+")",
+                rs->{values.put(rs.getLong(1),rs.getLong(2));},keys.toArray());
+        var scoped=new java.util.LinkedHashMap<Long,Long>();
+        datasets.forEach(id->scoped.put(id,values.getOrDefault(-id,0L)));
+        return new Versions(values.getOrDefault(1L,0L),values.getOrDefault(0L,0L),values.getOrDefault(2L,0L),scoped);
     }
 
     /** Serialize session rotation with policy writes without invalidating global query caches. */
@@ -31,6 +69,12 @@ public class DataPolicyRevision {
     @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
     public long current(){
         return jdbc.query("SELECT revision FROM core_data_policy_revision WHERE id=1",
+                (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
+    }
+
+    @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
+    public long securityCurrent(){
+        return jdbc.query("SELECT revision FROM core_data_policy_revision WHERE id=2",
                 (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
     }
 

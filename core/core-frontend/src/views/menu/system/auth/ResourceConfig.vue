@@ -98,8 +98,6 @@ const resourceList = [
   { id: 'screen', name: t('auth.screen') },
   { id: 'dataset', name: t('auth.dataset') },
   { id: 'datasource', name: t('auth.datasource') },
-  { id: 'data_filling', name: t('data_fill.data_fill') },
-  { id: 'spreadsheet', name: t('spreadsheet.title') }
 ]
 const defaultProps = {
   children: 'children',
@@ -150,7 +148,7 @@ onUnmounted(() => {
 
 state.globalColumn = [
   {
-    type: 'dataset, menu, data_filling, spreadsheet',
+    type: 'dataset, menu',
     label: t('auth.use'),
     weightLevel: 1
   },
@@ -168,7 +166,7 @@ state.globalColumn = [
   },
   { type: 'dataset', label: t('auth.export'), weightLevel: 4 },
   {
-    type: 'datasource, dataset, panel, screen, data_filling, spreadsheet',
+    type: 'datasource, dataset, panel, screen, menu',
     label: t('auth.manage'),
     weightLevel: 7
   },
@@ -233,14 +231,12 @@ const activeAuthChange = async tabName => {
       state.resourceTreeData = res.data
       state.resourceBaseMap[id] = res.data
     }
-    activeName.value = isSystem ? 'user' : 'role'
   }
 
   if (tabName === 'resource') {
     const id = selectedResourceType.value
     getColumn(id)
     state.resourceTreeData = state.resourceBaseMap[id]
-    activeName.value = 'user'
   }
   if (!(await activaNameChangeHandler(activeName.value))) return
   if (activeAuth.value !== tabName) return
@@ -388,29 +384,6 @@ const resourceTypeClick = async (id: string) => {
   }
 }
 
-const hideRootRole = (typeCode: number) => {
-  if (activeName.value !== 'role') {
-    return
-  }
-  const traverse = nodes => {
-    nodes.forEach(row => {
-      const rowTypeCode = row.attrs?.typeCode ?? row.typeCode
-      if (rowTypeCode !== null && rowTypeCode !== undefined && rowTypeCode < typeCode) {
-        const stack = [row]
-        while (stack.length) {
-          const node = stack.pop()
-          node['dataHidden'] = true
-          if (node?.children?.length) {
-            node.children.forEach(kid => stack.push(kid))
-          }
-        }
-      } else if (row.children?.length) {
-        traverse(row.children)
-      }
-    })
-  }
-  traverse(state.tableData)
-}
 const setRootRoleStyle = () => {
   if (activeName.value !== 'role') {
     return
@@ -431,21 +404,11 @@ const setRootRoleStyle = () => {
   }
 }
 // 计算并应用右侧表格行的隐藏状态（根角色/低等级角色对特定菜单不可见）
-const applyRowHiddenRules = (type: number) => {
+const applyRowHiddenRules = () => {
   setRootRoleStyle()
-  const isMenuAuth = activeAuth.value === 'menu'
-  const restrictedMenuIds = ['13', '62', '63']
-  if (isMenuAuth && restrictedMenuIds.includes(selectedMenuId.value)) {
-    hideRootRole(1)
-  } else if (isMenuAuth && xpackMenuIds.includes(selectedMenuId.value)) {
-    hideRootRole(9)
-  } else if (selectedResourceId.value === '0' && type) {
-    hideRootRole(7)
-  }
 }
 const getSubjectType = () => (activeName.value === 'user' ? 0 : 1)
 
-const xpackMenuIds = ['7', '8', '10', '13', '62', '63', '65', '21', '22', '23', '24']
 const loadPermission = async (type: number) => {
   if (disposed) return
   const requestId = ++permissionRequestId
@@ -454,7 +417,7 @@ const loadPermission = async (type: number) => {
   const param: PermissionRequest = {
     id: isMenuAuth ? selectedMenuId.value : selectedResourceId.value,
     flag: isMenuAuth ? 'MENU' : selectedResourceType.value.toUpperCase(),
-    type: isMenuAuth && !isSystem ? 1 : type,
+    type,
     system: !!isSystem,
     oid: isMenuAuth ? undefined : selectedResourceOid.value
   }
@@ -463,7 +426,7 @@ const loadPermission = async (type: number) => {
     if (requestId !== permissionRequestId) return
     permissionFailed.value = false
     resetTableData(state.tableData)
-    applyRowHiddenRules(type)
+    applyRowHiddenRules()
     const permissionMap = groupPermission(res.data)
     fillTableData(state.tableData, permissionMap, null)
     await nextTick()
@@ -578,7 +541,7 @@ const save = callback => {
   const method = resourcePermissionSaveApi
   let treeRef = resourceTreeRef.value
   if (activeAuth.value === 'menu') {
-    param['type'] = isSystem ? getSubjectType() : 1
+    param['type'] = getSubjectType()
     param['flag'] = 'menu'
     treeRef = menuTreeRef.value
   }
@@ -722,6 +685,7 @@ const onCheckAll = col => {
 }
 const rowWeightChanged = (row, level) => {
   if (row['hidden'] || row['dataHidden']) return
+  if (activeName.value === 'role' && isRoleCheckboxHidden(row, level, activeAuth.value)) return
   // 根角色隐式权限不可编辑，跳过
   if (activeName.value === 'role' && row.attrs?.root && row['level' + level]?.show) return
 
@@ -1224,17 +1188,14 @@ defineExpose({
       <div class="tab-search">
         <el-tabs
           class="tabs-mr"
-          :class="{ 'single-panel-tab': activeAuth === 'menu' }"
           v-model="activeName"
           @tab-change="activeNameChange"
         >
           <el-tab-pane
-            v-if="isSystem || activeAuth === 'resource'"
             :label="t('auth.user')"
             name="user"
           ></el-tab-pane>
           <el-tab-pane
-            v-if="!(isSystem && activeAuth === 'menu')"
             :label="t('auth.role')"
             name="role"
           ></el-tab-pane>
@@ -1326,9 +1287,7 @@ defineExpose({
                     <span v-else class="de-mark flex-center">{{
                       scope.row.attrs?.typeCode === 9
                         ? t('role.manager')
-                        : scope.row.attrs?.typeCode === 7
-                        ? t('role.analyst')
-                        : t('role.staff')
+                        : t('role.custom_role')
                     }}</span>
                   </span>
                 </div>

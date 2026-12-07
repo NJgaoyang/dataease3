@@ -4,16 +4,17 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
 
 /** Resolves writable runtime paths from DATAEASE_HOME instead of container paths. */
 public final class StandalonePaths {
     private StandalonePaths() {}
 
     public static Path home() {
-        String configured = System.getProperty("dataease.home");
-        if (configured == null || configured.isBlank()) configured = System.getenv("DATAEASE_HOME");
-        if (configured == null || configured.isBlank()) configured = System.getProperty("user.dir");
-        return Paths.get(configured).toAbsolutePath().normalize();
+        return io.dataease.utils.ConfigUtils.installationHome();
     }
 
     public static Path excelDirectory() {
@@ -31,6 +32,50 @@ public final class StandalonePaths {
         try{Files.createDirectories(directory);}
         catch(IOException e){throw new IllegalStateException("Unable to initialize Excel runtime directory",e);}
         System.setProperty("dataease.standalone.excel-directory",directory.toString());
+    }
+
+    static Path resolveRuntimePath(String configured, Path fallback) {
+        if (configured == null || configured.isBlank()) return fallback.toAbsolutePath().normalize();
+        Path path = Paths.get(configured);
+        return (path.isAbsolute() ? path : home().resolve(path)).toAbsolutePath().normalize();
+    }
+
+    /** Resolve paths once so Spring beans and SDK resource constants agree. */
+    public static void configureRuntimePaths(ConfigurableEnvironment environment) {
+        Path data = resolveRuntimePath(environment.getProperty("dataease.path.data"), home().resolve("data"));
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        resolved.put("dataease.path.data", data.toString());
+        Map<String, Path> defaults = new LinkedHashMap<>();
+        for (String name : new String[]{"upload", "excel", "export", "cache", "temp", "font", "static-resource", "report"}) {
+            defaults.put(name, data.resolve(name));
+        }
+        defaults.put("exportData", resolveRuntimePath(environment.getProperty("dataease.path.export"), data.resolve("export")));
+        defaults.put("ehcache", resolveRuntimePath(environment.getProperty("dataease.path.cache"), data.resolve("cache")).resolve("ehcache"));
+        defaults.put("share-secret", home().resolve("conf/share-secret.json"));
+        defaults.put("driver", home().resolve("lib"));
+        for (var entry : defaults.entrySet()) {
+            String key = "dataease.path." + entry.getKey();
+            resolved.put(key, resolveRuntimePath(environment.getProperty(key), entry.getValue()).toString());
+        }
+        // Internationalization accepts Spring resource locations; normalize file locations only.
+        String i18n = environment.getProperty("dataease.path.i18n", "file:" + data.resolve("i18n/custom"));
+        if (i18n.startsWith("file:")) {
+            i18n = "file:" + resolveRuntimePath(i18n.substring(5), data.resolve("i18n/custom"));
+        }
+        resolved.put("dataease.path.i18n", i18n);
+        try {
+            Files.createDirectories(data);
+            for (String name : new String[]{"upload", "excel", "export", "exportData", "cache", "ehcache", "temp", "font", "static-resource", "report"}) {
+                Files.createDirectories(Path.of((String) resolved.get("dataease.path." + name)));
+            }
+            for (String name : new String[]{"map", "geo", "map-origin", "appearance", "i18n/custom", "i18n/front"}) {
+                Files.createDirectories(data.resolve(name));
+            }
+            Files.createDirectories(Path.of((String) resolved.get("dataease.path.share-secret")).getParent());
+        } catch (IOException e) {
+            throw new IllegalStateException("Unable to initialize configured DataEase runtime directories", e);
+        }
+        environment.getPropertySources().addFirst(new MapPropertySource("dataeaseRuntimePaths", resolved));
     }
 
     public static void prepare() {

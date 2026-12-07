@@ -4,6 +4,7 @@
 
 - 使用 Vue 3 Composition API 和 TypeScript，沿用附近组件结构；复用现有组件、hooks、类型和工具，不为局部功能引入新的 UI 或状态管理体系。
 - 遵循前端 `.editorconfig`、`prettier.config.js` 和 ESLint 配置：2 空格缩进、单引号、不加尾分号。仅格式化本次改动范围。
+- 提交前从仓库根目录运行 `bash scripts/check-changed-frontend.sh`；实际使用前端已有 prettier.config.js，不新增另一份相互冲突的根目录格式配置。无法运行时如实标记待本地验证。
 - UI 依赖沿用 `element-plus-secondary`，内部导入优先使用已有 `@/` 别名。不要无关替换路由包、UI 包或图表库。
 - HTTP 调用通过 `src/api/` 和 `src/config/axios/`，保留已有认证、HMAC、语言、分享/嵌入 Token、取消和错误处理；组件不另建绕过拦截器的 Axios 实例。
 - 跨页面共享状态放入既有 Pinia Store；局部临时状态留在组件或 composable。编辑器改动检查快照、撤销/重做、复制、组合、图层和锁定行为。

@@ -1,4 +1,5 @@
 import { defineStore, storeToRefs } from 'pinia'
+import { captureAuthScope } from '@/utils/authSessionScope'
 import { markRaw } from 'vue'
 import { store } from '../../index'
 import { dvMainStoreWithOut } from './dvMain'
@@ -76,6 +77,34 @@ let defaultCanvasInfo = {
   }
 }
 
+// A security recovery must persist the editable model even while undo/redo
+// temporarily suppresses ordinary history snapshots.
+const currentDraftSnapshot = cacheViewIdInfo => {
+  const snapshotComponentData = deepCopy(componentData.value)
+  const snapshotCanvasViewInfo = deepCopy(canvasViewInfo.value)
+  dvMainStore.removeGroupArea(snapshotComponentData)
+  clearCanvasLinkageFilters(snapshotComponentData)
+  clearCanvasViewLinkageFilters(snapshotCanvasViewInfo)
+  return {
+    componentData: snapshotComponentData,
+    canvasStyleData: deepCopy(canvasStyleData.value),
+    canvasViewInfo: snapshotCanvasViewInfo,
+    cacheViewIdInfo: deepCopy(cacheViewIdInfo),
+    nowPanelTrackInfo: deepCopy(nowPanelTrackInfo.value),
+    invalidatedLinkageViewIds: { ...invalidatedLinkageViewIds.value },
+    nowPanelJumpInfo: deepCopy(nowPanelJumpInfo.value),
+    dvInfo: deepCopy(
+      Object.fromEntries(Object.entries(dvInfo.value).filter(([key]) => key !== 'materialBundle'))
+    )
+  }
+}
+
+// Bind the editable model to its original login; a stale editor must not
+// save or discard a draft in another user/organization namespace.
+let draftOwner: (() => boolean) | undefined
+const persistOwnedDraft: typeof queueCanvasDraft = snapshot =>
+  !!draftOwner?.() && queueCanvasDraft(snapshot)
+
 // 存储快照结构 {componentData:[],canvasStyleData:{},canvasViewInfo:{}}
 export const snapshotStore = defineStore('snapshot', {
   state: () => {
@@ -98,6 +127,7 @@ export const snapshotStore = defineStore('snapshot', {
     initSnapShot() {
       // 切换资源前提交已排队的草稿；任务持有原资源 ID，不跟随新画布变化。
       void flushCanvasDraft()
+      draftOwner = captureAuthScope()
       this.snapshotDisableTime = 1
       this.styleChangeTimes = -1
       this.cacheStyleChangeTimes = 0
@@ -116,6 +146,12 @@ export const snapshotStore = defineStore('snapshot', {
       if (this.snapshotCacheTimes) {
         this.recordSnapshot('snapshotCatchToStore')
       }
+    },
+    checkpointDraft(): boolean {
+      if (!this.snapshotCacheTimes) return true
+      if (!dataPrepareState.value) return false
+      // Do not alter history, undo/redo suppression, or the dirty counter.
+      return persistOwnedDraft(currentDraftSnapshot(this.cacheViewIdInfo))
     },
     recordSnapshotCacheToMobile(type, component = curComponent.value, otherComponent = null) {
       if (mobileInPc.value && component) {
@@ -160,7 +196,7 @@ export const snapshotStore = defineStore('snapshot', {
         componentSnapshot.dvInfo.dataState = dvInfo.value.dataState
         componentSnapshot.dvInfo.contentId = dvInfo.value.contentId
         // 历史模型不可变，可直接用于草稿；发布到画布的副本会重新挂入临时素材包。
-        queueCanvasDraft({
+        persistOwnedDraft({
           ...this.snapshotData[this.snapshotIndex],
           dvInfo: { ...componentSnapshot.dvInfo }
         })
@@ -179,7 +215,7 @@ export const snapshotStore = defineStore('snapshot', {
         snapshotInfo.dvInfo.pid = dvInfo.value.pid
         snapshotInfo.dvInfo.dataState = dvInfo.value.dataState
         snapshotInfo.dvInfo.contentId = dvInfo.value.contentId
-        queueCanvasDraft({
+        persistOwnedDraft({
           ...this.snapshotData[this.snapshotIndex],
           dvInfo: { ...snapshotInfo.dvInfo }
         })
@@ -271,6 +307,7 @@ export const snapshotStore = defineStore('snapshot', {
       this.snapshotCacheTimes = 0
     },
     clearCanvasDraft(resourceId = dvInfo.value.id) {
+      if (!draftOwner?.()) return Promise.resolve()
       if (String(resourceId) === String(dvInfo.value.id)) {
         this.snapshotCacheTimes = 0
       }
@@ -296,26 +333,7 @@ export const snapshotStore = defineStore('snapshot', {
       // 移动端设计时暂不保存镜像
       if (dataPrepareState.value && !mobileInPc.value && Date.now() > this.snapshotDisableTime) {
         this.styleChangeTimes = ++this.styleChangeTimes
-        const snapshotComponentData = deepCopy(componentData.value)
-        const snapshotCanvasViewInfo = deepCopy(canvasViewInfo.value)
-        dvMainStore.removeGroupArea(snapshotComponentData)
-        clearCanvasLinkageFilters(snapshotComponentData)
-        clearCanvasViewLinkageFilters(snapshotCanvasViewInfo)
-        // 添加新的快照
-        const newSnapshot = {
-          componentData: snapshotComponentData,
-          canvasStyleData: deepCopy(canvasStyleData.value),
-          canvasViewInfo: snapshotCanvasViewInfo,
-          cacheViewIdInfo: deepCopy(this.cacheViewIdInfo),
-          nowPanelTrackInfo: deepCopy(nowPanelTrackInfo.value),
-          invalidatedLinkageViewIds: { ...invalidatedLinkageViewIds.value },
-          nowPanelJumpInfo: deepCopy(nowPanelJumpInfo.value),
-          dvInfo: deepCopy(
-            Object.fromEntries(
-              Object.entries(dvInfo.value).filter(([key]) => key !== 'materialBundle')
-            )
-          )
-        }
+        const newSnapshot = currentDraftSnapshot(this.cacheViewIdInfo)
         // 在 undo 过程中，添加新的快照时，要将它后面的快照清理掉
         if (this.snapshotIndex < this.snapshotData.length - 1) {
           this.snapshotData.splice(this.snapshotIndex + 1)
@@ -337,7 +355,7 @@ export const snapshotStore = defineStore('snapshot', {
         // 清理缓存计数器
         this.snapshotCacheTimes = 0
         if (this.styleChangeTimes > 0) {
-          queueCanvasDraft(newSnapshot)
+          persistOwnedDraft(newSnapshot)
         }
       }
     }

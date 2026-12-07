@@ -160,12 +160,8 @@ class DataEaseBi {
     | 'Dashboard'
     | 'ScreenPanel'
     | 'DashboardPanel'
-    | 'DataFilling'
-    | 'Spreadsheet'
-    | 'SpreadsheetPanel'
-    | 'SpreadsheetEditor'
   dvId: string
-  busiFlag: 'dashboard' | 'dataV' | 'spreadsheet'
+  busiFlag: 'dashboard' | 'dataV'
   outerParams: string
   suffixId: string
   resourceId: string

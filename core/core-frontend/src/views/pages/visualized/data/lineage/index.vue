@@ -13,7 +13,6 @@ const keyword = ref('')
 const selected = ref('')
 const appliedKeyword = ref('')
 const viewMode = ref<'graph' | 'list'>('graph')
-const showFields = ref(false)
 const graph = ref<Graph>()
 const loading = ref(false)
 const searching = ref(false)
@@ -21,12 +20,6 @@ const focus = ref('')
 let searchSeq = 0
 let graphSeq = 0
 let impactSeq = 0
-let physicalSeq = 0
-type PhysicalColumn = { name: string; label: string; type: string }
-type FieldMapping = { physicalColumn: string; fieldId: string; fieldName: string }
-type PhysicalResult = { columns: PhysicalColumn[]; mappings: FieldMapping[]; warnings: string[] }
-const physicalResult = ref<PhysicalResult>()
-const physicalLoading = ref(false)
 type ViewResult = {
   database: string
   root: string
@@ -36,69 +29,6 @@ type ViewResult = {
 const viewResult = ref<ViewResult>()
 const viewLoading = ref(false)
 let viewSeq = 0
-type SqlResult = {
-  mappings: { output: string; fieldId: string; fieldName: string; table: string; column: string }[]
-  unresolved: string[]
-  warnings: string[]
-  controls: { kind: string; table: string; column: string }[]
-}
-const controlLabels: Record<string, string> = {
-  WHERE: '筛选',
-  JOIN: '关联条件',
-  GROUP_BY: '分组',
-  HAVING: '聚合筛选',
-  ORDER_BY: '排序'
-}
-const sqlResult = ref<SqlResult>()
-const sqlLoading = ref(false)
-let sqlSeq = 0
-const sqlFocus = computed(() => {
-  const node = graph.value?.nodes.find(n => n.id === focus.value)
-  return node?.type === 'SQL' ? /^input:([0-9]+)$/.exec(node.id)?.[1] : undefined
-})
-async function inspectSql() {
-  if (!sqlFocus.value || !selected.value) return
-  const seq = ++sqlSeq
-  sqlLoading.value = true
-  sqlResult.value = undefined
-  try {
-    const res = await request.get({
-      url: '/community/lineage/sql-columns',
-      params: { datasetId: selected.value, inputId: sqlFocus.value }
-    })
-    if (seq === sqlSeq) sqlResult.value = res.data
-  } finally {
-    if (seq === sqlSeq) sqlLoading.value = false
-  }
-}
-type ExcelResult = {
-  sheet: string
-  dependencies: { target: string; upstreamSheet: string; upstreamRange: string }[]
-  unresolved: string[]
-  warnings: string[]
-}
-const excelResult = ref<ExcelResult>()
-const excelLoading = ref(false)
-let excelSeq = 0
-const isExcelSheet = computed(
-  () => graph.value?.nodes.find(n => n.id === focus.value)?.type === 'EXCEL_SHEET'
-)
-async function inspectExcel() {
-  const target = physicalFocus.value
-  if (!target || !selected.value || !isExcelSheet.value) return
-  const seq = ++excelSeq
-  excelLoading.value = true
-  excelResult.value = undefined
-  try {
-    const res = await request.get({
-      url: '/community/lineage/excel-formulas',
-      params: { ...target, datasetId: selected.value }
-    })
-    if (seq === excelSeq) excelResult.value = res.data
-  } finally {
-    if (seq === excelSeq) excelLoading.value = false
-  }
-}
 const isDirectTable = computed(
   () => graph.value?.nodes.find(n => n.id === focus.value)?.type === 'TABLE'
 )
@@ -116,9 +46,7 @@ const labels: Record<string, string> = {
   SQL: '自定义 SQL',
   INPUT: '其他输入',
   DATASET: '数据集',
-  FIELD: '数据集字段',
-  CALCULATED_FIELD: '计算字段',
-  GROUP_FIELD: '分组字段',
+
   CHART: '图表',
   DASHBOARD: '仪表板',
   SCREEN: '数据大屏',
@@ -127,30 +55,16 @@ const labels: Record<string, string> = {
   DRAFT_SCREEN: '大屏草稿'
 }
 const warnings: Record<string, string> = {
-  DRAFT_FIELD_PARTIAL: '部分草稿计算字段无法确认版本，仅显示直接字段引用。',
   DRAFT_LIMIT: '已达到草稿图表展示上限。',
-  CHART_FIELD_PARTIAL: '部分图表的自定义字段或旧扩展配置无法可靠解析，字段级影响只展示已确认引用。',
-  EXCEL_FORMULA_UNSUPPORTED: '仅支持已保存的本地 XLSX 工作簿。',
-  EXCEL_FORMULA_LIMIT: '达到工作簿大小或公式数量限制。',
-  EXCEL_FORMULA_UNAVAILABLE: '工作簿或工作表元数据不可用。',
-  EXCEL_FORMULA_PARTIAL:
-    '部分共享公式、动态引用、未授权工作表或复杂公式无法静态解析（已确认的共享公式仍会展示）。',
-  SQL_CONTROL_CONDITIONAL: '动态条件按启用时的潜在字段依赖展示，实际生效取决于参数。',
-  SQL_CONTROL_PARTIAL: '部分查询控制条件无法可靠解析；仅展示已确认的字段依赖。',
-  SQL_PROJECTION_UNRESOLVED: 'SQL 输出字段无法可靠解析，未推测上游关系。',
-  SQL_PROJECTION_PARTIAL: '部分字段无法确认物理来源（歧义、常量、未支持表达式或缺失元数据）。',
+
   SQL_UNRESOLVED: '部分自定义 SQL 未能解析，保留已确认的输入关系。',
   SQL_TABLE_LIMIT: '部分 SQL 引用表达到展示上限。',
   INPUT_LIMIT: '输入表达到展示上限。',
   CHART_LIMIT: '图表达到展示上限。',
-  FIELD_LIMIT: '字段达到展示上限。',
+
   CANVAS_UNRESOLVED: '部分画布配置无法解析。',
   PHYSICAL_TABLE_MISSING: '数据源中已不存在该表或表不可见。',
-  PHYSICAL_FIELD_LIMIT: '物理字段达到展示上限。',
-  FIELD_UNRESOLVED: '部分原始数据集字段未匹配到当前物理字段。',
-  EXPRESSION_PARTIAL:
-    '超出可验证表达式语法的计算字段仅展示明确的字段 ID 引用，不代表完整 SQL 字段血缘。',
-  EXPRESSION_UNRESOLVED: '部分派生字段无法确认来源（隐藏字段、缺失引用、循环或不支持的表达式）。',
+
   VIEW_UNSUPPORTED_SOURCE: '此功能仅支持 StarRocks 数据源。',
   VIEW_DATABASE_UNKNOWN: '无法确认当前数据库。',
   VIEW_METADATA_UNAVAILABLE: '部分视图定义或对象元数据不可用。',
@@ -167,7 +81,7 @@ const rootNode = computed(() =>
 const nodeMap = computed(() => new Map(graph.value?.nodes.map(node => [node.id, node]) || []))
 const detailNode = computed(() => nodeMap.value.get(focus.value) || rootNode.value)
 const displayNodes = computed(() =>
-  (graph.value?.nodes || []).filter(node => showFields.value || !fieldTypes.has(node.type))
+  (graph.value?.nodes || []).filter(node => !fieldTypes.has(node.type))
 )
 const displayEdges = computed(() => {
   const ids = new Set(displayNodes.value.map(node => node.id))
@@ -177,37 +91,23 @@ const relationLabels: Record<string, string> = {
   CONTAINS: '包含',
   INPUT: '输入依赖',
   SQL_REFERENCE: 'SQL 引用',
-  FIELD_SOURCE: '字段来源',
-  FIELD_MEMBER: '所属数据集',
-  FIELD_REFERENCE: '字段引用',
-  FIELD_REFERENCE_PARTIAL: '部分字段引用',
+
   USES_DATASET: '使用数据集',
-  CONTAINS_CHART: '包含图表',
-  FIELD_USED_BY_CHART: '图表使用字段',
-  FIELD_USED_BY_CHART_DERIVED: '图表使用派生字段'
+  CONTAINS_CHART: '包含图表'
 }
 const links = computed(() =>
-  (graph.value?.edges || []).map(edge => ({
+  displayEdges.value.map(edge => ({
     ...edge,
     from: nodeMap.value.get(edge.source)?.label,
     to: nodeMap.value.get(edge.target)?.label,
     relationName: relationLabels[edge.relation] || edge.relation
   }))
 )
-const fieldFocus = computed(() => fieldTypes.has(detailNode.value?.type || ''))
 function reachable(reverse: boolean) {
   const ids = new Set<string>()
   if (!focus.value) return ids
   const adjacent = new Map<string, string[]>()
-  for (const e of graph.value?.edges || []) {
-    // For a specific field, do not traverse field membership into all charts
-    // using the dataset; only verified field-use and field-reference edges count.
-    if (
-      !reverse &&
-      fieldFocus.value &&
-      ['FIELD_MEMBER', 'FIELD_REFERENCE_PARTIAL'].includes(e.relation)
-    )
-      continue
+  for (const e of displayEdges.value) {
     const from = reverse ? e.target : e.source
     const to = reverse ? e.source : e.target
     const list = adjacent.get(from) || []
@@ -252,16 +152,7 @@ const physicalFocus = computed(() => {
   return match ? { datasourceId: match[1], table: match[2] } : undefined
 })
 function resetImpact() {
-  excelSeq++
-  excelResult.value = undefined
-  excelLoading.value = false
-  sqlSeq++
-  sqlResult.value = undefined
-  sqlLoading.value = false
   impactSeq++
-  physicalSeq++
-  physicalResult.value = undefined
-  physicalLoading.value = false
   viewSeq++
   viewResult.value = undefined
   viewLoading.value = false
@@ -274,7 +165,6 @@ function resetImpact() {
 function selectFocus(id: string) {
   if (!nodeMap.value.has(id)) return
   focus.value = id
-  if (fieldTypes.has(nodeMap.value.get(id)?.type || '')) showFields.value = true
   direction.value = 'both'
   resetImpact()
 }
@@ -282,10 +172,6 @@ function resetFocus() {
   focus.value = rootNode.value?.id || ''
   direction.value = 'both'
   resetImpact()
-}
-function toggleFields(value: boolean) {
-  showFields.value = value
-  if (!value && fieldFocus.value) resetFocus()
 }
 function clearGraph() {
   graphSeq++
@@ -309,22 +195,6 @@ async function inspectViews() {
     if (seq === viewSeq) viewResult.value = res.data
   } finally {
     if (seq === viewSeq) viewLoading.value = false
-  }
-}
-async function inspectPhysical() {
-  const target = physicalFocus.value
-  if (!target || !isDirectTable.value || !selected.value) return
-  const seq = ++physicalSeq
-  physicalLoading.value = true
-  physicalResult.value = undefined
-  try {
-    const res = await request.get({
-      url: '/community/lineage/physical-columns',
-      params: { ...target, datasetId: selected.value }
-    })
-    if (seq === physicalSeq) physicalResult.value = res.data
-  } finally {
-    if (seq === physicalSeq) physicalLoading.value = false
   }
 }
 async function findImpact(append = false) {
@@ -362,18 +232,31 @@ async function search(append = false) {
   const term = append ? appliedKeyword.value : keyword.value.trim()
   searching.value = true
   try {
-    const res = await request.get({
-      url: '/community/lineage/datasets',
-      params: { keyword: term, cursor: append ? cursor.value : undefined }
-    })
-    if (seq !== searchSeq) return
+    let nextCursor = append ? cursor.value : undefined
+    let items: Option[] = []
+    // A page can contain only inaccessible datasets. Skip a bounded number of empty pages.
+    for (let page = 0; page < 4; page++) {
+      const res = await request.get({
+        url: '/community/lineage/datasets',
+        params: { keyword: term, cursor: nextCursor }
+      })
+      if (seq !== searchSeq) return
+      items = (res.data?.items || []) as Option[]
+      const previousCursor = nextCursor
+      nextCursor = res.data?.nextCursor || undefined
+      if (items.length || !nextCursor) break
+      if (nextCursor === previousCursor) {
+        nextCursor = undefined
+        break
+      }
+    }
     const current = options.value.find(item => item.id === selected.value)
     const merged = new Map<string, Option>()
     if (current) merged.set(current.id, current)
     for (const item of append ? options.value : []) merged.set(item.id, item)
-    for (const item of (res.data?.items || []) as Option[]) merged.set(item.id, item)
+    for (const item of items) merged.set(item.id, item)
     options.value = [...merged.values()]
-    cursor.value = res.data?.nextCursor
+    cursor.value = nextCursor
     appliedKeyword.value = term
   } catch {
     // The request interceptor displays the error; preserve the previous search results.
@@ -460,13 +343,6 @@ onBeforeUnmount(() => {
               <el-radio-button label="up">上游追溯</el-radio-button>
               <el-radio-button label="down">下游影响</el-radio-button>
             </el-radio-group>
-            <el-checkbox
-              v-if="viewMode === 'graph'"
-              :model-value="showFields"
-              @change="toggleFields"
-            >
-              显示字段
-            </el-checkbox>
             <el-button v-if="focus !== rootNode?.id" link type="primary" @click="resetFocus">
               回到当前数据集
             </el-button>
@@ -531,28 +407,13 @@ onBeforeUnmount(() => {
               <span>↓ 下游引用</span>
               <strong>{{ Math.max(0, downstream.size - 1) }} 个节点</strong>
             </button>
-            <p v-if="fieldFocus" class="detail-note">
-              字段影响仅统计已确认字段引用，不把使用同一数据集的全部图表视为受影响。
-            </p>
-            <p v-else class="detail-note">仅统计当前有权查看的已保存元数据关系。</p>
+            <p class="detail-note">仅统计当前有权查看的已保存元数据关系。</p>
           </section>
-          <section v-if="physicalFocus || sqlFocus" class="detail-card">
+          <section v-if="physicalFocus" class="detail-card">
             <h3>深入分析</h3>
             <div class="detail-actions">
               <el-button v-if="physicalFocus" :loading="impactLoading" @click="findImpact()"
                 >跨数据集影响分析</el-button
-              >
-              <el-button
-                v-if="physicalFocus && isExcelSheet"
-                :loading="excelLoading"
-                @click="inspectExcel"
-                >Excel 公式血缘</el-button
-              >
-              <el-button
-                v-if="physicalFocus && isDirectTable"
-                :loading="physicalLoading"
-                @click="inspectPhysical"
-                >读取物理字段血缘</el-button
               >
               <el-button
                 v-if="physicalFocus && isDirectTable"
@@ -560,56 +421,10 @@ onBeforeUnmount(() => {
                 @click="inspectViews"
                 >StarRocks 视图 / 物化视图追溯</el-button
               >
-              <el-button v-if="sqlFocus" :loading="sqlLoading" @click="inspectSql"
-                >SQL 字段血缘</el-button
-              >
             </div>
           </section>
         </aside>
       </div>
-      <section v-if="excelResult" class="impact">
-        <h3>Excel 公式血缘（{{ excelResult.dependencies.length }} 条）</h3>
-        <p>{{ excelResult.sheet }} · 仅显示原工作簿的静态引用，不执行公式，不返回数据值。</p>
-        <div v-for="warning in excelResult.warnings" :key="warning" class="warning">
-          {{ warnings[warning] || warning }}
-        </div>
-        <el-table :data="excelResult.dependencies" max-height="360" empty-text="无已确认引用">
-          <el-table-column prop="target" label="公式单元格" />
-          <el-table-column prop="upstreamSheet" label="上游工作表" />
-          <el-table-column prop="upstreamRange" label="上游单元格 / 区域" />
-        </el-table>
-        <p v-if="excelResult.unresolved.length">未确认：{{ excelResult.unresolved.join('、') }}</p>
-      </section>
-      <section v-if="sqlResult" class="impact">
-        <h3>SQL 输出字段血缘（{{ sqlResult.mappings.length }} 条已确认关系）</h3>
-        <p>
-          仅分析 SELECT 输出值的字段来源，不执行
-          SQL。窗口函数会纳入分区、排序及可解析窗口边界的字段依赖；普通查询条件单独列在下方控制依赖中，不混入输出字段值来源。
-        </p>
-        <div v-for="warning in sqlResult.warnings" :key="warning" class="warning">
-          {{ warnings[warning] || warning }}
-        </div>
-        <el-table :data="sqlResult.mappings" max-height="360" empty-text="无已确认字段关系">
-          <el-table-column prop="table" label="上游表" />
-          <el-table-column prop="column" label="上游字段" />
-          <el-table-column prop="output" label="SQL 输出字段" />
-          <el-table-column prop="fieldName" label="数据集字段" />
-        </el-table>
-        <p v-if="sqlResult.unresolved.length">未确认：{{ sqlResult.unresolved.join('、') }}</p>
-        <h3>SQL 控制依赖（{{ sqlResult.controls?.length || 0 }} 条）</h3>
-        <p>
-          展示 SQL 各查询块中确认的筛选、关联、分组与排序字段，不代表每个输出字段均直接依赖它们。
-        </p>
-        <el-table :data="sqlResult.controls || []" max-height="360" empty-text="无已确认控制依赖">
-          <el-table-column label="依赖类型"
-            ><template #default="{ row }">{{
-              controlLabels[row.kind] || row.kind
-            }}</template></el-table-column
-          >
-          <el-table-column prop="table" label="上游表" />
-          <el-table-column prop="column" label="上游字段" />
-        </el-table>
-      </section>
       <section v-if="viewResult" class="impact">
         <h3>StarRocks 视图上游（{{ viewResult.dependencies.length }} 条引用）</h3>
         <p>
@@ -622,26 +437,6 @@ onBeforeUnmount(() => {
         <el-table :data="viewResult.dependencies" max-height="360" empty-text="未确认上游视图引用">
           <el-table-column prop="upstream" label="上游表 / 视图" />
           <el-table-column prop="downstream" label="下游视图" />
-        </el-table>
-      </section>
-      <section v-if="physicalResult" class="impact">
-        <h3>物理字段血缘（{{ physicalResult.mappings.length }} 条已确认关系）</h3>
-        <p>
-          需要数据源和数据集授权管理权限。仅查询外部数据源的结构元数据，按原始字段名精确匹配；不将
-          SQL 或计算字段推测为物理字段。
-        </p>
-        <div v-for="warning in physicalResult.warnings" :key="warning" class="warning">
-          {{ warnings[warning] || warning }}
-        </div>
-        <el-table :data="physicalResult.columns" max-height="320">
-          <el-table-column prop="name" label="物理字段" />
-          <el-table-column prop="label" label="字段名称" />
-          <el-table-column prop="type" label="字段类型" />
-        </el-table>
-        <el-table :data="physicalResult.mappings" max-height="320">
-          <el-table-column prop="physicalColumn" label="物理字段" />
-          <el-table-column prop="fieldName" label="数据集字段" />
-          <el-table-column prop="fieldId" label="字段 ID" />
         </el-table>
       </section>
       <section v-if="physicalFocus && impactStarted" class="impact">

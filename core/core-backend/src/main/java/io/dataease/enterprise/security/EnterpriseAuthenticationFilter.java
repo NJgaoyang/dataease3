@@ -65,6 +65,8 @@ public class EnterpriseAuthenticationFilter extends OncePerRequestFilter {
             }
 
             try {
+                EnterpriseIdentityContext.clear();
+                V3UserUtil.clear();
                 V3UserUtil.setLink(link);
                 V3UserUtil.setUid(owner.getId());
                 V3UserUtil.setUser(new V3BaseUser(owner.getId(), link.orgId(), owner.getAccount(), owner.getName(), owner.isEnabled()));
@@ -78,6 +80,7 @@ public class EnterpriseAuthenticationFilter extends OncePerRequestFilter {
                 preventSharedCaching(response);
                 chain.doFilter(request, response);
             } finally {
+                EnterpriseIdentityContext.clear();
                 V3UserUtil.clear();
             }
             return;
@@ -92,8 +95,9 @@ public class EnterpriseAuthenticationFilter extends OncePerRequestFilter {
         EnterpriseIdentityContext.Identity identity;
         UserEntity user;
         try {
-            identity = access.identity(jwt.verify(token));
-            user = access.requireUser(identity.userId());
+            var authenticated = access.authenticate(jwt.verify(token));
+            identity = authenticated.identity();
+            user = authenticated.user();
         } catch (JWTVerificationException | SecurityException | IllegalArgumentException | DEException e) {
             reject(request, response, ErrorCategory.UNAUTHENTICATED, "i18n_user_not_logged_in");
             return;

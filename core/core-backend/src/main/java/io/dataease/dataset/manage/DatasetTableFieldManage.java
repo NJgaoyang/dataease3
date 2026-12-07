@@ -216,6 +216,14 @@ public class DatasetTableFieldManage {
         return map;
     }
 
+    public Map<String, List<DatasetTableFieldDTO>> listByDQWithPermissions(Long id){
+        var fields=listFieldsWithPermissions(id);
+        Map<String,List<DatasetTableFieldDTO>> result=new LinkedHashMap<>();
+        result.put("dimensionList",fields.stream().filter(f->"d".equalsIgnoreCase(f.getGroupType())).toList());
+        result.put("quotaList",fields.stream().filter(f->"q".equalsIgnoreCase(f.getGroupType())).toList());
+        return result;
+    }
+
     public Map<String, List<DatasetTableFieldDTO>> copilotFields(Long id) throws Exception {
         DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getDatasetGroupInfoDTO(id, null);
         Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);

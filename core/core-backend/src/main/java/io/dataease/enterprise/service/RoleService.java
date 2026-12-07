@@ -50,16 +50,16 @@ public class RoleService {
         access.requireOrganizationAccess(orgId, true);
         String name = required(request == null ? null : request.getName(), "角色名称不能为空");
         if (roles.findByNameAndOrganizationId(name, orgId).isPresent()) throw new IllegalArgumentException("角色名称已存在");
+        int roleType = EnterpriseRoles.newRoleType(request.getTypeCode());
         RoleEntity role = new RoleEntity();
         role.setId(IDUtils.snowID());
         role.setName(name);
         role.setDescription(request.getDesc());
         role.setOrganizationId(orgId);
-        role.setTypeCode(validateCustomRoleType(request.getTypeCode()));
+        role.setTypeCode(roleType);
         role.setBuiltIn(false);
         role.setCreatedAt(System.currentTimeMillis());
         RoleEntity saved=roles.save(role);
-        copyMenuTemplate(saved);
         return saved.getId();
     }
 
@@ -69,8 +69,13 @@ public class RoleService {
         access.requireFreshActor(io.dataease.enterprise.security.EnterpriseIdentityContext.require());
         if (request == null || request.getId() == null) throw new IllegalArgumentException("角色ID不能为空");
         RoleEntity role = access.requireRole(request.getId());
-        requireWritable(role);
-        role.setName(required(request.getName(), "角色名称不能为空"));
+        if (EnterpriseRoles.businessRole(role)) access.requireOrganizationAccess(role.getOrganizationId(), true);
+        else requireWritable(role);
+        String name = required(request.getName(), "角色名称不能为空");
+        if (roles.findByNameAndOrganizationId(name,role.getOrganizationId())
+                .filter(existing -> !Objects.equals(existing.getId(),role.getId())).isPresent())
+            throw new IllegalArgumentException("角色名称已存在");
+        role.setName(name);
         role.setDescription(request.getDesc());
         roles.save(role);
     }
@@ -149,41 +154,8 @@ public class RoleService {
         RoleEntity role = access.requireRole(roleId);
         if (role.getOrganizationId() == null) access.requireSystemAdmin(); else access.requireOrganizationAccess(role.getOrganizationId(), false);
         RoleDetailVO vo = new RoleDetailVO();
-        vo.setId(role.getId()); vo.setName(role.getName()); vo.setTypeCode(role.getTypeCode()); vo.setDesc(role.getDescription());
+        vo.setId(role.getId()); vo.setName(role.getName()); vo.setTypeCode(EnterpriseRoles.effectiveType(role.getTypeCode())); vo.setDesc(role.getDescription());
         return vo;
-    }
-
-    private void copyMenuTemplate(RoleEntity target) {
-        RoleEntity template=roles.findByOrganizationIdOrderByBuiltInDescNameAsc(target.getOrganizationId()).stream()
-                .filter(RoleEntity::isBuiltIn)
-                .filter(r->r.getTypeCode()==target.getTypeCode())
-                .findFirst().orElse(null);
-        if(template==null)return;
-
-        for(ResourceGrantEntity source:resourceGrants.findBySubjectTypeAndSubjectId("ROLE",template.getId())){
-            if(!"menu".equals(source.getResourceType())
-                    || !Objects.equals(source.getOrganizationId(),target.getOrganizationId()))continue;
-            ResourceGrantEntity grant=new ResourceGrantEntity();
-            grant.setId(IDUtils.snowID());
-            grant.setResourceType(source.getResourceType());
-            grant.setResourceId(source.getResourceId());
-            grant.setSubjectType("ROLE");
-            grant.setSubjectId(target.getId());
-            grant.setOrganizationId(target.getOrganizationId());
-            grant.setPermissionWeight(source.getPermissionWeight());
-            grant.setPermissionExt(source.getPermissionExt());
-            grant.setCreatedBy(EnterpriseIdentityContext.require().userId());
-            grant.setUpdatedAt(System.currentTimeMillis());
-            resourceGrants.save(grant);
-        }
-    }
-
-    private int validateCustomRoleType(Integer typeCode) {
-        int value=typeCode==null?EnterpriseRoles.USER:typeCode;
-        if(value!=EnterpriseRoles.USER && value!=EnterpriseRoles.ANALYST && value!=EnterpriseRoles.ORG_ADMIN){
-            throw new IllegalArgumentException("自定义角色类型仅支持普通用户、数据分析师或组织管理员");
-        }
-        return value;
     }
 
     private void requireWritable(RoleEntity role) {
@@ -194,7 +166,7 @@ public class RoleService {
 
     private RoleVO toVo(RoleEntity role) {
         RoleVO vo = new RoleVO(); vo.setId(role.getId()); vo.setName(role.getName()); vo.setReadonly(role.isBuiltIn());
-        vo.setRoot(role.getTypeCode() == EnterpriseRoles.SYSTEM_ADMIN); vo.setTypeCode(role.getTypeCode()); return vo;
+        vo.setRoot(EnterpriseRoles.systemAdministrator(role)); vo.setTypeCode(EnterpriseRoles.effectiveType(role.getTypeCode())); return vo;
     }
     private String required(String value, String message) { if (StringUtils.isBlank(value)) throw new IllegalArgumentException(message); return value.trim(); }
 }
