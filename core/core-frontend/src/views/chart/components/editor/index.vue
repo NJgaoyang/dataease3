@@ -45,6 +45,7 @@ import DrillItem from '@/views/chart/components/editor/drag-item/DrillItem.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import { BASE_VIEW_CONFIG, getViewConfig } from '@/views/chart/components/editor/util/chart'
+import { syncChartFieldDisplayNames } from './util/field-display-name'
 import { useRouter, useRoute } from 'vue-router_2'
 import CompareEdit from '@/views/chart/components/editor/drag-item/components/CompareEdit.vue'
 import ValueFormatterEdit from '@/views/chart/components/editor/drag-item/components/ValueFormatterEdit.vue'
@@ -324,7 +325,11 @@ const getFields = (id, chartId, type) => {
     fieldLoading.value = true
     getFieldByDQ(id, chartId, { type: type })
       .then(res => {
-        if (requestId !== fieldsRequestId) {
+        if (
+          requestId !== fieldsRequestId ||
+          String(view.value.tableId) !== String(id) ||
+          String(view.value.id) !== String(chartId)
+        ) {
           return
         }
         state.dimension = (res.dimensionList as unknown as Field[]) || []
@@ -334,7 +339,12 @@ const getFields = (id, chartId, type) => {
 
         quotaFieldsReady.value = true
         fieldLoading.value = false
+        const namesChanged = syncChartFieldDisplayNames(view.value, [
+          ...state.dimension,
+          ...state.quota
+        ])
         emitter.emit('dataset-change')
+        if (namesChanged) calcData(view.value)
       })
       .catch(() => {
         if (requestId !== fieldsRequestId) {

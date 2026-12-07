@@ -994,6 +994,8 @@ public class ChartDataManage {
         }
         ChartViewFieldDTO bound = new ChartViewFieldDTO();
         BeanUtils.copyBean(bound, field);
+        // Preserve explicit chart aliases, not obsolete dataset display-name snapshots.
+        synchronizeFieldDisplayName(bound, trusted);
         // Preserve presentation/sorting options, never the client-provided physical identity or expression.
         bound.setOriginName(trusted.getOriginName());
         bound.setDataeaseName(trusted.getDataeaseName());
@@ -1015,6 +1017,18 @@ public class ChartDataManage {
         bound.setDesensitized(trusted.getDesensitized());
         bound.setAgg(trusted.isAgg());
         return bound;
+    }
+
+    static void synchronizeFieldDisplayName(ChartViewFieldDTO field, ChartViewFieldDTO trusted) {
+        if (StringUtils.isBlank(trusted.getName())) return;
+        String oldName = field.getName();
+        String alias = field.getChartShowName();
+        // Older editors may have stored the inherited name as a chart alias.
+        // A distinct nonblank alias remains a chart-local customization.
+        if (StringUtils.isBlank(alias) || Objects.equals(alias, oldName)) {
+            field.setChartShowName(null);
+        }
+        field.setName(trusted.getName());
     }
 
     private static void requireFilterable(Set<Long> permitted,Long id){
