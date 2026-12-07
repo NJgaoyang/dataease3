@@ -263,6 +263,11 @@ public class DatasetDataManage {
         }
 
         List<DatasetTableFieldDTO> allFields=fields;
+        // A draft can redefine field IDs, expressions and joins. Dataset-level row/column
+        // policies cannot safely be applied to arbitrary client-defined SQL.
+        if (!persisted && checkPermission && !permissionManage.bypassesDataRestrictions(datasetGroupInfoDTO.getId(), null)) {
+            requireUnrestrictedDraft(datasetGroupInfoDTO.getId());
+        }
         Map<String, Object> sqlMap = persisted
                 ? datasetSQLManage.getUnionSQLForStoredDataset(datasetGroupInfoDTO.getId(),null)
                 : datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
@@ -675,11 +680,27 @@ public class DatasetDataManage {
         }
     }
 
+    private void requireUnrestrictedDraft(Long datasetId) {
+        var stored = datasetQueryManage.getForCount(datasetId);
+        if (stored == null || stored.getAllFields() == null || stored.getAllFields().isEmpty())
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        Map<String, ColumnPermissionItem> masks = new HashMap<>();
+        var fields = stored.getAllFields();
+        var allowed = permissionManage.filterColumnPermissions(fields, masks, datasetId, null);
+        if (allowed.size() != fields.size() || !masks.isEmpty()
+                || !permissionManage.getRowPermissionsTree(datasetId, null).isEmpty())
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+    }
+
     public List<String> getFieldEnumDs(EnumObj map) throws Exception {
         DatasetTableFieldDTO field = map.getField();
         DatasetGroupInfoDTO datasetGroupInfoDTO = map.getDataset();
         if (field == null) {
             DEException.throwException(Translator.get("i18n_no_field"));
+        }
+        if (datasetGroupInfoDTO.getId() != null && datasetGroupInfoDTO.getId() > 0
+                && !permissionManage.bypassesDataRestrictions(datasetGroupInfoDTO.getId(), null)) {
+            requireUnrestrictedDraft(datasetGroupInfoDTO.getId());
         }
         List<DatasetTableFieldDTO> allFields = new ArrayList<>();
 
