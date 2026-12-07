@@ -1,40 +1,32 @@
 <script lang="ts" setup>
 import DataEase from '@/assets/svg/DataEase.svg'
-import { ref, reactive, onMounted, computed, nextTick } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { FormRules, FormInstance } from 'element-plus-secondary'
 import { Icon } from '@/components/icon-custom'
 import { loginApi } from '@/api/login'
-import { useCache } from '@/hooks/web/useCache'
 import { CustomPassword } from '@/components/custom-password'
-import { useUserStoreWithOut } from '@/store/modules/user'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { rsaEncryp, ensureDekey } from '@/utils/encryption'
 import router from '@/router'
 import { ElMessage } from 'element-plus-secondary'
 import { logoutHandler } from '@/utils/logout'
-import DeImage from '@/assets/login-desc-de.png'
-import elementResizeDetectorMaker from 'element-resize-detector'
 import { cleanPlatformFlag } from '@/utils/utils'
 import xss from 'xss'
 import Handler from '@/views/component/login/Handler.vue'
 import InvalidPwd from '@/views/component/login/InvalidPwd.vue'
-const { wsCache } = useCache()
-const userStore = useUserStoreWithOut()
+import LoginBrand from './LoginBrand.vue'
 const appearanceStore = useAppearanceStoreWithOut()
 const { t } = useI18n()
-const contentShow = ref(true)
-const loading = ref(false)
-const axiosFinished = ref(true)
 const showFoot = ref(false)
 const showSlogan = ref(true)
 const loginLogoUrl = ref(null)
-const msg = ref(null)
 const loginImageUrl = ref(null)
 // 网络抖动（如 HTTP/2 流中断）会让宣传图永久停在加载失败，重试两次自愈
 const loginImageRetry = ref(0)
 const loginImageSrc = computed(() => {
-  const src = loginImageUrl.value || DeImage
+  const src = loginImageUrl.value
+  if (!src) return null
   return loginImageRetry.value
     ? `${src}${src.includes('?') ? '&' : '?'}retry=${loginImageRetry.value}`
     : src
@@ -124,12 +116,6 @@ const invalidPwdCb = cbParam => {
     router.push({ path: queryRedirectPath })
   }
 }
-const loginContainer = ref()
-const loginContainerWidth = ref(0)
-const showLoginImage = computed<boolean>(() => {
-  return !(loginContainerWidth.value < 889)
-})
-
 const showLoginErrorMsg = () => {
   if (!loginErrorMsg.value) {
     return
@@ -220,290 +206,230 @@ onMounted(async () => {
     logoutHandler(true)
   }
   await ensureDekey().catch(() => undefined)
-  const erd = elementResizeDetectorMaker()
-  erd.listenTo(loginContainer.value, () => {
-    nextTick(() => {
-      loginContainerWidth.value = loginContainer.value?.offsetWidth
-    })
-  })
 })
 </script>
 
 <template>
-  <div v-show="contentShow" class="login-background" v-loading="duringLogin">
-    <div class="login-container" ref="loginContainer">
-      <div class="login-image-content" v-loading="!axiosFinished" v-if="showLoginImage">
+  <main class="login-background" v-loading="duringLogin">
+    <div class="login-container">
+      <section class="login-image-content">
         <el-image
-          v-if="axiosFinished"
+          v-if="loginImageSrc"
           class="login-image"
           fit="cover"
           :src="loginImageSrc"
           @error="retryLoginImage"
-        />
-      </div>
-      <div class="login-form-content" v-loading="loading">
+        >
+          <template #error><LoginBrand /></template>
+        </el-image>
+        <LoginBrand v-else />
+      </section>
+      <section class="login-form-content">
         <div class="login-form-center">
-          <el-form ref="formRef" :model="state.loginForm" :rules="rules" size="default">
-            <div class="login-logo">
-              <Icon
-                v-if="!loginLogoUrl && axiosFinished"
-                className="login-logo-icon"
-                name="DataEase"
+          <div class="login-logo">
+            <img
+              v-if="loginLogoUrl"
+              :src="loginLogoUrl"
+              :alt="appearanceStore.getName || 'DataEase'"
+            />
+            <Icon v-else className="login-logo-icon" name="DataEase">
+              <DataEase class="login-logo-icon" />
+            </Icon>
+          </div>
+          <h1 class="login-system-name">{{ appearanceStore.getName || 'DataEase' }}</h1>
+          <p v-if="showSlogan" class="login-welcome">
+            {{ slogan || t('system.available_to_everyone') }}
+          </p>
+          <el-form
+            ref="formRef"
+            :model="state.loginForm"
+            :rules="rules"
+            size="default"
+            @submit.prevent
+          >
+            <el-form-item class="login-input-module" prop="username">
+              <el-input
+                v-model="state.loginForm.username"
+                :placeholder="`${t('common.account')}/${t('commons.email')}`"
+                :aria-label="t('common.account')"
+                autocomplete="username"
+                autofocus
+                @keypress.enter.stop="enterHandler"
               >
-                <DataEase class="login-logo-icon" />
-              </Icon>
-              <img v-if="loginLogoUrl && axiosFinished" :src="loginLogoUrl" alt="" />
-            </div>
-            <div v-if="showSlogan" class="login-welcome">
-              {{ slogan || t('system.available_to_everyone') }}
-            </div>
-            <div class="login-form border-radius-12">
-              <div class="default-login-tabs">
-                <div class="login-form-title">
-                  <span>{{ t('login.account_login') }}</span>
-                </div>
-                <el-form-item class="login-form-item login-input-module" prop="username">
-                  <el-input
-                    v-model="state.loginForm.username"
-                    :placeholder="`${t('common.account')}/${t('commons.email')}`"
-                    autofocus
-                  />
-                </el-form-item>
-                <el-form-item class="login-input-module" prop="password">
-                  <CustomPassword
-                    v-model="state.loginForm.password"
-                    :placeholder="t('common.pwd')"
-                    show-password
-                    autocomplete="new-password"
-                    @keypress.enter.stop="enterHandler"
-                  />
-                </el-form-item>
-                <div class="login-btn">
-                  <el-button
-                    type="primary"
-                    class="submit"
-                    size="default"
-                    :disabled="duringLogin"
-                    @click="handleLogin"
+                <template #prefix>
+                  <svg
+                    class="input-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    aria-hidden="true"
                   >
-                    {{ t('login.btn') }}
-                  </el-button>
-                  <div v-if="showDempTips" class="demo-tips">
-                    <span>{{ demoTips }}</span>
-                  </div>
-                </div>
-              </div>
-
-              <Handler ref="xpackLoginHandler" />
-              <InvalidPwd ref="xpackInvalidPwd" @call-back="invalidPwdCb" />
-            </div>
-
-            <div class="login-msg">
-              {{ msg }}
-            </div>
+                    <circle cx="12" cy="8" r="3.5" />
+                    <path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2" />
+                  </svg>
+                </template>
+              </el-input>
+            </el-form-item>
+            <el-form-item class="login-input-module" prop="password">
+              <CustomPassword
+                v-model="state.loginForm.password"
+                :placeholder="t('common.pwd')"
+                :aria-label="t('common.pwd')"
+                type="password"
+                show-password
+                autocomplete="current-password"
+                @keypress.enter.stop="enterHandler"
+              />
+            </el-form-item>
+            <el-button
+              type="primary"
+              class="submit"
+              :disabled="duringLogin"
+              :loading="duringLogin"
+              @click="handleLogin"
+            >
+              {{ t('login.btn') }}
+            </el-button>
+            <p class="admin-tip">{{ t('login.admin_contact') }}</p>
+            <p v-if="showDempTips" class="demo-tips">{{ demoTips }}</p>
           </el-form>
+          <Handler ref="xpackLoginHandler" />
+          <InvalidPwd ref="xpackInvalidPwd" @call-back="invalidPwdCb" />
         </div>
         <div v-if="showFoot" class="dynamic-login-foot" v-dompurify-html="footContent" />
-      </div>
+      </section>
     </div>
-  </div>
+  </main>
 </template>
 
 <style lang="less" scoped>
-.preheat-container {
-  height: 100vh;
-  width: 100vw;
+.login-background {
+  min-height: 100vh;
+  background: #f8fafc;
+  color: #1e293b;
+}
+.login-container {
+  min-height: 100vh;
+  display: flex;
+}
+.login-image-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  .login-image {
+    width: 100%;
+    height: 100%;
+    min-height: 100vh;
+  }
+}
+.login-form-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: clamp(24px, 4vw, 72px);
+}
+.login-form-center {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 510px;
+  padding: clamp(28px, 3vw, 54px);
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 28px;
+  box-shadow: 0 25px 50px -18px rgba(15, 23, 42, 0.24);
+}
+.login-logo {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #000;
-  position: absolute;
-  z-index: 100;
+  margin-bottom: 16px;
+  img,
+  .login-logo-icon {
+    width: auto;
+    max-width: 100%;
+    max-height: 64px;
+  }
 }
-.login-background {
-  background-color: #f5f7fa;
-  height: 100vh;
-  width: 100vw;
+.login-system-name {
+  font-size: clamp(24px, 2vw, 34px);
+  font-weight: 700;
+  text-align: center;
+  overflow-wrap: anywhere;
+  margin: 0 0 12px;
 }
-
-.login-container {
+.login-welcome {
+  color: #64748b;
+  font-size: 14px;
+  text-align: center;
+  line-height: 1.6;
+  margin: 0 0 24px;
+}
+.login-input-module {
+  margin-bottom: 24px;
+  :deep(.ed-input) {
+    height: 52px;
+    font-size: 15px;
+  }
+  :deep(.ed-input__wrapper) {
+    padding: 0 15px;
+    background: #f8fafc;
+    border-radius: 12px;
+    box-shadow: 0 0 0 1px #e2e8f0 inset;
+  }
+  :deep(.ed-input__wrapper.is-focus) {
+    background: #fff;
+    box-shadow: 0 0 0 1px var(--ed-color-primary, #3370ff) inset;
+  }
+}
+.input-icon {
+  width: 19px;
+  height: 19px;
+  color: #64748b;
+}
+.submit {
   width: 100%;
-  height: 100%;
-  background-color: var(--ContentBG, #ffffff);
-  display: flex;
-  .login-image-content {
-    overflow: hidden;
-    height: 100%;
-    width: 40%;
-    min-width: 400px;
-  }
-
-  .login-form-content {
-    position: relative;
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    .login-form-center {
-      width: 480px;
-    }
-  }
-  .login-logo {
-    text-align: center;
-    img {
-      width: auto;
-      max-height: 52px;
-      @media only screen and (max-width: 1280px) {
-        width: auto;
-        max-height: 52px;
-      }
-    }
-  }
-
-  .login-title {
-    margin-top: 50px;
-    font-size: 32px;
-    letter-spacing: 0;
-    text-align: center;
-    color: #999999;
-
-    @media only screen and (max-width: 1280px) {
-      margin-top: 20px;
-    }
-  }
-
-  .login-border {
-    height: 2px;
-    margin: 20px auto 20px;
-    position: relative;
-    width: 80px;
-    background: var(--ed-color-primary);
-    @media only screen and (max-width: 1280px) {
-      margin: 20px auto 20px;
-    }
-  }
-
-  .login-welcome {
-    text-align: center;
-    margin-top: 8px;
-    color: #646a73;
-    font-family: var(--de-custom_font, 'PingFang');
-    font-size: 14px;
-    font-style: normal;
-    font-weight: 400;
-    line-height: 20px;
-    word-wrap: break-word;
-  }
-
-  .demo-tips {
-    position: absolute;
-    font-size: 18px;
-    color: #f56c6c;
-    letter-spacing: 0;
-    line-height: 18px;
-    text-align: center;
-    top: 120px;
-    @media only screen and (max-width: 1280px) {
-      margin-top: 20px;
-    }
-  }
-
-  .login-form {
-    margin-top: 40px;
-    padding: 40px;
-    padding-top: 20px;
-    box-shadow: 0px 6px 24px rgba(31, 35, 41, 0.08);
-    border: 1px solid #dee0e3;
-    border-radius: 6px;
-
-    .login-input-module {
-      width: 100%;
-      :deep(.ed-input) {
-        height: 40px;
-        line-height: 40px;
-      }
-      :deep(.ed-input__wrapper) {
-        padding: 1px 12px;
-      }
-    }
-
-    .login-form-item {
-      margin-top: 24px;
-    }
-
-    .ed-form-item--default {
-      margin-bottom: 24px;
-    }
-    .login-form-title {
-      margin-top: 20px;
-      color: #1f2329;
-      font-family: var(--de-custom_font, 'PingFang');
-      font-size: 20px;
-      font-weight: 500;
-      line-height: 28px;
-      text-align: left;
-    }
-  }
-
-  :deep(.ed-divider__text) {
-    color: #8f959e;
-    font-family: var(--de-custom_font, 'PingFang');
-    font-size: 12px;
-    font-style: normal;
-    font-weight: 400;
-    line-height: 20px;
-    padding: 0 8px;
-  }
-
-  .login-btn {
-    position: relative;
-    margin-bottom: 120px;
-    .submit {
-      width: 100%;
-      height: 40px;
-      line-height: 40px;
-    }
-  }
-
-  .login-msg {
-    margin-top: 10px;
-    padding: 0 40px;
-    color: #f56c6c;
-    text-align: center;
-  }
-
-  .login-image {
-    //object-fit: cover;
-    //background: url(../../assets/login-desc-de.png);
-    background-size: 100% 100%;
-    width: 100%;
-    height: 100%;
-  }
-  .login-image-de {
-    background-size: cover;
-    width: 100%;
-    height: 520px;
-    @media only screen and (max-width: 1280px) {
-      height: 380px;
-    }
-  }
+  height: 52px;
+  font-size: 16px;
+  font-weight: 600;
+  border-radius: 12px;
+}
+.admin-tip,
+.demo-tips {
+  margin: 16px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+  color: #64748b;
+}
+.demo-tips {
+  color: #b45309;
 }
 .dynamic-login-foot {
-  visibility: visible;
-  width: 100%;
-  position: absolute;
-  z-index: 302;
-  bottom: 0;
-  left: 0;
-  height: auto;
-  padding-top: 1px;
-  zoom: 1;
-  margin: 0;
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
-
-.login-logo-icon {
-  width: auto;
-  height: 52px;
+@media (max-width: 1024px) {
+  .login-image-content {
+    display: none;
+  }
+  .login-form-content {
+    padding: 24px;
+  }
+}
+@media (max-width: 480px) {
+  .login-form-content {
+    padding: 16px;
+  }
+  .login-form-center {
+    padding: 28px 20px;
+    border-radius: 20px;
+  }
 }
 </style>
