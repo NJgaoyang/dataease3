@@ -58,6 +58,11 @@ spring:
 
 dataease:
   login_timeout: 2880
+  jdbc:
+    pool:
+      max-wait-ms: 10000
+      starrocks-idle-check-ms: 15000
+      max-lifetime-ms: 1800000
   # Opt in only after the isolated StarRocks and multi-user regression passes.
   query:
     reuse:
