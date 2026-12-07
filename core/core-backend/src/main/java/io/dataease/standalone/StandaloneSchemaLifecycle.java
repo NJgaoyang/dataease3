@@ -91,6 +91,7 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureSecurityColumn(lockConnection,"core_user_session","session_family","VARCHAR(64) NULL");
                 ensureSecurityColumn(lockConnection,"core_export_task","session_family","VARCHAR(64) NULL");
                 ensureTemplatePreviewTable(lockConnection);
+                ensureExternalLoginTable(lockConnection);
                 configureActions(properties,null);
             }
         } catch (Exception e) {
@@ -135,6 +136,18 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
         }
         try (Statement statement=connection.createStatement()) {
             statement.executeUpdate("ALTER TABLE "+table+" ADD COLUMN "+column+" "+definition);
+        }
+    }
+
+    private static void ensureExternalLoginTable(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS core_external_login_credential (
+                        id VARCHAR(66) NOT NULL PRIMARY KEY, user_id BIGINT NULL, org_id BIGINT NULL,
+                        account VARCHAR(128) NULL, redirect_path VARCHAR(2048) NULL,
+                        expires_at BIGINT NOT NULL, INDEX idx_external_login_expiry (expires_at)
+                    )
+                    """);
         }
     }
 

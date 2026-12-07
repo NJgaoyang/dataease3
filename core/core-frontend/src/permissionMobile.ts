@@ -129,6 +129,10 @@ router.beforeEach(async (to, _, next) => {
   }
   start()
   loadStart()
+  if (to.path === '/authorization') {
+    next()
+    return
+  }
   const appearanceStore = useAppearanceStoreWithOut()
   if (!appearanceLoaded) {
     await appearanceStore.setAppearance()

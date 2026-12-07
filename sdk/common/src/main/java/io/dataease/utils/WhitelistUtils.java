@@ -24,6 +24,9 @@ public class WhitelistUtils {
 
     public static List<String> WHITE_PATH = List.of(
             "/login/localLogin",
+            "/tpa/wechat-mini-app/token",
+            "/tpa/wechat-mini-app/url",
+            "/tpa/wechat-mini-app/exchange",
             "/apisix/check",
             "/dekey",
             "/index.html",

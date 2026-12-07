@@ -1,0 +1,145 @@
+package io.dataease.enterprise.service;
+
+import io.dataease.enterprise.domain.UserEntity;
+import io.dataease.enterprise.domain.UserSecurityEntity;
+import io.dataease.enterprise.repository.*;
+import io.dataease.enterprise.security.*;
+import io.dataease.exception.DEException;
+import org.junit.jupiter.api.*;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
+
+class ExternalLoginServiceTest {
+    private static final String SECRET="test-only-secret-012345678901234567890123456789";
+    private static final String APP="external-system", ACCOUNT="13800138001", NONCE="1234567890abcdef";
+    private UserRepository users;
+    private UserSecurityRepository security;
+    private EnterpriseAccessService access;
+    private SecuritySettingService settings;
+    private EnterpriseJwtService jwt;
+    private DataPolicyRevision revision;
+    private ExternalLoginCredentials credentials;
+    private UserEntity user;
+    private UserSecurityEntity state;
+    private ExternalLoginService service;
+    private MockHttpServletRequest request;
+
+    @BeforeEach void setup(){
+        users=mock(UserRepository.class);security=mock(UserSecurityRepository.class);
+        access=mock(EnterpriseAccessService.class);settings=mock(SecuritySettingService.class);
+        jwt=mock(EnterpriseJwtService.class);revision=mock(DataPolicyRevision.class);
+        credentials=mock(ExternalLoginCredentials.class);
+        service=new ExternalLoginService(users,security,access,settings,jwt,revision,credentials,true,APP,SECRET,
+                "https://bi.example.com/bi/",300,60);
+        user=new UserEntity();user.setId(7L);user.setAccount(ACCOUNT);user.setPhone("13900000000");user.setDefaultOrgId(10L);
+        state=new UserSecurityEntity();state.setUserId(7L);
+        when(users.findByAccountForUpdate(ACCOUNT)).thenReturn(Optional.of(user));
+        when(security.findById(7L)).thenReturn(Optional.of(state));
+        when(access.hasOrganization(7L,10L)).thenReturn(true);
+        request=new MockHttpServletRequest();
+        when(jwt.issue(eq(7L),eq(10L),eq(true),any(),any()))
+                .thenReturn(new EnterpriseJwtService.IssuedToken("jwt-token","session",System.currentTimeMillis()+3600000));
+    }
+
+    private static String sign(String action,String account,String timestamp,String nonce,String redirect) throws Exception {
+        var mac=Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
+        return HexFormat.of().formatHex(mac.doFinal(String.join("\n","v1",APP,action,account,timestamp,nonce,redirect)
+                .getBytes(StandardCharsets.UTF_8)));
+    }
+    private ExternalLoginService.SignedRequest signed(String action,String redirect) throws Exception {
+        String ts=Long.toString(System.currentTimeMillis());
+        return new ExternalLoginService.SignedRequest(ACCOUNT,ts,NONCE,sign(action,ACCOUNT,ts,NONCE,redirect),redirect);
+    }
+
+    @Test void tokenUsesLoginAccountNotPhoneField() throws Exception {
+        var result=service.token(APP,signed("token",""),request);
+        assertEquals("jwt-token",result.token());
+        assertTrue(result.expiresIn()>0);
+        verify(users).findByAccountForUpdate(ACCOUNT);
+        verify(jwt).issue(eq(7L),eq(10L),eq(true),any(),any());
+        var audit=(EnterpriseIdentityContext.Identity)request.getAttribute("dataease.audit.identity");
+        assertEquals(7L,audit.userId());assertEquals(10L,audit.organizationId());assertFalse(audit.systemAdmin());
+    }
+
+    @Test void invalidSignatureWrongAppAndActionNeverLookUpUser() throws Exception {
+        var body=signed("token","");
+        assertThrows(DEException.class,()->service.token("wrong",body,request));
+        assertThrows(DEException.class,()->service.url(APP,body,request));
+        var forged=new ExternalLoginService.SignedRequest("13800138002",body.timestamp(),body.nonce(),body.sign(),"");
+        assertThrows(DEException.class,()->service.token(APP,forged,request));
+        verifyNoInteractions(users,credentials,jwt);
+    }
+
+    @Test void expiredSignatureRejected() throws Exception {
+        String old=Long.toString(System.currentTimeMillis()-301000);
+        var body=new ExternalLoginService.SignedRequest(ACCOUNT,old,NONCE,sign("token",ACCOUNT,old,NONCE,""),"");
+        assertThrows(DEException.class,()->service.token(APP,body,request));
+        verifyNoInteractions(users,credentials,jwt);
+    }
+
+    @Test void replayReservationFailureDoesNotAuthenticate() throws Exception {
+        doThrow(ExternalLoginCredentials.denied()).when(credentials).reserve(eq(APP),eq(NONCE),anyLong());
+        assertThrows(DEException.class,()->service.token(APP,signed("token",""),request));
+        verifyNoInteractions(users,jwt);
+    }
+
+    @Test void noBypassOfAccountStateAdminMembershipPasswordOrMfa() throws Exception {
+        var body=signed("token","");
+        user.setEnabled(false);assertThrows(DEException.class,()->service.token(APP,body,request));user.setEnabled(true);
+        user.setLocked(true);assertThrows(DEException.class,()->service.token(APP,body,request));user.setLocked(false);
+        when(access.isSystemAdmin(7L)).thenReturn(true);
+        assertThrows(DEException.class,()->service.token(APP,body,request));
+        when(access.isSystemAdmin(7L)).thenReturn(false);
+        when(access.hasOrganization(7L,10L)).thenReturn(false);
+        assertThrows(DEException.class,()->service.token(APP,body,request));
+        when(access.hasOrganization(7L,10L)).thenReturn(true);
+        state.setMustChangePassword(true);assertThrows(DEException.class,()->service.token(APP,body,request));state.setMustChangePassword(false);
+        state.setMfaEnabled(true);assertThrows(DEException.class,()->service.token(APP,body,request));state.setMfaEnabled(false);
+        when(settings.boolValue("security.mfa.required",false)).thenReturn(true);
+        assertThrows(DEException.class,()->service.token(APP,body,request));
+        verifyNoInteractions(jwt);
+    }
+
+    @Test void missingUserAndDisabledSsoAreRejected() throws Exception {
+        when(users.findByAccountForUpdate(ACCOUNT)).thenReturn(Optional.empty());
+        assertThrows(DEException.class,()->service.token(APP,signed("token",""),request));
+        var disabled=new ExternalLoginService(users,security,access,settings,jwt,revision,credentials,false,APP,SECRET,
+                "https://bi.example.com",300,60);
+        assertThrows(DEException.class,()->disabled.token(APP,signed("token",""),request));
+        verifyNoInteractions(jwt);
+    }
+
+    @Test void urlContainsOnlyTicketAndExchangeRevalidatesIdentity() throws Exception {
+        String redirect="/preview?dvId=123";
+        when(credentials.create(eq(7L),eq(10L),eq(ACCOUNT),eq(redirect),anyLong())).thenReturn("one-time-ticket");
+        var url=service.url(APP,signed("url",redirect),request);
+        assertEquals("https://bi.example.com/bi/#/authorization?ticket=one-time-ticket",url.url());
+        assertEquals(60,url.expiresIn());
+        verifyNoInteractions(jwt);
+        when(credentials.consume(eq("one-time-ticket"),anyLong())).thenReturn(
+                new ExternalLoginCredentials.Ticket(7L,10L,ACCOUNT,redirect,System.currentTimeMillis()+10000));
+        var result=service.exchange("one-time-ticket",request);
+        assertEquals("jwt-token",result.token());assertEquals(redirect,result.redirectUrl());
+        user.setDefaultOrgId(11L);
+        when(access.hasOrganization(7L,11L)).thenReturn(true);
+        assertThrows(DEException.class,()->service.exchange("one-time-ticket",request));
+        verify(jwt,times(1)).issue(anyLong(),anyLong(),anyBoolean(),any(),any());
+    }
+
+    @Test void externalAndAmbiguousRedirectsAreRejected() {
+        for(String url:new String[]{"https://evil.invalid","//evil.invalid","/%2fexample","/\\evil","/a/../login","/login","/authorization","/preview#x"})
+            assertThrows(DEException.class,()->ExternalLoginService.safeRedirect(url),url);
+        assertEquals("/workbranch/index",ExternalLoginService.safeRedirect(""));
+        assertEquals("/preview?dvId=123",ExternalLoginService.safeRedirect("/preview?dvId=123"));
+    }
+}

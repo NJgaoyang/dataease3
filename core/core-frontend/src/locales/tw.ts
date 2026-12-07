@@ -1059,6 +1059,8 @@ export default {
     supportVersions: '支援版本'
   },
   login: {
+    external_login_pending: '正在驗證免登入憑證…',
+    external_login_failed: '免登入失敗或憑證已失效，請重新取得存取網址或使用帳號密碼登入。',
     welcome: '歡迎使用',
     btn: '登入',
     username_format: "1-25位元字母數字或._-:{'@'}且以字母或數字開頭",
