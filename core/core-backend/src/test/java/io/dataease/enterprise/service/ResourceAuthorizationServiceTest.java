@@ -93,11 +93,29 @@ class ResourceAuthorizationServiceTest {
         node.setId(200L);
         node.setName("Other user's dataset");
         node.setLeaf(true);
+        when(resources.findByResourceTypeAndResourceIdIn(eq("dataset"), anyCollection()))
+                .thenReturn(List.of(resource(200L,null)));
         var result = service.filterBusinessTree(BusiResourceEnum.DATASET, List.of(node));
         assertThat(result).containsExactly(node);
         assertThat(node.getWeight()).isEqualTo(AuthEnum.AUTH.getWeight());
         assertThat(node.getExt()).isEqualTo(111);
-        verifyNoInteractions(users, grants, resources, memberships);
+        verifyNoInteractions(users, grants, memberships);
+        verify(resources).findByResourceTypeAndResourceIdIn(eq("dataset"), anyCollection());
+    }
+
+    @Test
+    void systemAdministratorCannotAuthorizeMissingResourceButCanReadForeignResource() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,true,false,"s",true));
+        var foreign = resource(200L,null);
+        foreign.setOrganizationId(11L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(foreign));
+        when(resources.findByResourceTypeAndResourceIdIn(eq("dataset"),anyCollection())).thenReturn(List.of(foreign));
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.READ))).isTrue();
+        assertThat(service.check(new BusiPerCheckDTO(999L,BusiResourceEnum.DATASET,AuthEnum.READ))).isFalse();
+        assertThat(service.check(new BusiPerCheckDTO(0L,BusiResourceEnum.DATASET,AuthEnum.READ))).isFalse();
+        var batch=service.currentBusinessPermissions(BusiResourceEnum.DATASET,List.of(200L,999L));
+        assertThat(batch.get(200L).getWeight()).isEqualTo(service.currentPermission(BusiResourceEnum.DATASET,200L).getWeight());
+        assertThat(batch.get(999L).getWeight()).isZero();
     }
 
     @Test

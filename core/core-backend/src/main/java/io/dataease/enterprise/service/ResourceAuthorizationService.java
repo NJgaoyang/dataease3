@@ -98,8 +98,13 @@ public class ResourceAuthorizationService {
     private EnumSet<AuthEnum> effectivePermissions(EnterpriseIdentityContext.Identity actor,BusiResourceEnum kind,
                                                     Long id,EnumSet<AuthEnum> wanted){
         var result=EnumSet.noneOf(AuthEnum.class);
-        if(actor==null||id==null||kind==null||isRetiredMenu(type(kind),id))return result;
-        if(actor.systemAdmin())return EnumSet.copyOf(wanted);
+        if(actor==null||id==null||id<=0||kind==null||isRetiredMenu(type(kind),id))return result;
+        if(actor.systemAdmin()) {
+            boolean exists = kind == BusiResourceEnum.MENU
+                    ? (coreMenuRepository != null && coreMenuRepository.existsById(id))
+                    : resources.findByResourceTypeAndResourceId(type(kind),id).isPresent();
+            return exists ? EnumSet.copyOf(wanted) : result;
+        }
         String key=type(kind);
         if (actor.organizationAdmin() && kind == BusiResourceEnum.MENU) {
             for (AuthEnum permission : wanted) {
@@ -170,9 +175,18 @@ public class ResourceAuthorizationService {
         if (actor == null || kind == null || kind == BusiResourceEnum.MENU) return Map.of();
         Map<Long, PermissionValVO> result = new LinkedHashMap<>();
         if (actor.systemAdmin()) {
-            for (Long id : ids) {
-                if (id != null && id > 0) result.put(id, permissionValue(EnumSet.allOf(AuthEnum.class)));
+            if (ids == null) return Map.of();
+            Set<Long> requested = new LinkedHashSet<>();
+            for (Long id : ids) if (id != null && id > 0) requested.add(id);
+            Set<Long> existing = new HashSet<>();
+            var ordered = new ArrayList<>(requested);
+            for (int i = 0; i < ordered.size(); i += 500) {
+                resources.findByResourceTypeAndResourceIdIn(type(kind),
+                        ordered.subList(i, Math.min(i + 500, ordered.size())))
+                        .forEach(resource -> existing.add(resource.getResourceId()));
             }
+            for (Long id : requested) result.put(id, permissionValue(existing.contains(id)
+                    ? EnumSet.allOf(AuthEnum.class) : EnumSet.noneOf(AuthEnum.class)));
             return result;
         }
         String key = type(kind);
@@ -778,7 +792,7 @@ public class ResourceAuthorizationService {
         try { resourceType=BusiResourceEnum.valueOf(resource.getResourceType().toUpperCase(Locale.ROOT)); }
         catch(IllegalArgumentException | NullPointerException e){throw forbidden();}
         if(isRetiredMenu(type(resourceType),resource.getResourceId()))throw forbidden();
-        if(EnterpriseIdentityContext.require().systemAdmin())return;
+        EnterpriseIdentityContext.requireVerifiedActor();
         require(new BusiPerCheckDTO(resource.getResourceId(),resourceType,AuthEnum.MANAGE));
     }
 
