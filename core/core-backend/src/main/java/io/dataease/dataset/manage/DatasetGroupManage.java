@@ -309,9 +309,7 @@ public class DatasetGroupManage {
                         )
                 )
                 .from(coreDatasetGroup);
-        if (CommunityUtils.isCommunityMode()) {
-            jpaQuery.where(CommunityUtils.buildNotExistsCondition(coreDatasetGroup, BusiResourceEnum.DATASET.getFlag()));
-        }
+        // Community RBAC is enforced by filterBusinessTree after loading the business rows.
         if (ObjectUtils.isNotEmpty(request.getLeaf()) && !request.getLeaf()) {
             jpaQuery.where(coreDatasetGroup.nodeType.eq(request.getLeaf() ? "dataset" : "folder"));
         }

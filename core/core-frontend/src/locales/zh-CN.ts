@@ -4674,6 +4674,7 @@ export default {
     dashboard: '仪表板',
     data_set: '数据集',
     data_source: '数据源',
+    all_resources: '全部资源',
     recently_used: '最近使用',
     my_collection: '我的收藏',
     relevant_content_found: '没有找到相关内容',

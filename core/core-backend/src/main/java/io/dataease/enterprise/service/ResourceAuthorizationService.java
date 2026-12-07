@@ -62,7 +62,18 @@ public class ResourceAuthorizationService {
     }
 
     public PermissionValVO permissionFor(Long userId, Long organizationId, Long resourceId, BusiResourceEnum type) {
-        var actor=resolveSubject(userId,organizationId);
+        return permissionValue(resolveSubject(userId,organizationId),type,resourceId);
+    }
+
+    /** Use the authenticated identity already verified by the request filter. */
+    public PermissionValVO currentPermission(BusiResourceEnum type, Long resourceId) {
+        var actor=EnterpriseIdentityContext.get();
+        if(actor==null || !actor.mfaVerified() || io.dataease.permission.util.V3UserUtil.getLink()!=null
+                || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()) return new PermissionValVO(0,0);
+        return permissionValue(actor,type,resourceId);
+    }
+
+    private PermissionValVO permissionValue(EnterpriseIdentityContext.Identity actor,BusiResourceEnum type,Long resourceId) {
         var allowed=effectivePermissions(actor,type,resourceId,EnumSet.allOf(AuthEnum.class));
         int weight=0;
         for(AuthEnum permission:List.of(AuthEnum.AUTH,AuthEnum.MANAGE,AuthEnum.USER,AuthEnum.READ)){
@@ -321,7 +332,9 @@ public class ResourceAuthorizationService {
     public List<io.dataease.model.BusiNodeVO> filterBusinessTree(BusiResourceEnum kind,
                                                                 List<io.dataease.model.BusiNodeVO> nodes) {
         var actor = EnterpriseIdentityContext.get();
-        if (actor == null || nodes == null) return List.of();
+        if (actor == null || !actor.mfaVerified() || nodes == null
+                || io.dataease.permission.util.V3UserUtil.getLink()!=null
+                || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()) return List.of();
         List<io.dataease.model.BusiNodeVO> result = new ArrayList<>();
         for (var node : nodes) {
             var children = filterBusinessTree(kind,node.getChildren());
@@ -332,15 +345,17 @@ public class ResourceAuthorizationService {
                 node.setExt(0);
                 node.setChildren(children);
                 result.add(node);
-            } else if (mayRead(kind,node.getId())) {
-                var permission = permissionFor(actor.userId(),actor.organizationId(),node.getId(),kind);
-                node.setWeight(permission.getWeight());
-                node.setExt(permission.getExt());
-                node.setChildren(children);
-                result.add(node);
             } else {
-                // Preserve authorized descendants without revealing the hidden ancestor.
-                result.addAll(children);
+                var permission = currentPermission(kind,node.getId());
+                if (mayRead(kind,node.getId())) {
+                    node.setWeight(permission.getWeight());
+                    node.setExt(permission.getExt());
+                    node.setChildren(children);
+                    result.add(node);
+                } else {
+                    // Preserve authorized descendants without revealing the hidden ancestor.
+                    result.addAll(children);
+                }
             }
         }
         return result;

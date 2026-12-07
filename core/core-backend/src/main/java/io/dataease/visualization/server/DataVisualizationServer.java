@@ -911,6 +911,27 @@ public class DataVisualizationServer implements DataVisualizationApi {
         return resourceVOS;
     }
 
+    /** All readable resources, independently of recent visits and favorites. */
+    @org.springframework.web.bind.annotation.PostMapping("/findAll/{page}/{size}")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
+    public PageResult<VisualizationResourceVO> findAllResources(
+            @org.springframework.web.bind.annotation.PathVariable("page") int page,
+            @org.springframework.web.bind.annotation.PathVariable("size") int size,
+            @RequestBody VisualizationWorkbranchQueryRequest request) {
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.require();
+        if (!actor.mfaVerified() || V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy())
+            throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        if (request == null || page < 1 || size < 1 || size > 100)
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        request.setQueryFrom("all");
+        PageResult<VisualizationResourceVO> result = coreVisualizationManage.query(page, size, request);
+        result.getRecords().forEach(item -> {
+            item.setCreator(StringUtils.equals(item.getCreator(), "1") ? Translator.get("i18n_sys_admin") : item.getCreator());
+            item.setLastEditor(StringUtils.equals(item.getLastEditor(), "1") ? Translator.get("i18n_sys_admin") : item.getLastEditor());
+        });
+        return result;
+    }
+
     /**
      * @Description: 复制仪表板
      * 复制步骤 1.复制基础可视化数据；2.复制图表数据；3.附加数据（包括联动信息，跳转信息，外部参数信息等仪表板附加信息）

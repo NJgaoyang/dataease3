@@ -5,6 +5,7 @@ export interface ShortcutRequest {
   keyword?: string
   type?: string
   asc?: boolean
+  page?: number
 }
 interface TableColumn {
   field: string
@@ -20,6 +21,7 @@ interface BusiRecord {
 class ShortcutOption {
   busiFlag: string
   busiRecordMap: {
+    all: BusiRecord
     recent: BusiRecord
     store: BusiRecord
     // share: BusiRecord
@@ -28,6 +30,16 @@ class ShortcutOption {
   constructor() {
     this.busiFlag = 'recent'
     this.busiRecordMap = {
+      all: {
+        url: '/dataVisualization/findAll',
+        busiList: ['panel', 'screen', 'dataset', 'datasource'],
+        columnList: [
+          { field: 'type', label: t('datasource.type') },
+          { field: 'creator', label: t('visualization.create_by') },
+          { field: 'lastEditor', label: t('work_branch.last_edited_by') },
+          { field: 'lastEditTime', label: t('work_branch.last_edit_time'), type: 'time' }
+        ]
+      },
       recent: {
         url: '/dataVisualization/findRecent',
         busiList: ['panel', 'screen', 'dataset', 'datasource'],
@@ -57,6 +69,10 @@ class ShortcutOption {
   }
   loadData(param: ShortcutRequest): Promise<IResponse> {
     const url = this.busiRecordMap[this.busiFlag].url
+    if (this.busiFlag === 'all') {
+      const { page = 1, ...data } = param
+      return request.post({ url: `${url}/${page}/50`, data })
+    }
     if (this.emptyParam(param) && this.getCacheData()?.length) {
       return new Promise(res => {
         const result = {

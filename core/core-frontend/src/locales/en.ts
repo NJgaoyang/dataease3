@@ -4856,6 +4856,7 @@ export default {
     dashboard: 'Dashboard',
     data_set: 'Dataset',
     data_source: 'Datasource',
+    all_resources: 'All Resources',
     recently_used: 'Recently Used',
     my_collection: 'My Favorites',
     relevant_content_found: 'No relevant content found',

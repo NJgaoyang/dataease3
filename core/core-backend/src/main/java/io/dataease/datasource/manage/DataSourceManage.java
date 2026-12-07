@@ -114,9 +114,7 @@ public class DataSourceManage {
             jpaQuery.where(coreDatasource.type.eq("folder"));
         }
 
-        if (CommunityUtils.isCommunityMode()) {
-            jpaQuery.where(CommunityUtils.buildNotExistsCondition(coreDatasource, BusiResourceEnum.DATASOURCE.getFlag()));
-        }
+        // Do not hide catalogued resources before the authoritative RBAC check.
 
         List<DatasourceNodeBO> nodes = new ArrayList<>();
         List<DataSourceNodePO> pos = jpaQuery.fetch();

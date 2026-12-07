@@ -47,6 +47,27 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void systemAdministratorTreeUsesAuthenticatedIdentityWithoutPerNodeRoleLookup() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,true,false,"s",true));
+        var node = new io.dataease.model.BusiNodeVO();
+        node.setId(200L);
+        node.setName("Other user's dataset");
+        node.setLeaf(true);
+        var result = service.filterBusinessTree(BusiResourceEnum.DATASET, List.of(node));
+        assertThat(result).containsExactly(node);
+        assertThat(node.getWeight()).isEqualTo(AuthEnum.AUTH.getWeight());
+        assertThat(node.getExt()).isEqualTo(111);
+        verifyNoInteractions(users, grants, resources, memberships);
+    }
+
+    @Test
+    void ordinaryUserDoesNotSeeUnregisteredBusinessTreeResource() {
+        var node = new io.dataease.model.BusiNodeVO();
+        node.setId(200L);
+        assertThat(service.filterBusinessTree(BusiResourceEnum.DATASET, List.of(node))).isEmpty();
+    }
+
+    @Test
     void organizationAdminHasImplicitBusinessPermissionsOnlyInActiveOrganization() {
         EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,false,true,"s",true));
         for (BusiResourceEnum kind : List.of(BusiResourceEnum.DATASOURCE, BusiResourceEnum.DATASET,

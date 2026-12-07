@@ -50,7 +50,10 @@ defineProps({
 })
 const desktop = wsCache.get('app.desktop')
 const panelKeyword = ref()
-const activeName = ref('store')
+const activeName = ref('all')
+const allPage = ref(1)
+const allTotal = ref(0)
+let loadGeneration = 0
 const activeCommand = ref('all_types')
 const state = reactive({
   tableData: [],
@@ -78,7 +81,9 @@ const jumpActiveCheck = row => {
 }
 
 const handleClick = (ele: TabsPaneContext) => {
-  if (ele.paneName === 'recent' || ele.paneName === 'store') {
+  if (ele.paneName === 'recent' || ele.paneName === 'store' || ele.paneName === 'all') {
+    activeName.value = ele.paneName
+    allPage.value = 1
     loading.value = true
     shortcutOption.setBusiFlag(ele.paneName)
     state.curTypeList = shortcutOption
@@ -94,6 +99,9 @@ const handleClick = (ele: TabsPaneContext) => {
 const getBusiListWithPermission = () => {
   const baseFlagList = ['panel', 'screen', 'dataset', 'datasource']
   const busiFlagList = []
+  if (userStore.getSystemAdmin || userStore.getOrgAdmin) {
+    return baseFlagList
+  }
   for (const key in busiDataMap.value) {
     if (busiDataMap.value[key].menuAuth) {
       busiFlagList.push(baseFlagList[parseInt(key)])
@@ -101,9 +109,11 @@ const getBusiListWithPermission = () => {
   }
   baseTablePaneList.value[0].disabled = !busiFlagList?.length
   baseTablePaneList.value[1].disabled = !busiFlagList?.length
+  baseTablePaneList.value[2].disabled = !busiFlagList?.length
   return busiFlagList
 }
 const triggerFilterPanel = () => {
+  allPage.value = 1
   loadTableData()
 }
 const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
@@ -140,19 +150,33 @@ const typeMap = {
 const loadTableData = () => {
   loading.value = true
   const queryType = activeCommand.value === 'all_types' ? '' : activeCommand.value
+  const generation = ++loadGeneration
+  state.tableData = []
+  const all = activeName.value === 'all'
   return shortcutOption
-    .loadData({ type: queryType, keyword: panelKeyword.value, asc: !orderDesc.value })
+    .loadData({
+      type: queryType,
+      keyword: panelKeyword.value,
+      asc: !orderDesc.value,
+      ...(all ? { page: allPage.value } : {})
+    })
     .then(res => {
-      state.tableData = (res.data || []).filter(row => row.type !== 'spreadsheet')
+      if (generation !== loadGeneration) return
+      const records = all ? res.data?.records : res.data
+      state.tableData = (records || []).filter(row => row.type !== 'spreadsheet')
+      if (all) allTotal.value = res.data?.total || 0
     })
     .finally(() => {
-      imgType.value = getEmptyImg()
-      emptyDesc.value = getEmptyDesc()
-      loading.value = false
+      if (generation === loadGeneration) {
+        imgType.value = getEmptyImg()
+        emptyDesc.value = getEmptyDesc()
+        loading.value = false
+      }
     })
 }
 
 const baseTablePaneList = ref([
+  { title: t('work_branch.all_resources'), name: 'all', disabled: false },
   { title: t('work_branch.my_collection'), name: 'store', disabled: false },
   { title: t('work_branch.recently_used'), name: 'recent', disabled: false },
   { title: t('visualization.share_out'), name: 'share', disabled: false }
@@ -189,7 +213,7 @@ watch(
 onMounted(() => {
   !!busiAuthList.length &&
     handleClick({
-      paneName: 'store',
+      paneName: 'all',
       uid: 0,
       slots: undefined,
       props: undefined,
@@ -204,12 +228,17 @@ const sortChange = param => {
   orderDesc.value = true
   const type = param.order.substring(0, param.order.indexOf('ending'))
   orderDesc.value = type === 'desc'
+  allPage.value = 1
   loadTableData()
+}
+
+const resourceIdFor = row => {
+  return activeName.value === 'store' ? row.resourceId : row.id
 }
 
 const handleCellClick = row => {
   if (row && !checkDisabled(row)) {
-    const sourceId = activeName.value === 'recent' ? row.id : row.resourceId
+    const sourceId = resourceIdFor(row)
     if (['dashboard', 'panel'].includes(row.type)) {
       window.open('#/panel/index?dvId=' + sourceId, '_self')
     } else if (['dataV', 'screen'].includes(row.type)) {
@@ -339,13 +368,13 @@ const getEmptyDesc = (): string => {
     </el-tabs>
     <template v-if="busiAuthList.length">
       <share-grid v-if="!shareDisable" :active-name="activeName" @set-loading="setLoading" />
-      <el-row v-if="activeName === 'recent' || activeName === 'store'">
+      <el-row v-if="activeName === 'recent' || activeName === 'store' || activeName === 'all'">
         <el-col :span="12">
           <el-select
             popper-class="menu-panel-select_popper"
             class="select-type-list"
             v-model="activeCommand"
-            @change="loadTableData"
+            @change="triggerFilterPanel"
           >
             <el-option
               v-for="item in state.curTypeList"
@@ -372,7 +401,7 @@ const getEmptyDesc = (): string => {
           </el-input>
         </el-col>
       </el-row>
-      <div v-if="activeName === 'recent' || activeName === 'store'" class="panel-table">
+      <div v-if="activeName === 'recent' || activeName === 'store' || activeName === 'all'" class="panel-table">
         <GridTable
           :show-pagination="false"
           :table-data="state.tableData"
@@ -474,12 +503,7 @@ const getEmptyDesc = (): string => {
                   >
                     <el-icon
                       class="hover-icon hover-icon-in-table"
-                      @click.stop="
-                        preview(
-                          activeName === 'recent' ? scope.row.id : scope.row.resourceId,
-                          checkDisabled(scope.row)
-                        )
-                      "
+                      @click.stop="preview(resourceIdFor(scope.row), checkDisabled(scope.row))"
                     >
                       <Icon name="icon_pc_outlined"><icon_pc_outlined class="svg-icon" /></Icon>
                     </el-icon>
@@ -489,7 +513,7 @@ const getEmptyDesc = (): string => {
                     :in-grid="true"
                     :disabled="checkDisabled(scope.row)"
                     :weight="scope.row.weight"
-                    :resource-id="activeName === 'recent' ? scope.row.id : scope.row.resourceId"
+                    :resource-id="resourceIdFor(scope.row)"
                     :resource-type="scope.row.type"
                   />
                   <el-tooltip
@@ -516,9 +540,7 @@ const getEmptyDesc = (): string => {
                   >
                     <el-icon
                       class="hover-icon hover-icon-in-table"
-                      @click.stop="
-                        openDataset(activeName === 'recent' ? scope.row.id : scope.row.resourceId)
-                      "
+                      @click.stop="openDataset(resourceIdFor(scope.row))"
                     >
                       <Icon name="icon_pc_outlined"><icon_pc_outlined class="svg-icon" /></Icon>
                     </el-icon>
@@ -528,6 +550,14 @@ const getEmptyDesc = (): string => {
             </template>
           </el-table-column>
         </GridTable>
+        <el-pagination
+          v-if="activeName === 'all' && allTotal > 50"
+          v-model:current-page="allPage"
+          :page-size="50"
+          :total="allTotal"
+          layout="prev, pager, next, total"
+          @current-change="loadTableData"
+        />
       </div>
     </template>
     <TabPaneTable v-if="appStore.getXpackValid && activeName === 'data-filling'" />

@@ -4,7 +4,6 @@ package io.dataease.visualization.manage;
 import com.querydsl.core.types.Projections;
 import com.querydsl.core.types.dsl.Expressions;
 import com.querydsl.core.types.ExpressionUtils;
-import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQuery;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.api.visualization.dto.VisualizationViewTableDTO;
@@ -22,7 +21,6 @@ import io.dataease.dao.auto.entity.*;
 import io.dataease.dao.auto.entity.QCoreDatasetGroup;
 import io.dataease.dao.auto.entity.QCoreDatasource;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
-import io.dataease.dao.auto.entity.QPerBusiResource;
 import io.dataease.operation.dao.auto.entity.QCoreOptRecent;
 import io.dataease.dao.auto.repo.VisualizationReportFilterRepository;
 import io.dataease.exception.DEException;
@@ -108,10 +106,7 @@ public class CoreVisualizationManage {
         if (ObjectUtils.isNotEmpty(request.getLeaf())) {
             query.where(dataVisualizationInfo.nodeType.eq(request.getLeaf() ? "leaf" : "folder"));
         }
-        if (CommunityUtils.isCommunityMode()) {
-            int rtId = StringUtils.equalsAny(request.getBusiFlag(), "dataV", "screen") ? BusiResourceEnum.SCREEN.getFlag() : BusiResourceEnum.PANEL.getFlag();
-            query.where(CommunityUtils.buildNotExistsCondition(dataVisualizationInfo, rtId));
-        }
+        // The community catalog below is the authoritative visibility check.
 
         List<VisualizationNodePO> pos = query.fetch();
         if (CollectionUtils.isNotEmpty(pos)) {
@@ -316,14 +311,16 @@ public class CoreVisualizationManage {
     @XpackInteract(value = "perFilterManage", recursion = true, invalid = true)
     public PageResult<VisualizationResourceVO> query(int pageNum, int pageSize, VisualizationWorkbranchQueryRequest request) {
         Page<VisualizationResourcePO> poPage = proxy().queryVisualizationPage(pageNum, pageSize, request);
-        if (poPage == null || poPage.getContent().isEmpty()) {
+        if (poPage == null) {
             return new PageResult<>();
         }
         Page<VisualizationResourceVO> visualizationResourcePOPageIPage = poPage.map(po -> {
             return new VisualizationResourceVO(
                     po.getId(), po.getResourceId(), po.getName(),
                     po.getType(), String.valueOf(po.getCreator()), String.valueOf(po.getLastEditor()), po.getLastEditTime(),
-                    po.getFavorite(), 9, po.getExtFlag(), po.getExtFlag1());
+                    po.getFavorite(), communityCatalog.currentPermission(
+                            BusiResourceEnum.valueOf(po.getType().toUpperCase(java.util.Locale.ROOT)),
+                            po.getResourceId()).getWeight(), po.getExtFlag(), po.getExtFlag1());
         });
         return new PageResult<>(visualizationResourcePOPageIPage);
     }
@@ -339,7 +336,7 @@ public class CoreVisualizationManage {
             }
             type = request.getType();
         }
-        boolean isCommunityMode = CommunityUtils.isCommunityMode();
+        boolean allResources = "all".equals(request.getQueryFrom());
         boolean isAsc = request.isAsc();
         String keyword = request.getKeyword();
 
@@ -349,7 +346,6 @@ public class CoreVisualizationManage {
         QDataVisualizationInfo visualization = QDataVisualizationInfo.dataVisualizationInfo;
         QCoreOptRecent optRecent = QCoreOptRecent.coreOptRecent;
         QCoreStore store = QCoreStore.coreStore;
-        QPerBusiResource perBusiResource = QPerBusiResource.perBusiResource;
 
         // Build three separate queries for UNION ALL logic
         // 1. Dataset query
@@ -367,7 +363,6 @@ public class CoreVisualizationManage {
                         ExpressionUtils.as(store.resourceId.isNotNull(), "favorite")
                 ))
                 .from(dataset)
-                .innerJoin(optRecent).on(dataset.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)))
                 .leftJoin(store).on(dataset.id.eq(store.resourceId).and(store.uid.eq(uid)))
                 .where(dataset.nodeType.eq("dataset"));
 
@@ -379,12 +374,8 @@ public class CoreVisualizationManage {
             // If type filter doesn't match, return empty for this query
             datasetQuery.where(Expressions.FALSE);
         }
-        if (isCommunityMode) {
-            datasetQuery.where(JPAExpressions
-                    .selectOne()
-                    .from(perBusiResource)
-                    .where(perBusiResource.id.eq(dataset.id))
-                    .notExists());
+        if (!allResources) {
+            datasetQuery.innerJoin(optRecent).on(dataset.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)));
         }
 
         // 2. Datasource query
@@ -402,7 +393,6 @@ public class CoreVisualizationManage {
                         ExpressionUtils.as(store.resourceId.isNotNull(), "favorite")
                 ))
                 .from(datasource)
-                .innerJoin(optRecent).on(datasource.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)))
                 .leftJoin(store).on(datasource.id.eq(store.resourceId).and(store.uid.eq(uid)))
                 .where(datasource.type.ne("folder"));
 
@@ -412,12 +402,8 @@ public class CoreVisualizationManage {
         if (StringUtils.isNotBlank(type) && !"datasource".equals(type)) {
             datasourceQuery.where(Expressions.FALSE);
         }
-        if (isCommunityMode) {
-            datasourceQuery.where(JPAExpressions
-                    .selectOne()
-                    .from(perBusiResource)
-                    .where(perBusiResource.id.eq(datasource.id))
-                    .notExists());
+        if (!allResources) {
+            datasourceQuery.innerJoin(optRecent).on(datasource.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)));
         }
 
         // 3. Visualization query (screen/panel)
@@ -443,9 +429,10 @@ public class CoreVisualizationManage {
                         ExpressionUtils.as(store.resourceId.isNotNull(), "favorite")
                 ))
                 .from(visualization)
-                .innerJoin(optRecent).on(visualization.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)))
                 .leftJoin(store).on(visualization.id.eq(store.resourceId).and(store.uid.eq(uid)))
-                .where(visualization.deleteFlag.eq(false).and(visualization.nodeType.eq("leaf")));
+                .where(visualization.deleteFlag.eq(false).or(visualization.deleteFlag.isNull()))
+                .where(visualization.nodeType.eq("leaf"), visualization.pid.ne(-1L),
+                        visualization.type.in("dashboard", "dataV"));
 
         if (StringUtils.isNotBlank(keyword)) {
             visualizationQuery.where(visualization.name.lower().like("%" + keyword.toLowerCase() + "%"));
@@ -457,12 +444,8 @@ public class CoreVisualizationManage {
         } else if ("panel".equals(type)) {
             visualizationQuery.where(visualization.type.ne("dataV"));
         }
-        if (isCommunityMode) {
-            visualizationQuery.where(JPAExpressions
-                    .selectOne()
-                    .from(perBusiResource)
-                    .where(perBusiResource.id.eq(visualization.id))
-                    .notExists());
+        if (!allResources) {
+            visualizationQuery.innerJoin(optRecent).on(visualization.id.eq(optRecent.resourceId).and(optRecent.uid.eq(uid)));
         }
 
         // Execute all three queries and merge results
@@ -481,7 +464,10 @@ public class CoreVisualizationManage {
         allResults.sort((a, b) -> {
             Long timeA = a.getLastEditTime() != null ? a.getLastEditTime() : 0L;
             Long timeB = b.getLastEditTime() != null ? b.getLastEditTime() : 0L;
-            return isAsc ? timeA.compareTo(timeB) : timeB.compareTo(timeA);
+            int order = isAsc ? timeA.compareTo(timeB) : timeB.compareTo(timeA);
+            if (order != 0) return order;
+            int typeOrder = a.getType().compareTo(b.getType());
+            return typeOrder != 0 ? typeOrder : a.getResourceId().compareTo(b.getResourceId());
         });
 
         // Apply pagination
@@ -490,9 +476,10 @@ public class CoreVisualizationManage {
             return Page.empty();
         }
 
-        int start = (goPage - 1) * pageSize;
-        if (start >= total) return new PageImpl<>(List.of(), PageRequest.of(goPage - 1, pageSize), total);
-        int end = Math.min(start + pageSize, total);
+        long offset = (long) (goPage - 1) * pageSize;
+        if (offset >= total) return new PageImpl<>(List.of(), PageRequest.of(goPage - 1, pageSize), total);
+        int start = (int) offset;
+        int end = (int) Math.min(offset + pageSize, total);
         List<VisualizationResourcePO> pageResults = allResults.subList(start, end);
 
         return new PageImpl<>(pageResults, PageRequest.of(goPage - 1, pageSize), total);
