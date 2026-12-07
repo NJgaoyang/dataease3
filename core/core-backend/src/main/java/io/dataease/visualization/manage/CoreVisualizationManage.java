@@ -31,7 +31,6 @@ import io.dataease.operation.dao.auto.entity.QCoreOptRecent;
 import io.dataease.dao.auto.repo.VisualizationReportFilterRepository;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
@@ -86,7 +85,6 @@ public class CoreVisualizationManage {
     @Resource
     private VisualizationReportFilterRepository reportFilterRepository;
 
-    @XpackInteract(value = "visualizationResourceTree", replace = true, invalid = true)
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         List<VisualizationNodeBO> nodes = new ArrayList<>();
         if (ObjectUtils.isEmpty(request.getLeaf()) || !request.getLeaf()) {
@@ -134,7 +132,6 @@ public class CoreVisualizationManage {
         delete(id, false);
     }
 
-    @XpackInteract(value = "visualizationResourceTree", before = false)
     @Transactional
     public void delete(Long id, boolean rootOrgNode) {
         if (!rootOrgNode) {
@@ -157,7 +154,9 @@ public class CoreVisualizationManage {
         while (!stack.isEmpty()) {
             Long tempPid = stack.pop();
             if (isTopNode(tempPid)) continue;
-            delIds.add(tempPid);
+            if (!delIds.add(tempPid)) continue;
+            if (delIds.size() > 10000)
+                throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
 
             List<Long> childrenIdList = dataVisualizationInfoRepository.queryChildrenId(tempPid);
             if (CollectionUtils.isNotEmpty(childrenIdList)) {
@@ -185,8 +184,10 @@ public class CoreVisualizationManage {
         }
     }
 
-    @XpackInteract(value = "visualizationResourceTree", before = false)
     public void move(DataVisualizationBaseRequest request) {
+        if (request == null || request.getId() == null || request.getPid() == null || request.getPid() < 0
+                || Objects.equals(request.getId(), request.getPid()))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         if (!Boolean.TRUE.equals(request.getMoveFromUpdate())) {
             var core = dataVisualizationInfoRepository.lockForSave(request.getId()).orElseThrow(CoreVisualizationManage::missingResource);
             var snapshot = snapshotDataVisualizationInfoRepository.findById(core.getId()).orElseThrow(CoreVisualizationManage::missingResource);
@@ -208,13 +209,16 @@ public class CoreVisualizationManage {
         }
     }
 
-    @XpackInteract(value = "visualizationResourceTree", before = false)
     public Long innerSave(DataVisualizationInfo visualizationInfo) {
         visualizationInfo.setVersion(3);
         return preInnerSave(visualizationInfo);
     }
 
     public Long preInnerSave(DataVisualizationInfo visualizationInfo) {
+        if (visualizationInfo == null || Boolean.TRUE.equals(visualizationInfo.getOrgRoot())
+                || !("dashboard".equals(visualizationInfo.getType()) || "dataV".equals(visualizationInfo.getType()))
+                || !("leaf".equals(visualizationInfo.getNodeType()) || "folder".equals(visualizationInfo.getNodeType())))
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         if (visualizationInfo.getId() == null) {
             Long id = IDUtils.snowID();
             visualizationInfo.setId(id);
@@ -243,10 +247,9 @@ public class CoreVisualizationManage {
         return Long.valueOf(visualizationInfo.getId());
     }
 
-    @XpackInteract(value = "visualizationResourceTree", before = false)
     public void innerEdit(DataVisualizationInfo visualizationInfo) {
-        if (Boolean.TRUE.equals(visualizationInfo.getOrgRoot())) {
-            return;
+        if (visualizationInfo == null || Boolean.TRUE.equals(visualizationInfo.getOrgRoot())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         }
         // 镜像和主表保持名称一致
         Long uid = V3UserUtil.getUid();
@@ -318,7 +321,6 @@ public class CoreVisualizationManage {
         return CommonBeanFactory.getBean(this.getClass());
     }
 
-    @XpackInteract(value = "perFilterManage", recursion = true, invalid = true)
     public PageResult<VisualizationResourceVO> query(int pageNum, int pageSize, VisualizationWorkbranchQueryRequest request) {
         Page<VisualizationResourcePO> poPage = proxy().queryVisualizationPage(pageNum, pageSize, request);
         if (poPage == null) {
