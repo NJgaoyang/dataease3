@@ -347,7 +347,7 @@ public class ResourceAuthorizationService {
                 result.add(node);
             } else {
                 var permission = currentPermission(kind,node.getId());
-                if (mayRead(kind,node.getId())) {
+                if (permission.getWeight() >= AuthEnum.READ.getWeight()) {
                     node.setWeight(permission.getWeight());
                     node.setExt(permission.getExt());
                     node.setChildren(children);

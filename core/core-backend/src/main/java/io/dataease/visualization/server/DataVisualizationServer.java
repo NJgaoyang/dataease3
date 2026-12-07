@@ -924,11 +924,13 @@ public class DataVisualizationServer implements DataVisualizationApi {
         if (request == null || page < 1 || size < 1 || size > 100)
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         request.setQueryFrom("all");
+        var securitySnapshot = queryPolicy.capture();
         PageResult<VisualizationResourceVO> result = coreVisualizationManage.query(page, size, request);
         result.getRecords().forEach(item -> {
             item.setCreator(StringUtils.equals(item.getCreator(), "1") ? Translator.get("i18n_sys_admin") : item.getCreator());
             item.setLastEditor(StringUtils.equals(item.getLastEditor(), "1") ? Translator.get("i18n_sys_admin") : item.getLastEditor());
         });
+        queryPolicy.requireCurrent(securitySnapshot);
         return result;
     }
 

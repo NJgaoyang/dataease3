@@ -16,7 +16,6 @@ interface BusiRecord {
   columnList: TableColumn[]
   url: string
   busiList: string[]
-  dataCache?: any[]
 }
 class ShortcutOption {
   busiFlag: string
@@ -43,7 +42,6 @@ class ShortcutOption {
       recent: {
         url: '/dataVisualization/findRecent',
         busiList: ['panel', 'screen', 'dataset', 'datasource'],
-        dataCache: [],
         columnList: [
           { field: 'type', label: t('datasource.type') },
           { field: 'creator', label: t('visualization.create_by') },
@@ -54,7 +52,6 @@ class ShortcutOption {
       store: {
         url: '/store/query',
         busiList: ['panel', 'screen'],
-        dataCache: [],
         columnList: [
           { field: 'type', label: t('datasource.type') },
           { field: 'creator', label: t('visualization.create_by') },
@@ -73,29 +70,7 @@ class ShortcutOption {
       const { page = 1, ...data } = param
       return request.post({ url: `${url}/${page}/50`, data })
     }
-    if (this.emptyParam(param) && this.getCacheData()?.length) {
-      return new Promise(res => {
-        const result = {
-          code: 200,
-          data: this.getCacheData(),
-          msg: null
-        }
-        return res(result)
-      })
-    }
-    return request.post({ url, data: param }).then(res => {
-      const data = res.data
-      if (this.emptyParam(param)) {
-        this.busiRecordMap[this.busiFlag].dataCache = data
-      }
-      return res
-    })
-  }
-  getCacheData() {
-    return this.busiRecordMap[this.busiFlag].dataCache
-  }
-  emptyParam(param: ShortcutRequest) {
-    return param.asc == null && !param.keyword && !param.type
+    return request.post({ url, data: param })
   }
   setBusiFlag(busiFlag) {
     this.busiFlag = busiFlag

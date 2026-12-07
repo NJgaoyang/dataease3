@@ -8,6 +8,7 @@ import type { BusiTreeRequest, BusiTreeNode } from '@/models/tree/TreeNode'
 import { pathValid } from '@/store/modules/permission'
 import { useCache } from '@/hooks/web/useCache'
 import { useAppStoreWithOut } from '@/store/modules/app'
+import { useUserStoreWithOut } from '@/store/modules/user'
 const appStore = useAppStoreWithOut()
 const { wsCache } = useCache()
 export interface InnerInteractive {
@@ -116,8 +117,12 @@ export const interactiveStore = defineStore('interactive', {
         const key = busiFlagMap[i]
         if (window.DataEaseBi || appStore.getIsIframe || hasMenuAuth(i)) {
           param[key] = { busiFlag: key }
+        } else {
+          // Do not retain cached nodes and weights after a menu grant is removed.
+          await this.setInteractive({ busiFlag: key }, undefined, isCurrent)
         }
       }
+      if (!isCurrent()) return
       const data = await queryBusiTreeApi(param)
       if (!isCurrent()) return
       for (const busiKey in data) {
@@ -137,13 +142,13 @@ export const interactiveStoreWithOut = () => interactiveStore(store)
 
 const convertInteractive = (list): InnerInteractive => {
   const result: InnerInteractive = {
-    rootManage: list[0]['weight'] >= 7,
+    rootManage: (list?.[0]?.weight || 0) >= 7,
     anyManage: false,
     treeNodes: (list as unknown as BusiTreeNode[]) || [],
     leafNodeCount: 0,
-    menuAuth: true
+    menuAuth: !!list?.length
   }
-  const stack = [...list]
+  const stack = [...(list || [])]
   let leafNodeCount = 0
   while (stack.length) {
     const node = stack.pop()
@@ -163,6 +168,10 @@ const convertInteractive = (list): InnerInteractive => {
 }
 
 const hasMenuAuth = (flag: number): boolean => {
+  const user = useUserStoreWithOut()
+  if ((user.getSystemAdmin || user.getOrgAdmin) && !user.getProxyInfo?.proxy && flag >= 0 && flag < 4) {
+    return true
+  }
   let path = '/panel/index'
   if (flag === 1) {
     path = '/screen/index'

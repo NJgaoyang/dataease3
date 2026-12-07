@@ -151,6 +151,8 @@ const loadTableData = () => {
   loading.value = true
   const queryType = activeCommand.value === 'all_types' ? '' : activeCommand.value
   const generation = ++loadGeneration
+  const uid = userStore.getUid
+  const oid = userStore.getOid
   state.tableData = []
   const all = activeName.value === 'all'
   return shortcutOption
@@ -161,7 +163,8 @@ const loadTableData = () => {
       ...(all ? { page: allPage.value } : {})
     })
     .then(res => {
-      if (generation !== loadGeneration) return
+      if (generation !== loadGeneration || uid !== userStore.getUid || oid !== userStore.getOid)
+        return
       const records = all ? res.data?.records : res.data
       state.tableData = (records || []).filter(row => row.type !== 'spreadsheet')
       if (all) allTotal.value = res.data?.total || 0

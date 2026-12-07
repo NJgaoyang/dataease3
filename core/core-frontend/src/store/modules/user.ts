@@ -171,6 +171,7 @@ export const userStore = defineStore('user', {
         'proxyInfo'
       ]
       keys.forEach(key => wsCache.delete('user.' + key))
+      this.$reset()
     }
   }
 })
