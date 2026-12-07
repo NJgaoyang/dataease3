@@ -59,6 +59,7 @@ public class EnterpriseExportSecurityService {
     }
 
     public void installAndRequire(CoreExportTask task) {
+        if (task == null || task.getUserId() == null) throw access.forbidden();
         Long uid=task.getUserId();
         UserEntity user=users.findById(uid).orElseThrow(SecurityException::new);
         if(!user.isEnabled()||user.isLocked()) throw new SecurityException("导出用户不可用");
@@ -107,7 +108,7 @@ public class EnterpriseExportSecurityService {
 
     private void requireActiveSession(CoreExportTask task, Long uid, Long oid) {
         if (!java.util.Objects.equals(task.getUserId(), uid) || !java.util.Objects.equals(task.getOrganizationId(), oid)
-                || StringUtils.isBlank(task.getSessionFamily())
+                || uid == null || oid == null || StringUtils.isBlank(task.getSessionFamily())
                 || sessions.countActiveFamily(uid, oid, task.getSessionFamily(), System.currentTimeMillis()) == 0)
             throw access.forbidden();
     }
@@ -160,8 +161,7 @@ public class EnterpriseExportSecurityService {
                 allowed=authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getSceneId(),resourceType,required))
                         &&authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getTableId(),BusiResourceEnum.DATASET,detail?AuthEnum.EXPORT:AuthEnum.READ));
             }
-            case "data_filling" -> allowed=authorization.checkFor(userId,organizationId,
-                    new BusiPerCheckDTO(task.getExportFrom(),BusiResourceEnum.DATA_FILLING,AuthEnum.EXPORT));
+            case "data_filling" -> allowed=false; // Retired feature, never authorize legacy artifacts.
             case "log" -> allowed=access.isSystemAdmin(userId)||access.isOrganizationAdmin(userId,organizationId);
             default -> allowed=false;
         }

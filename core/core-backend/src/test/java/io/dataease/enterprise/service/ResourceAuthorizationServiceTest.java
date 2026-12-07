@@ -32,11 +32,30 @@ class ResourceAuthorizationServiceTest {
         access=mock(EnterpriseAccessService.class);
         service=new ResourceAuthorizationService(resources,grants,users,roles,memberships,access);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"dataPolicyRevision",mock(io.dataease.enterprise.security.DataPolicyRevision.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"rowPolicies",mock(RowPolicyRepository.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"columnPolicies",mock(ColumnPolicyRepository.class));
         EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,false,false,"s",true));
     }
 
     @AfterEach
     void clear(){EnterpriseIdentityContext.clear();}
+
+    @Test
+    void datasetDeletionRemovesPoliciesAndGrants() {
+        var rowPolicies = mock(RowPolicyRepository.class);
+        var columnPolicies = mock(ColumnPolicyRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"rowPolicies",rowPolicies);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"columnPolicies",columnPolicies);
+        var dataset=resource(200L,null);
+        var grant=grant(200L,"USER",100L,10L,AuthEnum.READ.getWeight());
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of(grant));
+        service.forgetPersisted(BusiResourceEnum.DATASET,200L);
+        verify(rowPolicies).deleteByDatasetId(200L);
+        verify(columnPolicies).deleteByDatasetId(200L);
+        verify(grants).delete(grant);
+        verify(resources).delete(dataset);
+    }
 
     @Test
     void businessNameCheckDoesNotLeakOtherOrganizationNames() {

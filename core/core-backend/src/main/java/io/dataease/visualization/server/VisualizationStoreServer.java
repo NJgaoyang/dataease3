@@ -17,10 +17,13 @@ import java.util.List;
 
 @RequestMapping("/store")
 @RestController
+@io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
 public class VisualizationStoreServer implements VisualizationStoreApi {
 
     @Resource
     private VisualizationStoreManage visualizationStoreManage;
+    @Resource
+    private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
 
     @Override
     public void execute(VisualizationStoreRequest request) {
@@ -29,7 +32,8 @@ public class VisualizationStoreServer implements VisualizationStoreApi {
 
     @Override
     public List<VisualizationStoreVO> query(VisualizationWorkbranchQueryRequest request) {
-        // 标记收藏查询，供企业版权限交互层补充电子表格资源。
+        if (request == null) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        var snapshot = queryPolicy.capture();
         request.setQueryFrom("store");
         PageResult<VisualizationStoreVO> result = visualizationStoreManage.query(1, 20, request);
         List<VisualizationStoreVO> vos = result.getRecords();
@@ -39,11 +43,15 @@ public class VisualizationStoreServer implements VisualizationStoreApi {
                 item.setLastEditor(StringUtils.equals(item.getLastEditor(), "1") ? Translator.get("i18n_sys_admin") : item.getLastEditor());
             });
         }
+        queryPolicy.requireCurrent(snapshot);
         return vos;
     }
 
     @Override
     public boolean favorited(Long id) {
-        return visualizationStoreManage.favorited(id);
+        var snapshot = queryPolicy.capture();
+        boolean result = visualizationStoreManage.favorited(id);
+        queryPolicy.requireCurrent(snapshot);
+        return result;
     }
 }
