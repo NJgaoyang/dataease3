@@ -1,5 +1,6 @@
 package io.dataease.enterprise.security;
 
+import io.dataease.enterprise.repository.ResourceRepository;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.permission.util.V3UserUtil;
@@ -26,6 +27,25 @@ public record DataPolicySubject(Long userId, Long organizationId, boolean system
         var user = V3UserUtil.getUser(uid);
         if (org == null || user == null || !Objects.equals(user.getOid(), org)) throw denied();
         return new DataPolicySubject(uid, org, false);
+    }
+
+    /**
+     * An administrator's data-policy exemption belongs to the authenticated
+     * request, not a share creator or client-supplied user ID. Organization
+     * administrators are exempt only for datasets in their active organization.
+     */
+    public boolean bypassesDataRestrictions(Long datasetId, ResourceRepository resources) {
+        if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()) return false;
+        var actor = EnterpriseIdentityContext.get();
+        if (actor == null || !actor.mfaVerified()
+                || !Objects.equals(userId, actor.userId())
+                || !Objects.equals(organizationId, actor.organizationId())) return false;
+        if (systemAdmin && actor.systemAdmin()) return true;
+        if (!actor.organizationAdmin() || datasetId == null || datasetId <= 0 || resources == null) return false;
+        return resources.findByResourceTypeAndResourceId("dataset", datasetId)
+                .filter(resource -> resource.isLeaf() && organizationId != null
+                        && Objects.equals(organizationId, resource.getOrganizationId()))
+                .isPresent();
     }
 
     private static DEException denied() {

@@ -47,6 +47,59 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void organizationAdminHasImplicitBusinessPermissionsOnlyInActiveOrganization() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,false,true,"s",true));
+        for (BusiResourceEnum kind : List.of(BusiResourceEnum.DATASOURCE, BusiResourceEnum.DATASET,
+                BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN)) {
+            String type = kind.name().toLowerCase(Locale.ROOT);
+            var local = resource(200L, null);
+            local.setResourceType(type);
+            local.setOwnerId(900L);
+            var foreign = resource(201L, null);
+            foreign.setResourceType(type);
+            foreign.setOrganizationId(11L);
+            var unassigned = resource(202L, null);
+            unassigned.setResourceType(type);
+            unassigned.setOrganizationId(null);
+            when(resources.findByResourceTypeAndResourceId(type, 200L)).thenReturn(Optional.of(local));
+            when(resources.findByResourceTypeAndResourceId(type, 201L)).thenReturn(Optional.of(foreign));
+            when(resources.findByResourceTypeAndResourceId(type, 202L)).thenReturn(Optional.of(unassigned));
+            for (AuthEnum permission : AuthEnum.values()) {
+                assertThat(service.check(new BusiPerCheckDTO(200L, kind, permission))).isTrue();
+                assertThat(service.check(new BusiPerCheckDTO(201L, kind, permission))).isFalse();
+                assertThat(service.check(new BusiPerCheckDTO(202L, kind, permission))).isFalse();
+                assertThat(service.check(new BusiPerCheckDTO(999L, kind, permission))).isFalse();
+            }
+        }
+        verifyNoInteractions(grants);
+    }
+
+    @Test
+    void organizationAdminHasBusinessMenusButNotGlobalSettings() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,false,true,"s",true));
+        for (long menu : new long[]{2L, 3L, 5L, 6L, 8L, 9L, 920004L, 920012L}) {
+            assertThat(service.check(new BusiPerCheckDTO(menu, BusiResourceEnum.MENU, AuthEnum.AUTH))).isTrue();
+        }
+        assertThat(service.check(new BusiPerCheckDTO(7L, BusiResourceEnum.MENU, AuthEnum.READ))).isTrue();
+        for (long menu : new long[]{7L, 111L, 16L, 28L, 100L, 920007L}) {
+            assertThat(service.check(new BusiPerCheckDTO(menu, BusiResourceEnum.MENU, AuthEnum.MANAGE))).isFalse();
+        }
+    }
+
+    @Test
+    void resolvedOrganizationAdminReceivesSameImplicitBusinessPermission() {
+        var user = mock(UserEntity.class);
+        when(user.isEnabled()).thenReturn(true);
+        when(users.findById(100L)).thenReturn(Optional.of(user));
+        when(access.hasOrganization(100L, 10L)).thenReturn(true);
+        when(access.isOrganizationAdmin(100L, 10L)).thenReturn(true);
+        when(resources.findByResourceTypeAndResourceId("dataset", 200L))
+                .thenReturn(Optional.of(resource(200L, null)));
+        assertThat(service.checkFor(100L, 10L,
+                new BusiPerCheckDTO(200L, BusiResourceEnum.DATASET, AuthEnum.EXPORT))).isTrue();
+    }
+
+    @Test
     void parentRoleGrantIsInheritedWithinActiveOrganization(){
         ResourceEntity child=resource(200L,100L);
         ResourceEntity parent=resource(100L,null);

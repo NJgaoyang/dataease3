@@ -61,6 +61,8 @@ public class PermissionManage {
     private io.dataease.enterprise.repository.OrganizationRepository organizations;
     @Resource
     private io.dataease.enterprise.service.MembershipService membershipService;
+    @Resource
+    private io.dataease.enterprise.repository.ResourceRepository resourceCatalog;
 
     private RowPermissionsApi getRowPermissionsApi() {
 
@@ -238,7 +240,7 @@ public class PermissionManage {
     private List<DataSetColumnPermissionsDTO> columnPermissions(Long datasetId, Long userId) {
         if (datasetId == null || datasetId <= 0) throw invalidPolicy();
         var subject = DataPolicySubject.resolve(userId);
-        if (subject.systemAdmin()) return List.of();
+        if (subject.bypassesDataRestrictions(datasetId, resourceCatalog)) return List.of();
         if (getColumnPermissionsApi() == null) throw invalidPolicy();
         var roles=membershipService.roleIds(subject.userId(),subject.organizationId());
         var orgs=organizationAncestors(subject.organizationId());
@@ -306,7 +308,7 @@ public class PermissionManage {
         if (datasetId == null || datasetId <= 0) throw invalidPolicy();
         var subject = DataPolicySubject.resolve(userId);
         userId = subject.userId();
-        if (subject.systemAdmin()) return datasetRowPermissions;
+        if (subject.bypassesDataRestrictions(datasetId, resourceCatalog)) return datasetRowPermissions;
         Long trustedOrg = subject.organizationId();
         if (getRowPermissionsApi() == null) throw invalidPolicy();
         List<Long> roleIds=membershipService.roleIds(userId,trustedOrg);

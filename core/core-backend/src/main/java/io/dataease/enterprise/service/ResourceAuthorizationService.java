@@ -53,7 +53,7 @@ public class ResourceAuthorizationService {
         boolean administrator = access.isSystemAdmin(userId);
         if (!administrator && !access.hasOrganization(userId, organizationId)) return null;
         return new EnterpriseIdentityContext.Identity(userId, organizationId, administrator,
-                false, null, true);
+                access.isOrganizationAdmin(userId, organizationId), null, true);
     }
 
     public boolean checkFor(Long userId, Long organizationId, BusiPerCheckDTO request) {
@@ -86,8 +86,20 @@ public class ResourceAuthorizationService {
         if(actor==null||id==null||kind==null||isRetiredMenu(type(kind),id))return result;
         if(actor.systemAdmin())return EnumSet.copyOf(wanted);
         String key=type(kind);
+        if (actor.organizationAdmin() && kind == BusiResourceEnum.MENU) {
+            for (AuthEnum permission : wanted) {
+                if (organizationAdminMenu(id, permission)) result.add(permission);
+            }
+            if (result.containsAll(wanted)) return result;
+        }
         ResourceEntity resource=resources.findByResourceTypeAndResourceId(key,id).orElse(null);
         if(resource==null||!inOrganization(resource,actor.organizationId()))return result;
+        // Built-in organization administrators have implicit business access,
+        // not a grant that can be revoked by the ordinary ACL editor.
+        if (actor.organizationAdmin() && EnumSet.of(BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN,
+                BusiResourceEnum.DATASET, BusiResourceEnum.DATASOURCE).contains(kind)) {
+            return EnumSet.copyOf(wanted);
+        }
         if(Objects.equals(resource.getOwnerId(),actor.userId()))return EnumSet.copyOf(wanted);
         Set<Long> roleIds=new HashSet<>(memberships.roleIds(actor.userId(),actor.organizationId()));
         Set<Long> visited=new HashSet<>();
@@ -106,6 +118,26 @@ public class ResourceAuthorizationService {
             candidate=parent==null?null:resources.findByResourceTypeAndResourceId(key,parent).orElse(null);
         }
         return result;
+    }
+
+    /** Only organization-local menus receive implicit access. Never inherit this
+     * privilege from the system settings root into global administration. */
+    private boolean organizationAdminMenu(Long id, AuthEnum permission) {
+        if (id == null || EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(id)) return false;
+        if (id == EnterpriseMenuBootstrap.ROOT) return permission == AuthEnum.READ;
+        if (Set.of(EnterpriseMenuBootstrap.ORG, EnterpriseMenuBootstrap.MEMBER,
+                EnterpriseMenuBootstrap.AUTH, EnterpriseMenuBootstrap.LINEAGE).contains(id)) return true;
+        Set<Long> roots = Set.of(AuthResourceEnum.PANEL.getMenuId(), AuthResourceEnum.SCREEN.getMenuId(),
+                AuthResourceEnum.DATASET.getMenuId(), AuthResourceEnum.DATASOURCE.getMenuId());
+        Long current = id;
+        Set<Long> visited = new HashSet<>();
+        while (current != null && current > 0 && visited.add(current) && visited.size() <= 64) {
+            if (EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(current)) return false;
+            if (roots.contains(current)) return true;
+            if (coreMenuRepository == null) return false;
+            current = coreMenuRepository.findById(current).map(CoreMenu::getPid).orElse(null);
+        }
+        return false;
     }
 
     private boolean inOrganization(ResourceEntity resource, Long organizationId) {
