@@ -18,10 +18,8 @@ interface AppearanceState {
   navigate?: string
   mobileLogin?: string
   mobileLoginBg?: string
-  help?: string
   showAi?: string
   showCopilot?: string
-  showDoc?: string
   showAbout?: string
   bg?: string
   login?: string
@@ -47,8 +45,6 @@ export const useAppearanceStore = defineStore('appearanceStore', {
       navigate: '',
       mobileLogin: '',
       mobileLoginBg: '',
-      help: '',
-      showDoc: '0',
       showAi: '0',
       showCopilot: '0',
       showAbout: '0',
@@ -85,9 +81,6 @@ export const useAppearanceStore = defineStore('appearanceStore', {
         return baseUrl + this.mobileLoginBg
       }
       return null
-    },
-    getHelp(): string {
-      return this.help
     },
     getThemeColor(): string {
       return this.themeColor
@@ -149,9 +142,6 @@ export const useAppearanceStore = defineStore('appearanceStore', {
     getShowCopilot(): boolean {
       return isBtnShow(this.showCopilot)
     },
-    getShowDoc(): boolean {
-      return isBtnShow(this.showDoc)
-    },
     getShowAbout(): boolean {
       return isBtnShow(this.showAbout)
     }
@@ -191,9 +181,6 @@ export const useAppearanceStore = defineStore('appearanceStore', {
     },
     setMobileLoginBg(data: string) {
       this.mobileLoginBg = data
-    },
-    setHelp(data: string) {
-      this.help = data
     },
     setNavigateBg(data: string) {
       this.navigateBg = data
@@ -281,10 +268,8 @@ export const useAppearanceStore = defineStore('appearanceStore', {
       this.navigate = data.navigate
       this.mobileLogin = data.mobileLogin
       this.mobileLoginBg = data.mobileLoginBg
-      this.help = data.help
       this.showAi = data.showAi
       this.showCopilot = data.showCopilot
-      this.showDoc = data.showDoc
       this.showAbout = data.showAbout
       this.navigateBg = data.navigateBg
       this.themeColor = data.themeColor

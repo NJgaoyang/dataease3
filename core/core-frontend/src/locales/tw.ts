@@ -706,10 +706,6 @@ export default {
     org_center: '組織管理中心'
   },
   api_pagination: {
-    help_documentation: '幫助文檔',
-    product_forum: '產品論壇',
-    technical_blog: '技術部落格',
-    enterprise_edition_trial: '企業版試用',
     paging_ettings: '分頁設定',
     parameter_name: '參數名',
     built_in_parameter_name: '內建參數名',
@@ -1193,10 +1189,8 @@ export default {
     platform_settings: '平台設定',
     top_navigation_logo: '頂部導覽Logo',
     not_exceeding_200kb: '頂部導覽選單顯示的Logo；建議尺寸134 x 34，支援JPG、PNG，大小不超過200KB',
-    help_document: '說明文件',
     ai_assistant_button: 'AI 助手按鈕',
     copilot_button: 'Copilot 按鈕',
-    document_button: '文檔按鈕',
     about_button: '關於按鈕',
     mobile_login_settings: '行動裝置登入設定',
     user_login: '使用者登入',
@@ -1212,10 +1206,8 @@ export default {
     available_to_everyone: '人人可用的開源BI 工具',
     the_website_name: '請輸入網站名稱',
     enter_the_slogan: '請輸入Slogan',
-    the_help_document: '請輸入說明文件',
     assistant: '請選擇是否要展示AI助理',
     to_display_copilot: '請選擇是否展示Copilot',
-    display_the_document: '請選擇是否展示文件',
     display_the_about: '請選擇是否要展示關於',
     website_logo: '網站Logo',
     not_exceeding_200kb_de_:

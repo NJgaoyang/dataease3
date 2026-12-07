@@ -772,10 +772,6 @@ export default {
     org_center: 'Organization Management Center'
   },
   api_pagination: {
-    help_documentation: 'Doc',
-    product_forum: 'Forum',
-    technical_blog: 'Blog',
-    enterprise_edition_trial: 'Trial',
     paging_ettings: 'Paging Settings',
     parameter_name: 'Parameter name',
     built_in_parameter_name: 'Built-in parameter name',
@@ -1277,10 +1273,8 @@ export default {
     top_navigation_logo: 'Top navigation logo',
     not_exceeding_200kb:
       'Logo displayed in the top navigation menu; recommended size 134 x 34, supports JPG, PNG, size not exceeding 200KB',
-    help_document: 'Help document',
     ai_assistant_button: 'AI assistant button',
     copilot_button: 'Copilot button',
-    document_button: 'Document button',
     about_button: 'About button',
     mobile_login_settings: 'Mobile login settings',
     user_login: 'User login',
@@ -1298,10 +1292,8 @@ export default {
     available_to_everyone: 'Open source BI tool available to everyone',
     the_website_name: 'Please enter the website name',
     enter_the_slogan: 'Please enter the slogan',
-    the_help_document: 'Please enter the help document',
     assistant: 'Please choose whether to display the AI ​​assistant',
     to_display_copilot: 'Please select whether to display Copilot',
-    display_the_document: 'Please select whether to display the document',
     display_the_about: 'Please select whether to display the about',
     website_logo: 'Website Logo',
     not_exceeding_200kb_de_:

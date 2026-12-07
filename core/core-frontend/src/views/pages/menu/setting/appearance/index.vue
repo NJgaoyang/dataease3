@@ -218,28 +218,6 @@
                 class="page-Form"
               >
                 <el-form-item
-                  style="margin-bottom: 14px"
-                  :label="t('system.help_document')"
-                  prop="help"
-                >
-                  <el-input v-model="topForm.help" />
-                </el-form-item>
-                <el-form-item
-                  :label="t('system.document_button')"
-                  prop="showDoc"
-                  class="appearance-radio-item"
-                >
-                  <el-radio-group v-model="topForm.showDoc">
-                    <el-radio
-                      v-for="option in btnShowOptions"
-                      :key="option.label"
-                      :label="option.label"
-                      >{{ option.name }}</el-radio
-                    >
-                  </el-radio-group>
-                </el-form-item>
-
-                <el-form-item
                   :label="t('system.about_button')"
                   prop="showAbout"
                   class="appearance-radio-item"
@@ -482,39 +460,23 @@ const rules = reactive<FormRules>({
 })
 
 const topForm = reactive<{
-  help: string
   showAi: string
-  showDoc: string
   showAbout: string
 }>({
-  help: 'https://docs.fit2cloud.com/dataease/',
   showAi: '0',
-  showDoc: '0',
   showAbout: '0'
 })
 
 const defaultTopForm = reactive<{
-  help: string
   showAi: string
-  showDoc: string
   showAbout: string
 }>({
-  help: 'https://docs.fit2cloud.com/dataease/',
   showAi: '0',
-  showDoc: '0',
   showAbout: '0'
 })
 
 const topRules = reactive<FormRules>({
-  help: [{ required: true, message: t('system.the_help_document'), trigger: 'blur' }],
   showAi: [{ required: true, message: t('system.assistant'), trigger: 'change' }],
-  showDoc: [
-    {
-      required: true,
-      message: t('system.display_the_document'),
-      trigger: 'change'
-    }
-  ],
   showAbout: [
     {
       required: true,

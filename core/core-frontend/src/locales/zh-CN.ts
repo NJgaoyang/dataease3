@@ -706,10 +706,6 @@ export default {
     org_center: '组织管理中心'
   },
   api_pagination: {
-    help_documentation: '帮助文档',
-    product_forum: '产品论坛',
-    technical_blog: '技术博客',
-    enterprise_edition_trial: '企业版试用',
     paging_ettings: '分页设置',
     parameter_name: '参数名',
     built_in_parameter_name: '内置参数名',
@@ -1194,10 +1190,8 @@ export default {
     top_navigation_logo: '顶部导航 Logo',
     not_exceeding_200kb:
       '顶部导航菜单显示的 Logo；建议尺寸 134 x 34，支持JPG、PNG，大小不超过 200KB',
-    help_document: '帮助文档',
     ai_assistant_button: 'AI 助手按钮',
     copilot_button: 'Copilot 按钮',
-    document_button: '文档按钮',
     about_button: '关于按钮',
     mobile_login_settings: '移动端登录设置',
     user_login: '用户登录',
@@ -1214,10 +1208,8 @@ export default {
     available_to_everyone: '人人可用的开源 BI 工具',
     the_website_name: '请输入网站名称',
     enter_the_slogan: '请输入Slogan',
-    the_help_document: '请输入帮助文档',
     assistant: '请选择是否展示AI助手',
     to_display_copilot: '请选择是否展示Copilot',
-    display_the_document: '请选择是否展示文档',
     display_the_about: '请选择是否展示关于',
     website_logo: '网站 Logo',
     not_exceeding_200kb_de_:
