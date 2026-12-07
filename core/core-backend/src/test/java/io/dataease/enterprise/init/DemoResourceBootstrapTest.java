@@ -9,13 +9,17 @@ import io.dataease.enterprise.repository.OrganizationRepository;
 import io.dataease.enterprise.repository.ResourceRepository;
 import io.dataease.enterprise.repository.UserRepository;
 import io.dataease.enterprise.security.DataPolicyRevision;
+import io.dataease.utils.IDUtils;
 import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -30,6 +34,7 @@ class DemoResourceBootstrapTest {
     private final UserRepository users = mock(UserRepository.class);
     private final DataPolicyRevision policy = mock(DataPolicyRevision.class);
     private final Map<String, ResourceEntity> registered = new HashMap<>();
+    private MockedStatic<IDUtils> ids;
     private final DemoResourceBootstrap bootstrap =
             new DemoResourceBootstrap(sources, datasets, panels, resources, organizations, users, policy);
 
@@ -44,6 +49,16 @@ class DemoResourceBootstrapTest {
             registered.put(row.getResourceType() + ":" + row.getResourceId(), row);
             return row;
         });
+        // Plain Mockito tests do not start Spring, which normally injects SnowFlake.
+        // Scope the deterministic ID generator to this test and restore it afterwards.
+        AtomicLong sequence = new AtomicLong(1000L);
+        ids = mockStatic(IDUtils.class);
+        ids.when(IDUtils::snowID).thenAnswer(invocation -> sequence.incrementAndGet());
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (ids != null) ids.close();
     }
 
     @Test
@@ -61,6 +76,8 @@ class DemoResourceBootstrapTest {
         when(datasets.findById(orders.getId())).thenReturn(Optional.of(orders));
         bootstrap.reconcile();
         assertEquals(3, registered.size());
+        assertTrue(registered.values().stream().allMatch(resource -> resource.getId() != null && resource.getId() > 0));
+        assertEquals(3L, registered.values().stream().map(ResourceEntity::getId).distinct().count());
         ResourceEntity row = registered.get("dataset:" + orders.getId());
         assertEquals(1L, row.getOrganizationId());
         assertEquals(1L, row.getOwnerId());
@@ -69,6 +86,7 @@ class DemoResourceBootstrapTest {
         bootstrap.reconcile();
         verify(resources, times(3)).save(any(ResourceEntity.class));
         verify(policy, times(3)).bump();
+        ids.verify(IDUtils::snowID, times(3));
     }
 
     @Test
@@ -109,6 +127,7 @@ class DemoResourceBootstrapTest {
         assertNull(legacy.getParentResourceId());
         assertEquals(1L, registered.get("dataset:" + orders.getId()).getOrganizationId());
         verify(policy, times(2)).bump();
+        ids.verify(IDUtils::snowID, times(1));
     }
 
     @Test
