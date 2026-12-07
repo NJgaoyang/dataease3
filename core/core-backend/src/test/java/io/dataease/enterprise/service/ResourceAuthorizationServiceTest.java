@@ -126,6 +126,78 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void customRolesUseGrantUnionWithoutTypeLimits(){
+        var dataset=resource(200L,null);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
+        when(memberships.roleIds(100L,10L)).thenReturn(List.of(20L,21L));
+        var read=grant(200L,"ROLE",20L,10L,AuthEnum.READ.getWeight());
+        var edit=grant(200L,"ROLE",21L,10L,AuthEnum.MANAGE.getWeight());
+        var foreign=grant(200L,"ROLE",20L,11L,AuthEnum.AUTH.getWeight());
+        edit.setPermissionExt(1);
+        when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of(read,edit,foreign));
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.MANAGE))).isTrue();
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.EXPORT))).isTrue();
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.AUTH))).isFalse();
+        when(memberships.roleIds(100L,10L)).thenReturn(List.of(20L));
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.MANAGE))).isFalse();
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.READ))).isTrue();
+    }
+
+    @Test
+    void userGrantEditorShowsRoleGrantsAsOriginsNotDirectGrants(){
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,true,false,"s",true));
+        when(access.hasOrganization(301L,10L)).thenReturn(true);
+        var role=new RoleEntity();
+        role.setId(20L);role.setName("财务");role.setOrganizationId(10L);role.setTypeCode(0);
+        when(memberships.rolesFor(301L,10L)).thenReturn(List.of(role));
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(resource(200L,null)));
+        var g=grant(200L,"ROLE",20L,10L,AuthEnum.MANAGE.getWeight());
+        when(grants.findBySubjectTypeAndSubjectIdAndResourceType("ROLE",20L,"dataset")).thenReturn(List.of(g));
+        var request=new io.dataease.api.permissions.auth.dto.BasePermissionRequest();
+        request.setFlag("dataset");request.setType(0);request.setId(301L);request.setOid(10L);
+        var permission=service.subjectPermission(request);
+        assertThat(permission.getPermissions()).isEmpty();
+        assertThat(permission.getPermissionOrigins()).hasSize(1);
+        assertThat(permission.getPermissionOrigins().getFirst().getId()).isEqualTo(20L);
+        assertThat(permission.getPermissionOrigins().getFirst().getPermissions().getFirst().getWeight()).isEqualTo(7);
+    }
+
+    @Test
+    void legacyGlobalMenuGrantCannotPromoteBusinessRole(){
+        var menu=resource(111L,null);menu.setResourceType("menu");
+        when(resources.findByResourceTypeAndResourceId("menu",111L)).thenReturn(Optional.of(menu));
+        when(grants.findByResourceTypeAndResourceId("menu",111L)).thenReturn(List.of(grant(111L,"USER",100L,10L,9)));
+        assertThat(service.check(new BusiPerCheckDTO(111L,BusiResourceEnum.MENU,AuthEnum.READ))).isFalse();
+        assertThat(service.check(new BusiPerCheckDTO(111L,BusiResourceEnum.MENU,AuthEnum.AUTH))).isFalse();
+    }
+
+    @Test
+    void resourceGrantEditorShowsOnlyRoleInheritanceForActualOrganizationMembers(){
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,true,false,"s",true));
+        var roleRepository=(RoleRepository)org.springframework.test.util.ReflectionTestUtils.getField(service,"roles");
+        var assignments=mock(MembershipRepository.class);
+        var orgMembers=mock(OrgMemberRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"roleAssignments",assignments);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"orgMembers",orgMembers);
+        var role=new RoleEntity();role.setId(20L);role.setName("财务");role.setOrganizationId(10L);
+        when(roleRepository.findAllById(any())).thenReturn(List.of(role));
+        var member=new OrgMemberEntity();member.setUserId(301L);member.setOrganizationId(10L);
+        when(orgMembers.findByOrganizationId(10L)).thenReturn(List.of(member));
+        var assignment=new MembershipEntity();assignment.setUserId(301L);assignment.setOrganizationId(10L);assignment.setRoleId(20L);
+        var stale=new MembershipEntity();stale.setUserId(302L);stale.setOrganizationId(10L);stale.setRoleId(20L);
+        when(assignments.findByOrganizationId(10L)).thenReturn(List.of(assignment,stale));
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(resource(200L,null)));
+        when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of(grant(200L,"ROLE",20L,10L,7)));
+        var request=new io.dataease.api.permissions.auth.dto.BasePermissionRequest();
+        request.setFlag("dataset");request.setType(0);request.setId(200L);
+        var result=service.resourcePermission(request);
+        assertThat(result.getPermissions()).isEmpty();
+        assertThat(result.getPermissionOrigins()).hasSize(1);
+        assertThat(result.getPermissionOrigins().getFirst().getPermissions()).hasSize(1);
+        assertThat(result.getPermissionOrigins().getFirst().getPermissions().getFirst().getId()).isEqualTo(301L);
+    }
+
+    @Test
     void exportScopeAllowsOnlySystemAdministratorAcrossOrganizations() {
         var foreign = resource(203L, null);
         foreign.setOrganizationId(11L);

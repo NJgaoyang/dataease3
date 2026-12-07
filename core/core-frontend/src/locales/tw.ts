@@ -1478,6 +1478,7 @@ export default {
     import: '導入'
   },
   role: {
+    custom_role: '自訂角色',
     add_title: '新增角色',
     edit_title: '編輯角色',
     role_title: '角色列表',
@@ -1559,6 +1560,7 @@ export default {
     no_selected_member: '暫無已選成員'
   },
   auth: {
+    admin_implicit_scope: '管理員已擁有其管理範圍內的全部權限，無需重複授權',
     permission_load_failed: '權限設定載入失敗，請關閉後重試',
     permission_configuration: '權限配置',
     was_not_obtained: '未取得到資源節點',

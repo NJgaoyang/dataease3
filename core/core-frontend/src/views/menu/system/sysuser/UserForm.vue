@@ -727,11 +727,7 @@ onBeforeUnmount(() => {
                   <span>{{ role.name }}</span>
                   <span v-if="role.root" class="role-mark">{{ $t('role.system') }}</span>
                   <span v-else class="role-mark-de">{{
-                    role.typeCode === 0
-                      ? $t('role.staff')
-                      : role.typeCode === 7
-                      ? $t('role.analyst')
-                      : $t('role.manager')
+                    role.typeCode === 9 ? $t('role.manager') : $t('role.custom_role')
                   }}</span>
                 </el-option>
               </el-option-group>

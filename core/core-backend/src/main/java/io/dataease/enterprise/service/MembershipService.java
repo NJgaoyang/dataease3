@@ -40,6 +40,7 @@ public class MembershipService {
 
     public RoleEntity defaultRole(Long orgId) {
         return roles.findByOrganizationIdOrderByBuiltInDescNameAsc(orgId).stream()
+                .filter(RoleEntity::isBuiltIn)
                 .filter(r -> r.getTypeCode() == EnterpriseRoles.USER)
                 .findFirst().orElseThrow(() -> new DEException(ResultCode.RESOURCE_NOT_EXIST.code(), "组织默认角色不存在"));
     }
@@ -210,6 +211,7 @@ public class MembershipService {
 
     private RoleEntity ensureBuiltInRole(Long orgId, String name, int type) {
         return roles.findByOrganizationIdOrderByBuiltInDescNameAsc(orgId).stream()
+                .filter(RoleEntity::isBuiltIn)
                 .filter(r -> r.getTypeCode() == type).findFirst()
                 .orElseGet(() -> createRole(orgId, name, type, true));
     }

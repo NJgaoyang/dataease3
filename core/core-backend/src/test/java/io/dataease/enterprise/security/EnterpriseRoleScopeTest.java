@@ -52,6 +52,25 @@ class EnterpriseRoleScopeTest {
         assertThrows(SecurityException.class,()->access.authenticate(claims));
     }
 
+    @Test void organizationAdministratorCannotWriteChildOrganizationFromParentSession(){
+        var organizations=mock(OrganizationRepository.class);
+        var members=mock(OrgMemberRepository.class);
+        var access=new EnterpriseAccessService(mock(UserRepository.class),organizations,
+                mock(RoleRepository.class),mock(MembershipRepository.class),members);
+        var child=new io.dataease.enterprise.domain.OrganizationEntity();
+        child.setId(20L);child.setParentId(10L);
+        when(organizations.findById(20L)).thenReturn(java.util.Optional.of(child));
+        when(members.existsByUserIdAndOrganizationId(7L,10L)).thenReturn(true);
+        when(members.existsByUserIdAndOrganizationId(7L,20L)).thenReturn(true);
+        try {
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(7L,10L,false,true,"s",true));
+            assertDoesNotThrow(()->access.requireOrganizationAccess(10L,true));
+            assertThrows(io.dataease.exception.DEException.class,()->access.requireOrganizationAccess(20L,true));
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(7L,10L,true,false,"s",true));
+            assertDoesNotThrow(()->access.requireOrganizationAccess(20L,true));
+        } finally {EnterpriseIdentityContext.clear();}
+    }
+
     private static MembershipEntity assignment(Long role) {
         var m = new MembershipEntity();
         m.setUserId(7L);

@@ -1490,6 +1490,7 @@ export default {
     import: '导入'
   },
   role: {
+    custom_role: '自定义角色',
     add_title: '添加角色',
     edit_title: '编辑角色',
     role_title: '角色列表',
@@ -1573,6 +1574,7 @@ export default {
     no_selected_member: '暂无已选成员'
   },
   auth: {
+    admin_implicit_scope: '管理员已拥有其管理范围内的全部权限，无需重复授权',
     permission_load_failed: '权限配置加载失败，请关闭后重试',
     permission_configuration: '权限配置',
     was_not_obtained: '未获取到资源节点',

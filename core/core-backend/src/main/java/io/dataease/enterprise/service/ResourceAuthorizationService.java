@@ -27,6 +27,10 @@ public class ResourceAuthorizationService {
     @jakarta.annotation.Resource
     private CoreMenuRepository coreMenuRepository;
     @jakarta.annotation.Resource
+    private MembershipRepository roleAssignments;
+    @jakarta.annotation.Resource
+    private OrgMemberRepository orgMembers;
+    @jakarta.annotation.Resource
     private RowPolicyRepository rowPolicies;
     @jakarta.annotation.Resource
     private ColumnPolicyRepository columnPolicies;
@@ -110,6 +114,13 @@ public class ResourceAuthorizationService {
             return exists ? EnumSet.copyOf(wanted) : result;
         }
         String key=type(kind);
+        // System settings are not ordinary delegable business capabilities.
+        if (kind == BusiResourceEnum.MENU && systemOnlyMenu(id)) return result;
+        if (kind == BusiResourceEnum.MENU && Objects.equals(id,EnterpriseMenuBootstrap.ROOT)) {
+            wanted = EnumSet.copyOf(wanted);
+            wanted.retainAll(EnumSet.of(AuthEnum.READ));
+            if (wanted.isEmpty()) return result;
+        }
         if (actor.organizationAdmin() && kind == BusiResourceEnum.MENU) {
             for (AuthEnum permission : wanted) {
                 if (organizationAdminMenu(id, permission)) result.add(permission);
@@ -244,6 +255,26 @@ public class ResourceAuthorizationService {
         return false;
     }
 
+    /** The organization center is a container, not a grant to global administration. */
+    private boolean systemOnlyMenu(Long id) {
+        if (id == null) return true;
+        Set<Long> organizationBranches = Set.of(EnterpriseMenuBootstrap.ORG,EnterpriseMenuBootstrap.MEMBER,
+                EnterpriseMenuBootstrap.AUTH);
+        Set<Long> global = Set.of(EnterpriseMenuBootstrap.USER,EnterpriseMenuBootstrap.VARIABLE,
+                AuthResourceEnum.SYS_PARAM.getMenuId(),AuthResourceEnum.AI_CONFIG.getMenuId(),
+                AuthResourceEnum.AI_RECORDS.getMenuId(),AuthResourceEnum.EMBEDDED.getMenuId());
+        Long current = id;
+        var seen = new HashSet<Long>();
+        while (current != null && current > 0 && seen.add(current) && seen.size() <= 64) {
+            if (global.contains(current) || EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(current)) return true;
+            if (organizationBranches.contains(current)) return false;
+            if (current == EnterpriseMenuBootstrap.ROOT) return !Objects.equals(id,current);
+            if (coreMenuRepository == null) return false;
+            current = coreMenuRepository.findById(current).map(CoreMenu::getPid).orElse(null);
+        }
+        return current != null && current > 0;
+    }
+
     private boolean inOrganization(ResourceEntity resource, Long organizationId) {
         return "menu".equals(resource.getResourceType()) ||
                 (organizationId!=null && Objects.equals(resource.getOrganizationId(),organizationId));
@@ -345,6 +376,7 @@ public class ResourceAuthorizationService {
         if(id==null||id<=0)throw invalid();
         // Even an administrator cannot delete ACL metadata before the actual business resource.
         for(BusiResourceEnum kind:BusiResourceEnum.values()){
+            if (kind == BusiResourceEnum.DATA_FILLING) continue;
             if(resources.findByResourceTypeAndResourceId(type(kind),id).isPresent())throw catalogConflict();
         }
     }
@@ -609,6 +641,7 @@ public class ResourceAuthorizationService {
 
         List<CoreMenu> visible = definitions.values().stream()
                 .filter(menu -> isDisplayedMenu(menu, definitions))
+                .filter(menu -> !Objects.equals(menu.getId(),EnterpriseMenuBootstrap.ROOT) && !systemOnlyMenu(menu.getId()))
                 .filter(menu -> catalog.containsKey(menu.getId()))
                 .filter(menu -> actor.systemAdmin() || canAuthorize("menu", menu.getId()))
                 .sorted(Comparator.comparing(CoreMenu::getMenuSort, Comparator.nullsLast(Integer::compareTo))
@@ -659,11 +692,33 @@ public class ResourceAuthorizationService {
         String type=type(request.getFlag());String subject=subjectType(request.getType());Long org=scopeOrg(request.getOid());
         requireSubjectDirectoryAccess();
         validateSubject(subject,request.getId(),org);
-        List<ResourceGrantEntity> values=grants.findBySubjectTypeAndSubjectIdAndResourceType(subject,request.getId(),type).stream()
+        List<ResourceGrantEntity> values=visibleSubjectGrants(subject,request.getId(),type,org);
+        PermissionVO vo=new PermissionVO();
+        vo.setPermissions(values.stream().filter(g->Objects.equals(g.getOrganizationId(),org))
+                .map(this::permission).toList());
+        List<PermissionOrigin> origins=new ArrayList<>();
+        values.stream().filter(g->g.getOrganizationId()==null)
+                .forEach(g->origins.add(new PermissionOrigin(g.getSubjectId(),subjectName(g),
+                        "ROLE".equals(subject)?1:0,List.of(permission(g)))));
+        // Display inherited role grants separately. Saving a user delta must never
+        // turn these grants into direct user grants or revoke the role itself.
+        if ("USER".equals(subject)) {
+            for (RoleEntity role : memberships.rolesFor(request.getId(),org)) {
+                if (!EnterpriseRoles.appliesToAssignment(role,org)) continue;
+                var rolePermissions=visibleSubjectGrants("ROLE",role.getId(),type,org).stream()
+                        .map(this::permission).toList();
+                if (!rolePermissions.isEmpty()) origins.add(new PermissionOrigin(role.getId(),role.getName(),1,rolePermissions));
+            }
+        }
+        vo.setPermissionOrigins(origins);
+        return vo;
+    }
+
+    private List<ResourceGrantEntity> visibleSubjectGrants(String subject,Long id,String type,Long org) {
+        return grants.findBySubjectTypeAndSubjectIdAndResourceType(subject,id,type).stream()
                 .filter(g->Objects.equals(g.getOrganizationId(),org)||g.getOrganizationId()==null)
                 .filter(g->canAuthorize(type,g.getResourceId()))
                 .toList();
-        return permissionView(values);
     }
 
     public PermissionVO resourcePermission(BasePermissionRequest request){
@@ -673,16 +728,49 @@ public class ResourceAuthorizationService {
         Long org=EnterpriseIdentityContext.require().organizationId();
         requireSubjectDirectoryAccess();
         String subject=subjectType(request.getType());
-        List<ResourceGrantEntity> values=grants.findByResourceTypeAndResourceId(type,request.getId()).stream()
-                .filter(g->subject.equals(g.getSubjectType()))
+        List<ResourceGrantEntity> scopedGrants=grants.findByResourceTypeAndResourceId(type,request.getId()).stream()
                 .filter(g->g.getOrganizationId()==null||Objects.equals(g.getOrganizationId(),org)).toList();
+        List<ResourceGrantEntity> values=scopedGrants.stream().filter(g->subject.equals(g.getSubjectType())).toList();
         PermissionVO vo=new PermissionVO();
         vo.setPermissions(values.stream().filter(g->Objects.equals(g.getOrganizationId(),org))
                 .map(this::subjectPermissionItem).toList());
         // Global grants cannot be revoked by the organization-scoped editor.
-        vo.setPermissionOrigins(values.stream().filter(g->g.getOrganizationId()==null)
-                .map(g->new PermissionOrigin(g.getSubjectId(),subjectName(g),"ROLE".equals(subject)?1:0,
-                        List.of(subjectPermissionItem(g)))).toList());
+        List<PermissionOrigin> origins=new ArrayList<>();
+        values.stream().filter(g->g.getOrganizationId()==null)
+                .forEach(g->origins.add(new PermissionOrigin(g.getSubjectId(),subjectName(g),
+                        "ROLE".equals(subject)?1:0,List.of(subjectPermissionItem(g)))));
+        if ("USER".equals(subject)) {
+            // Resolve role membership in bulk, restricted to actual organization members.
+            // Inherited grants must never be serialized as editable direct user grants.
+            var roleGrants=scopedGrants.stream()
+                    .filter(g->"ROLE".equals(g.getSubjectType()))
+                    .toList();
+            if (!roleGrants.isEmpty()) {
+                var roleIndex=new HashMap<Long,RoleEntity>();
+                roles.findAllById(roleGrants.stream().map(ResourceGrantEntity::getSubjectId).distinct().toList())
+                        .forEach(role->roleIndex.put(role.getId(),role));
+                var memberIds=new HashSet<Long>();
+                orgMembers.findByOrganizationId(org).forEach(member->memberIds.add(member.getUserId()));
+                var roleUsers=new HashMap<Long,Set<Long>>();
+                for (var assignment:roleAssignments.findByOrganizationId(org)) {
+                    if (Objects.equals(assignment.getOrganizationId(),org)
+                            && memberIds.contains(assignment.getUserId())
+                            && EnterpriseRoles.appliesToAssignment(roleIndex.get(assignment.getRoleId()),org))
+                        roleUsers.computeIfAbsent(assignment.getRoleId(),ignored->new LinkedHashSet<>()).add(assignment.getUserId());
+                }
+                for (var grant:roleGrants) {
+                    var role=roleIndex.get(grant.getSubjectId());
+                    if (role==null) continue;
+                    var inherited=roleUsers.getOrDefault(role.getId(),Set.of()).stream().map(userId->{
+                        var item=permission(grant);
+                        item.setId(userId);
+                        return item;
+                    }).toList();
+                    if (!inherited.isEmpty()) origins.add(new PermissionOrigin(role.getId(),role.getName(),1,inherited));
+                }
+            }
+        }
+        vo.setPermissionOrigins(origins);
         return vo;
     }
 
@@ -737,7 +825,7 @@ public class ResourceAuthorizationService {
                     .map(r -> {
                         SubjectNode node = new SubjectNode(r.getId(), actor.organizationId(), r.getName(), 1);
                         // Built-in roles here have editable grants, not implicit commercial root permissions.
-                        node.setAttrs(Map.of("typeCode", r.getTypeCode(), "root", false));
+                        node.setAttrs(Map.of("typeCode", EnterpriseRoles.effectiveType(r.getTypeCode()), "root", false));
                         return node;
                     }).toList();
         }
@@ -833,7 +921,7 @@ public class ResourceAuthorizationService {
         BusiResourceEnum resourceType;
         try{resourceType=BusiResourceEnum.valueOf(type.toUpperCase(Locale.ROOT));}
         catch(IllegalArgumentException | NullPointerException e){return false;}
-        if(isRetiredMenu(type(resourceType),resourceId))return false;
+        if(resourceType==BusiResourceEnum.DATA_FILLING||isRetiredMenu(type(resourceType),resourceId))return false;
         return check(new BusiPerCheckDTO(resourceId,resourceType,AuthEnum.AUTH));
     }
 
@@ -845,7 +933,7 @@ public class ResourceAuthorizationService {
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
         if(actor.systemAdmin()||actor.organizationAdmin())return;
         boolean canDelegate=resources.findAll().stream()
-                .anyMatch(r->!"menu".equals(r.getResourceType())&&canAuthorize(r.getResourceType(),r.getResourceId()));
+                .anyMatch(r->canAuthorize(r.getResourceType(),r.getResourceId()));
         if(!canDelegate)throw forbidden();
     }
     private Long scopeOrg(Long requested){
@@ -856,7 +944,7 @@ public class ResourceAuthorizationService {
         access.requireOrganizationAccess(org,false);
         return org;
     }
-    private void validateSubject(String subject,Long id,Long org){if("USER".equals(subject)){access.requireUser(id);if(!access.hasOrganization(id,org))throw forbidden();}else{RoleEntity role=access.requireRole(id);if(role.getOrganizationId()!=null&&!Objects.equals(role.getOrganizationId(),org))throw forbidden();}}
+    private void validateSubject(String subject,Long id,Long org){if("USER".equals(subject)){access.requireUser(id);if(!access.hasOrganization(id,org))throw forbidden();}else{RoleEntity role=access.requireRole(id);if(!Objects.equals(role.getOrganizationId(),org))throw forbidden();}}
     static boolean validWeight(int weight) {
         return weight == 0 || Arrays.stream(AuthEnum.values()).anyMatch(a -> a.getWeight() == weight);
     }
@@ -865,6 +953,11 @@ public class ResourceAuthorizationService {
     }
     private void upsert(String type,Long resourceId,String subject,Long subjectId,Long org,int weight,int ext){
         if (!validWeight(weight) || !validExt(ext)) throw invalid();
+        if ("USER".equals(subject) && !EnterpriseIdentityContext.requireVerifiedActor().systemAdmin()
+                && access.isSystemAdmin(subjectId)) throw forbidden();
+        if ("menu".equals(type) && weight>0 && (systemOnlyMenu(resourceId)
+                || (Objects.equals(resourceId,EnterpriseMenuBootstrap.ROOT)&&weight>AuthEnum.READ.getWeight())))
+            throw forbidden();
         // Zero and read-only cannot carry an independent export grant.
         if (weight <= AuthEnum.READ.getWeight()) ext = 0;
         // The UI uses the same AUTH control across resource types.
@@ -884,7 +977,7 @@ public class ResourceAuthorizationService {
         if(weight<=0&&ext<=0){existing.ifPresent(grants::delete);return;}ResourceGrantEntity grant=existing.orElseGet(ResourceGrantEntity::new);
         if(grant.getId()==null)grant.setId(IDUtils.snowID());grant.setResourceType(type);grant.setResourceId(resourceId);grant.setSubjectType(subject);grant.setSubjectId(subjectId);grant.setOrganizationId(org);grant.setPermissionWeight(weight);grant.setPermissionExt(ext);grant.setCreatedBy(EnterpriseIdentityContext.require().userId());grant.setUpdatedAt(System.currentTimeMillis());grants.save(grant);
     }
-    private PermissionVO permissionView(List<ResourceGrantEntity> values){PermissionVO vo=new PermissionVO();vo.setPermissions(values.stream().map(this::permission).toList());vo.setPermissionOrigins(values.stream().map(g->new PermissionOrigin(g.getSubjectId(),subjectName(g),g.getSubjectType().equals("ROLE")?1:0,List.of(permission(g)))).toList());return vo;}
+
     private PermissionItem permission(ResourceGrantEntity grant){PermissionItem item=new PermissionItem();item.setId(grant.getResourceId());item.setWeight(grant.getPermissionWeight());item.setExt(grant.getPermissionExt());item.setOid(grant.getOrganizationId());return item;}
     private PermissionItem subjectPermissionItem(ResourceGrantEntity grant){PermissionItem item=permission(grant);item.setId(grant.getSubjectId());return item;}
     private String subjectName(ResourceGrantEntity g){return "ROLE".equals(g.getSubjectType())?roles.findById(g.getSubjectId()).map(RoleEntity::getName).orElse(""):users.findById(g.getSubjectId()).map(UserEntity::getName).orElse("");}
@@ -895,6 +988,7 @@ public class ResourceAuthorizationService {
         if(id==null)return Optional.empty();
         ResourceEntity match=null;
         for(BusiResourceEnum kind:BusiResourceEnum.values()){
+            if (kind == BusiResourceEnum.DATA_FILLING) continue;
             String key=type(kind);
             if(isRetiredMenu(key,id))continue;
             var candidate=resources.findByResourceTypeAndResourceId(key,id);

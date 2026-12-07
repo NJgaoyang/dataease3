@@ -1,11 +1,16 @@
 <template>
   <div v-if="activeAuth === 'resource' && selectedResourceId === '0' && item.weightLevel < 7"/>
-  <div
+  <el-tooltip
     v-else-if="
       activeName === 'role' &&
       isRoleCheckboxHidden(scope.row, item.weightLevel, activeAuth)
     "
-  />
+    :content="t('auth.admin_implicit_scope')"
+    placement="top"
+  >
+    <el-checkbox v-if="activeAuth === 'resource'" :model-value="true" disabled />
+    <span v-else>—</span>
+  </el-tooltip>
   <div v-else class="de-auth-check">
     <!-- <el-tooltip
       v-if="scope.row.type === 1 && (scope.row.attrs?.root || scope.row.root)"

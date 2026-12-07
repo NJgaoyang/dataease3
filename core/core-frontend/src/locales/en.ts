@@ -1587,6 +1587,7 @@ export default {
     import: 'Import'
   },
   role: {
+    custom_role: 'Custom role',
     add_title: 'Add role',
     edit_title: 'Edit role',
     role_title: 'Role list',
@@ -1671,6 +1672,8 @@ export default {
     no_selected_member: 'No members selected'
   },
   auth: {
+    admin_implicit_scope:
+      'Administrators already have all permissions within their scope. No extra grant is required.',
     permission_load_failed: 'Failed to load permission settings. Close and try again.',
     permission_configuration: 'Permission Configuration',
     was_not_obtained: 'Resource node not obtained',

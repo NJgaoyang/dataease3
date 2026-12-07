@@ -148,7 +148,7 @@ public class EnterpriseAccessService {
         EnterpriseIdentityContext.Identity actor = EnterpriseIdentityContext.require();
         if (actor.systemAdmin()) return;
         if (!hasOrganization(actor.userId(), orgId) || !isDescendantOrSelf(orgId, actor.organizationId())) throw forbidden();
-        if (write && !actor.organizationAdmin()) throw forbidden();
+        if (write && (!actor.organizationAdmin() || !Objects.equals(actor.organizationId(),orgId))) throw forbidden();
     }
 
     public boolean isDescendantOrSelf(Long candidate, Long ancestor) {
