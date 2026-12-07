@@ -458,7 +458,18 @@ public class CoreVisualizationManage {
         allResults.addAll(datasetResults);
         allResults.addAll(datasourceResults);
         allResults.addAll(visualizationResults);
-        allResults.removeIf(row -> !communityCatalog.mayRead(BusiResourceEnum.valueOf(row.getType().toUpperCase(java.util.Locale.ROOT)), row.getResourceId()));
+        // Evaluate each business type once, not once per row or inherited folder.
+        var idsByType = allResults.stream().collect(Collectors.groupingBy(
+                row -> BusiResourceEnum.valueOf(row.getType().toUpperCase(Locale.ROOT)),
+                Collectors.mapping(VisualizationResourcePO::getResourceId, Collectors.toList())));
+        Map<BusiResourceEnum, Map<Long, io.dataease.api.permissions.auth.vo.PermissionValVO>> permissions =
+                new EnumMap<>(BusiResourceEnum.class);
+        idsByType.forEach((kind, ids) -> permissions.put(kind, communityCatalog.currentBusinessPermissions(kind, ids)));
+        allResults.removeIf(row -> {
+            var kind = BusiResourceEnum.valueOf(row.getType().toUpperCase(Locale.ROOT));
+            var permission = permissions.get(kind).get(row.getResourceId());
+            return permission == null || permission.getWeight() < io.dataease.constant.AuthEnum.READ.getWeight();
+        });
 
         // Sort by lastEditTime
         allResults.sort((a, b) -> {

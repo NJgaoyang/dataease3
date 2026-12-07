@@ -48,11 +48,19 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
     public List<BusiNodeVO> resource(BusiNodeRequest request){
         BusiResourceEnum type=resourceType(request==null?null:request.getBusiFlag());
         EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
-        List<ResourceEntity> visible=resources.findByResourceTypeOrderByNameAsc(type.name().toLowerCase(Locale.ROOT)).stream()
-                .filter(r->type!=BusiResourceEnum.MENU||!io.dataease.enterprise.init.EnterpriseMenuBootstrap.RETIRED_MENUS.contains(r.getResourceId()))
-                .filter(r->actor.systemAdmin()||authorization.check(new BusiPerCheckDTO(r.getResourceId(),type,AuthEnum.READ))).toList();
+        List<ResourceEntity> candidates = resources.findByResourceTypeOrderByNameAsc(type.name().toLowerCase(Locale.ROOT));
+        Map<Long, PermissionValVO> permissions = type == BusiResourceEnum.MENU ? new HashMap<>()
+                : authorization.currentBusinessPermissions(type, candidates.stream().map(ResourceEntity::getResourceId).toList());
+        List<ResourceEntity> visible = candidates.stream()
+                .filter(r -> type != BusiResourceEnum.MENU || !io.dataease.enterprise.init.EnterpriseMenuBootstrap.RETIRED_MENUS.contains(r.getResourceId()))
+                .filter(r -> {
+                    if (type == BusiResourceEnum.MENU)
+                        permissions.put(r.getResourceId(), authorization.currentPermission(type, r.getResourceId()));
+                    var permission = permissions.get(r.getResourceId());
+                    return permission != null && permission.getWeight() >= AuthEnum.READ.getWeight();
+                }).toList();
         Map<Long,BusiNodeVO> mapped=new LinkedHashMap<>();
-        for(ResourceEntity r:visible)mapped.put(r.getResourceId(),node(r,authorization.permissionFor(actor.userId(),actor.organizationId(),r.getResourceId(),type)));
+        for(ResourceEntity r:visible)mapped.put(r.getResourceId(),node(r,permissions.get(r.getResourceId())));
         List<BusiNodeVO> roots=new ArrayList<>();
         for(ResourceEntity r:visible){BusiNodeVO current=mapped.get(r.getResourceId());BusiNodeVO parent=r.getParentResourceId()==null?null:mapped.get(r.getParentResourceId());if(parent==null)roots.add(current);else{if(parent.getChildren()==null)parent.setChildren(new ArrayList<>());parent.getChildren().add(current);}}
         return roots;

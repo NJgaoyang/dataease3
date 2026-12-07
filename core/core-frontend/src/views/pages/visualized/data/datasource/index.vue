@@ -521,8 +521,9 @@ const listDs = () => {
         sortTypeChange(curSortType)
         return
       }
-      originResourceTree.value = cloneDeep(unref(state.datasourceTree))
+      rootManage.value = false
       state.datasourceTree = nodeData
+      originResourceTree.value = cloneDeep(unref(state.datasourceTree))
       sortTypeChange(curSortType)
     })
     .finally(() => {

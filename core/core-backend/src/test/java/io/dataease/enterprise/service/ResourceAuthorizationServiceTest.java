@@ -61,6 +61,65 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void batchDatasourcePermissionsMatchIndividualChecksAndPreserveOrganizationIsolation() {
+        var child = resource(200L, 201L);
+        child.setResourceType("datasource");
+        var parent = resource(201L, null);
+        parent.setResourceType("datasource");
+        parent.setLeaf(false);
+        var owned = resource(202L, null);
+        owned.setResourceType("datasource");
+        owned.setOwnerId(100L);
+        var foreign = resource(203L, null);
+        foreign.setResourceType("datasource");
+        foreign.setOrganizationId(11L);
+        var grant = grant(201L, "ROLE", 300L, 10L, AuthEnum.MANAGE.getWeight());
+        when(resources.findByResourceTypeAndOrganizationId("datasource", 10L))
+                .thenReturn(List.of(child, parent, owned, foreign));
+        when(grants.findByResourceTypeAndOrganizationId("datasource", 10L)).thenReturn(List.of(grant));
+        when(memberships.roleIds(100L, 10L)).thenReturn(List.of(300L));
+        var batch = service.currentBusinessPermissions(BusiResourceEnum.DATASOURCE, List.of(200L, 202L, 203L, 999L));
+        assertThat(batch.get(200L).getWeight()).isEqualTo(AuthEnum.MANAGE.getWeight());
+        assertThat(batch.get(202L).getWeight()).isEqualTo(AuthEnum.AUTH.getWeight());
+        assertThat(batch.get(203L).getWeight()).isZero();
+        assertThat(batch.get(999L).getWeight()).isZero();
+        verify(resources).findByResourceTypeAndOrganizationId("datasource", 10L);
+        verify(grants).findByResourceTypeAndOrganizationId("datasource", 10L);
+        verify(memberships).roleIds(100L, 10L);
+        verify(resources, never()).findByResourceTypeAndResourceId(anyString(), anyLong());
+        when(resources.findByResourceTypeAndResourceId("datasource", 200L)).thenReturn(Optional.of(child));
+        when(resources.findByResourceTypeAndResourceId("datasource", 201L)).thenReturn(Optional.of(parent));
+        when(grants.findByResourceTypeAndResourceId("datasource", 201L)).thenReturn(List.of(grant));
+        assertThat(service.currentPermission(BusiResourceEnum.DATASOURCE, 200L).getWeight())
+                .isEqualTo(batch.get(200L).getWeight());
+    }
+
+    @Test
+    void incompleteMfaCannotUseAdministratorResourcePermissions() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, true, true, "s", false));
+        assertThat(service.check(new BusiPerCheckDTO(200L, BusiResourceEnum.DATASOURCE, AuthEnum.READ))).isFalse();
+        assertThat(service.currentPermission(BusiResourceEnum.DATASOURCE, 200L).getWeight()).isZero();
+        assertThat(service.currentBusinessPermissions(BusiResourceEnum.DATASOURCE, List.of(200L))).isEmpty();
+        verifyNoInteractions(resources, grants, memberships);
+    }
+
+    @Test
+    void organizationAdministratorBatchDoesNotRequireExplicitDatasourceGrant() {
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, false, true, "s", true));
+        var local = resource(200L, null);
+        local.setResourceType("datasource");
+        var foreign = resource(201L, null);
+        foreign.setResourceType("datasource");
+        foreign.setOrganizationId(11L);
+        when(resources.findByResourceTypeAndOrganizationId("datasource", 10L)).thenReturn(List.of(local, foreign));
+        var batch = service.currentBusinessPermissions(BusiResourceEnum.DATASOURCE, List.of(200L, 201L, 999L));
+        assertThat(batch.get(200L).getWeight()).isEqualTo(AuthEnum.AUTH.getWeight());
+        assertThat(batch.get(201L).getWeight()).isZero();
+        assertThat(batch.get(999L).getWeight()).isZero();
+        verifyNoInteractions(grants, memberships);
+    }
+
+    @Test
     void ordinaryUserDoesNotSeeUnregisteredBusinessTreeResource() {
         var node = new io.dataease.model.BusiNodeVO();
         node.setId(200L);

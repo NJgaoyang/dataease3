@@ -40,10 +40,18 @@ public class ResourceAuthorizationService {
         this.memberships=memberships; this.access=access;
     }
 
+    /** Only a verified login identity may use the authenticated resource permission path. */
+    private EnterpriseIdentityContext.Identity currentActor() {
+        var actor = EnterpriseIdentityContext.get();
+        if (actor == null || !actor.mfaVerified() || actor.userId() == null || actor.organizationId() == null
+                || io.dataease.permission.util.V3UserUtil.getLink() != null
+                || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()) return null;
+        return actor;
+    }
+
     public boolean check(BusiPerCheckDTO request) {
-        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.get();
-        return actor != null && io.dataease.permission.util.V3UserUtil.getLink() == null
-                && !io.dataease.permission.util.V3UserUtil.getProxy().isProxy() && checkFor(actor, request);
+        var actor = currentActor();
+        return actor != null && checkFor(actor, request);
     }
 
     private EnterpriseIdentityContext.Identity resolveSubject(Long userId, Long organizationId) {
@@ -67,14 +75,14 @@ public class ResourceAuthorizationService {
 
     /** Use the authenticated identity already verified by the request filter. */
     public PermissionValVO currentPermission(BusiResourceEnum type, Long resourceId) {
-        var actor=EnterpriseIdentityContext.get();
-        if(actor==null || !actor.mfaVerified() || io.dataease.permission.util.V3UserUtil.getLink()!=null
-                || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()) return new PermissionValVO(0,0);
-        return permissionValue(actor,type,resourceId);
+        return permissionValue(currentActor(), type, resourceId);
     }
 
     private PermissionValVO permissionValue(EnterpriseIdentityContext.Identity actor,BusiResourceEnum type,Long resourceId) {
-        var allowed=effectivePermissions(actor,type,resourceId,EnumSet.allOf(AuthEnum.class));
+        return permissionValue(effectivePermissions(actor,type,resourceId,EnumSet.allOf(AuthEnum.class)));
+    }
+
+    private PermissionValVO permissionValue(EnumSet<AuthEnum> allowed) {
         int weight=0;
         for(AuthEnum permission:List.of(AuthEnum.AUTH,AuthEnum.MANAGE,AuthEnum.USER,AuthEnum.READ)){
             if(allowed.contains(permission)){weight=permission.getWeight();break;}
@@ -103,7 +111,20 @@ public class ResourceAuthorizationService {
             }
             if (result.containsAll(wanted)) return result;
         }
-        ResourceEntity resource=resources.findByResourceTypeAndResourceId(key,id).orElse(null);
+        return evaluateResource(actor, kind, id, wanted, result,
+                resourceId -> resources.findByResourceTypeAndResourceId(key, resourceId).orElse(null),
+                resourceId -> grants.findByResourceTypeAndResourceId(key, resourceId),
+                () -> new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId())));
+    }
+
+    /** Shared evaluator for individual checks and request-local batch checks. */
+    private EnumSet<AuthEnum> evaluateResource(EnterpriseIdentityContext.Identity actor, BusiResourceEnum kind,
+            Long id, EnumSet<AuthEnum> wanted, EnumSet<AuthEnum> result,
+            java.util.function.Function<Long, ResourceEntity> findResource,
+            java.util.function.Function<Long, List<ResourceGrantEntity>> findGrants,
+            java.util.function.Supplier<Set<Long>> findRoles) {
+        String key = type(kind);
+        ResourceEntity resource = findResource.apply(id);
         if(resource==null||!inOrganization(resource,actor.organizationId()))return result;
         // Built-in organization administrators have implicit business access,
         // not a grant that can be revoked by the ordinary ACL editor.
@@ -112,12 +133,12 @@ public class ResourceAuthorizationService {
             return EnumSet.copyOf(wanted);
         }
         if(Objects.equals(resource.getOwnerId(),actor.userId()))return EnumSet.copyOf(wanted);
-        Set<Long> roleIds=new HashSet<>(memberships.roleIds(actor.userId(),actor.organizationId()));
+        Set<Long> roleIds = findRoles.get();
         Set<Long> visited=new HashSet<>();
         ResourceEntity candidate=resource;
         while(candidate!=null&&inOrganization(candidate,actor.organizationId())&&visited.add(candidate.getResourceId())){
             if(isRetiredMenu(key,candidate.getResourceId()))break;
-            for(var grant:grants.findByResourceTypeAndResourceId(key,candidate.getResourceId())){
+            for(var grant:findGrants.apply(candidate.getResourceId())){
                 if(!Objects.equals(grant.getOrganizationId(),actor.organizationId())
                         &&!("menu".equals(key)&&grant.getOrganizationId()==null))continue;
                 if(!("USER".equals(grant.getSubjectType())&&Objects.equals(grant.getSubjectId(),actor.userId())
@@ -126,7 +147,54 @@ public class ResourceAuthorizationService {
             }
             if(result.containsAll(wanted))break;
             Long parent=candidate.getParentResourceId();
-            candidate=parent==null?null:resources.findByResourceTypeAndResourceId(key,parent).orElse(null);
+            candidate=parent==null?null:findResource.apply(parent);
+        }
+        return result;
+    }
+
+    /**
+     * Compute permissions in bulk for business rows already retrieved by a trusted caller.
+     * Load only the active organization's catalog and grants; never retain this snapshot
+     * across requests. The evaluator is identical to the single-resource check.
+     */
+    public Map<Long, PermissionValVO> currentBusinessPermissions(BusiResourceEnum kind, Collection<Long> ids) {
+        var actor = currentActor();
+        if (actor == null || kind == null || kind == BusiResourceEnum.MENU || ids == null || ids.isEmpty())
+            return Map.of();
+        Map<Long, PermissionValVO> result = new LinkedHashMap<>();
+        if (actor.systemAdmin()) {
+            for (Long id : ids) {
+                if (id != null && id > 0) result.put(id, permissionValue(EnumSet.allOf(AuthEnum.class)));
+            }
+            return result;
+        }
+        String key = type(kind);
+        Map<Long, ResourceEntity> catalog = new HashMap<>();
+        for (var resource : resources.findByResourceTypeAndOrganizationId(key, actor.organizationId())) {
+            if (inOrganization(resource, actor.organizationId()))
+                catalog.put(resource.getResourceId(), resource);
+        }
+        boolean implicitOrganizationAccess = actor.organizationAdmin() &&
+                EnumSet.of(BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN, BusiResourceEnum.DATASET,
+                        BusiResourceEnum.DATASOURCE).contains(kind);
+        Set<Long> roleIds = implicitOrganizationAccess ? Set.of()
+                : new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId()));
+        Map<Long, List<ResourceGrantEntity>> grantIndex = new HashMap<>();
+        if (!implicitOrganizationAccess) {
+            for (var grant : grants.findByResourceTypeAndOrganizationId(key, actor.organizationId())) {
+                if (!Objects.equals(grant.getOrganizationId(), actor.organizationId())) continue;
+                if (("USER".equals(grant.getSubjectType()) && Objects.equals(grant.getSubjectId(), actor.userId()))
+                        || ("ROLE".equals(grant.getSubjectType()) && roleIds.contains(grant.getSubjectId()))) {
+                    grantIndex.computeIfAbsent(grant.getResourceId(), ignored -> new ArrayList<>()).add(grant);
+                }
+            }
+        }
+        for (Long id : ids) {
+            if (id == null || id <= 0 || result.containsKey(id)) continue;
+            var allowed = evaluateResource(actor, kind, id, EnumSet.allOf(AuthEnum.class),
+                    EnumSet.noneOf(AuthEnum.class), catalog::get,
+                    resourceId -> grantIndex.getOrDefault(resourceId, List.of()), () -> roleIds);
+            result.put(id, permissionValue(allowed));
         }
         return result;
     }
@@ -331,13 +399,25 @@ public class ResourceAuthorizationService {
 
     public List<io.dataease.model.BusiNodeVO> filterBusinessTree(BusiResourceEnum kind,
                                                                 List<io.dataease.model.BusiNodeVO> nodes) {
-        var actor = EnterpriseIdentityContext.get();
-        if (actor == null || !actor.mfaVerified() || nodes == null
-                || io.dataease.permission.util.V3UserUtil.getLink()!=null
-                || io.dataease.permission.util.V3UserUtil.getProxy().isProxy()) return List.of();
+        if (currentActor() == null || nodes == null || kind == null || kind == BusiResourceEnum.MENU)
+            return List.of();
+        Set<Long> ids = new LinkedHashSet<>();
+        Deque<io.dataease.model.BusiNodeVO> pending = new ArrayDeque<>(nodes);
+        while (!pending.isEmpty()) {
+            var node = pending.removeFirst();
+            if (!ids.add(node.getId())) continue;
+            if (node.getChildren() != null) pending.addAll(node.getChildren());
+        }
+        return filterBusinessTree(kind, nodes, currentBusinessPermissions(kind, ids), new HashSet<>());
+    }
+
+    private List<io.dataease.model.BusiNodeVO> filterBusinessTree(BusiResourceEnum kind,
+            List<io.dataease.model.BusiNodeVO> nodes, Map<Long, PermissionValVO> permissions, Set<Long> visited) {
+        if (nodes == null) return List.of();
         List<io.dataease.model.BusiNodeVO> result = new ArrayList<>();
         for (var node : nodes) {
-            var children = filterBusinessTree(kind,node.getChildren());
+            if (!visited.add(node.getId())) continue;
+            var children = filterBusinessTree(kind, node.getChildren(), permissions, visited);
             if (Objects.equals(node.getId(),0L)) {
                 long menu = AuthResourceEnum.valueOf(kind.name()).getMenuId();
                 boolean writable = check(new BusiPerCheckDTO(menu,BusiResourceEnum.MENU,AuthEnum.MANAGE));
@@ -346,7 +426,7 @@ public class ResourceAuthorizationService {
                 node.setChildren(children);
                 result.add(node);
             } else {
-                var permission = currentPermission(kind,node.getId());
+                var permission = permissions.getOrDefault(node.getId(), new PermissionValVO(0, 0));
                 if (permission.getWeight() >= AuthEnum.READ.getWeight()) {
                     node.setWeight(permission.getWeight());
                     node.setExt(permission.getExt());
