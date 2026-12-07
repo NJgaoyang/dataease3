@@ -49,7 +49,6 @@ import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.license.manage.CoreLicManage;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.log.DeLog;
@@ -213,7 +212,6 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @DeLinkPermit("#p0.id")
     @DeLog(id = "#p0.id", ot = LogOT.READ, stExp = "#p0.busiFlag")
     @Override
-    @XpackInteract(value = "dataVisualizationServer", original = true)
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO findById(DataVisualizationBaseRequest request) {
         Long dvId = request.getId();
@@ -895,6 +893,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void move(DataVisualizationBaseRequest request) {
+        if (request == null || request.getId() == null || request.getPid() == null || request.getPid() < 0)
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DataVisualizationInfo resource = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
         request.setType(resource.getType());
         rootFolderCreatePermissionManage.check(request.getPid(), destinationType(resource.getType()));

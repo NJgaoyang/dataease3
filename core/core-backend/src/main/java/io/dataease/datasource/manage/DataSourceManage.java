@@ -80,7 +80,6 @@ public class DataSourceManage {
         return new DatasourceNodeBO(po.getId(), po.getName(), !StringUtils.equals(po.getType(), "folder"), 9, po.getPid(), extraFlag, po.getType());
     }
 
-    @XpackInteract(value = "datasourceResourceTree", replace = true, invalid = true)
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         QCoreDatasource coreDatasource = QCoreDatasource.coreDatasource;
         JPAQuery<DataSourceNodePO> jpaQuery = queryFactory.select(
@@ -110,9 +109,11 @@ public class DataSourceManage {
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void innerSave(DatasourceDTO dataSourceDTO) {
+        if (dataSourceDTO == null || dataSourceDTO.getId() == null || dataSourceDTO.getId() <= 0
+                || coreDatasourceRepository.existsById(dataSourceDTO.getId()))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
         CoreDatasource coreDatasource = new CoreDatasource();
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
         BeanUtils.copyBean(coreDatasource, dataSourceDTO);
@@ -136,9 +137,14 @@ public class DataSourceManage {
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void innerEdit(CoreDatasource coreDatasource) {
+        var stored = coreDatasourceRepository.findById(coreDatasource.getId()).orElseThrow(() ->
+                io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found"));
+        if (!Objects.equals(stored.getType(), coreDatasource.getType()) || "folder".equalsIgnoreCase(stored.getType())) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+        coreDatasource.setCreateBy(stored.getCreateBy());
+        coreDatasource.setCreateTime(stored.getCreateTime());
+        coreDatasource.setPid(stored.getPid());
         coreDatasource.setUpdateTime(System.currentTimeMillis());
         coreDatasource.setUpdateBy(V3UserUtil.getUid());
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
@@ -148,10 +154,11 @@ public class DataSourceManage {
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void innerEditName(CoreDatasource coreDatasource) {
         Optional<CoreDatasource> optionalCoreDatasource = coreDatasourceRepository.findById(coreDatasource.getId());
+        if (optionalCoreDatasource.isEmpty())
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,"i18n_error_resource_not_found");
         if (optionalCoreDatasource.isPresent()) {
             coreDatasourceRepository.move(coreDatasource.getId(), System.currentTimeMillis(), coreDatasource.getPid(), coreDatasource.getName(), V3UserUtil.getUid());
             communityCatalog.recordPersisted(BusiResourceEnum.DATASOURCE,coreDatasource.getId(),coreDatasource.getPid(),coreDatasource.getName(),null,false);
@@ -159,13 +166,11 @@ public class DataSourceManage {
         coreOptRecentManage.saveOpt(coreDatasource.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);
     }
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerEditStatus(CoreDatasource coreDatasource) {
         coreDatasourceRepository.updateStatusById(coreDatasource.getStatus(), coreDatasource.getId());
     }
 
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     @org.springframework.transaction.annotation.Transactional
     public void move(DatasourceDTO dataSourceDTO) {
         Long id = dataSourceDTO.getId();
@@ -179,7 +184,6 @@ public class DataSourceManage {
         coreOptRecentManage.saveOpt(sourceData.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);
     }
 
-    @XpackInteract(value = "datasourceResourceTree", before = false)
     public CoreDatasource getCoreDatasource(Long id) {
         CoreDatasource coreDatasource = new CoreDatasource();
         if (id == -1L) {
@@ -200,10 +204,12 @@ public class DataSourceManage {
             return null;
         }
         List<Long> result = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
         Stack<Long> stack = new Stack<>();
         stack.push(pid);
         while (!stack.isEmpty()) {
             Long cid = stack.pop();
+            if (!seen.add(cid) || seen.size() > 10000) throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
             coreDatasourceRepository.findById(cid).ifPresent(coreDatasource -> {
                 result.add(cid);
                 Long cpid = null;

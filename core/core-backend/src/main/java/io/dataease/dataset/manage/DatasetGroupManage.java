@@ -31,7 +31,6 @@ import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.extensions.view.dto.SqlVariableDetails;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
@@ -179,7 +178,6 @@ public class DatasetGroupManage {
         return null;
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public void innerEdit(DatasetGroupInfoDTO datasetGroupInfoDTO) {
         if (Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
@@ -198,7 +196,6 @@ public class DatasetGroupManage {
         coreOptRecentManage.saveOpt(datasetGroupInfoDTO.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.UPDATE);
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public void innerSave(DatasetGroupInfoDTO datasetGroupInfoDTO) {
         if(datasetGroupInfoDTO==null||datasetGroupInfoDTO.getId()==null||coreDatasetGroupRepository.existsById(datasetGroupInfoDTO.getId()))
             throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,"i18n_error_version_conflict");
@@ -209,7 +206,6 @@ public class DatasetGroupManage {
         coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.NEW);
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public DatasetGroupInfoDTO move(DatasetGroupInfoDTO datasetGroupInfoDTO) {
         return patchMetadata(datasetGroupInfoDTO,true);
     }
@@ -261,7 +257,6 @@ public class DatasetGroupManage {
         delete(id, false);
     }
 
-    @XpackInteract(value = "authResourceTree", before = false)
     public void delete(Long id, boolean rootOrgNode) {
         if (!rootOrgNode) {
             CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(id).orElse(null);
@@ -296,7 +291,6 @@ public class DatasetGroupManage {
     }
 
 
-    @XpackInteract(value = "authResourceTree", replace = true, invalid = true)
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         QCoreDatasetGroup coreDatasetGroup = QCoreDatasetGroup.coreDatasetGroup;
         JPAQuery<DataSetNodePO> jpaQuery = queryFactory.select(
