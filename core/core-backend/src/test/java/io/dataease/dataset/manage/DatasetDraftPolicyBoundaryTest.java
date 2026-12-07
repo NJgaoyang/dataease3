@@ -41,6 +41,17 @@ class DatasetDraftPolicyBoundaryTest {
         assertThrows(DEException.class, () -> manager.requireUnrestrictedDraft(9L));
     }
 
+    @Test void maskedColumnDraftIsDenied() {
+        when(policies.filterColumnPermissions(anyList(), anyMap(), eq(9L), isNull()))
+                .thenAnswer(invocation -> {
+                    java.util.Map<String, io.dataease.extensions.view.dto.ColumnPermissionItem> masks =
+                            invocation.getArgument(1);
+                    masks.put("protected", new io.dataease.extensions.view.dto.ColumnPermissionItem());
+                    return invocation.getArgument(0);
+                });
+        assertThrows(DEException.class, () -> manager.requireUnrestrictedDraft(9L));
+    }
+
     @Test void unrestrictedDraftIsAllowed() {
         when(policies.getRowPermissionsTree(9L, null)).thenReturn(List.of());
         assertDoesNotThrow(() -> manager.requireUnrestrictedDraft(9L));
