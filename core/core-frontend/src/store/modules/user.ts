@@ -1,4 +1,9 @@
-import { captureAuthScope, invalidateAuthSession, updateAuthSessionToken } from '@/utils/authSessionScope'
+import {
+  captureAuthScope,
+  invalidateAuthSession,
+  updateAuthSessionIdentity,
+  updateAuthSessionToken
+} from '@/utils/authSessionScope'
 import { clearConfigRequestCaches } from '@/utils/configRequestCache'
 import { clearResourceImages } from '@/utils/resourceImageCache'
 import { clearBindings } from '@/utils/platformBinding'
@@ -96,6 +101,8 @@ export const userStore = defineStore('user', {
       data.token = wsCache.get('user.token')
       data.exp = wsCache.get('user.exp')
       data.time = wsCache.get('user.time')
+      updateAuthSessionIdentity(wsCache.get('user.uid'), data.id)
+      updateAuthSessionIdentity(wsCache.get('user.oid'), data.oid)
       this.systemAdmin = !!data.systemAdmin
       this.orgAdmin = !!data.orgAdmin
       wsCache.set('user.systemAdmin', this.systemAdmin)
@@ -131,6 +138,7 @@ export const userStore = defineStore('user', {
       this.time = time
     },
     setUid(uid: string) {
+      updateAuthSessionIdentity(wsCache.get('user.uid'), uid)
       wsCache.set('user.uid', uid)
       this.uid = uid
     },
@@ -139,6 +147,7 @@ export const userStore = defineStore('user', {
       this.name = name
     },
     setOid(oid: string) {
+      updateAuthSessionIdentity(wsCache.get('user.oid'), oid)
       wsCache.set('user.oid', oid)
       this.oid = oid
     },

@@ -54,4 +54,11 @@ class RowPolicyIdentityTest {
         V3UserUtil.setLink(new LinkIdentity(5L, 1L, 6L, 1L));
         assertThrows(DEException.class, () -> permissions.getRowPermissionsTree(7L, 1L));
     }
+
+    @Test void shareRequiresMatchingOrganizationIdentity() {
+        V3UserUtil.setUid(1L);
+        V3UserUtil.setLink(new LinkIdentity(5L, 1L, 6L, 1L));
+        V3UserUtil.setUser(new io.dataease.permission.model.V3BaseUser(1L, 2L, "user", "User", true));
+        assertThrows(DEException.class, () -> permissions.getRowPermissionsTree(7L, 1L));
+    }
 }

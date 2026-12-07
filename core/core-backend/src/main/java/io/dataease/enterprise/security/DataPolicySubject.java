@@ -21,6 +21,8 @@ public record DataPolicySubject(Long userId, Long organizationId, boolean system
         if (EnterpriseIdentityContext.get() != null || link.creator() == null || link.orgId() == null
                 || (requestedUserId != null && !Objects.equals(link.creator(), requestedUserId))
                 || !Objects.equals(link.creator(), V3UserUtil.getUid())) throw denied();
+        var sharedUser = V3UserUtil.getUser(link.creator());
+        if (sharedUser == null || !Objects.equals(sharedUser.getOid(), link.orgId())) throw denied();
         return new DataPolicySubject(link.creator(), link.orgId(), false);
     }
 

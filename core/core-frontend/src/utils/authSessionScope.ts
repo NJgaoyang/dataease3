@@ -23,6 +23,11 @@ export const invalidateAuthSession = () => {
   observedToken = undefined
 }
 
+// Explicit identity writes also invalidate A -> B -> A transitions between callbacks.
+export const updateAuthSessionIdentity = (previous: unknown, next: unknown) => {
+  if (previous !== next) invalidateAuthSession()
+}
+
 export const captureAuthScope = () => {
   synchronize()
   const epoch = generation

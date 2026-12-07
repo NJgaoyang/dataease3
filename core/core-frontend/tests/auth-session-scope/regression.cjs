@@ -14,7 +14,12 @@ test('owned refresh preserves scope; new login and organization switch invalidat
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/utils/authSessionScope.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
   }).outputText, context)
-  const { captureAuthScope, updateAuthSessionToken, invalidateAuthSession } = context.exports
+  const {
+    captureAuthScope,
+    updateAuthSessionToken,
+    updateAuthSessionIdentity,
+    invalidateAuthSession
+  } = context.exports
   const original = captureAuthScope()
   updateAuthSessionToken('old', 'new', true)
   storage.set('user.token', 'new')
@@ -26,6 +31,13 @@ test('owned refresh preserves scope; new login and organization switch invalidat
   storage.set('user.oid', '20')
   assert.equal(current(), false)
   const switched = captureAuthScope()
+  updateAuthSessionIdentity('20', '30')
+  storage.set('user.oid', '30')
+  updateAuthSessionIdentity('30', '20')
+  storage.set('user.oid', '20')
+  assert.equal(switched(), false)
+  const returned = captureAuthScope()
   invalidateAuthSession()
+  assert.equal(returned(), false)
   assert.equal(switched(), false)
 })
