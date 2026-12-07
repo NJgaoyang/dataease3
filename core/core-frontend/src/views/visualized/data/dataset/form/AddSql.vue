@@ -176,6 +176,10 @@ const builtInList = ref([
   {
     id: 'sysParams.orgName',
     name: t('auth.sysParams_type.org_name')
+  },
+  {
+    id: 'sysParams.systemAdmin',
+    name: t('auth.sysParams_type.system_admin_flag')
   }
 ])
 

@@ -1573,6 +1573,7 @@ export default {
       user_email: '信箱',
       user_phone: '手機號',
       org_name: '組織名稱',
+      system_admin_flag: '系統管理員標記',
       dept: '組織',
       role: '角色'
     },

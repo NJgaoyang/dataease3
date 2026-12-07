@@ -194,3 +194,30 @@ test('chart heartbeat provides menu permission revision without a second timer',
   a();b()
   assert.equal(c.hasPolicyRuntime(),false)
 })
+
+test('heartbeat-only baseline can advance before any data response', async () => {
+  let version = '1'
+  const c = setup(() => Promise.resolve({data:{revision:version,broad:version}}))
+  const release = c.retainPolicyRuntime(()=>assert.fail('no old data to invalidate'))
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  await flush()
+  version = '2'
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.equal(c.observePolicyRevision('3'),true)
+  assert.equal(c.policyRuntimeBlocked(),false)
+  release()
+})
+test('unrelated dataset revision does not block already scoped charts', async () => {
+  let version = '1'
+  const c = setup(() => Promise.resolve({data:{revision:version,broad:'8',datasets:{'42':'3'}}}))
+  const release = c.retainPolicyRuntime(()=>assert.fail('unrelated data change'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.observePolicyRevision('1','8;42:3'),true)
+  version = '2'
+  c.events.get('focus')()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.policyRuntimeBlocked(),false)
+  release()
+})

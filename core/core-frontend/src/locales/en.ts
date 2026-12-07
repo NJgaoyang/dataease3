@@ -1685,6 +1685,7 @@ export default {
       user_email: 'Email',
       user_phone: 'Mobile phone',
       org_name: 'Organization name',
+      system_admin_flag: 'System administrator flag',
       dept: 'Organization',
       role: 'Role'
     },

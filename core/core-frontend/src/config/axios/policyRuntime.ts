@@ -139,9 +139,10 @@ const checkpoint = () => {
     })
 }
 
-const invalidate = () => {
+const invalidate = (reason = 'unknown') => {
   if (blocked) return
   blocked = true
+  console.warn('[DataEase policy] verification blocked:', reason)
   suspended = false
   for (const clear of listeners) {
     try {
@@ -153,7 +154,8 @@ const invalidate = () => {
   hideRenderedData()
   if (retryButton) retryButton.hidden = true
   if (noticeMessage)
-    noticeMessage.textContent = '权限或会话需要重新验证。编辑内容仍保留，确认草稿写入后可安全刷新。'
+    noticeMessage.textContent =
+      '权限或会话需要重新验证（' + reason + '）。编辑内容仍保留，确认草稿写入后可安全刷新。'
   checkpoint()
 }
 
@@ -165,7 +167,7 @@ const suspendEditor = () => {
   // A missing initial heartbeat is not a permission change. Keep the data
   // quarantined and retry instead of permanently blocking a healthy login.
   if (!current[2] || (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity, current))) {
-    invalidate()
+    invalidate('会话身份变化')
     return
   }
   suspendedIdentity = current
@@ -183,7 +185,7 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
   if (policyRuntimeBlocked()) return false
   if (!listeners.size || !validRevision(value)) return true
   if (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity)) {
-    invalidate()
+    invalidate('会话身份变化')
     return false
   }
   if (revision !== undefined && older(value, revision)) return false
@@ -199,7 +201,7 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
           !validRevision(id) || id === '0' || !validRevision(version) || rest.length
       )
     ) {
-      invalidate()
+      invalidate('权限范围格式异常')
       return false
     }
     if (
@@ -207,7 +209,7 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
       entries.some(([id, version]) => datasets.has(id) && datasets.get(id) !== version) ||
       (unscoped && revision !== undefined && revision !== value)
     ) {
-      invalidate()
+      invalidate('资源或数据集权限版本变化')
       return false
     }
     broadRevision = broad
@@ -215,8 +217,8 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
     if (datasets.size > 256) unscoped = true
   } else {
     // Unknown data dependencies (legacy APIs, links, previews) retain the global guard.
-    if (revision !== undefined && revision !== value) {
-      invalidate()
+    if ((unscoped || datasets.size > 0) && revision !== undefined && revision !== value) {
+      invalidate('全局安全版本变化')
       return false
     }
     unscoped = true
@@ -252,7 +254,7 @@ const poll = async () => {
       (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity)) ||
       (suspended && !sameIdentity(suspendedIdentity))
     ) {
-      invalidate()
+      invalidate('会话身份变化')
       return
     }
     if (!scoped && !unscoped && datasets.size > 0) {
@@ -266,15 +268,16 @@ const poll = async () => {
       if (!validRevision(broad) || !versions || ids.some(id => !validRevision(versions[id])))
         throw new Error('Invalid scoped policy revision')
       if (broadRevision !== broad || ids.some(id => datasets.get(id) !== versions[id])) {
-        invalidate()
+        invalidate('心跳检测到资源或数据集权限变化')
         return
       }
       // A scope added while the heartbeat was in flight was validated by its
       // own response. Never replace or discard its observation here.
       revision = value
-    } else if (revision !== undefined && revision !== value) {
-      // The first heartbeat is only a baseline, not an unscoped data response.
-      invalidate()
+    } else if ((unscoped || datasets.size > 0) && revision !== undefined && revision !== value) {
+      // Only previously observed data can become stale. A heartbeat baseline alone
+      // must not block an empty/new chart editor when another user changes a resource.
+      invalidate('心跳检测到全局安全版本变化')
     } else {
       revision = value
     }
@@ -305,7 +308,7 @@ const poll = async () => {
         failure?.category === 'UNAUTHENTICATED' ||
         failure?.category === 'FORBIDDEN'
       ) {
-        invalidate()
+        invalidate('服务端拒绝会话或权限验证')
       } else {
         suspendEditor()
       }
@@ -321,7 +324,7 @@ const onVisibility = () => {
 }
 // A restored browser history entry may contain data authorized before logout.
 const onPageShow = (event: PageTransitionEvent) => {
-  if (event.persisted && listeners.size) invalidate()
+  if (event.persisted && listeners.size) invalidate('浏览器恢复历史页面')
 }
 
 export const retainPolicyRuntime = (clear: () => void) => {
@@ -343,7 +346,7 @@ export const retainPolicyRuntime = (clear: () => void) => {
     if (listeners.size) return
     // Losing every runtime while data is quarantined cannot establish a
     // trustworthy new baseline. Keep the fail-closed recovery screen.
-    if (suspended) invalidate()
+    if (suspended) invalidate('验证期间图表已卸载')
     generation++
     revision = undefined
     runtimeIdentity = undefined

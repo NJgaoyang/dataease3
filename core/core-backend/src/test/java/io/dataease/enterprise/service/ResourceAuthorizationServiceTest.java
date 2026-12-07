@@ -102,6 +102,21 @@ class ResourceAuthorizationServiceTest {
     }
 
     @Test
+    void datasetContentUpdateInvalidatesOnlyThatDataset(){
+        var revision=mock(DataPolicyRevision.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"dataPolicyRevision",revision);
+        var dataset=resource(401L,null);
+        dataset.setLeaf(true);
+        dataset.setOwnerId(100L);
+        when(resources.findByResourceTypeAndResourceId("dataset",401L)).thenReturn(Optional.of(dataset));
+        service.recordPersisted(BusiResourceEnum.DATASET,401L,0L,"sales",true,false);
+        verify(revision).bumpDataset(401L);
+        verify(revision,never()).bump();
+        service.recordPersisted(BusiResourceEnum.DATASET,401L,10L,"sales",true,false);
+        verify(revision).bump();
+    }
+
+    @Test
     void exportScopeAllowsOnlySystemAdministratorAcrossOrganizations() {
         var foreign = resource(203L, null);
         foreign.setOrganizationId(11L);

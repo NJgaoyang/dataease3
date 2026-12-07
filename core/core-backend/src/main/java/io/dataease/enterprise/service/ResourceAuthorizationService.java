@@ -424,6 +424,8 @@ public class ResourceAuthorizationService {
                 && (leaf == null || leaf == prior.isLeaf());
         if (draftOnly && sameAcl && (kind == BusiResourceEnum.PANEL || kind == BusiResourceEnum.SCREEN))
             dataPolicyRevision.bumpBusiness();
+        else if (sameAcl && kind == BusiResourceEnum.DATASET && prior.isLeaf())
+            dataPolicyRevision.bumpDataset(id);
         else dataPolicyRevision.bump();
         BusiResourceCreator creator = new BusiResourceCreator();
         creator.setId(id);

@@ -1587,6 +1587,7 @@ export default {
       user_email: '邮箱',
       user_phone: '手机号',
       org_name: '组织名',
+      system_admin_flag: '系统管理员标记',
       dept: '组织',
       role: '角色'
     },
