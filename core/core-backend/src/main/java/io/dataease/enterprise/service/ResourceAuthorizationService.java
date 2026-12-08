@@ -105,6 +105,43 @@ public class ResourceAuthorizationService {
     /** Compute the requested grants in one traversal; no cross-request authorization cache. */
     private EnumSet<AuthEnum> effectivePermissions(EnterpriseIdentityContext.Identity actor,BusiResourceEnum kind,
                                                     Long id,EnumSet<AuthEnum> wanted){
+        return effectivePermissions(actor, kind, id, wanted, null);
+    }
+
+    // Each menu response owns its own read cache. Never reuse grants across sessions or requests.
+    private final class MenuReadCache {
+        private final Map<Long, Optional<ResourceEntity>> catalog = new HashMap<>();
+        private final Map<Long, List<ResourceGrantEntity>> byResource = new HashMap<>();
+        private Set<Long> roleIds;
+
+        ResourceEntity resource(Long id) {
+            return catalog.computeIfAbsent(id, key -> resources.findByResourceTypeAndResourceId("menu", key)).orElse(null);
+        }
+
+        List<ResourceGrantEntity> grantsFor(Long id) {
+            return byResource.computeIfAbsent(id, key -> grants.findByResourceTypeAndResourceId("menu", key));
+        }
+
+        Set<Long> rolesFor(EnterpriseIdentityContext.Identity actor) {
+            if (roleIds == null) roleIds = new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId()));
+            return roleIds;
+        }
+    }
+
+    public Set<Long> currentReadableMenus(Collection<Long> ids) {
+        var actor = currentActor();
+        if (actor == null || ids == null || ids.isEmpty()) return Set.of();
+        var cache = new MenuReadCache();
+        Set<Long> allowed = new HashSet<>();
+        for (Long id : ids) {
+            if (effectivePermissions(actor, BusiResourceEnum.MENU, id, EnumSet.of(AuthEnum.READ), cache)
+                    .contains(AuthEnum.READ)) allowed.add(id);
+        }
+        return allowed;
+    }
+
+    private EnumSet<AuthEnum> effectivePermissions(EnterpriseIdentityContext.Identity actor,BusiResourceEnum kind,
+                                                    Long id,EnumSet<AuthEnum> wanted,MenuReadCache cache){
         var result=EnumSet.noneOf(AuthEnum.class);
         if(actor==null||id==null||id<=0||kind==null||kind==BusiResourceEnum.DATA_FILLING||isRetiredMenu(type(kind),id))return result;
         if(actor.systemAdmin()) {
@@ -126,6 +163,10 @@ public class ResourceAuthorizationService {
                 if (organizationAdminMenu(id, permission)) result.add(permission);
             }
             if (result.containsAll(wanted)) return result;
+        }
+        if (cache != null && kind == BusiResourceEnum.MENU) {
+            return evaluateResource(actor, kind, id, wanted, result,
+                    cache::resource, cache::grantsFor, () -> cache.rolesFor(actor));
         }
         return evaluateResource(actor, kind, id, wanted, result,
                 resourceId -> resources.findByResourceTypeAndResourceId(key, resourceId).orElse(null),

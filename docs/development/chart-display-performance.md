@@ -83,3 +83,10 @@ batch:
 - 请求超时配置从同步 XHR 改为异步获取；配置尚未返回时保持原有 100 秒兜底值，随后更新 Axios 默认超时及 window._de_get_time_out。
 - PC 冷启动通过 GET /community/query-policy/bootstrap 一次获取授权菜单、已验证身份的管理员标识与 broad 版本。后端捕获并复核权限快照，前端核对用户和组织、完成资源树后再次读取版本；不缓存授权快照到持久化存储，不删除心跳、取消或结果返回前的守卫。移动端现有路径保留。无菜单权限的空资源树请求不再发出。
 - 回归验证仍需在本地运行，尤其是匿名启动、HMAC 开启/关闭、普通用户/系统管理员/组织管理员、切换组织、权限撤销以及首次路由。
+
+### Startup follow-up
+
+- Menu reads now reuse role IDs, catalog rows and grants within one menu response only; the existing evaluator, reserved-menu rules and administrator checks are retained.
+- `chartQueryBatch` in community capabilities lets authenticated dashboard reads skip the batch opt-out round trip when batching is disabled. Unknown capability values retain existing compatibility behavior.
+- The desktop export drawer is loaded only on its first use rather than at application mount.
+- Batch response still waits for all items; streaming/independent result delivery and broader metadata reuse require separate integration verification.

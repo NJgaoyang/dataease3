@@ -15,6 +15,8 @@ import java.util.Map;
 @RequestMapping("/community")
 public class EnterpriseCapabilityServer {
     private final io.dataease.enterprise.security.PasswordPolicy passwordPolicy;
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.batch.enabled:false}")
+    private boolean chartQueryBatch;
 
     public EnterpriseCapabilityServer(io.dataease.enterprise.security.PasswordPolicy passwordPolicy) {
         this.passwordPolicy = passwordPolicy;
@@ -48,6 +50,7 @@ public class EnterpriseCapabilityServer {
         result.put("scheduledReport", false);
         result.put("scheduledDataFilling", false);
         result.put("xpackDataSync", false);
+        result.put("chartQueryBatch", chartQueryBatch);
         return result;
     }
 }

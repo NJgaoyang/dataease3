@@ -26,9 +26,11 @@ public class MenuPermissionService {
         if(identity.systemAdmin())return menus;
         Map<Long,CoreMenu> byId=new HashMap<>();
         menus.forEach(m->byId.put(m.getId(),m));
+        Set<Long> readable = authorization.currentReadableMenus(menus.stream()
+                .filter(menu -> Boolean.TRUE.equals(menu.getAuth())).map(CoreMenu::getId).toList());
         Set<Long> visible=new HashSet<>();
         for(CoreMenu menu:menus){
-            if(!Boolean.TRUE.equals(menu.getAuth())||canRead(menu.getId())){
+            if(!Boolean.TRUE.equals(menu.getAuth())||readable.contains(menu.getId())){
                 Long current=menu.getId();
                 Set<Long> seen=new HashSet<>();
                 while(current!=null&&current!=0&&seen.add(current)){

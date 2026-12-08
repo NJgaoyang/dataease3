@@ -9,6 +9,7 @@ import { chartClock, recordChartTiming } from '@/utils/chartPerformance'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { useCache } from '@/hooks/web/useCache'
 import { useEmbedded } from '@/store/modules/embedded'
+import { useAppStoreWithOut } from '@/store/modules/app'
 import { isLink, isMobile } from '@/utils/utils'
 import { originNameHandleWithArr, originNameHandleBackWithArr } from '@/utils/CalculateFields'
 import { cloneDeep } from 'lodash-es'
@@ -218,6 +219,7 @@ export const getData = async (
       })
     const positiveId = (id: unknown) => /^[1-9][0-9]{0,18}$/.test(String(id))
     const batchable =
+      useAppStoreWithOut().communityCapabilities.chartQueryBatch !== false &&
       positiveId(copyData.id) &&
       positiveId(copyData.sceneId) &&
       positiveId(copyData.tableId) &&
