@@ -8,7 +8,9 @@ let exportRequest = 0
 const exportExcelCenter = async params => {
   const current = ++exportRequest
   if (!exportExcelComponent.value) {
-    const { default: component } = await import('@/views/visualized/data/dataset/ExportExcelDraw.vue')
+    const { default: component } = await import(
+      '@/views/visualized/data/dataset/ExportExcelDraw.vue'
+    )
     if (current !== exportRequest) return
     exportExcelComponent.value = component
   }
