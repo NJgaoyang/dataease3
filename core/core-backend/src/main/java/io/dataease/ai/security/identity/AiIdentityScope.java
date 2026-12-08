@@ -14,6 +14,10 @@ public final class AiIdentityScope {
     private final AiAccess access;
     public AiIdentityScope(AiAccess access) { this.access = access; }
     public <T> T call(AiAccess.Identity owner, Supplier<T> operation) {
+        if (owner != null && owner.deployment().mode() == AiDeploymentMode.Mode.COMMUNITY_RBAC) {
+            return access.inDeploymentScope(owner, () -> access.inCommunityIdentity(owner,
+                    () -> AiOwnerContext.call(owner.actor(), owner.organization(), operation)));
+        }
         return access.inDeploymentScope(owner, () -> callIdentity(owner, operation));
     }
     private <T> T callIdentity(AiAccess.Identity owner, Supplier<T> operation) {

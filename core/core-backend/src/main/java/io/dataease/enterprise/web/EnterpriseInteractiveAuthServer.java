@@ -40,9 +40,8 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
         this.organizations=organizations;this.menus=menus;this.menuPermissions=menuPermissions;this.access=access;
     }
 
-    @Override public List<Long> menuIds(){return menus.findAll().stream()
-            .filter(m->!io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(m.getId()))
-            .filter(m->!Boolean.TRUE.equals(m.getAuth())||menuPermissions.canRead(m.getId())).map(CoreMenu::getId).toList();}
+    @Override public List<Long> menuIds(){return menuPermissions.filterVisible(menus.findAll()).stream()
+            .map(CoreMenu::getId).toList();}
 
     @Override
     public List<BusiNodeVO> resource(BusiNodeRequest request){
@@ -181,25 +180,24 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
 
     @Override
     public Boolean checkAiAuditAccess(Long actorId,Long currentOrg,Long proxyOrg,Long auditOrg){
-        if(actorId==null||auditOrg==null)return false;
+        if(!checkAiCommunityAllowed(actorId)||proxyOrg!=null)return false;
         if(access.isSystemAdmin(actorId))return true;
-        Long scope=proxyOrg!=null?proxyOrg:currentOrg;
-        return scope!=null&&access.hasOrganization(actorId,scope)&&access.isDescendantOrSelf(auditOrg,scope);
+        return currentOrg!=null&&Objects.equals(currentOrg,auditOrg)&&access.hasOrganization(actorId,currentOrg)
+                &&access.isOrganizationAdmin(actorId,currentOrg);
     }
-    @Override public Boolean checkAiCommunityAllowed(Long actorId){return actorId!=null&&users.findById(actorId).map(UserEntity::isEnabled).orElse(false);}
+    @Override public Boolean checkAiCommunityAllowed(Long actorId){return actorId!=null&&users.findById(actorId).map(user -> user.isEnabled() && !user.isLocked()).orElse(false);}
     @Override
     public Boolean checkAiAllowed(Long actorId,Long orgId,Long proxyOrg,boolean configuration){
-        if(!checkAiCommunityAllowed(actorId))return false;
-        Long scope=proxyOrg!=null?proxyOrg:orgId;
-        if(scope==null||!access.hasOrganization(actorId,scope)&&!access.isSystemAdmin(actorId))return false;
-        if(!configuration)return true;
-        return authorization.checkFor(actorId,scope,new BusiPerCheckDTO(AuthResourceEnum.AI_CONFIG.getMenuId(),BusiResourceEnum.MENU,AuthEnum.READ));
+        if(!checkAiCommunityAllowed(actorId)||proxyOrg!=null||orgId==null||!organizations.existsById(orgId))return false;
+        boolean admin=access.isSystemAdmin(actorId);
+        if(!admin&&!access.hasOrganization(actorId,orgId))return false;
+        return !configuration||admin;
     }
     @Override public void checkAiCommunityAccess(Long actorId){if(!checkAiCommunityAllowed(actorId))throw access.forbidden();}
     @Override
     public List<AiOrganization> aiOrganizations(Long actorId,Long orgId,Long proxyOrg){
-        Long scope=proxyOrg!=null?proxyOrg:orgId;
-        return organizations.findAll().stream().filter(o->access.isSystemAdmin(actorId)||scope!=null&&access.isDescendantOrSelf(o.getId(),scope))
+        if(!checkAiAllowed(actorId,orgId,proxyOrg,true))throw access.forbidden();
+        return organizations.findAll().stream()
                 .map(o->new AiOrganization(o.getId(),o.getName(),o.getParentId())).toList();
     }
     @Override public void checkAiAccess(Long actorId,Long orgId,Long proxyOrg,boolean configuration){if(!checkAiAllowed(actorId,orgId,proxyOrg,configuration))throw access.forbidden();}

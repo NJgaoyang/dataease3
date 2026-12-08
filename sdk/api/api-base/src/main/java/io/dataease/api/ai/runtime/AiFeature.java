@@ -18,7 +18,10 @@ public interface AiFeature {
     default TaskIdentity taskIdentity(String taskId) {
         throw new UnsupportedOperationException("Background AI unavailable");
     }
-    record TaskIdentity(Long actorId, Long organizationId, Long proxyOrganizationId, String identityVersion) {
+    record TaskIdentity(Long actorId, Long organizationId, Long proxyOrganizationId, String identityVersion, String sessionFamily) {
+        public TaskIdentity(Long actorId, Long organizationId, Long proxyOrganizationId, String identityVersion) {
+            this(actorId, organizationId, proxyOrganizationId, identityVersion, null);
+        }
         public TaskIdentity(Long actorId, Long organizationId, String identityVersion) { this(actorId, organizationId, null, identityVersion); }
     }
 }

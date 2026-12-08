@@ -20,10 +20,10 @@ import java.util.function.Supplier;
 /** 从现有许可管理源读取部署模式，不把线程上下文缺失或异常解释为社区模式。 */
 @Component
 public class AiDeploymentMode {
-    public enum Mode { COMMUNITY, LICENSED }
+    public enum Mode { COMMUNITY, LICENSED, COMMUNITY_RBAC }
     public record State(Mode mode, String revision) {
         public State { Objects.requireNonNull(mode); Objects.requireNonNull(revision); }
-        public boolean organizations() { return mode == Mode.LICENSED; }
+        public boolean organizations() { return mode == Mode.LICENSED || mode == Mode.COMMUNITY_RBAC; }
     }
     private record Verified(State state, F2CLicResult license) { }
 
@@ -43,12 +43,29 @@ public class AiDeploymentMode {
                 && !beans.containsBean("userServer") && authorization.getIfAvailable() == null;
     }
 
+    private static final State COMMUNITY_RBAC = new State(Mode.COMMUNITY_RBAC, "community-rbac-v1");
+
+    CommunityAiIdentity communityIdentity() {
+        return beans == null ? null : beans.getBeanProvider(CommunityAiIdentity.class).getIfAvailable();
+    }
+
     public State current() {
+        if (communityIdentity() != null) return COMMUNITY_RBAC;
+        // An incomplete standalone RBAC installation must never fall back to
+        // the historical single-user/license-based identity path.
+        if (beans != null && beans.containsBean("interactiveAuthServer"))
+            throw AiErrors.error("configuration_unavailable");
         return verified().state();
     }
 
     /** Bind a freshly verified result for existing business dispatch, never a copied request snapshot. */
     public <T> T inScope(State expected, Supplier<T> operation) {
+        if (communityIdentity() != null) {
+            if (!COMMUNITY_RBAC.equals(expected)) throw AiErrors.error("conflict");
+            return operation.get();
+        }
+        if (beans != null && beans.containsBean("interactiveAuthServer"))
+            throw AiErrors.error("configuration_unavailable");
         Verified verified = verified();
         if (!Objects.equals(expected, verified.state())) throw AiErrors.error("conflict");
         F2CLicResult previous = LicenseUtil.get();
