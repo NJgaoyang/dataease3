@@ -13,9 +13,9 @@ export const recordChartTiming = (stage: string, id: unknown, started: number) =
   try {
     const name = 'de-chart:' + stage + ':' + String(id)
     performance.measure(name, { start: started, end: performance.now() })
-    const entries = performance.getEntriesByType('measure').filter(entry =>
-      entry.name.startsWith('de-chart:')
-    )
+    const entries = performance
+      .getEntriesByType('measure')
+      .filter(entry => entry.name.startsWith('de-chart:'))
     if (entries.length > 200) performance.clearMeasures(entries[0].name)
   } catch {
     // Diagnostics must not affect chart rendering.
