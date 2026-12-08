@@ -2,7 +2,7 @@
 
 ## Enablement
 
-Default disabled. Configure the standalone server's conf/application.yml (merge into the existing dataease section, not a second dataease key):
+Standalone distribution defaults to enabled; explicitly set DATAEASE_SSO_ENABLED=false to disable it. No shared secret is shipped: requests remain denied without a valid configured secret. Configure the standalone server's conf/application.yml (merge into the existing dataease section, not a second dataease key):
 
 ```yaml
 dataease:

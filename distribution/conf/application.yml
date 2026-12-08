@@ -79,7 +79,7 @@ dataease:
   bootstrap:
     admin-password: ${DATAEASE_BOOTSTRAP_ADMIN_PASSWORD:DataEase@123456}
   sso:
-    enabled: ${DATAEASE_SSO_ENABLED:false}
+    enabled: ${DATAEASE_SSO_ENABLED:true}
     app-id: ${DATAEASE_SSO_APP_ID:external-system}
     secret: ${DATAEASE_SSO_SECRET:}
     web-base-url: ${DATAEASE_SSO_WEB_BASE_URL:}
