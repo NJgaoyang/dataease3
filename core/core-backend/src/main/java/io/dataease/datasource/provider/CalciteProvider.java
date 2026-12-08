@@ -1549,9 +1549,14 @@ public class CalciteProvider extends Provider {
                     dataSource.setPassword(configuration.getPassword());
                 }
                 dataSource.setDefaultQueryTimeout(Integer.valueOf(configuration.getQueryTimeout()));
-                dataSource.setInitialSize(configuration.getInitialPoolSize());
-                dataSource.setMaxTotal(configuration.getMaxPoolSize());
-                dataSource.setMinIdle(configuration.getMinPoolSize());
+                if (starRocks) {
+                    JdbcConnectionRecovery.configureStarRocksCapacity(dataSource, configuration.getInitialPoolSize(),
+                            configuration.getMinPoolSize(), configuration.getMaxPoolSize());
+                } else {
+                    dataSource.setInitialSize(configuration.getInitialPoolSize());
+                    dataSource.setMaxTotal(configuration.getMaxPoolSize());
+                    dataSource.setMinIdle(configuration.getMinPoolSize());
+                }
                 startSshSession(configuration, null, ds.getId());
                 dataSource.setUrl(configuration.getJdbc());
                 databaseSchema = configuration.getDataBase();

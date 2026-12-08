@@ -53,10 +53,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 
 import java.util.*;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -174,45 +170,24 @@ public class ChartViewManege {
                 List<CoreDatasetTableField> coreDatasetTableFields = coreDatasetTableFieldRepository.findByDatasetGroupIdIn(tableIds);
                 Map<Long, List<CoreDatasetTableField>> groupedByTableId = coreDatasetTableFields.stream()
                         .collect(Collectors.groupingBy(CoreDatasetTableField::getDatasetGroupId));
-                if (chartViewDTOS.size() < 10) {
-                    chartViewDTOS.forEach(dto -> {
-                        if (dto.getTableId() != null) {
-                            dto.setCalParams(Utils.getParams(datasetTableFieldManage.transDTO(groupedByTableId.get(dto.getTableId()))));
-                        }
-                    });
-                } else {
-                    ExecutorService executor = Executors.newFixedThreadPool(10);
-                    try {
-                        // 超过10个图表要处理启用多线程处理
-                        CountDownLatch latch = new CountDownLatch(chartViewDTOS.size());
-                        chartViewDTOS.forEach(dto -> {
-                            executor.submit(() -> {
-                                try {
-                                    if (dto.getTableId() != null) {
-                                        dto.setCalParams(Utils.getParams(datasetTableFieldManage.transDTO(groupedByTableId.get(dto.getTableId()))));
-                                    }
-                                } finally {
-                                    latch.countDown(); // 减少计数器
-                                }
-                            });
-                        });
-
-                        // 等待所有线程完成
-                        boolean completedInTime = latch.await(200, TimeUnit.SECONDS);
-                        if (!completedInTime) {
-                            throw new InterruptedException("Tasks did not complete within 200 seconds");
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        LogUtil.error(e);
-                    } finally {
-                        executor.shutdown(); // 确保线程池关闭
-                    }
+                // Build each dataset's calculation parameters once. A canvas must not
+                // create its own worker pool merely to repeat the same metadata conversion.
+                Map<Long, List<CalParam>> paramsByDataset = new HashMap<>();
+                for (ChartViewDTO dto : chartViewDTOS) {
+                    if (dto.getTableId() == null) continue;
+                    List<CalParam> params = paramsByDataset.computeIfAbsent(dto.getTableId(), datasetId ->
+                            Utils.getParams(datasetTableFieldManage.transDTO(groupedByTableId.get(datasetId))));
+                    dto.setCalParams(copyCalParams(params));
                 }
 
             }
         }
         return chartViewDTOS;
+    }
+
+    static List<CalParam> copyCalParams(List<CalParam> params) {
+        return params.stream().map(param -> BeanUtils.copyBean(new CalParam(), param))
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     public List<ChartViewDTO> transChart(List<CoreChartView> list) {

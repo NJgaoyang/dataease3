@@ -27,6 +27,19 @@ class JdbcConnectionRecoveryTest {
         }
     }
 
+    @Test void starRocksPoolHonorsConfiguredIdleMinimumWithoutRetainingMaximum() throws Exception {
+        try (var pool = new BasicDataSource()) {
+            JdbcConnectionRecovery.configureStarRocksCapacity(pool, 5, 12, 100);
+            assertEquals(100, pool.getMaxTotal());
+            assertEquals(12, pool.getMinIdle());
+            assertEquals(12, pool.getMaxIdle());
+            JdbcConnectionRecovery.configureStarRocksCapacity(pool, 2, 2, 4);
+            assertEquals(4, pool.getMaxIdle());
+            assertThrows(IllegalArgumentException.class,
+                    () -> JdbcConnectionRecovery.configureStarRocksCapacity(pool, 2, 5, 4));
+        }
+    }
+
     @Test void retriesExactlyOnceBeforeDispatch() throws Exception {
         AtomicInteger attempts = new AtomicInteger();
         String result = JdbcConnectionRecovery.beforeDispatchRetry(1L, null, state -> {

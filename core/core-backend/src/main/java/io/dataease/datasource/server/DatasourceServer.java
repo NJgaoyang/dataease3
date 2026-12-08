@@ -10,7 +10,6 @@ import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.ds.vo.*;
 import io.dataease.api.permissions.relation.api.RelationApi;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
-import io.dataease.api.sync.datasource.api.SyncDatasourceImportProvider;
 import io.dataease.commons.constants.TaskStatus;
 import io.dataease.commons.utils.CronUtils;
 import io.dataease.constant.LogOT;
@@ -181,12 +180,8 @@ public class DatasourceServer implements DatasourceApi {
     };
     @Resource
     private CommonThreadPool commonThreadPool;
-    private boolean isUpdatingStatus = false;
-    private static List<Long> syncDsIds = new ArrayList<>();
-
-    @Autowired(required = false)
-    private SyncDatasourceImportProvider syncDatasourceImportProvider;
-
+    private final java.util.concurrent.atomic.AtomicBoolean updatingStatus = new java.util.concurrent.atomic.AtomicBoolean();
+    private final Set<Long> checkingDatasourceIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
@@ -1425,19 +1420,23 @@ public class DatasourceServer implements DatasourceApi {
         };
         List<CoreDatasource> datasources = coreDatasourceRepository.findAll(findTypeNotInSpec);
         datasources.forEach(datasource -> {
-            if (!syncDsIds.contains(datasource.getId())) {
-                syncDsIds.add(datasource.getId());
-                commonThreadPool.addTask(() -> {
-                    try {
-                        LogUtil.info("Begin to check ds status: " + datasource.getName());
-                        validate(datasource);
-                        LogUtil.info("Finish to check ds status: " + datasource.getName());
-                    } catch (Exception e) {
-                        LogUtil.info("Error to check ds status: " + datasource.getName() + ", error message: " + e.getMessage());
-                    } finally {
-                        syncDsIds.removeIf(id -> id.equals(datasource.getId()));
-                    }
-                });
+            if (checkingDatasourceIds.add(datasource.getId())) {
+                try {
+                    commonThreadPool.addTask(() -> {
+                        try {
+                            LogUtil.info("Begin to check ds status: " + datasource.getName());
+                            validate(datasource);
+                            LogUtil.info("Finish to check ds status: " + datasource.getName());
+                        } catch (Exception e) {
+                            LogUtil.warn("Datasource status check failed, id=" + datasource.getId());
+                        } finally {
+                            checkingDatasourceIds.remove(datasource.getId());
+                        }
+                    });
+                } catch (RuntimeException rejected) {
+                    checkingDatasourceIds.remove(datasource.getId());
+                    LogUtil.warn("Datasource status check scheduling failed");
+                }
             }
         });
         coreDeEngineRepository.findAll().forEach(engine -> {
@@ -1454,18 +1453,14 @@ public class DatasourceServer implements DatasourceApi {
     }
 
     public void updateStopJobStatus() {
-        if (this.isUpdatingStatus) {
-            return;
-        } else {
-            this.isUpdatingStatus = true;
-        }
+        if (!updatingStatus.compareAndSet(false, true)) return;
 
         try {
             doUpdate();
         } catch (Exception e) {
             LogUtil.error(e);
         } finally {
-            this.isUpdatingStatus = false;
+            updatingStatus.set(false);
         }
     }
 

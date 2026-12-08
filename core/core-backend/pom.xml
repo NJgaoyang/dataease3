@@ -83,11 +83,6 @@
             <artifactId>api-permissions</artifactId>
             <version>${dataease.version}</version>
         </dependency>
-        <dependency>
-            <groupId>io.dataease</groupId>
-            <artifactId>api-sync</artifactId>
-            <version>${dataease.version}</version>
-        </dependency>
         <!-- MySQL application database and H2/SQLite runtime dependencies remain Maven-managed. Other built-in connectors are supplied by local drivers/ during packaging. -->
         <dependency>
             <groupId>com.mysql</groupId>
