@@ -269,3 +269,20 @@ test('duplicate subscribers cannot grow one queued entry without bound', async (
   h.respond(h.batches[0])
   await Promise.all(subscribers.map(item => item.promise))
 })
+
+test('cancelled subscribers release duplicate admission while a slow entry stays live', async () => {
+  const h = setup()
+  const owner = h.query('a')
+  for (let i = 0; i < 100; i++) {
+    const cancelled = h.query('a')
+    const rejected = assert.rejects(cancelled.promise, CanceledError)
+    cancelled.abort()
+    await rejected
+  }
+  const active = Array.from({ length: 31 }, () => h.query('a'))
+  await assert.rejects(h.query('a').promise, /Chart query queue is full/)
+  h.drain()
+  assert.equal(h.batches[0].items.length, 1)
+  h.respond(h.batches[0])
+  await Promise.all([owner, ...active].map(item => item.promise))
+})

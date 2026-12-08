@@ -404,13 +404,11 @@ public class CalciteProvider extends Provider {
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
         DatasourceSchemaDTO value = dsMap.entrySet().iterator().next().getValue();
         try {
-            // Version discovery needs a connection, but SQL parsing and dialect
-            // formatting are CPU-only. Release the pool slot before that work.
-            try (Connection connection = getConnectionFromPool(value.getId())) {
-                if (connection != null) {
-                    value.setDsVersion(connection.getMetaData().getDatabaseMajorVersion());
-                }
-            }
+            // Same-batch version discovery avoids a pool checkout per chart.
+            // The loader closes its connection before CPU-only SQL parsing starts.
+            Integer version = io.dataease.enterprise.security.ChartBatchContext.databaseMajorVersion(
+                    value.getId(), () -> readDatabaseMajorVersion(value.getId()));
+            if (version != null) value.setDsVersion(version);
             SqlParser parser = SqlParser.create(sql, SqlParser.Config.DEFAULT.withLex(Lex.JAVA));
             SqlNode sqlNode = parser.parseStmt();
             return sqlNode.toSqlString(getDialect(value)).toString();
@@ -419,6 +417,12 @@ public class CalciteProvider extends Provider {
             DEException.throwException(e.getMessage());
         }
         return null;
+    }
+
+    private Integer readDatabaseMajorVersion(Long datasourceId) throws SQLException {
+        try (Connection connection = getConnectionFromPool(datasourceId)) {
+            return connection == null ? null : connection.getMetaData().getDatabaseMajorVersion();
+        }
     }
 
     private List<TableField> fetchResultField(ResultSet rs) throws Exception {

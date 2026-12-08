@@ -19,7 +19,6 @@ const credentialScope = () => {
   ])
 }
 
-
 // 与请求拦截器使用的身份保持一致；凭据仅用于内存比较，不写入持久化缓存。
 const getScope = () => {
   const { wsCache } = useCache()

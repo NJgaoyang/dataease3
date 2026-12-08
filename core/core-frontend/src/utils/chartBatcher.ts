@@ -279,8 +279,11 @@ export const createChartBatcher = (options: Options) => {
       pending.push(entry)
       byKey.set(key, entry)
     }
-    // Bound duplicate subscribers as well as distinct pending entries.
-    if (live(entry).length >= 32) return Promise.reject(new Error('Chart query queue is full'))
+    // Reclaim obsolete subscribers before applying the bound, even if one
+    // slow live subscriber keeps this entry active across many refreshes.
+    settleObsolete(entry)
+    entry.subscribers = live(entry)
+    if (entry.subscribers.length >= 32) return Promise.reject(new Error('Chart query queue is full'))
     const owned = entry
     return new Promise((resolve, reject) => {
       const subscriber: Subscriber = {

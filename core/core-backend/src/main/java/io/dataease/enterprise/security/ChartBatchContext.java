@@ -12,6 +12,8 @@ import io.dataease.utils.BeanUtils;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletionException;
+import java.sql.SQLException;
 import java.util.function.Supplier;
 import java.util.Objects;
 
@@ -40,6 +42,7 @@ public final class ChartBatchContext {
         private final QueryPolicyGuard.Snapshot owner;
         private final ConcurrentHashMap<Long, Optional<CoreDatasetGroup>> datasets = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Long, Optional<CoreDatasource>> datasources = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Long, Integer> databaseMajorVersions = new ConcurrentHashMap<>();
 
         public MetadataReadState(QueryPolicyGuard.Snapshot owner) {
             this.owner = Objects.requireNonNull(owner);
@@ -68,6 +71,29 @@ public final class ChartBatchContext {
         var cache = current.metadata.datasources;
         if (cache.size() >= 128 && !cache.containsKey(id)) return copyDatasource(load.get());
         return copyDatasource(cache.computeIfAbsent(id, key -> Optional.ofNullable(copyDatasource(load.get()))).orElse(null));
+    }
+
+    @FunctionalInterface
+    public interface DatabaseVersionLoader {
+        Integer load() throws SQLException;
+    }
+
+    /** Same-batch database version discovery only. No live connection, failed
+     * lookup or SQL statement is retained; other batches reload their metadata. */
+    public static Integer databaseMajorVersion(Long id, DatabaseVersionLoader loader) throws SQLException {
+        var current = CURRENT.get();
+        if (current == null || id == null || id <= 0) return loader.load();
+        var versions = current.metadata.databaseMajorVersions;
+        if (versions.size() >= 128 && !versions.containsKey(id)) return loader.load();
+        try {
+            return versions.computeIfAbsent(id, key -> {
+                try { return loader.load(); }
+                catch (SQLException failure) { throw new CompletionException(failure); }
+            });
+        } catch (CompletionException failure) {
+            if (failure.getCause() instanceof SQLException sql) throw sql;
+            throw failure;
+        }
     }
 
     static ChartBatchContext current() { return CURRENT.get(); }

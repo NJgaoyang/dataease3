@@ -104,6 +104,34 @@ class ChartBatchContextTest {
         assertEquals(2, datasetReads.get());
     }
 
+    @Test void databaseVersionIsScopedToBatchAndFailedDiscoveryIsNotCached() throws Exception {
+        var actor = new EnterpriseIdentityContext.Identity(1L, 2L, false, false, "version-session", true);
+        var snapshot = new QueryPolicyGuard.Snapshot(7, actor, null);
+        var user = new V3BaseUser(1L, 2L, "u", "u", true);
+        var metadata = new ChartBatchContext.MetadataReadState(snapshot);
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        ChartBatchContext.DatabaseVersionLoader load = () -> {
+            reads.incrementAndGet();
+            return 8;
+        };
+        for (int i = 1; i <= 2; i++) {
+            try (var scope = ChartBatchContext.open(snapshot, "token", String.format("%032x", i),
+                    user, Locale.ENGLISH, metadata)) {
+                assertEquals(8, ChartBatchContext.databaseMajorVersion(11L, load));
+            }
+        }
+        assertEquals(1, reads.get());
+        try (var scope = ChartBatchContext.open(snapshot, "token", String.format("%032x", 3),
+                user, Locale.ENGLISH)) {
+            assertThrows(java.sql.SQLException.class, () -> ChartBatchContext.databaseMajorVersion(11L,
+                    () -> { throw new java.sql.SQLException("connection failed"); }));
+            assertEquals(8, ChartBatchContext.databaseMajorVersion(11L, load));
+        }
+        assertEquals(2, reads.get());
+        assertEquals(8, ChartBatchContext.databaseMajorVersion(11L, load));
+        assertEquals(3, reads.get());
+    }
+
     @Test void workerRechecksTokenAndGenerationWithoutSharingServletResponse() {
         new Translator().setMessageSource(new StaticMessageSource());
         var actor = new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);
