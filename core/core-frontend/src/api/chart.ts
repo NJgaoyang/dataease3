@@ -245,7 +245,7 @@ export const getData = async (
       })
     const positiveId = (id: unknown) => /^[1-9][0-9]{0,18}$/.test(String(id))
     const batchable =
-      useAppStoreWithOut().communityCapabilities.chartQueryBatch !== false &&
+      useAppStoreWithOut().communityCapabilities.chartQueryBatch === true &&
       positiveId(copyData.id) &&
       positiveId(copyData.sceneId) &&
       positiveId(copyData.tableId) &&
