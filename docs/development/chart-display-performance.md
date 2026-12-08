@@ -74,3 +74,12 @@ batch:
 也可在启动进程环境设置 DATAEASE_QUERY_BATCH_ENABLED=false 关闭新版发行配置中的批处理。相同 StarRocks SQL 的服务端合并仍由原 query.reuse 配置单独控制，未自动开启。
 
 本地回归：`node --test tests/chart-performance/batch-regression.cjs`；Java 新增 ChartBatchServerTest、ChartBatchContextTest、BatchPermissionReadScopeTest，结合既有 PermissionManageSecurityTest、QueryPolicyGuardTest、JdbcQueryCancellationTest、QueryResultReuseTest。真实数据库上还需对系统管理员、组织管理员、不同组织/角色的行列结果与单查询逐项比对，并进行权限撤销、取消、慢图表和负载测试。
+
+
+## 第四阶段：社区版应用启动链路
+
+- 商业 XPack 状态固定为关闭；前端兼容 API 不再发送 HTTP 请求。保留旧后端接口供外部旧客户端使用。社区能力继续由 /community/capabilities 提供，同一初始化中的并发调用共享请求，失败可以重试。
+- HMAC 初始化直接读取 /perSetting/hmac/info，不再以商业授权状态推断社区安全设置；只有明确的 enabled=false 才允许不签名，网络或协议异常继续拒绝请求。
+- 请求超时配置从同步 XHR 改为异步获取；配置尚未返回时保持原有 100 秒兜底值，随后更新 Axios 默认超时及 window._de_get_time_out。
+- PC 冷启动通过 GET /community/query-policy/bootstrap 一次获取授权菜单、已验证身份的管理员标识与 broad 版本。后端捕获并复核权限快照，前端核对用户和组织、完成资源树后再次读取版本；不缓存授权快照到持久化存储，不删除心跳、取消或结果返回前的守卫。移动端现有路径保留。无菜单权限的空资源树请求不再发出。
+- 回归验证仍需在本地运行，尤其是匿名启动、HMAC 开启/关闭、普通用户/系统管理员/组织管理员、切换组织、权限撤销以及首次路由。

@@ -22,21 +22,8 @@ export class HmacInitializationError extends Error {
 // Bootstrap requests deliberately bypass the service's signing/refresh interceptors.
 // Never interpret a network error or a missing enterprise endpoint as HMAC being disabled.
 export const requestHmac = async <T>(baseUrl: string, request?: object): Promise<T> => {
-  if (!request) {
-    // The core capability endpoint exists even when XPack has no controller mapping.
-    const model = await axios.get(`${baseUrl}/xpackModel`, {
-      timeout: config.request_timeout,
-      headers: { Accept: 'application/json', 'Cache-Control': 'no-store' }
-    })
-    if (
-      model.data?.code !== 0 ||
-      (model.data.data !== null && typeof model.data.data !== 'boolean')
-    ) {
-      throw new HmacInitializationError('initialization_failed')
-    }
-    // The core implementation returns null when no XPack replacement is loaded.
-    if (model.data.data !== true) return { version: 2, enabled: false } as T
-  }
+  // The community implementation exposes its own HMAC setting, independently of XPack.
+  // An unavailable or malformed status must still fail closed.
   const response = await axios.request({
     url: `${baseUrl}/perSetting/hmac/${request ? 'exchange' : 'info'}`,
     method: request ? 'post' : 'get',
