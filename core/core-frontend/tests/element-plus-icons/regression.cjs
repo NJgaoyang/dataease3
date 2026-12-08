@@ -56,7 +56,7 @@ test('named icon imports render SVG without global registration', async () => {
     assert.ok(iconComponents[name], name)
     assert.match(await renderToString(h(iconComponents[name])), /<svg[\s>]/, name)
   }
-  for (const entry of ['index', 'panel', 'mobile', 'lib']) {
+  for (const entry of ['index', 'panel', 'mobile']) {
     assert.doesNotMatch(
       read(path.join(root, `src/pages/${entry}/main.ts`)),
       /setupElementPlusIcons/

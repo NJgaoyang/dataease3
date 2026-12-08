@@ -48,6 +48,7 @@ const eventNames = [
   'removeMatrixItem',
   'removeMatrixItemPosition',
   'removeMatrixItemById',
+  'removeMovedMatrixItemById',
   'addDashboardItem',
   'snapshotChange',
   'doCanvasInit'
@@ -59,6 +60,12 @@ const mount = (bus, id) => {
   const canvasId = ref(id)
   const timer = { value: null }
   const cleared = []
+  const documentListeners = new Map()
+  const windowListeners = new Map()
+  const eventTarget = listeners => ({
+    addEventListener(name, fn) { listeners.set(name, fn) },
+    removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name) }
+  })
   const component = defineComponent({
     setup() {
       vm.runInNewContext(lifecycleCode, {
@@ -70,6 +77,11 @@ const mount = (bus, id) => {
         initSnapshotTimer: () => {
           timer.value = 123
         },
+        document: eventTarget(documentListeners),
+        window: eventTarget(windowListeners),
+        flushHiddenEditorDraft: noop,
+        flushEditorDraft: noop,
+        confirmPendingDraft: noop,
         initWatermark: noop,
         dvMainStore: { setEditMode: noop },
         composeStore: { getEditor: noop },
@@ -91,7 +103,7 @@ const mount = (bus, id) => {
   })
   const app = renderer.createApp(component)
   app.mount({})
-  return { calls, canvasId, timer, cleared, unmount: () => app.unmount() }
+  return { calls, canvasId, timer, cleared, documentListeners, windowListeners, unmount: () => app.unmount() }
 }
 
 test('20 次挂载卸载后监听恢复基线，重新挂载一次事件仅调用当前实例', () => {
@@ -102,13 +114,17 @@ test('20 次挂载卸载后监听恢复基线，重新挂载一次事件仅调�
   for (let i = 0; i < 20; i++) {
     const instance = mount(bus, 'canvas-main')
     old.push(instance)
-    assert.equal(countListeners(bus), 10)
+    assert.equal(countListeners(bus), 11)
+    assert.equal(instance.documentListeners.size, 1)
+    assert.equal(instance.windowListeners.size, 2)
     bus.emit('doCanvasInit-canvas-main')
     assert.equal(instance.calls.init, 1)
     instance.unmount()
     assert.equal(countListeners(bus), 1)
     assert.equal(instance.timer.value, null)
     assert.deepEqual(instance.cleared, [123])
+    assert.equal(instance.documentListeners.size, 0)
+    assert.equal(instance.windowListeners.size, 0)
   }
   const current = mount(bus, 'canvas-main')
   bus.emit('doCanvasInit-canvas-main')
