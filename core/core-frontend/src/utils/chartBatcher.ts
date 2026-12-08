@@ -85,15 +85,20 @@ export const createChartBatcher = (options: Options) => {
   const single = async (entry: Entry) => {
     remove(entry)
     settleObsolete(entry)
-    await Promise.all(
-      live(entry).map(async subscriber => {
-        try {
-          finish(subscriber, undefined, await subscriber.single())
-        } catch (error) {
-          finish(subscriber, error)
-        }
-      })
-    )
+    // Each direct request has its own authorization and cancellation context.
+    // Do not turn one admitted entry into an unbounded fan-out on server opt-out.
+    for (const subscriber of entry.subscribers) {
+      if (subscriber.settled) continue
+      if (!subscriber.current()) {
+        finish(subscriber, obsolete())
+        continue
+      }
+      try {
+        finish(subscriber, undefined, await subscriber.single())
+      } catch (error) {
+        finish(subscriber, error)
+      }
+    }
   }
   const execute = async (entries: Entry[], progressive: boolean) => {
     let outstanding = entries.length
@@ -274,6 +279,8 @@ export const createChartBatcher = (options: Options) => {
       pending.push(entry)
       byKey.set(key, entry)
     }
+    // Bound duplicate subscribers as well as distinct pending entries.
+    if (live(entry).length >= 32) return Promise.reject(new Error('Chart query queue is full'))
     const owned = entry
     return new Promise((resolve, reject) => {
       const subscriber: Subscriber = {

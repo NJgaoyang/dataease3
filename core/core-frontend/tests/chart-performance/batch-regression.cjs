@@ -42,13 +42,13 @@ const setup = (size = 4, progressive = false, limit = 8) => {
     nextId: () => (++id).toString(16).padStart(32, '0'),
     batchSize: () => size
   })
-  const query = (name, { scope = 1, route = '#/dashboard', chart = { id: name }, session = () => true, controller = new AbortController(), purpose = 'chart' } = {}) => {
+  const query = (name, { scope = 1, route = '#/dashboard', chart = { id: name }, session = () => true, controller = new AbortController(), purpose = 'chart', direct } = {}) => {
     let valid = true
     const current = () => valid && !controller.signal.aborted && session()
     const promise = batcher.run(chart, { scopeId: scope, signal: controller.signal, purpose }, route,
       current, session, async () => {
         singles.push(name)
-        return { code: 0, data: { value: name } }
+        return direct ? direct() : { code: 0, data: { value: name } }
       })
     return { promise, abort: () => controller.abort(), stale: () => { valid = false } }
   }
@@ -239,4 +239,33 @@ test('dispatched work is reused only within the same live request generation', a
   assert.equal(duplicate.data.value, 'first-a')
   assert.equal(next.data.value, 'fresh-a')
   await freshSibling.promise
+})
+
+test('explicit opt-out limits fallback fan-out per admitted entry and skips obsolete subscribers', async () => {
+  const h = setup()
+  const gate = deferred()
+  const first = h.query('a', { direct: () => gate.promise })
+  const second = h.query('a')
+  const obsolete = h.query('a')
+  const sibling = h.query('b')
+  h.drain()
+  h.batches[0].resolve({ available: false, items: [] })
+  await flush()
+  assert.deepEqual(h.singles, ['a', 'b'])
+  const rejected = assert.rejects(obsolete.promise, CanceledError)
+  obsolete.abort()
+  await rejected
+  gate.resolve({ code: 0, data: { value: 'a' } })
+  await Promise.all([first.promise, second.promise, sibling.promise])
+  assert.deepEqual(h.singles, ['a', 'b', 'a'])
+})
+
+test('duplicate subscribers cannot grow one queued entry without bound', async () => {
+  const h = setup()
+  const subscribers = Array.from({ length: 32 }, () => h.query('a'))
+  await assert.rejects(h.query('a').promise, /Chart query queue is full/)
+  h.drain()
+  assert.equal(h.batches[0].items.length, 1)
+  h.respond(h.batches[0])
+  await Promise.all(subscribers.map(item => item.promise))
 })

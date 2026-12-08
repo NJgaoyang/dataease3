@@ -78,7 +78,10 @@ public class VisualizationResourceGuard {
         } else {
             throw denied();
         }
-        if (tableId != null && tableId > 0) dataset(tableId, AuthEnum.READ);
+        if (tableId != null && tableId > 0) {
+            dataset(tableId, AuthEnum.READ);
+            requireCanvasDatasetReference(resource.get(), tableId);
+        }
     }
 
     /** Initial creation must never overwrite a normal resource. A copy is finalized
@@ -200,8 +203,11 @@ public class VisualizationResourceGuard {
         var draft = drafts.findById(id);
         if (core.isEmpty() && draft.isEmpty()) {
             if (sceneId != null && sceneId > 0) {
-                if (canvases.findById(sceneId).isEmpty()) requireTemplatePreview(sceneId, id);
-                else requireCanvasDatasetReference(canvas(sceneId, AuthEnum.MANAGE), tableId);
+                if (canvases.findById(sceneId).isEmpty()) {
+                    requireTemplatePreview(sceneId, id);
+                    authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, tableId,
+                            EnterpriseIdentityContext.requireVerifiedActor().organizationId());
+                } else requireCanvasDatasetReference(canvas(sceneId, AuthEnum.MANAGE), tableId);
             }
             return null;
         }
@@ -229,6 +235,8 @@ public class VisualizationResourceGuard {
             if (!write && sceneId != null && sceneId > 0 && canvases.findById(sceneId).isEmpty()) {
                 requireTemplatePreview(sceneId, id);
                 dataset(tableId, AuthEnum.READ);
+                authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, tableId,
+                        EnterpriseIdentityContext.requireVerifiedActor().organizationId());
                 return;
             }
             if (sceneId != null && sceneId > 0) canvas = canvas(sceneId, write ? AuthEnum.MANAGE : AuthEnum.READ);
