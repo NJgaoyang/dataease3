@@ -92,7 +92,11 @@ export const createChartBatcher = (options: Options) => {
         entry.dispatched = true
       })
       const response = await options.send(entries.map(entry => entry.item))
-      if (response?.available === false && Array.isArray(response.items) && !response.items.length) {
+      if (
+        response?.available === false &&
+        Array.isArray(response.items) &&
+        !response.items.length
+      ) {
         // Explicit server opt-out only. Never retry ambiguous transport,
         // authorization, signature or business failures.
         entries.forEach(entry => {
