@@ -77,7 +77,9 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
     @Override public void moveResource(BusiResourceMover mover){authorization.confirmExistingMove(mover);}
     @Override public void checkAuth(BusiPerCheckDTO dto){authorization.require(dto);}
     @Override public void checkWriteDestination(BusiPerCheckDTO dto){
-        if(dto==null||dto.getId()==null||dto.getBusiEnum()==null)throw access.forbidden();
+        if(dto==null||dto.getId()==null||dto.getId()<0||dto.getBusiEnum()==null
+                ||!Set.of(BusiResourceEnum.PANEL,BusiResourceEnum.SCREEN,BusiResourceEnum.DATASET,BusiResourceEnum.DATASOURCE).contains(dto.getBusiEnum()))
+            throw access.forbidden();
         var actor=EnterpriseIdentityContext.requireVerifiedActor();
         access.requireFreshActor(actor);
         if(dto.getId()==0 || (Objects.equals(dto.getId(),actor.organizationId()) &&
@@ -95,7 +97,7 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
                     .orElseThrow(access::forbidden);
             // Admin may inspect every organization, but writes use the selected organization.
             if(target.isLeaf()||!Objects.equals(target.getOrganizationId(),actor.organizationId()))throw access.forbidden();
-            authorization.require(dto);
+            authorization.require(new BusiPerCheckDTO(dto.getId(),dto.getBusiEnum(),AuthEnum.MANAGE));
         }
     }
 

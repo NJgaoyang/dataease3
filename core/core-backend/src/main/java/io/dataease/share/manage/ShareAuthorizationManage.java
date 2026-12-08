@@ -43,7 +43,8 @@ public class ShareAuthorizationManage {
 
     /** Recheck the stored creator, without changing the caller's authentication context. */
     public Long requireValidShare(XpackShare share) {
-        if (share == null || share.getCreator() == null) deny();
+        if (share == null || share.getCreator() == null
+                || (share.getExp() != null && share.getExp() > 0 && share.getExp() <= System.currentTimeMillis())) deny();
         requirePublicCreator(share.getCreator());
         DataVisualizationInfo resource = resource(share.getResourceId());
         int type = "dashboard".equals(resource.getType()) ? 1 : 2;
