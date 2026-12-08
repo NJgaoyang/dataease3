@@ -3,6 +3,8 @@ import request from '@/config/axios'
 import type { DataEaseError } from '@/config/axios/error'
 import { AxiosHeaders, CanceledError } from 'axios'
 import { createChartRequestScheduler } from '@/utils/chartRequestScheduler'
+import { createChartBatcher, type ChartBatchResponse } from '@/utils/chartBatcher'
+import { policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { chartClock, recordChartTiming } from '@/utils/chartPerformance'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { useCache } from '@/hooks/web/useCache'
@@ -88,6 +90,25 @@ export const deleteChartField = async (id): Promise<IResponse> => {
 
 // 通过图表对象获取数据
 const chartRequests = createChartRequestScheduler(() => (isMobile() ? 4 : 6))
+const chartBatcher = createChartBatcher({
+  batchSize: () => (isMobile() ? 2 : 4),
+  nextId: () =>
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), value =>
+      value.toString(16).padStart(2, '0')
+    ).join(''),
+  send: async items => {
+    const response = await request.post({
+      url: '/chartData/getData/batch',
+      data: items
+    })
+    return response.data as ChartBatchResponse
+  },
+  cancel: requestId =>
+    request.post({
+      url: '/community/query-policy/cancel?requestId=' + encodeURIComponent(requestId),
+      handleErrorLocally: true
+    })
+})
 
 export const getData = async (
   data,
@@ -150,26 +171,26 @@ export const getData = async (
         // 复用图表已有的非零业务码展示分支，兼容非 2xx 错误响应
         return { code: chartError.code, msg: chartError.message }
       })
-      .then(res => {
-        if (res.code === 0) {
-          originNameHandleBackWithArr(res?.data, fields)
-          // 动态计算字段在数据中，也需要转码
-          originNameHandleWithArr(res?.data?.data, dataFields)
-          originNameHandleBackWithArr(res?.data?.data, dataFields)
-          originNameHandleBackWithArr(res?.data?.data?.left, ['fields'])
-          originNameHandleBackWithArr(res?.data?.data?.right, ['fields'])
-          return res?.data
-        } else {
-          originNameHandleBackWithArr(res, fields)
-          originNameHandleBackWithArr(res?.data, dataFields)
-          originNameHandleBackWithArr(res?.data?.left, ['fields'])
-          originNameHandleBackWithArr(res?.data?.right, ['fields'])
-          return res
-        }
-      })
+  const decode = res => {
+    if (res.code === 0) {
+      originNameHandleBackWithArr(res?.data, fields)
+      // 动态计算字段在数据中，也需要转码
+      originNameHandleWithArr(res?.data?.data, dataFields)
+      originNameHandleBackWithArr(res?.data?.data, dataFields)
+      originNameHandleBackWithArr(res?.data?.data?.left, ['fields'])
+      originNameHandleBackWithArr(res?.data?.data?.right, ['fields'])
+      return res?.data
+    } else {
+      originNameHandleBackWithArr(res, fields)
+      originNameHandleBackWithArr(res?.data, dataFields)
+      originNameHandleBackWithArr(res?.data?.left, ['fields'])
+      originNameHandleBackWithArr(res?.data?.right, ['fields'])
+      return res
+    }
+  }
   const started = chartClock()
   try {
-    if (!schedule || !queryRequest) return await execute()
+    if (!schedule || !queryRequest) return decode(await execute())
     const { wsCache } = useCache()
     const embedded = useEmbedded()
     // Special access modes retain the existing direct request path.
@@ -180,20 +201,34 @@ export const getData = async (
       !wsCache.get('user.proxyInfo')?.proxy &&
       !!wsCache.get('user.token') &&
       !wsCache.get('app.desktop')
-    if (!localSession()) return await execute()
+    if (!localSession()) return decode(await execute())
     const sameSession = captureAuthScope()
     const route = window.location.hash
-    return await chartRequests.run(queryRequest.signal, () => {
-      if (
-        !queryRequest.isCurrent() ||
-        !sameSession() ||
-        !localSession() ||
-        route !== window.location.hash
-      )
-        throw new CanceledError('Obsolete queued chart query')
-      recordChartTiming('request-queue', copyData.id, started)
-      return execute()
-    })
+    const current = () =>
+      queryRequest.isCurrent() &&
+      sameSession() &&
+      localSession() &&
+      route === window.location.hash &&
+      !policyRuntimeBlocked()
+    const single = () =>
+      chartRequests.run(queryRequest.signal, () => {
+        if (!current()) throw new CanceledError('Obsolete queued chart query')
+        recordChartTiming('request-queue', copyData.id, started)
+        return execute()
+      })
+    const positiveId = (id: unknown) => /^[1-9][0-9]{0,18}$/.test(String(id))
+    const batchable =
+      positiveId(copyData.id) &&
+      positiveId(copyData.sceneId) &&
+      positiveId(copyData.tableId) &&
+      !copyData.isPlugin &&
+      !copyData.isExcelExport &&
+      String(copyData.dataFrom).toLowerCase() !== 'template'
+    const response = batchable
+      ? await chartBatcher.run(copyData, queryRequest, route, current, sameSession, single)
+      : await single()
+    if (!current()) throw new CanceledError('Obsolete chart response')
+    return decode(response)
   } finally {
     recordChartTiming('request-to-decoded-response', copyData.id, started)
     queryRequest?.finish()

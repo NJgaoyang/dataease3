@@ -70,17 +70,31 @@ public class PermissionManage {
      * Never reuse a permission snapshot across requests or background tasks.
      */
     private final ThreadLocal<QueryReadState> queryReads = new ThreadLocal<>();
+    private final ThreadLocal<BatchReadState> batchReads = new ThreadLocal<>();
 
     private record SubjectKey(DataPolicySubject subject,
                               io.dataease.enterprise.security.EnterpriseIdentityContext.Identity actor,
                               io.dataease.permission.model.LinkIdentity link) {}
     private record DatasetKey(SubjectKey subject, Long dataset) {}
+    /** Batch lifetime only. Share immutable membership and exemption decisions, never
+     * mutable row/column rules, DTOs, or persistence entities between workers. */
+    public static final class BatchReadState {
+        private final Map<DatasetKey,Boolean> exemptions = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<SubjectKey,List<Long>> roles = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<SubjectKey,List<Long>> organizations = new java.util.concurrent.ConcurrentHashMap<>();
+    }
     private static final class QueryReadState {
-        final Map<DatasetKey,Boolean> exemptions = new HashMap<>();
+        final Map<DatasetKey,Boolean> exemptions;
         final Map<Long,CoreDatasetTableField> policyFields = new HashMap<>();
         final Map<DatasetKey,List<DataSetColumnPermissionsDTO>> columns = new HashMap<>();
-        final Map<SubjectKey,List<Long>> roles = new HashMap<>();
-        final Map<SubjectKey,List<Long>> organizations = new HashMap<>();
+        final Map<SubjectKey,List<Long>> roles;
+        final Map<SubjectKey,List<Long>> organizations;
+
+        QueryReadState(BatchReadState batch) {
+            exemptions = batch == null ? new HashMap<>() : batch.exemptions;
+            roles = batch == null ? new HashMap<>() : batch.roles;
+            organizations = batch == null ? new HashMap<>() : batch.organizations;
+        }
     }
 
     @FunctionalInterface
@@ -88,9 +102,16 @@ public class PermissionManage {
         @Override void close();
     }
 
+    public QueryReadScope openBatchReadScope(BatchReadState state) {
+        if (state == null || batchReads.get() != null || queryReads.get() != null)
+            throw new IllegalStateException("Invalid batch permission scope");
+        batchReads.set(state);
+        return batchReads::remove;
+    }
+
     public QueryReadScope openQueryReadScope() {
         QueryReadState previous = queryReads.get();
-        queryReads.set(new QueryReadState());
+        queryReads.set(new QueryReadState(batchReads.get()));
         return () -> {
             if (previous == null) queryReads.remove();
             else queryReads.set(previous);
@@ -120,7 +141,7 @@ public class PermissionManage {
         var scope = queryReads.get();
         if (scope == null) return organizationAncestors(subject.organizationId());
         return scope.organizations.computeIfAbsent(subjectKey(subject),
-                key -> organizationAncestors(subject.organizationId()));
+                key -> List.copyOf(organizationAncestors(subject.organizationId())));
     }
 
     private RowPermissionsApi getRowPermissionsApi() {

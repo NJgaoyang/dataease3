@@ -1,0 +1,127 @@
+package io.dataease.chart.server;
+
+import io.dataease.api.chart.ChartDataApi;
+import io.dataease.constant.AuthConstant;
+import io.dataease.dataset.manage.PermissionManage;
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.enterprise.security.QueryPolicyGuard;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.i18n.Translator;
+import io.dataease.permission.model.V3BaseUser;
+import io.dataease.permission.util.V3UserUtil;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.support.StaticMessageSource;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class ChartBatchServerTest {
+    private final ChartDataApi charts = mock(ChartDataApi.class);
+    private final QueryPolicyGuard policy = mock(QueryPolicyGuard.class);
+    private ChartBatchServer server;
+    private final MockHttpServletRequest request = new MockHttpServletRequest();
+
+    @BeforeEach void setup() {
+        new Translator().setMessageSource(new StaticMessageSource());
+        server = new ChartBatchServer(charts, policy, new PermissionManage(), true, 5);
+        request.addHeader(AuthConstant.TOKEN_KEY, "server-test-token");
+    }
+
+    @AfterEach void cleanup() {
+        server.shutdown();
+        EnterpriseIdentityContext.clear();
+        V3UserUtil.clear();
+        RequestContextHolder.resetRequestAttributes();
+    }
+
+    private QueryPolicyGuard.Snapshot identity(long uid, long org, boolean admin) {
+        var actor = new EnterpriseIdentityContext.Identity(uid, org, admin, false, "session-" + uid + "-" + org, true);
+        EnterpriseIdentityContext.set(actor);
+        V3UserUtil.setUid(uid);
+        V3UserUtil.setUser(new V3BaseUser(uid, org, "test", "test", true));
+        V3UserUtil.setSystemAdmin(admin);
+        var snapshot = new QueryPolicyGuard.Snapshot(5, actor, null);
+        when(policy.capture()).thenReturn(snapshot);
+        return snapshot;
+    }
+
+    private ChartBatchServer.Item item(int id, long dataset) {
+        var chart = new ChartViewDTO();
+        chart.setId((long) id);
+        chart.setSceneId(99L);
+        chart.setTableId(dataset);
+        return new ChartBatchServer.Item(String.format("%032x", id), chart);
+    }
+
+    @Test void eachChartUsesTrustedWorkerIdentityAndOneDeniedItemDoesNotLeakOrBlockSibling() throws Exception {
+        var snapshot = identity(10, 20, false);
+        when(charts.getData(any())).thenAnswer(invocation -> {
+            ChartViewDTO chart = invocation.getArgument(0);
+            assertEquals(snapshot.identity(), EnterpriseIdentityContext.requireVerifiedActor());
+            assertEquals(10L, V3UserUtil.getUid());
+            assertEquals(20L, V3UserUtil.getUser().getOid());
+            assertFalse(V3UserUtil.isSysAdmin());
+            assertNull(RequestContextHolder.getRequestAttributes());
+            if (chart.getTableId() == 200L)
+                throw new DEException(70001, "private detail").setCategory(ErrorCategory.FORBIDDEN);
+            return chart;
+        });
+        var response = server.batch(List.of(item(1,100), item(2,200)), request);
+        assertTrue(response.available());
+        assertEquals(2, response.items().size());
+        assertEquals(0, response.items().get(0).code());
+        assertEquals(70001, response.items().get(1).code());
+        assertNull(response.items().get(1).data());
+        assertNotEquals("private detail", response.items().get(1).msg());
+        verify(policy).requireCurrentScoped(snapshot, Set.of(100L));
+        assertEquals(snapshot.identity(), EnterpriseIdentityContext.get());
+    }
+
+    @Test void differentUsersAndOrganizationsDoNotInheritAdminContext() throws Exception {
+        var count = new AtomicInteger();
+        when(charts.getData(any())).thenAnswer(invocation -> {
+            var actor = EnterpriseIdentityContext.requireVerifiedActor();
+            assertEquals(actor.userId(), V3UserUtil.getUid());
+            assertEquals(actor.organizationId(), V3UserUtil.getUser().getOid());
+            assertEquals(actor.systemAdmin(), V3UserUtil.isSysAdmin());
+            count.incrementAndGet();
+            return invocation.getArgument(0);
+        });
+        identity(1, 20, true);
+        server.batch(List.of(item(1,100)), request);
+        identity(2, 30, false);
+        server.batch(List.of(item(2,200)), request);
+        identity(2, 40, false);
+        server.batch(List.of(item(3,300)), request);
+        assertEquals(3, count.get());
+    }
+
+    @Test void finalPolicyRevisionFailureDiscardsEntireBatch() throws Exception {
+        var snapshot = identity(10, 20, false);
+        when(charts.getData(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        doThrow(new DEException(50005, "stale").setCategory(ErrorCategory.CONFLICT))
+                .when(policy).requireCurrentScoped(eq(snapshot), anyCollection());
+        assertThrows(DEException.class, () -> server.batch(List.of(item(1,100)), request));
+    }
+
+    @Test void invalidIdsDuplicateIdsAndExportAreRejectedBeforeExecution() {
+        identity(10, 20, false);
+        var item = item(1,100);
+        assertThrows(DEException.class, () -> server.batch(List.of(item,item), request));
+        assertThrows(DEException.class, () -> server.batch(List.of(new ChartBatchServer.Item("bad", item.chart())), request));
+        item.chart().setIsExcelExport(true);
+        assertThrows(DEException.class, () -> server.batch(List.of(item), request));
+        verifyNoInteractions(charts);
+    }
+}

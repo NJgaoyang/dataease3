@@ -35,6 +35,11 @@ public class QueryPolicyGuard {
 
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Snapshot capture(){
+        var batch = ChartBatchContext.current();
+        if (batch != null) {
+            requireCurrent(batch.snapshot());
+            return batch.snapshot();
+        }
         return capture(false);
     }
 
@@ -62,23 +67,26 @@ public class QueryPolicyGuard {
         if (V3UserUtil.getProxy().isProxy()) throw denied();
         if (snapshot.link() == null && !Objects.equals(snapshot.identity(), EnterpriseIdentityContext.requireVerifiedActor())) throw denied();
         if (snapshot.link() != null && EnterpriseIdentityContext.get() != null) throw denied();
+        var batch = ChartBatchContext.current();
         var attributes=RequestContextHolder.getRequestAttributes();
-        if(!(attributes instanceof ServletRequestAttributes servlet))throw denied();
-        var request=servlet.getRequest();
+        var servlet = attributes instanceof ServletRequestAttributes http ? http : null;
+        if (batch == null && servlet == null) throw denied();
+        if (batch != null && (snapshot != batch.snapshot() || snapshot.link() != null)) throw denied();
+        var request = servlet == null ? null : servlet.getRequest();
         try{
             if(snapshot.link()!=null){
                 if(!Objects.equals(snapshot.link(),links.verify(request.getHeader(AuthConstant.LINK_TOKEN_KEY))))throw denied();
                 var creator=access.requireUser(snapshot.link().creator());
                 if(!creator.isEnabled()||creator.isLocked())throw denied();
             }else{
-                var token=request.getHeader(AuthConstant.TOKEN_KEY);
+                var token = batch == null ? request.getHeader(AuthConstant.TOKEN_KEY) : batch.token();
                 if(token==null||token.isBlank()||!Objects.equals(snapshot.identity(),access.identity(jwt.verify(token))))throw denied();
             }
         }catch(com.auth0.jwt.exceptions.JWTVerificationException|SecurityException|IllegalArgumentException e){throw denied();}
         if(!matchesCurrent(snapshot))throw stale();
         if(!Objects.equals(snapshot.link(),V3UserUtil.getLink())
                 ||!Objects.equals(snapshot.identity(),EnterpriseIdentityContext.get()))throw denied();
-        var response=servlet.getResponse();
+        var response=servlet == null ? null : servlet.getResponse();
         if(response!=null)response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.securityRevision()));
     }
 
@@ -92,7 +100,9 @@ public class QueryPolicyGuard {
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireCurrentScoped(Snapshot snapshot, java.util.Collection<Long> datasetIds){
         requireCurrent(snapshot);
-        if(datasetIds==null||datasetIds.isEmpty()||datasetIds.size()>256||snapshot.link()!=null)return;
+        // Workers recheck the global generation independently; the coordinator publishes
+        // one scoped header for all successful, authorized datasets before returning.
+        if(ChartBatchContext.current()!=null||datasetIds==null||datasetIds.isEmpty()||datasetIds.size()>256||snapshot.link()!=null)return;
         var versions=revision.versions(datasetIds);
         if(versions.global()!=snapshot.revision() || versions.security()!=snapshot.securityRevision())throw stale();
         var attrs=RequestContextHolder.getRequestAttributes();

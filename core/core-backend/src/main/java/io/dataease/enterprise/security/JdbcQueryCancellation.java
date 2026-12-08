@@ -30,6 +30,14 @@ public final class JdbcQueryCancellation {
         return new Key(actor.userId(), actor.organizationId(), actor.sessionId(), id);
     }
 
+    private static String currentRequestId() {
+        var batch = ChartBatchContext.current();
+        if (batch != null) return batch.requestId();
+        var attrs = RequestContextHolder.getRequestAttributes();
+        return attrs instanceof ServletRequestAttributes http
+                ? http.getRequest().getHeader("X-DE-Request-ID") : null;
+    }
+
     private static void expireMarkers(long now) {
         CANCELLED.entrySet().removeIf(entry -> now - entry.getValue() >= MARKER_TTL);
     }
@@ -39,9 +47,7 @@ public final class JdbcQueryCancellation {
     }
 
     public static Registration track(Statement statement) throws SQLException {
-        var attrs = RequestContextHolder.getRequestAttributes();
-        if (!(attrs instanceof ServletRequestAttributes http)) return () -> {};
-        Key key = key(http.getRequest().getHeader("X-DE-Request-ID"));
+        Key key = key(currentRequestId());
         if (key == null) return () -> {};
         Entry entry = new Entry(statement);
         synchronized (LOCK) {
@@ -68,9 +74,7 @@ public final class JdbcQueryCancellation {
 
     /** Cached/coalesced reads may not register their own JDBC statement. */
     public static void requireNotCancelled() {
-        var attrs = RequestContextHolder.getRequestAttributes();
-        if (!(attrs instanceof ServletRequestAttributes http)) return;
-        Key key = key(http.getRequest().getHeader("X-DE-Request-ID"));
+        Key key = key(currentRequestId());
         if (key == null) return;
         synchronized (LOCK) {
             expireMarkers(System.nanoTime());

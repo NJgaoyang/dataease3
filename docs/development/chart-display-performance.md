@@ -55,3 +55,22 @@ console.table(performance.getEntriesByType('measure')
 cd core/core-frontend
 node --test tests/chart-performance/remaining-regression.cjs tests/chart-viewport-load/regression.cjs tests/mobile-table-presentation/regression.cjs tests/chart-performance/regression.cjs
 ```
+
+
+## 第三阶段：参照 Datart 的批量图表查询
+
+新增 `POST /chartData/getData/batch`，请求为 `[{requestId, chart}]`，响应为原 API ResultMessage 外壳内的 `{available, items:[{requestId,code,msg,data}]}`。requestId 为每项独立的 32 位小写十六进制 ID，不是 HTTP 请求头中的批次 ID。正常登录的原生仪表板预览自动收集请求，16ms 窗口、PC 每批 4 项、移动端每批 2 项、最多 2 个并发批次。单独一项走原 API；完全相同且仍在队列内的请求共享一项，响应复制后供多个消费者独立处理。
+
+后端最多 8 项/批、8 个工作线程、64 个排队任务、8 个同时接纳批次；单批超时默认 90 秒，限制在 5–120 秒。服务端采用原 getData 授权及数据处理逻辑，逐项隔离线程身份、取消 ID 和异常，整个批次结束再核验统一权限版本。只共享批次内不可变的角色、组织及豁免判断，不共享可变行列规则、数据结果或 JPA 实体。普通用户和管理员仍按原 RBAC 和行列权限执行。分享、代理、嵌入、导出及模板图表不使用此接口。
+
+这是 Datart 式 JSON 集合响应，**不是流式返回**。不同批次可独立完成，同一批次内仍等待最慢项；小批次用于限制这一影响。后端尚未实现 NDJSON 或逐项流式协议。服务器主动关闭批量功能时明确返回 available=false，前端回退单项请求；网络异常、权限失败、协议异常、过载不自动重试。
+
+新版发行配置默认开启 `dataease.query.batch.enabled`，旧外置配置缺少该项时后端默认关闭，需在 dataease.query 下增加：
+```yaml
+batch:
+  enabled: true
+  timeout-seconds: 90
+```
+也可在启动进程环境设置 DATAEASE_QUERY_BATCH_ENABLED=false 关闭新版发行配置中的批处理。相同 StarRocks SQL 的服务端合并仍由原 query.reuse 配置单独控制，未自动开启。
+
+本地回归：`node --test tests/chart-performance/batch-regression.cjs`；Java 新增 ChartBatchServerTest、ChartBatchContextTest、BatchPermissionReadScopeTest，结合既有 PermissionManageSecurityTest、QueryPolicyGuardTest、JdbcQueryCancellationTest、QueryResultReuseTest。真实数据库上还需对系统管理员、组织管理员、不同组织/角色的行列结果与单查询逐项比对，并进行权限撤销、取消、慢图表和负载测试。
