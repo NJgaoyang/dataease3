@@ -48,7 +48,8 @@ public class DatasetQueryManage {
      * Full union/field metadata is loaded separately by the authorized SQL compiler. */
     public DatasetGroupInfoDTO getQueryDatasetInfo(Long id) {
         if (id == null || id <= 0) return null;
-        var row = coreDatasetGroupRepository.findById(id).orElse(null);
+        var row = io.dataease.enterprise.security.ChartBatchContext.datasetMetadata(id,
+                () -> coreDatasetGroupRepository.findById(id).orElse(null));
         if (row == null || !"dataset".equalsIgnoreCase(row.getNodeType())) return null;
         var dto = new DatasetGroupInfoDTO();
         BeanUtils.copyBean(dto,row);

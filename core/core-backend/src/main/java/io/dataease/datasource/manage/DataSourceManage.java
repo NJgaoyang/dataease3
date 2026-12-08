@@ -186,12 +186,12 @@ public class DataSourceManage {
     }
 
     public CoreDatasource getCoreDatasource(Long id) {
-        CoreDatasource coreDatasource = new CoreDatasource();
-        if (id == -1L) {
-            coreDatasource = engineConfigManage.getDeEngine();
-        } else {
-            coreDatasource = coreDatasourceRepository.findById(id).orElse(null);
-        }
+        if (id == null) return null;
+        // Decrypt on a detached copy only, never mutate a persistence entity or
+        // share the decrypted connection configuration with another chart worker.
+        CoreDatasource coreDatasource = io.dataease.enterprise.security.ChartBatchContext.datasourceMetadata(id,
+                () -> id == -1L ? engineConfigManage.getDeEngine()
+                        : coreDatasourceRepository.findById(id).orElse(null));
         if (coreDatasource == null) {
             return null;
         }

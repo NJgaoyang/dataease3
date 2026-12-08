@@ -5,7 +5,14 @@ import io.dataease.permission.util.V3UserUtil;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.web.context.request.RequestContextHolder;
 
+import io.dataease.dao.auto.entity.CoreDatasetGroup;
+import io.dataease.dao.auto.entity.CoreDatasource;
+import io.dataease.utils.BeanUtils;
+
 import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.Objects;
 
 /** Explicit, server-created worker context. Never share a mutable servlet request/response. */
@@ -14,11 +21,53 @@ public final class ChartBatchContext {
     private final QueryPolicyGuard.Snapshot snapshot;
     private final String token;
     private final String requestId;
+    private final MetadataReadState metadata;
 
-    private ChartBatchContext(QueryPolicyGuard.Snapshot snapshot, String token, String requestId) {
+    private ChartBatchContext(QueryPolicyGuard.Snapshot snapshot, String token, String requestId,
+                              MetadataReadState metadata) {
         this.snapshot = snapshot;
         this.token = token;
         this.requestId = requestId;
+        this.metadata = metadata;
+    }
+
+    /**
+     * Request-local raw metadata snapshots. No JPA-managed entity is retained; the
+     * private scalar-only copies are never exposed to a caller. No cached value is
+     * authorization evidence. Each worker still executes all existing RBAC and policy checks.
+     */
+    public static final class MetadataReadState {
+        private final QueryPolicyGuard.Snapshot owner;
+        private final ConcurrentHashMap<Long, Optional<CoreDatasetGroup>> datasets = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Long, Optional<CoreDatasource>> datasources = new ConcurrentHashMap<>();
+
+        public MetadataReadState(QueryPolicyGuard.Snapshot owner) {
+            this.owner = Objects.requireNonNull(owner);
+        }
+    }
+
+    private static CoreDatasetGroup copyDataset(CoreDatasetGroup row) {
+        return row == null ? null : BeanUtils.copyBean(new CoreDatasetGroup(), row);
+    }
+
+    private static CoreDatasource copyDatasource(CoreDatasource row) {
+        return row == null ? null : BeanUtils.copyBean(new CoreDatasource(), row);
+    }
+
+    public static CoreDatasetGroup datasetMetadata(Long id, Supplier<CoreDatasetGroup> load) {
+        var current = CURRENT.get();
+        if (current == null || id == null || id <= 0) return load.get();
+        var cache = current.metadata.datasets;
+        if (cache.size() >= 128 && !cache.containsKey(id)) return copyDataset(load.get());
+        return copyDataset(cache.computeIfAbsent(id, key -> Optional.ofNullable(copyDataset(load.get()))).orElse(null));
+    }
+
+    public static CoreDatasource datasourceMetadata(Long id, Supplier<CoreDatasource> load) {
+        var current = CURRENT.get();
+        if (current == null || id == null || id <= 0) return copyDatasource(load.get());
+        var cache = current.metadata.datasources;
+        if (cache.size() >= 128 && !cache.containsKey(id)) return copyDatasource(load.get());
+        return copyDatasource(cache.computeIfAbsent(id, key -> Optional.ofNullable(copyDatasource(load.get()))).orElse(null));
     }
 
     static ChartBatchContext current() { return CURRENT.get(); }
@@ -32,7 +81,13 @@ public final class ChartBatchContext {
 
     public static Scope open(QueryPolicyGuard.Snapshot snapshot, String token, String requestId,
                              V3BaseUser user, Locale locale) {
-        if (CURRENT.get() != null || EnterpriseIdentityContext.get() != null
+        if (snapshot == null) throw new SecurityException("Invalid chart batch worker context");
+        return open(snapshot, token, requestId, user, locale, new MetadataReadState(snapshot));
+    }
+
+    public static Scope open(QueryPolicyGuard.Snapshot snapshot, String token, String requestId,
+                             V3BaseUser user, Locale locale, MetadataReadState metadata) {
+        if (metadata == null || metadata.owner != snapshot || CURRENT.get() != null || EnterpriseIdentityContext.get() != null
                 || RequestContextHolder.getRequestAttributes() != null
                 || snapshot == null || snapshot.link() != null || snapshot.permissionsOnly()
                 || snapshot.identity() == null || !snapshot.identity().mfaVerified()
@@ -44,7 +99,7 @@ public final class ChartBatchContext {
         }
         V3UserUtil.clear();
         var previousLocale = LocaleContextHolder.getLocaleContext();
-        CURRENT.set(new ChartBatchContext(snapshot, token, requestId));
+        CURRENT.set(new ChartBatchContext(snapshot, token, requestId, metadata));
         EnterpriseIdentityContext.set(snapshot.identity());
         V3UserUtil.setUid(snapshot.identity().userId());
         V3UserUtil.setUser(new V3BaseUser(user.getId(), user.getOid(), user.getAccount(), user.getName(), user.getEnable()));

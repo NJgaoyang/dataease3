@@ -60,6 +60,50 @@ class ChartBatchContextTest {
         }
     }
 
+    @Test void metadataIsReusedOnlyWithinOneBatchAndConsumersReceiveCopies() {
+        var actor = new EnterpriseIdentityContext.Identity(1L, 2L, false, false, "session", true);
+        var snapshot = new QueryPolicyGuard.Snapshot(7, actor, null);
+        var user = new V3BaseUser(1L, 2L, "u", "u", true);
+        var metadata = new ChartBatchContext.MetadataReadState(snapshot);
+        var group = new io.dataease.dao.auto.entity.CoreDatasetGroup();
+        group.setId(42L);
+        group.setName("original");
+        var source = new io.dataease.dao.auto.entity.CoreDatasource();
+        source.setId(11L);
+        source.setConfiguration("encoded");
+        var datasetReads = new java.util.concurrent.atomic.AtomicInteger();
+        var datasourceReads = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Supplier<io.dataease.dao.auto.entity.CoreDatasetGroup> loadDataset = () -> {
+            datasetReads.incrementAndGet();
+            return group;
+        };
+        java.util.function.Supplier<io.dataease.dao.auto.entity.CoreDatasource> loadSource = () -> {
+            datasourceReads.incrementAndGet();
+            return source;
+        };
+        for (int i = 1; i <= 2; i++) {
+            try (var scope = ChartBatchContext.open(snapshot, "token", String.format("%032x", i),
+                    user, Locale.ENGLISH, metadata)) {
+                var data = ChartBatchContext.datasetMetadata(42L, loadDataset);
+                var ds = ChartBatchContext.datasourceMetadata(11L, loadSource);
+                assertEquals("original", data.getName());
+                assertEquals("encoded", ds.getConfiguration());
+                data.setName("changed");
+                ds.setConfiguration("changed");
+            }
+        }
+        assertEquals(1, datasetReads.get());
+        assertEquals(1, datasourceReads.get());
+        assertEquals("encoded", source.getConfiguration());
+        var other = new QueryPolicyGuard.Snapshot(8, actor, null);
+        assertThrows(SecurityException.class, () -> ChartBatchContext.open(other, "token",
+                String.format("%032x", 3), user, Locale.ENGLISH, metadata));
+        try (var scope = ChartBatchContext.open(other, "token", String.format("%032x", 3), user, Locale.ENGLISH)) {
+            assertEquals("original", ChartBatchContext.datasetMetadata(42L, loadDataset).getName());
+        }
+        assertEquals(2, datasetReads.get());
+    }
+
     @Test void workerRechecksTokenAndGenerationWithoutSharingServletResponse() {
         new Translator().setMessageSource(new StaticMessageSource());
         var actor = new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);

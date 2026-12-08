@@ -121,6 +121,27 @@ class SqlFieldDisplayNamesTest {
         org.mockito.Mockito.verify(statement).setString(2,"orders");
         org.mockito.Mockito.verify(statement).executeQuery();
     }
+    @Test void starRocksDefaultCatalogIsResolvedWithoutQueryingExternalCatalogs() throws Exception {
+        var connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+        var statement = org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+        var rows = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+        org.mockito.Mockito.when(connection.prepareStatement(org.mockito.ArgumentMatchers.anyString())).thenReturn(statement);
+        org.mockito.Mockito.when(statement.executeQuery()).thenReturn(rows);
+        org.mockito.Mockito.when(rows.next()).thenReturn(true,false);
+        org.mockito.Mockito.when(rows.getString(1)).thenReturn("dw");
+        org.mockito.Mockito.when(rows.getString(2)).thenReturn("orders");
+        org.mockito.Mockito.when(rows.getString(3)).thenReturn("id");
+        org.mockito.Mockito.when(rows.getString(4)).thenReturn("订单编号");
+        assertEquals(List.of(col("id", "订单编号")), CalciteProvider.starRocksColumnComments(
+                connection, "default_catalog.dw", new SqlFieldDisplayNames.TableRef("default_catalog", "dw", "orders")));
+        org.mockito.Mockito.verify(statement).setString(1, "dw");
+        assertTrue(CalciteProvider.starRocksColumnComments(connection, "external.dw",
+                new SqlFieldDisplayNames.TableRef(null, null, "orders")).isEmpty());
+        assertTrue(CalciteProvider.starRocksColumnComments(connection, "dw",
+                new SqlFieldDisplayNames.TableRef("external", "dw", "orders")).isEmpty());
+        org.mockito.Mockito.verify(statement).executeQuery();
+    }
+
     @Test void failedMetadataCannotPartiallyChangeOutput() {
         var fields = result("id","name");
         assertThrows(java.sql.SQLException.class, () ->

@@ -225,10 +225,12 @@ router.beforeEach(async (to, from, next) => {
       return
     }
   }
-  // 运行模式已确定；这些配置互不依赖，全部加载完成后再继续路由初始化。
+  // The landing page and login do not render custom chart fonts. Keep font
+  // initialization on actual visual/editor routes to avoid changing canvas timing.
+  const needsFontList = !/^(\/workbranch(?:\/|$)|\/login$|\/admin-login$|\/401$)/.test(to.path)
   const [, , , defaultSort] = await Promise.all([
     appearanceStore.setAppearance(),
-    appearanceStore.setFontList(),
+    needsFontList ? appearanceStore.setFontList() : Promise.resolve(),
     appStore.setCommunityCapabilities(),
     getCachedDefaultSettings()
   ])
@@ -321,7 +323,7 @@ router.beforeEach(async (to, from, next) => {
       whiteList.includes(to.path) ||
       to.path.startsWith('/de-link/')
     ) {
-      await appearanceStore.setFontList()
+      if (needsFontList) await appearanceStore.setFontList()
       permissionStore.setCurrentPath(to.path)
       next()
     } else {

@@ -21,7 +21,6 @@ import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.job.schedule.ExtractDataJob;
 import io.dataease.job.schedule.ScheduleManager;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
@@ -103,14 +102,19 @@ public class DatasourceSyncManage {
 
 
     public void extractData(Long datasourceId, Long taskId, JobExecutionContext context) {
-        LicenseUtil.validate();
         CoreDatasource coreDatasource = coreDatasourceRepository.findById(datasourceId).orElse(null);
         if (coreDatasource == null) {
             LogUtil.error("Can not find datasource: " + datasourceId);
             return;
         }
+        // Community API and remote Excel extraction are source ingestion, not XPack sync.
+        String sourceType = coreDatasource.getType();
+        if (sourceType == null || !("API".equalsIgnoreCase(sourceType) || "ExcelRemote".equalsIgnoreCase(sourceType))) {
+            LogUtil.info("Skip unsupported extraction source: " + datasourceId);
+            return;
+        }
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectById(taskId);
-        if (coreDatasourceTask == null) {
+        if (coreDatasourceTask == null || !Objects.equals(coreDatasourceTask.getDsId(), datasourceId)) {
             return;
         }
         datasourceTaskServer.checkTaskIsStopped(coreDatasourceTask);

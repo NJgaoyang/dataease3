@@ -9,14 +9,14 @@ const ast = ts.createSourceFile('permission.ts', source, ts.ScriptTarget.Latest,
 const guard = ast.statements.find(node => ts.isExpressionStatement(node) &&
   ts.isCallExpression(node.expression) && node.expression.expression.getText(ast) === 'router.beforeEach')
 const statements = guard.expression.arguments[0].body.statements
-const start = statements.findIndex(node => node.getText(ast).includes('appearanceStore.setAppearance()'))
+const start = statements.findIndex(node => node.getText(ast).includes('const needsFontList'))
 const end = statements.findIndex((node, i) => i > start && ts.isIfStatement(node))
 assert.ok(start >= 0 && end > start)
 // Execute the actual initialization block, including its cache writes.
 const code = ts.transpileModule(`(async () => { ${statements.slice(start, end).map(node => node.getText(ast)).join('\n')} })()`, {
   compilerOptions: { target: ts.ScriptTarget.ES2020 }
 }).outputText
-const setup = () => {
+const setup = (path = '/dashboard') => {
   const calls = []
   const pending = []
   const writes = []
@@ -25,6 +25,7 @@ const setup = () => {
     return new Promise((resolve, reject) => pending.push({ name, resolve, reject }))
   }
   const result = vm.runInNewContext(code, {
+    to: { path },
     appearanceStore: { setAppearance: request('appearance'), setFontList: request('fonts') },
     appStore: { setCommunityCapabilities: request('capabilities') },
     getDefaultSettings: request('defaults'),
@@ -69,3 +70,12 @@ for (const failing of ['appearance', 'fonts', 'capabilities', 'defaults']) {
     assert.deepEqual(ctx.writes, [])
   })
 }
+
+test('workbench and login do not load the custom font list', async () => {
+  for (const path of ['/workbranch/index', '/login', '/401']) {
+    const ctx = setup(path)
+    assert.deepEqual(ctx.calls, ['appearance', 'capabilities', 'defaults'])
+    ctx.pending.forEach(item => item.resolve(item.name === 'defaults' ? {} : undefined))
+    await ctx.result
+  }
+})

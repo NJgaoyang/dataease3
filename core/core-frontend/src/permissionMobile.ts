@@ -70,10 +70,22 @@ let initPermissionPromise: Promise<void> | undefined
 // 会话代次：登出/登录失效时递增，使进行中的旧任务不再回写完成标志
 let initGeneration = 0
 let permissionScope: (() => boolean) | undefined
+let permissionRevision: string | undefined
+let lastPermissionCheck = 0
 
 const initializePermissionState = async (generation: number) => {
   const scope = captureAuthScope()
   const isCurrent = () => generation === initGeneration && scope()
+  if (permissionStore.getIsAddRouters) {
+    const revision = await readPermissionRevision()
+    if (!isCurrent()) return
+    if (revision === permissionRevision) {
+      lastPermissionCheck = Date.now()
+      return
+    }
+    permissionStore.clear()
+    interactiveStore.clear()
+  }
   const bootstrap = await readPermissionBootstrap()
   // 应用响应前校验会话：旧会话的响应不得覆盖新会话
   if (!isCurrent()) return
@@ -93,6 +105,8 @@ const initializePermissionState = async (generation: number) => {
   }
   if (!isCurrent()) return
   // 全部初始化成功后再置位，避免中途失败被误判为已完成
+  permissionRevision = bootstrap.broad
+  lastPermissionCheck = Date.now()
   permissionStore.setIsAddRouters(true)
 }
 
@@ -101,8 +115,9 @@ const ensurePermissionInitialized = (): Promise<void> => {
     invalidatePermissionInitialization()
     permissionScope = captureAuthScope()
   }
-  if (permissionStore.getIsAddRouters) return Promise.resolve()
   if (initPermissionPromise) return initPermissionPromise
+  if (permissionStore.getIsAddRouters && Date.now() - lastPermissionCheck < 10000)
+    return Promise.resolve()
   const generation = initGeneration
   const settle = () => {
     // 仅当仍属于当前会话时清理共享 Promise，避免旧任务清掉新会话的进行中任务
@@ -111,7 +126,11 @@ const ensurePermissionInitialized = (): Promise<void> => {
   const promise = initializePermissionState(generation).then(
     () => settle(),
     error => {
-      settle()
+      if (generation === initGeneration) {
+        invalidatePermissionInitialization()
+      } else {
+        settle()
+      }
       throw error
     }
   )
@@ -124,6 +143,8 @@ const invalidatePermissionInitialization = () => {
   initGeneration++
   initPermissionPromise = undefined
   permissionScope = undefined
+  permissionRevision = undefined
+  lastPermissionCheck = 0
   permissionStore.clear()
   interactiveStore.clear()
 }
@@ -148,6 +169,8 @@ router.beforeEach(async (to, _, next) => {
   if (!appearanceLoaded) {
     await Promise.all([appearanceStore.setAppearance(), appStore.setCommunityCapabilities()])
     appearanceLoaded = true
+  } else if (!appStore.communityCapabilitiesLoaded) {
+    await appStore.setCommunityCapabilities()
   }
   if (to.name === 'link') {
     next()

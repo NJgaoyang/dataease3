@@ -42,6 +42,11 @@ public class ExternalLoginService {
         this.ticketMs=Math.max(10,Math.min(120,ticketSeconds))*1000;
     }
 
+    public boolean isAvailable() {
+        return enabled && appId != null && appId.matches("[A-Za-z0-9_.-]{1,64}")
+                && secret != null && secret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length >= 32;
+    }
+
     public record SignedRequest(String mobile,String timestamp,String nonce,String sign,String redirectUrl) {}
     public record TokenResult(String token,long exp,long expiresIn) {}
     public record UrlResult(String url,long expiresIn) {}
@@ -49,7 +54,7 @@ public class ExternalLoginService {
 
     private void verify(String caller,String action,SignedRequest request) {
         long now=System.currentTimeMillis();
-        if(!enabled||request==null||!Objects.equals(appId,caller)
+        if(!isAvailable()||request==null||!Objects.equals(appId,caller)
                 ||!ExternalLoginSignature.verify(secret,appId,action,request.mobile(),request.timestamp(),
                         request.nonce(),request.redirectUrl()==null?"":request.redirectUrl(),request.sign(),now,toleranceMs))
             throw ExternalLoginCredentials.denied();
@@ -61,7 +66,7 @@ public class ExternalLoginService {
     // Only the URL endpoint accepts the three-field protocol. No mixed/unsigned redirect.
     private void verifySimpleUrl(SignedRequest request) {
         long now=System.currentTimeMillis();
-        if(!enabled||!ExternalLoginSignature.verifySimpleUrl(secret,request.mobile(),request.timestamp(),
+        if(!isAvailable()||!ExternalLoginSignature.verifySimpleUrl(secret,request.mobile(),request.timestamp(),
                 request.sign(),now,SIMPLE_URL_TOLERANCE_MS))
             throw ExternalLoginCredentials.denied();
         long deadline=Long.parseLong(request.timestamp())+SIMPLE_URL_TOLERANCE_MS+1;
@@ -121,7 +126,7 @@ public class ExternalLoginService {
 
     @Transactional
     public ExchangeResult exchange(String ticket,HttpServletRequest http) {
-        if(!enabled||secret==null||secret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<32)
+        if(!isAvailable())
             throw ExternalLoginCredentials.denied();
         var stored=credentials.consume(ticket,System.currentTimeMillis());
         var user=eligible(stored.account());

@@ -47,8 +47,13 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
     @Override
     public List<BusiNodeVO> resource(BusiNodeRequest request){
         BusiResourceEnum type=resourceType(request==null?null:request.getBusiFlag());
-        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
-        List<ResourceEntity> candidates = resources.findByResourceTypeOrderByNameAsc(type.name().toLowerCase(Locale.ROOT));
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.requireVerifiedActor();
+        String key = type.name().toLowerCase(Locale.ROOT);
+        // The evaluator only accepts active-organization business rows for non-system users.
+        // Avoid reading every organization's rows only to discard them after permission checks.
+        List<ResourceEntity> candidates = actor.systemAdmin() || type == BusiResourceEnum.MENU
+                ? resources.findByResourceTypeOrderByNameAsc(key)
+                : resources.findByResourceTypeAndOrganizationIdOrderByNameAsc(key, actor.organizationId());
         Map<Long, PermissionValVO> permissions = type == BusiResourceEnum.MENU ? new HashMap<>()
                 : authorization.currentBusinessPermissions(type, candidates.stream().map(ResourceEntity::getResourceId).toList());
         List<ResourceEntity> visible = candidates.stream()

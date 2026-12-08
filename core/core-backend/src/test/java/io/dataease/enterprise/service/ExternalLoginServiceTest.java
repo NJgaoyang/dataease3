@@ -50,6 +50,16 @@ class ExternalLoginServiceTest {
                 .thenReturn(new EnterpriseJwtService.IssuedToken("jwt-token","session",System.currentTimeMillis()+3600000));
     }
 
+    @Test void capabilityFollowsConfiguredReadiness() {
+        assertTrue(service.isAvailable());
+        assertFalse(new ExternalLoginService(users, security, access, settings, jwt, revision, credentials,
+                false, APP, SECRET, "", 300, 60).isAvailable());
+        assertFalse(new ExternalLoginService(users, security, access, settings, jwt, revision, credentials,
+                true, APP, "short", "", 300, 60).isAvailable());
+        assertFalse(new ExternalLoginService(users, security, access, settings, jwt, revision, credentials,
+                true, "invalid app", SECRET, "", 300, 60).isAvailable());
+    }
+
     private static String sign(String action,String account,String timestamp,String nonce,String redirect) throws Exception {
         var mac=Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8),"HmacSHA256"));

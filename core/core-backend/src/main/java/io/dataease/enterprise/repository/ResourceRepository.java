@@ -13,6 +13,7 @@ public interface ResourceRepository extends JpaRepository<ResourceEntity, Long> 
                                            @org.springframework.data.repository.query.Param("rid") Long resourceId);
     List<ResourceEntity> findByResourceTypeOrderByNameAsc(String type);
     List<ResourceEntity> findByResourceTypeAndOrganizationId(String type, Long organizationId);
+    List<ResourceEntity> findByResourceTypeAndOrganizationIdOrderByNameAsc(String type, Long organizationId);
     List<ResourceEntity> findByResourceTypeAndParentResourceId(String type, Long parentResourceId);
     List<ResourceEntity> findByOwnerId(Long ownerId);
     boolean existsByOrganizationId(Long organizationId);

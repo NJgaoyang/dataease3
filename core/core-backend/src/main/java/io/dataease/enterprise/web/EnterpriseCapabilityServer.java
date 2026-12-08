@@ -15,11 +15,14 @@ import java.util.Map;
 @RequestMapping("/community")
 public class EnterpriseCapabilityServer {
     private final io.dataease.enterprise.security.PasswordPolicy passwordPolicy;
+    private final io.dataease.enterprise.service.ExternalLoginService externalLogin;
     @org.springframework.beans.factory.annotation.Value("${dataease.query.batch.enabled:false}")
     private boolean chartQueryBatch;
 
-    public EnterpriseCapabilityServer(io.dataease.enterprise.security.PasswordPolicy passwordPolicy) {
+    public EnterpriseCapabilityServer(io.dataease.enterprise.security.PasswordPolicy passwordPolicy,
+                                      io.dataease.enterprise.service.ExternalLoginService externalLogin) {
         this.passwordPolicy = passwordPolicy;
+        this.externalLogin = externalLogin;
     }
 
     @GetMapping("/password-policy")
@@ -39,7 +42,8 @@ public class EnterpriseCapabilityServer {
         result.put("systemVariable", true);
         result.put("authentication", false);
         result.put("localAuthentication", true);
-        result.put("externalAuthentication", false);
+        result.put("externalAuthentication", externalLogin.isAvailable());
+        result.put("externalSso", externalLogin.isAvailable());
         result.put("shareVisitorPermission", true);
         result.put("audit", true);
         result.put("sessionManagement", true);

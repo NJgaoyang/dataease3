@@ -517,15 +517,35 @@ public class CalciteProvider extends Provider {
             return fields;
         try (Connection connection = getConnectionFromPool(source.getId())) {
             String database = mysqlFamily ? mysqlDatabase(JsonUtil.parseObject(source.getConfiguration(), Mysql.class)) : null;
-            if (mysqlFamily && StringUtils.contains(database, ".")) return fields; // external catalog: no safe default mapping
-            SqlFieldDisplayNames.apply(originalSql, fields, table -> mysqlFamily
-                    ? mysqlColumnComments(connection, database, table)
-                    : jdbcColumnComments(connection, source, table));
+            if ("starrocks".equals(type)) {
+                SqlFieldDisplayNames.apply(originalSql, fields,
+                        table -> starRocksColumnComments(connection, database, table));
+            } else {
+                if (mysqlFamily && StringUtils.contains(database, ".")) return fields;
+                SqlFieldDisplayNames.apply(originalSql, fields, table -> mysqlFamily
+                        ? mysqlColumnComments(connection, database, table)
+                        : jdbcColumnComments(connection, source, table));
+            }
         } catch (Exception unavailable) {
             // Comment lookup is optional; the already executed SQL and its valid metadata remain usable.
             LogUtil.debug("SQL dataset column comment lookup unavailable: " + unavailable.getClass().getSimpleName());
         }
         return fields;
+    }
+
+    static List<SqlFieldDisplayNames.Field> starRocksColumnComments(Connection connection, String database,
+                                                                     SqlFieldDisplayNames.TableRef table) throws SQLException {
+        // The internal StarRocks catalog is represented by INFORMATION_SCHEMA.COLUMNS.
+        // Do not infer metadata for external catalogs from a similarly named internal table.
+        if (database != null && database.contains(".")) {
+            String[] parts = database.split("\\.", -1);
+            if (parts.length != 2 || !"default_catalog".equalsIgnoreCase(parts[0]) || parts[1].isBlank())
+                return List.of();
+            database = parts[1];
+        }
+        if (table.catalog() != null && !"default_catalog".equalsIgnoreCase(table.catalog())) return List.of();
+        return mysqlColumnComments(connection, database,
+                new SqlFieldDisplayNames.TableRef(null, table.schema(), table.name()));
     }
 
     static List<SqlFieldDisplayNames.Field> mysqlColumnComments(Connection connection, String database,

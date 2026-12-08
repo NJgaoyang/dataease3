@@ -92,12 +92,13 @@ public class ChartBatchServer {
         String token = request.getHeader(AuthConstant.TOKEN_KEY);
         Locale locale = LocaleContextHolder.getLocale();
         var readState = new PermissionManage.BatchReadState();
+        var metadata = new ChartBatchContext.MetadataReadState(snapshot);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         try {
             for (Item item : items) {
                 try {
                     Long datasetId = item.chart().getTableId();
-                    Future<ItemResult> future = workers.submit(() -> execute(item, snapshot, token, user, locale, readState));
+                    Future<ItemResult> future = workers.submit(() -> execute(item, snapshot, token, user, locale, readState, metadata));
                     jobs.add(new Job(item, datasetId, future));
                 } catch (RejectedExecutionException e) {
                     results.add(failure(item, ErrorCategory.UPSTREAM));
@@ -146,8 +147,9 @@ public class ChartBatchServer {
     }
 
     private ItemResult execute(Item item, QueryPolicyGuard.Snapshot snapshot, String token,
-                               V3BaseUser user, Locale locale, PermissionManage.BatchReadState readState) {
-        try (var context = ChartBatchContext.open(snapshot, token, item.requestId(), user, locale);
+                               V3BaseUser user, Locale locale, PermissionManage.BatchReadState readState,
+                               ChartBatchContext.MetadataReadState metadata) {
+        try (var context = ChartBatchContext.open(snapshot, token, item.requestId(), user, locale, metadata);
              var reads = permissions.openBatchReadScope(readState)) {
             JdbcQueryCancellation.requireNotCancelled();
             // Calls the existing Spring-proxied service: resource checks, row/column rules,
