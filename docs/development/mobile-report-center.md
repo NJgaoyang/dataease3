@@ -75,3 +75,16 @@ Page({
 - 后端：mvn -f core/core-backend/pom.xml -Pstandalone -Dcheckstyle.skip=true test
 - 前端：node --test tests/mobile-report-center/regression.cjs tests/external-login/regression.cjs tests/auth-session-scope/regression.cjs tests/policy-runtime/regression.cjs tests/scoped-query/regression.cjs tests/session-refresh/regression.cjs tests/canvas-load-error/regression.cjs
 - 生产部署后验证真实账号权限、未开启移动布局的报表、手机宽度、列表返回及会话过期；PC 原有工作台和分享流程保持现状。
+
+## 移动端表格自适应展示（Datart 风格）
+
+参考 Datart dev20261031 的 MobilePresentationResolver、MobileTablePresentation：
+- 移动报表预览且当前画布为移动布局时，单行至少两个指标的普通表格转换为指标卡，卡片容器宽度不足 340px 时两列，否则三列。
+- 有明确排名、一个数值指标及至多一个标识维度时显示排名卡；简单多行维度/指标表显示实体卡。
+- 日期明细、透视表、图片字段、合并单元格、表头分组、显式汇总、下钻结果、数据不完整/复杂/超过 100 行的表保留原表格。多行城市数据不在客户端自行加总或计算比例，避免改变统计口径。
+- 沿用已授权查询结果、字段显示名称、空值策略、数字格式及原点击事件；不增加取数接口。保留 S2 实例以兼容格式化导出。卡片在现有图表区域内滚动，不修改已保存的移动布局几何；未配置移动布局的仪表板仍需在设计器启用移动布局。
+- PC、平板宽屏 PC 画布、编辑器及分享入口保持原表格渲染。
+
+## 编辑会话回归修复
+
+恢复仪表板/大屏路由切换初始化；已保存的资源路由替换不重复装载。旧资源的异步初始化、模板解包、延迟任务、草稿确认须通过当前会话与目标检查。测试接入现有草稿、画布保存冲突处理和发布接口，而非删除原有用例。

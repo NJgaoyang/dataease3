@@ -22,6 +22,7 @@ import {
   TABLE_IMAGE_PLACEHOLDER
 } from '@/views/chart/components/js/panel/common/tableImage'
 import chartViewManager from '@/views/chart/components/js/panel'
+import { handleTableEmptyStrategy } from '@/views/chart/components/js/panel/common/common_table'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
@@ -37,6 +38,13 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { isDashboard, trackBarStyleCheck } from '@/utils/canvasUtils'
 import { S2Event, type S2CellType, type SpreadSheet } from '@antv/s2'
 import { parseJson } from '../../js/util'
+import {
+  resolveMobileTable,
+  type MobileTableModel,
+  type MobileField
+} from '@/utils/mobileTablePresentation'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
+import { formatterItem, valueFormatter } from '../../js/formatter'
 
 const dvMainStore = dvMainStoreWithOut()
 const {
@@ -148,6 +156,39 @@ const normalizeChartData = (data?: Partial<Chart['data']> | null): Partial<Chart
 })
 // 图表数据不用全响应式
 let chartData = shallowRef<Partial<Chart['data']>>(normalizeChartData())
+const mobileTable = shallowRef<MobileTableModel | null>(null)
+const cardMode = computed(() => mobileTable.value && mobileTable.value.mode !== 'table')
+const formatCardValue = (row, field: MobileField) => {
+  const value = row[field.key]
+  if (value === null || value === undefined) return '—'
+  if (!field.measure || value === '') return String(value)
+  const number = Number(value)
+  if (!Number.isFinite(number)) return String(value)
+  return String(valueFormatter(number, cloneDeep(field.formatter || formatterItem)))
+}
+const cardClick = (event: MouseEvent, row, field: MobileField) => {
+  if (!field || !mobileTable.value) return
+  const { dimensions, measures, rank } = mobileTable.value
+  const fields = [...dimensions, ...measures, ...(rank ? [rank] : [])]
+  const rect = (event.currentTarget as HTMLElement).closest('.canvas-area')?.getBoundingClientRect()
+  action({
+    x: event.clientX - (rect?.left || 0),
+    y: event.clientY - (rect?.top || 0),
+    data: {
+      name: field.id,
+      dimensionList: fields.map(item => ({ id: item.id, value: row[item.key] })),
+      quotaList: [],
+      sourceType: actualChart.type
+    }
+  })
+}
+const rankWidth = (row, field: MobileField) => {
+  const max = Math.max(
+    1,
+    ...(mobileTable.value?.rows || []).map(item => Math.abs(Number(item[field.key])) || 0)
+  )
+  return Math.min(100, ((Math.abs(Number(row[field.key])) || 0) / max) * 100) + '%'
+}
 
 const chartRuntime = provideChartRuntimeCache(
   () => props.view as Chart,
@@ -170,6 +211,7 @@ let chartRenderVersion = 0
 let pendingQueryCallback: (() => void) | undefined
 const invalidateQuery = () => {
   dataQuery.invalidate()
+  mobileTable.value = null
   pendingQueryCallback = undefined
   chartRenderVersion++
   debounceRender.cancel()
@@ -344,6 +386,19 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
   recursionTransObj(customStyleTrans, actualChart.customStyle, scale.value, terminal.value)
 
   setupPage(actualChart, resetPageInfo)
+  mobileTable.value =
+    isMobileReportPreview() && inMobile.value && ['preview', 'canvas'].includes(showPosition.value)
+      ? resolveMobileTable(
+          {
+            ...actualChart,
+            data: {
+              ...actualChart.data,
+              tableRow: handleTableEmptyStrategy(actualChart) as Chart['data']['tableRow']
+            }
+          },
+          state.totalItems
+        )
+      : null
   return new Promise<void>(resolve => {
     renderChartResolvers.push(resolve)
     const version = ++chartRenderVersion
@@ -376,6 +431,7 @@ const debounceRender = debounce(() => {
     myChart?.facet?.cancelScrollFrame()
     myChart?.destroy()
     myChart?.getCanvasElement()?.remove()
+    myChart = null
     const chartView = chartViewManager.getChartView(
       actualChart.render,
       actualChart.type
@@ -412,7 +468,7 @@ const debounceRender = debounce(() => {
     myChart?.render()
     chartRuntime.instance = myChart
     if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, myChart)
-    initScroll()
+    if (!cardMode.value) initScroll()
   } finally {
     resolveRenderChart()
   }
@@ -963,7 +1019,77 @@ const tablePageClass = computed(() => {
       class="canvas-content"
       :class="{ 's2-svg-crisp-background': useSvgCrispBackground }"
     >
+      <div v-if="cardMode" class="mobile-table-cards">
+        <template v-if="mobileTable.mode === 'kpi-grid'">
+          <div v-if="mobileTable.dimensions.length" class="mobile-entity-title">
+            {{
+              mobileTable.dimensions
+                .map(field => field.label + '：' + formatCardValue(mobileTable.rows[0], field))
+                .join(' · ')
+            }}
+          </div>
+          <div class="mobile-metric-grid">
+            <button
+              v-for="field in mobileTable.measures"
+              :key="field.key"
+              class="mobile-metric-card"
+              type="button"
+              @click="cardClick($event, mobileTable.rows[0], field)"
+            >
+              <strong>{{ formatCardValue(mobileTable.rows[0], field) }}</strong>
+              <span>{{ field.label }}</span>
+            </button>
+          </div>
+        </template>
+        <template v-else-if="mobileTable.mode === 'ranking-list'">
+          <button
+            v-for="(row, index) in mobileTable.rows"
+            :key="index"
+            type="button"
+            class="mobile-ranking-card"
+            @click="cardClick($event, row, mobileTable.dimensions[0] || mobileTable.rank)"
+          >
+            <span>{{ formatCardValue(row, mobileTable.rank) }}</span>
+            <span class="mobile-ranking-title">{{
+              mobileTable.dimensions[0] ? formatCardValue(row, mobileTable.dimensions[0]) : ''
+            }}</span>
+            <strong>{{ formatCardValue(row, mobileTable.measures[0]) }}</strong>
+            <span class="mobile-ranking-track"
+              ><span :style="{ width: rankWidth(row, mobileTable.measures[0]) }"
+            /></span>
+          </button>
+        </template>
+        <template v-else>
+          <section v-for="(row, index) in mobileTable.rows" :key="index" class="mobile-entity-card">
+            <button
+              type="button"
+              class="mobile-entity-title"
+              @click="cardClick($event, row, mobileTable.dimensions[0])"
+            >
+              {{
+                mobileTable.dimensions
+                  .map(field => field.label + '：' + formatCardValue(row, field))
+                  .join(' · ')
+              }}
+            </button>
+            <div class="mobile-metric-grid">
+              <button
+                v-for="field in mobileTable.measures"
+                :key="field.key"
+                class="mobile-metric-card"
+                type="button"
+                @click="cardClick($event, row, field)"
+              >
+                <strong>{{ formatCardValue(row, field) }}</strong>
+                <span>{{ field.label }}</span>
+              </button>
+            </div>
+          </section>
+        </template>
+      </div>
       <div
+        :class="{ 'mobile-table-s2-hidden': cardMode }"
+        :aria-hidden="cardMode ? true : undefined"
         :id="containerId"
         style="position: relative; height: 100%"
         @mousemove="mouseMove"
@@ -1041,6 +1167,105 @@ const tablePageClass = computed(() => {
     flex: 1;
     width: 100%;
     overflow: hidden;
+    position: relative;
+  }
+}
+
+.mobile-table-s2-hidden {
+  position: absolute !important;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+// Card content stays within the configured chart area; the original chart
+// container remains mounted for resize observation and switching back to S2.
+.mobile-table-cards {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 8px;
+  overscroll-behavior: contain;
+  color: #1f2329;
+  container-type: inline-size;
+  .mobile-metric-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  button {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .mobile-metric-card {
+    min-width: 0;
+    min-height: 68px;
+    border: 1px solid #e7e9ed;
+    border-radius: 8px;
+    background: #fff;
+    padding: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    strong {
+      font-size: 18px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    span {
+      font-size: 12px;
+      color: #646a73;
+      overflow-wrap: anywhere;
+    }
+  }
+  .mobile-entity-card {
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #e7e9ed;
+  }
+  .mobile-entity-title {
+    display: block;
+    width: 100%;
+    margin-bottom: 8px;
+    border: 0;
+    background: transparent;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .mobile-ranking-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 8px;
+    border: 1px solid #e7e9ed;
+    border-radius: 8px;
+    background: white;
+  }
+  .mobile-ranking-title {
+    overflow-wrap: anywhere;
+  }
+  .mobile-ranking-track {
+    grid-column: 2 / -1;
+    height: 4px;
+    background: #edf0f3;
+    border-radius: 2px;
+    > span {
+      display: block;
+      background: #3370ff;
+      height: 100%;
+      border-radius: inherit;
+    }
+  }
+}
+@container (max-width: 339px) {
+  .mobile-table-cards .mobile-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

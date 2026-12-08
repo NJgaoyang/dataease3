@@ -147,6 +147,20 @@ test('草稿须结构完整且属于同一资源和产品类型', () => {
 
 // 执行生产保存函数，延迟名称校验及写响应，而非测试复制的保存实现。
 const saveSource = fs.readFileSync('src/utils/canvasUtils.ts', 'utf8')
+const loadHelper = (file, dependencies = {}) => {
+  const exports = {}
+  vm.runInNewContext(transpile(fs.readFileSync(file, 'utf8')), {
+    exports,
+    require: name => dependencies[name] || {},
+  })
+  return exports
+}
+const componentTree = loadHelper('src/utils/canvasComponentTree.ts')
+const { saveWithConflict } = loadHelper('src/utils/canvasSaveConflict.ts')
+const findAllViewsSource = saveSource.slice(saveSource.indexOf('export function findAllViewsId'), saveSource.indexOf('export function markTreeFolder'))
+const findAllViewsContext = { exports: {}, ...componentTree }
+vm.runInNewContext(transpile(findAllViewsSource), findAllViewsContext)
+
 const saveFunctions = saveSource.slice(
   saveSource.indexOf('export function checkCanvasChangePre'),
   saveSource.indexOf('\nconst httpUrlReg')
@@ -164,6 +178,10 @@ const saveFixture = (opt, id) => {
     cloneDeep,
     captureCanvasSave,
     failCanvasEditSession,
+    ...componentTree,
+    ...findAllViewsContext.exports,
+    saveWithConflict,
+    checkCanvasRevision: contentId => ({ checkHistory: true, expectedContentId: contentId ?? null }),
     dvMainStore: f.owner,
     curDvInfo: {
       get value() {
@@ -195,6 +213,7 @@ const saveFixture = (opt, id) => {
       return wait.promise
     },
     snapshotStore: {
+      clearCanvasDraft: async () => undefined,
       resetStyleChangeTimes: () => resets.push(1),
       resetSnapshot() {
         return undefined
@@ -215,6 +234,7 @@ const saveFixture = (opt, id) => {
       return wait.promise
     }
   }
+  f.owner.confirmLinkageChanges = () => undefined
   f.owner.removeGroupArea = () => undefined
   f.owner.setDataPrepareState = () => undefined
   f.owner.updateDvInfoCall = (status, newId, contentId) => {
@@ -346,6 +366,17 @@ for (const [file, type, key] of [
       exports: {},
       editorSession: f.session,
       editorLocation: () => f.location,
+      captureAuthScope: () => () => true,
+      watchEditorAccess: () => () => undefined,
+      check() {},
+      getCanvasDraft: async () => undefined,
+      checkCanvasChange: async () => ({ data: 'Success' }),
+      loadFinish: { value: false },
+      mobileConfig: { value: false },
+      editorAccessRevoked: false,
+      editorInitialization: 0,
+      stopEditorPermissionWatch: undefined,
+      pendingCanvasDraft: undefined,
       canvasQuery: {
         invalidate() {
           return undefined
@@ -356,6 +387,7 @@ for (const [file, type, key] of [
       dataInitState: { value: true },
       templateLoadError: { value: false },
       snapshotStore: {
+        clearCanvasDraft: async () => undefined,
         initSnapShot() {
           return undefined
         },
@@ -452,7 +484,7 @@ for (const [file, type, key] of [
       f.doc = { id: null, type, name: 'new' }
     }
     vm.runInNewContext(
-      transpile(extract(file, ['initializeEditor', 'initLocalCanvasData', 'doUseCache'])) +
+      transpile(extract(file, ['isCurrentDraftResource', 'prepareCanvasDraft', 'revokeEditorAccess', 'initializeEditor', 'initLocalCanvasData', 'doUseCache'])) +
         ';this.initialize = initializeEditor;this.restore = doUseCache;',
       c
     )
@@ -518,17 +550,29 @@ for (const [file, type, key] of [
   })
   test(type + ': 草稿恢复校验归属，旧弹窗确认不能操作新资源', async () => {
     const x = entryFixture()
-    x.c.state.resourceId = 'a'
-    x.c.wsCache.get = () => ({ dvInfo: { id: 'wrong', type } })
-    x.c.restore(true, 'a')
+    x.c.getCanvasDraft = async () => ({ dvInfo: { id: 'wrong', type } })
+    const first = x.c.initialize()
     await flush()
     assert.equal(x.f.capture(), undefined)
     assert.equal(x.loads.length, 1)
     x.loads[0].resolve()
+    await first
+    // A valid draft for B is awaiting confirmation. An old A confirmation must not restore it.
     x.f.location = { id: 'b', type }
-    x.c.state.resourceId = 'b'
-    x.c.restore(true, 'a')
+    x.route.query[key] = 'b'
+    x.c.getCanvasDraft = async () => ({
+      dvInfo: { id: 'b', type, contentId: 'version' },
+      componentData: [], canvasStyleData: {}, canvasViewInfo: {},
+      cacheViewIdInfo: { snapshotCacheViewCalc: [], snapshotCacheViewRender: [] }
+    })
+    await x.c.initialize()
+    await x.c.restore(true, 'a')
+    assert.equal(x.f.doc.id, 'a')
+    assert.equal(x.f.capture(), undefined)
     assert.equal(x.loads.length, 1)
+    await x.c.restore(true, 'b')
+    assert.equal(x.f.doc.id, 'b')
+    assert.equal(x.f.capture().isCurrent(), true)
   })
 }
 
@@ -571,6 +615,8 @@ for (const [file, type, key] of [
           c.invalidations++
         }
       },
+      editorInitialization: 0,
+      stopEditorPermissionWatch: undefined,
       invalidations: 0,
       reloads: 0,
       initializeEditor: () => {
@@ -621,7 +667,7 @@ for (const file of [
       failCanvasEditSession,
       dvMainStore: x.f.owner,
       dvInfo: x.c.curDvInfo,
-      canvasSaveWithParams: x.c.save,
+      canvasSave: callback => x.c.save(null, callback),
       styleChangeTimes: { value: 1 },
       permissionStore: { getCurrentPath: '/editor' },
       queryList: { value: [] },
@@ -652,7 +698,7 @@ for (const file of [
       resourceAppOpt: { value: { close: () => undefined } },
       resourceAppOptShow: { value: false },
       useEmitt: () => ({ emitter: { emit: () => undefined } }),
-      publishStatusChange: async () => published++,
+      changeCanvasPublishStatus: async () => published++,
       ElMessage: { success: text => messages.push(text), error: text => messages.push(text) },
       t: x => x,
       console: {
@@ -679,7 +725,7 @@ for (const file of [
   }
   test(file + ': 路由等待期间切换后不发布，loading 必须释放', async () => {
     const f = toolbarFixture()
-    const saving = f.c.save({ withPublish: true, status: 1 })
+    const saving = f.c.save(true)
     await flush()
     assert.equal(f.shown(), 1)
     f.x.names[0].resolve()
@@ -696,7 +742,7 @@ for (const file of [
   })
   test(file + ': 名称校验失败时结束 loading，不能发布', async () => {
     const f = toolbarFixture()
-    const saving = f.c.save({ withPublish: true, status: 1 })
+    const saving = f.c.save(true)
     await flush()
     f.x.names[0].reject(new Error('duplicate'))
     await saving
@@ -710,7 +756,7 @@ for (const file of [
       async () => {
         const f = toolbarFixture()
         f.c.appData.value = { dataset: 'synthetic' }
-        const saving = f.c.save({ withPublish, status: 1 })
+        const saving = f.c.save(withPublish)
         await flush()
         f.x.names[0].resolve()
         await flush()
@@ -724,7 +770,7 @@ for (const file of [
         assert.deepEqual(f.messages, ['visualization.saved_reload_failed'])
         assert.equal(f.hidden(), withPublish ? 1 : 0)
         assert.equal(f.x.f.capture(), undefined)
-        await f.c.save({ withPublish, status: 1 })
+        await f.c.save(withPublish)
         assert.equal(f.x.writes.length, 1)
         // 重新打开已保存资源可恢复编辑，不重复创建应用。
         f.x.f.session.begin().ready()
@@ -735,7 +781,7 @@ for (const file of [
   test(file + ': 应用重载成功后继续发布并释放 loading', async () => {
     const f = toolbarFixture()
     f.c.appData.value = { dataset: 'synthetic' }
-    const saving = f.c.save({ withPublish: true, status: 1 })
+    const saving = f.c.save(true)
     await flush()
     f.x.names[0].resolve()
     await flush()
@@ -752,7 +798,7 @@ for (const file of [
   test(file + ': 切换后旧应用重载失败不使新会话失效或显示提示', async () => {
     const f = toolbarFixture()
     f.c.appData.value = { dataset: 'synthetic' }
-    const saving = f.c.save({ withPublish: true, status: 1 })
+    const saving = f.c.save(true)
     await flush()
     f.x.names[0].resolve()
     await flush()

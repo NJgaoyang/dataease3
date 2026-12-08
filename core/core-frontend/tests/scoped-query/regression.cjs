@@ -298,6 +298,7 @@ function chartHarness(file, scope) {
     },
     chartRenderVersion: 0,
     chartData: { value: 'initial' },
+    mobileTable: { value: null },
     isError: { value: false },
     errMsg: { value: '' },
     dynamicAreaId: { value: '' },

@@ -53,6 +53,7 @@ import { Base64 } from 'js-base64'
 import CanvasCacheDialog from '@/components/visualization/CanvasCacheDialog.vue'
 import { deepCopy } from '@/utils/utils'
 import { getCanvasDraft } from '@/utils/canvasDraftCache'
+import { isCanvasDraft } from '@/utils/canvasEditSession'
 import DvPreview from '@/views/data-visualization/DvPreview.vue'
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
@@ -112,7 +113,6 @@ const dvLayout = ref(null)
 const canvasCenterRef = ref(null)
 const mainHeight = ref(300)
 const templateLoadError = ref(false)
-let createType = null
 let isDragging = false // 标记是否在拖动
 let startX, startY, scrollLeft, scrollTop
 const state = reactive({
@@ -330,9 +330,14 @@ let pendingCanvasDraft:
 const isCurrentDraftResource = resourceId =>
   loadFinish.value && !editorAccessRevoked && String(state.resourceId) === String(resourceId)
 
-const prepareCanvasDraft = async resourceId => {
+const prepareCanvasDraft = async (resourceId, stillCurrent = () => true) => {
   const draft = await getCanvasDraft(resourceId)
-  if (!isCurrentDraftResource(resourceId) || !draft) return
+  if (
+    !stillCurrent() ||
+    !isCurrentDraftResource(resourceId) ||
+    !isCanvasDraft(draft, resourceId, 'dataV')
+  )
+    return
   let draftOutdated = !draft.dvInfo?.contentId
   if (state.opt !== 'copy' && !draftOutdated) {
     const response = await checkCanvasChange({
@@ -340,7 +345,7 @@ const prepareCanvasDraft = async resourceId => {
       contentId: draft.dvInfo.contentId,
       type: 'dataV'
     })
-    if (!isCurrentDraftResource(resourceId)) return
+    if (!stillCurrent() || !isCurrentDraftResource(resourceId)) return
     if (response?.data !== 'Success' && response?.data !== 'Repeat') return
     draftOutdated = response.data === 'Repeat'
   }
@@ -348,9 +353,14 @@ const prepareCanvasDraft = async resourceId => {
   return { canvasType: 'dataV', resourceId, draftOutdated }
 }
 
-const doUseCache = async flag => {
+const doUseCache = async (flag, resourceId) => {
   const pending = pendingCanvasDraft
-  if (!pending || !isCurrentDraftResource(pending.resourceId)) return
+  if (
+    !pending ||
+    String(resourceId) !== String(pending.resourceId) ||
+    !isCurrentDraftResource(pending.resourceId)
+  )
+    return
   pendingCanvasDraft = undefined
   const load = editorSession.begin()
   if (flag && pending.data) {
@@ -359,16 +369,18 @@ const doUseCache = async flag => {
     if (!load.ready()) return
     state.canvasInitStatus = true
     nextTick(() => {
+      if (!load.isCurrent()) return
       dvMainStore.setDataPrepareState(true)
       snapshotStore.recordSnapshotCache('renderChart')
       setTimeout(() => {
+        if (!load.isCurrent()) return
         // 使用缓存时，初始化的保存按钮为激活状态
         snapshotStore.recordSnapshotCache('renderChart')
       }, 2000)
     })
   } else {
     await snapshotStore.clearCanvasDraft(pending.resourceId)
-    if (!isCurrentDraftResource(pending.resourceId)) return
+    if (!load.isCurrent() || !isCurrentDraftResource(pending.resourceId)) return
     await initLocalCanvasData(() => {
       // do init
     })
@@ -403,10 +415,12 @@ const initLocalCanvasData = async (callback?: () => void, awaitRelations = false
         }
         // afterInit
         nextTick(() => {
+          if (!load.isCurrent()) return
           dvMainStore.setDataPrepareState(true)
           snapshotStore.recordSnapshotCache('renderChart')
           if (dvInfo.value && opt === 'copy') {
             setTimeout(() => {
+              if (!load.isCurrent()) return
               snapshotStore.recordSnapshotCache('renderChart')
             }, 1500)
           }
@@ -416,7 +430,7 @@ const initLocalCanvasData = async (callback?: () => void, awaitRelations = false
       }
     )
   } catch (error) {
-    if (!queryRequest.isCurrent()) return
+    if (!queryRequest.isCurrent() || !load.isCurrent()) return
     load.fail()
     revokeEditorAccess()
     console.error(error)
@@ -446,17 +460,17 @@ watch(
     }
   }
 )
-const checkPer = async (resourceId, opt) => {
+const checkPer = async (resourceId, opt, targetCurrent = () => true) => {
   if (!resourceId) return opt === 'create'
   const isCurrent = captureAuthScope()
   try {
     if (opt === 'copy') {
       // Private copy ownership is verified on the server.
       const response = await findCopyResource(resourceId, 'dataV')
-      return isCurrent() && !editorAccessRevoked && !!response.data
+      return targetCurrent() && isCurrent() && !editorAccessRevoked && !!response.data
     }
     const access = await probeEditorAccess(String(resourceId))
-    if (!isCurrent() || editorAccessRevoked) return false
+    if (!targetCurrent() || !isCurrent() || editorAccessRevoked) return false
     if (access === 'denied') return check({}, resourceId, 7)
     if (access === 'unavailable') ElMessage.error('暂时无法验证编辑权限，请重新打开数据大屏。')
     return access === 'allowed'
@@ -509,28 +523,37 @@ const newWindowFromDiv = ref(false)
 let p = null
 const xpackReadyPromise = new Promise(r => (p = r))
 const XpackLoaded = () => p(true)
-onMounted(async () => {
-  dvMainStore.setCurComponent({ component: null, index: null })
+let editorMounted = false
+let editorInitialization = 0
+const initializeEditor = async () => {
+  const initialization = ++editorInitialization
+  const auth = captureAuthScope()
+  const location = editorLocation()
+  const stillCurrent = () =>
+    initialization === editorInitialization &&
+    auth() &&
+    JSON.stringify(editorLocation()) === JSON.stringify(location)
+  editorSession.fail()
+  canvasQuery.invalidate()
+  stopEditorPermissionWatch?.()
+  pendingCanvasDraft = undefined
+  canvasCacheOutRef.value?.close?.()
+  loadFinish.value = false
+  editorAccessRevoked = false
+  templateLoadError.value = false
   snapshotStore.initSnapShot()
-  if (window.location.hash.includes('#/dvCanvas')) {
-    newWindowFromDiv.value = true
-  }
-  if (appStore.getXpackValid) {
-    await xpackReadyPromise
-  }
-  window.addEventListener('blur', releaseAttachKey)
-  window.addEventListener('message', winMsgHandle)
+  state.canvasInitStatus = false
   const dvId = embeddedStore.dvId || router.currentRoute.value.query.dvId
   const pid = embeddedStore.pid || router.currentRoute.value.query.pid
   const templateParams =
     embeddedStore.templateParams || router.currentRoute.value.query.templateParams
-  createType = embeddedStore.createType || router.currentRoute.value.query.createType
+  const createType = embeddedStore.createType || router.currentRoute.value.query.createType
   const opt = embeddedStore.opt || router.currentRoute.value.query.opt
   state.resourceId = dvId
   state.sourcePid = pid
   state.opt = opt
-  const checkResult = await checkPer(dvId, opt)
-  if (!checkResult || editorAccessRevoked) {
+  const checkResult = await checkPer(dvId, opt, stillCurrent)
+  if (!checkResult || !stillCurrent() || editorAccessRevoked) {
     return
   }
   loadFinish.value = true
@@ -546,18 +569,18 @@ onMounted(async () => {
     }
   )
   await nextTick()
-  if (editorAccessRevoked) return
+  if (!stillCurrent() || editorAccessRevoked) return
   initDataset()
   if (dvId) {
     state.canvasInitStatus = false
     let draftInfo
     try {
-      draftInfo = await prepareCanvasDraft(dvId)
+      draftInfo = await prepareCanvasDraft(dvId, stillCurrent)
     } catch (error) {
       // 校验失败时保留本地草稿，先加载服务器版本，避免未经确认恢复旧内容。
       console.error(error)
     }
-    if (!isCurrentDraftResource(dvId)) return
+    if (!stillCurrent() || !isCurrentDraftResource(dvId)) return
     if (draftInfo) {
       canvasCacheOutRef.value?.dialogInit(draftInfo)
     } else {
@@ -577,6 +600,7 @@ onMounted(async () => {
     } catch (e) {
       console.error('can not find watermark info')
     }
+    if (!stillCurrent() || !load.isCurrent()) return
     let deTemplateData
     let preName
     if (createType === 'template') {
@@ -584,18 +608,26 @@ onMounted(async () => {
         const templateParamsApply = JSON.parse(
           Base64.decode(decodeURIComponent(templateParams + ''))
         )
-        await decompressionPre(templateParamsApply, result => {
-          deTemplateData = result
-          preName = deTemplateData.baseInfo?.preName
-        })
+        await decompressionPre(
+          templateParamsApply,
+          result => {
+            deTemplateData = result
+            preName = deTemplateData.baseInfo?.preName
+          },
+          () => stillCurrent() && load.isCurrent()
+        )
       } catch {
-        templateLoadError.value = true
+        if (stillCurrent() && load.isCurrent()) {
+          load.fail()
+          templateLoadError.value = true
+        }
         return
       }
     }
+    if (!stillCurrent() || !load.isCurrent()) return
     dvMainStore.createInit('dataV', null, pid, watermarkBaseInfo, preName)
-    nextTick(() => {
-      if (!load.ready()) return
+    await nextTick(() => {
+      if (!stillCurrent() || !load.ready()) return
       state.canvasInitStatus = true
       dvMainStore.setDataPrepareState(true)
       snapshotStore.recordSnapshotCache('renderChart')
@@ -608,6 +640,7 @@ onMounted(async () => {
         dvInfo.value.materialBundle = deTemplateData.materialBundle
         dvInfo.value.materialSourceTemplateId = deTemplateData.materialSourceTemplateId
         setTimeout(() => {
+          if (!load.isCurrent()) return
           snapshotStore.recordSnapshotCache('template')
         }, 1500)
       }
@@ -619,17 +652,52 @@ onMounted(async () => {
     let url = '#/screen/index'
     window.open(url, '_self')
   }
-  if (editorAccessRevoked) return
+  if (!stillCurrent() || editorAccessRevoked) return
   initScroll()
+}
+
+onMounted(async () => {
+  dvMainStore.setCurComponent({ component: null, index: null })
+  snapshotStore.initSnapShot()
+  if (window.location.hash.includes('#/dvCanvas')) {
+    newWindowFromDiv.value = true
+  }
+  if (appStore.getXpackValid) {
+    await xpackReadyPromise
+    if (editorAccessRevoked) return
+  }
+  window.addEventListener('blur', releaseAttachKey)
+  window.addEventListener('message', winMsgHandle)
   useEmitt({
     name: 'initScroll',
     callback: function () {
       initScroll()
     }
   })
+  editorMounted = true
+  await initializeEditor()
 })
 
+watch(
+  editorLocation,
+  (location, previous) => {
+    if (!editorMounted || JSON.stringify(location) === JSON.stringify(previous)) return
+    if (!location.type) {
+      editorInitialization++
+      canvasQuery.invalidate()
+      editorSession.fail()
+      stopEditorPermissionWatch?.()
+      return
+    }
+    if (editorSession.capture()?.isCurrent()) return
+    void initializeEditor()
+  },
+  { flush: 'sync' }
+)
+
 onUnmounted(() => {
+  editorMounted = false
+  editorInitialization++
   revokeEditorAccess()
   if (window.onkeydown === guardedEditorKeydown) window.onkeydown = previousKeydown
   stopEditorPermissionWatch?.()
@@ -852,6 +920,7 @@ eventBus.on('tabSort', tabSort)
   ></NewWindowHandler>
   <ThresholdDialog v-if="loadFinish && appStore.getXpackValid"></ThresholdDialog>
   <canvas-cache-dialog
+    :key="String(state.resourceId)"
     v-if="loadFinish"
     ref="canvasCacheOutRef"
     @doUseCache="doUseCache"
