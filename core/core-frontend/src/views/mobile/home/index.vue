@@ -17,7 +17,10 @@ const router = useRouter()
 const appearance = useAppearanceStoreWithOut()
 const user = useUserStoreWithOut()
 const { wsCache } = useCache()
-const brand = computed(() => appearance.getName || 'DataEase')
+const brand = computed(() => {
+  const name = appearance.getName?.trim()
+  return name && name !== 'DataEase' ? name : '宜租了BI'
+})
 const reports = ref<MobileDashboard[]>([])
 const loading = ref(true)
 const error = ref('')

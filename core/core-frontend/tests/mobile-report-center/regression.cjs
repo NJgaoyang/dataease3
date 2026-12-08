@@ -79,6 +79,16 @@ test('mobile homepage mounts the responsive grid and loads only metadata', () =>
   }
   assert.match(home,/max-width: 1200px/)
   assert.match(home,/appearance\.getName/)
+  const brandSource = home.slice(home.indexOf('const brand = computed('), home.indexOf('const reports = ref'))
+  const appearance = { getName: '' }
+  const context = { appearance, computed: fn => fn }
+  vm.runInNewContext(brandSource + '\nthis.brand = brand', context)
+  for (const name of ['', 'DataEase', '  DataEase  ']) {
+    appearance.getName = name
+    assert.equal(context.brand(), '宜租了BI')
+  }
+  appearance.getName = '自定义名称'
+  assert.equal(context.brand(), '自定义名称')
   assert.match(home,/flex: 0 0 48px/)
   assert.match(home,/listMobileDashboards\(\)/)
   assert.doesNotMatch(home,/search|van-tabs|shortcutOption|share\/query|interactiveStore|数据分析平台|仪表板列表|共.*个/)
