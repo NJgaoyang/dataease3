@@ -1,4 +1,5 @@
 import { useCache } from '@/hooks/web/useCache'
+import { getPolicyService } from './policyService'
 
 // Shared by mounted built-in chart runtimes, not by persisted draft data.
 const listeners = new Set<() => void>()
@@ -244,7 +245,7 @@ const poll = async () => {
   let retryRotatedSession = false
   pendingGeneration = started
   try {
-    const { service } = await import('./service')
+    const service = await getPolicyService()
     if (started !== generation || !listeners.size || blocked) return
     const ids = [...datasets.keys()]
     const scoped = !unscoped && ids.length > 0 && ids.length <= 256

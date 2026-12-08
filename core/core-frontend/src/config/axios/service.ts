@@ -1,5 +1,6 @@
 import { embeddedErrorMessage } from './embeddedError'
 import { observePolicyRevision, policyRuntimeBlocked } from './policyRuntime'
+import { registerPolicyService } from './policyService'
 import axios, {
   AxiosInstance,
   AxiosRequestHeaders,
@@ -647,5 +648,7 @@ const executeVersionHandler = (response: AxiosResponse) => {
     showMsg(useI18n().t('common.system_upgrade_tips'), '-sys-upgrade-')
   }
 }
+
+registerPolicyService(service)
 
 export { service, cancelMap, cancelRequestBatch, cancelAllRequest }

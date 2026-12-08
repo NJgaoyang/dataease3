@@ -1500,7 +1500,6 @@ export default {
     search_one: '查找到一個使用者',
     search_no: '暫無結果，使用者可能不存在！ ',
     system_role: '系統內建角色',
-    custom_role: '自訂角色',
     system: '系統',
     user_search_placeholder: '搜尋名稱、帳號',
     manager: '管理員',

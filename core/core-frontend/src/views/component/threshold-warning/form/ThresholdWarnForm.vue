@@ -290,7 +290,7 @@ import {
   larksuiteGroupOptionApi,
 } from "../../../menu/system/report/api";
 import { ElMessage } from "element-plus-secondary";
-import { contentTemplate, quotaTemplate } from "./FormPage";
+import { renderContentTemplate, renderQuotaTemplate } from "./FormPage";
 import { thresholdPreviewApi, webhookOptionsApi } from "../api";
 import ReciSelect from "../../reci-select/index.vue";
 
@@ -597,13 +597,11 @@ const setDefaultContent = (thresholdRules?: string) => {
 
   if (matchFieldList.length && !formState.value.msgType) {
     const quota = matchFieldList
-      .map((row) => {
-        const tempText = eval(quotaTemplate);
-        return tempText;
-      })
+      .filter(Boolean)
+      .map((row) => renderQuotaTemplate(row))
       .join(" , ");
     if (quota?.length) {
-      formState.value.msgContent = eval(contentTemplate);
+      formState.value.msgContent = renderContentTemplate(quota, t);
     }
   }
   refreshView();

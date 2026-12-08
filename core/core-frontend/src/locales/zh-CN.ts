@@ -1514,7 +1514,6 @@ export default {
     search_one: '查找到一个用户',
     search_no: '暂无结果，用户可能不存在！',
     system_role: '系统内置角色',
-    custom_role: '自定义角色',
     system: '系统',
     user_search_placeholder: '搜索姓名、账号',
     manager: '管理员',

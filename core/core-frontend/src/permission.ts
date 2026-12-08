@@ -18,6 +18,7 @@ import { useLoading } from '@/hooks/web/useLoading'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
+import { getPolicyService } from '@/config/axios/policyService'
 const { wsCache } = useCache()
 const permissionStore = usePermissionStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
@@ -59,7 +60,7 @@ const invalidatePermissions = () => {
 }
 
 const readPermissionRevision = async () => {
-  const { service } = await import('@/config/axios/service')
+  const service = await getPolicyService()
   const result = await service<{ data: { broad: string } }, { data: { broad: string } }>({
     url: '/community/query-policy/scoped-revision',
     method: 'post',

@@ -93,8 +93,8 @@ export const authenticatedImageUrl = (url: string): string => {
     if (!/^[1-9][0-9]{0,18}$/.test(id)) return ''
     initialize()
     return resourceImage(imageScope(), url, async signal => {
-      const { fetchMaterial, materialContext } = await import('@/api/material')
-      return fetchMaterial(id, materialContext(), signal)
+      const { loadMaterialImage } = await import('./resourceImageTransport')
+      return loadMaterialImage(id, signal)
     })
   }
   if (!url?.startsWith('/static-resource/')) return url
@@ -105,8 +105,8 @@ export const authenticatedImageUrl = (url: string): string => {
   const path = '/static-resource/' + encodeURIComponent(file)
   return resourceImage(imageScope(), path, async signal => {
     // Avoid the existing axios -> stores -> router -> image utilities initialization cycle.
-    const { fetchResourceImage } = await import('@/api/staticResource')
-    return fetchResourceImage(path, signal)
+    const { loadStaticImage } = await import('./resourceImageTransport')
+    return loadStaticImage(path, signal)
   })
 }
 
