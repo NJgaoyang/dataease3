@@ -1,16 +1,14 @@
 package io.dataease.share.manage;
 
-import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
-import io.dataease.permission.util.V3UserUtil;
 import io.dataease.result.ResultCode;
 import io.dataease.share.dao.auto.entity.XpackShare;
-import io.dataease.utils.CommonBeanFactory;
+import io.dataease.share.util.LinkTokenUtil;
 import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
@@ -43,8 +41,14 @@ public class ShareAuthorizationManage {
 
     /** Recheck the stored creator, without changing the caller's authentication context. */
     public Long requireValidShare(XpackShare share) {
-        if (share == null || share.getCreator() == null
-                || (share.getExp() != null && share.getExp() > 0 && share.getExp() <= System.currentTimeMillis())) deny();
+        if (share == null || LinkTokenUtil.isExpired(share.getExp(), System.currentTimeMillis())) deny();
+        return requireShareScope(share);
+    }
+
+    /** Scope-only check for redacted expired challenges and owner management views.
+     * This method must not authorize token generation or any resource data. */
+    Long requireShareScope(XpackShare share) {
+        if (share == null || share.getCreator() == null) deny();
         requirePublicCreator(share.getCreator());
         DataVisualizationInfo resource = resource(share.getResourceId());
         int type = "dashboard".equals(resource.getType()) ? 1 : 2;

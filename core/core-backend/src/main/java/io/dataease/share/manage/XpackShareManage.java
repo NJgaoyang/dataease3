@@ -214,6 +214,9 @@ public class XpackShareManage {
 
     @Transactional
     public void editExp(Long resourceId, Long exp) {
+        if (exp != null && exp < 0) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
         dataPolicyRevision.bump();
         shareAuthorizationManage.requireManage(resourceId);
         XpackShare originData = queryByResource(resourceId);
@@ -355,7 +358,7 @@ public class XpackShareManage {
         XpackShare xpackShare = xpackShareRepository.findOne(xpackShareSpec).orElse(null);
         if (ObjectUtils.isEmpty(xpackShare))
             return null;
-        shareAuthorizationManage.requireValidShare(xpackShare);
+        shareAuthorizationManage.requireShareScope(xpackShare);
         if (!peRequireValid(sharedBase, xpackShare)) {
             XpackShareProxyVO vo = new XpackShareProxyVO();
             vo.setPeRequireValid(false);
@@ -365,11 +368,19 @@ public class XpackShareManage {
         Integer type = xpackShare.getType();
         String typeText = (ObjectUtils.isNotEmpty(type) && type == 1) ? "dashboard" : "dataV";
         boolean linkExp = linkExp(xpackShare);
+        if (linkExp) {
+            // Return only an expiry challenge. Do not inspect passwords, consume
+            // first-access tickets or issue tokens for expired links.
+            return new XpackShareProxyVO(null, null, true, false, null, inIframeError,
+                    false, true, new TicketValidVO());
+        }
         boolean pwdValid = pwdValid(xpackShare, request.getCiphertext());
         TicketValidVO validVO = shareTicketManage.validateTicket(request.getTicket(), xpackShare, !linkExp && pwdValid);
 
         boolean authorized = !linkExp && pwdValid && validVO.isTicketValid() && !validVO.isTicketExp();
         if (authorized) {
+            // Expiry can pass while the password or Ticket is being checked.
+            shareAuthorizationManage.requireValidShare(xpackShare);
             generateLinkToken(xpackShare, request.getTicket());
         } else {
             // Challenge responses must not disclose resource/owner identifiers or Ticket arguments.
@@ -382,8 +393,7 @@ public class XpackShareManage {
     }
 
     private boolean linkExp(XpackShare xpackShare) {
-        if (ObjectUtils.isEmpty(xpackShare.getExp()) || xpackShare.getExp().equals(0L)) return false;
-        return System.currentTimeMillis() >= xpackShare.getExp();
+        return LinkTokenUtil.isExpired(xpackShare.getExp(), System.currentTimeMillis());
     }
 
     private boolean pwdValid(XpackShare xpackShare, String ciphertext) {
@@ -453,7 +463,7 @@ public class XpackShareManage {
         if (ObjectUtils.isEmpty(xpackShare)) {
             return new XpackShareSubVO(false, null, false, false);
         }
-        try{shareAuthorizationManage.requireValidShare(xpackShare);}
+        try{shareAuthorizationManage.requireShareScope(xpackShare);}
         catch(DEException e){return new XpackShareSubVO(false,null,false,false);}
         boolean expired = linkExp(xpackShare);
         boolean pwdRequired = StringUtils.isNotBlank(xpackShare.getPwd());
