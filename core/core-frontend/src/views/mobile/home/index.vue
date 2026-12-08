@@ -6,11 +6,7 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { useCache } from '@/hooks/web/useCache'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { listMobileDashboards, type MobileDashboard } from '@/api/mobile/report'
-import {
-  isMiniProgramView,
-  openMiniProgramDashboard,
-  showMiniProgramExpired
-} from '@/utils/miniProgramNavigation'
+import { openMiniProgramDashboard, showMiniProgramExpired } from '@/utils/miniProgramNavigation'
 import ReportCard from '../components/ReportCard.vue'
 
 const router = useRouter()
@@ -82,14 +78,19 @@ const open = async (report: MobileDashboard) => {
   opening.value = true
   error.value = ''
   sessionStorage.setItem(positionKey(), String(scrollArea.value?.scrollTop || 0))
+  const scope = lastScope
+  let checkingNative = true
   try {
-    if (isMiniProgramView()) {
-      await openMiniProgramDashboard(report.id)
-    } else {
+    const opened = await openMiniProgramDashboard(report.id)
+    checkingNative = false
+    if (!opened && scope?.()) {
       await router.push({ path: '/panel/mobile', query: { dvId: report.id } })
     }
   } catch {
-    error.value = '无法打开仪表板，请重试'
+    if (scope?.())
+      error.value = checkingNative
+        ? '小程序预览跳转失败，请检查微信环境或预览页配置'
+        : '无法打开仪表板，请重试'
   } finally {
     opening.value = false
   }

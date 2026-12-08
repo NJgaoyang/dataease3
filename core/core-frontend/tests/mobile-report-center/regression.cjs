@@ -37,7 +37,7 @@ test('native navigation passes only a string dashboard ID, with configurable reg
   const b = bridge()
   b.configureMiniProgramView('/index?miniProgram=1&miniProgramPreviewPath=%2Fpages%2Freport%2Fview')
   assert.equal(b.isMiniProgramView(),true)
-  await b.openMiniProgramDashboard('7534457799065997312')
+  assert.equal(await b.openMiniProgramDashboard('7534457799065997312'), true)
   assert.deepEqual(b.urls,['/pages/report/view?dvId=7534457799065997312'])
   assert.throws(()=>b.miniProgramPreviewUrl('https://evil.invalid','7'))
   assert.throws(()=>b.miniProgramPreviewUrl('/pages/bi/preview','7&token=abc'))
@@ -51,8 +51,32 @@ test('native navigation failure is explicit; ordinary browser does not enter nat
   const ordinary=bridge(false)
   ordinary.configureMiniProgramView('/index')
   assert.equal(ordinary.isMiniProgramView(),false)
-  await assert.rejects(ordinary.openMiniProgramDashboard('7'))
+  assert.equal(await ordinary.openMiniProgramDashboard('7'), false)
   assert.deepEqual(ordinary.urls,[])
+})
+test('signed mini program presentation does not require native navigation in a browser', async () => {
+  const b = bridge(false)
+  b.configureMiniProgramView('/index?miniProgram=1')
+  assert.equal(b.isMiniProgramView(), true)
+  assert.equal(await b.openMiniProgramDashboard('7'), false)
+  // No SDK or document exists in this VM: a plain browser must return before loading it.
+  delete b.window.wx
+  assert.equal(await b.openMiniProgramDashboard('7'), false)
+  assert.deepEqual(b.urls, [])
+})
+test('an existing bridge can confirm native navigation even without UA or environment hints', async () => {
+  const b = bridge()
+  b.window.__wxjs_environment = 'browser'
+  b.configureMiniProgramView('/index?miniProgram=1')
+  assert.equal(b.isMiniProgramEnvironment(), false)
+  assert.equal(await b.openMiniProgramDashboard('7'), true)
+  assert.deepEqual(b.urls, ['/pages/bi/preview?dvId=7'])
+})
+test('a detected native environment never silently falls back when getEnv disagrees', async () => {
+  const b = bridge(false)
+  b.window.__wxjs_environment = 'miniprogram'
+  await assert.rejects(b.openMiniProgramDashboard('7'), /Not a mini program/)
+  assert.deepEqual(b.urls, [])
 })
 test('session expiration is native-friendly on mobile and does not change desktop or share routes', () => {
   const mini=bridge()
@@ -98,7 +122,9 @@ test('mobile homepage mounts the responsive grid and loads only metadata', () =>
   assert.match(home,/captureAuthScope/)
   assert.match(home,/de-permission-invalidated/)
   assert.match(home,/positionKey/)
-  assert.match(home,/openMiniProgramDashboard\(report.id\)/)
+  assert.match(home,/const opened = await openMiniProgramDashboard\(report.id\)/)
+  assert.match(home,/if \(!opened && scope\?\.\(\)\)/)
+  assert.doesNotMatch(home,/if \(isMiniProgramView\(\)\)/)
   assert.match(home,/path: '\/panel\/mobile'/)
 })
 test('preview checks published dashboard first and retains original canvas, no secondary navigation', () => {

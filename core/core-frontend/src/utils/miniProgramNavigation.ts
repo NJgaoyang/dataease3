@@ -86,23 +86,29 @@ const loadMiniProgramApi = (): Promise<MiniProgramApi> => {
 }
 
 // Never pass JWTs, tickets or the external application's secret to the native page.
-export const openMiniProgramDashboard = async (id: string): Promise<void> => {
+export const openMiniProgramDashboard = async (id: string): Promise<boolean> => {
+  // The signed presentation flag is not proof of a native WeChat environment.
+  // In an ordinary browser do not load the SDK or attempt native navigation.
+  const environment = isMiniProgramEnvironment()
+  const existing = miniWindow().wx?.miniProgram
+  if (!environment && !(existing?.getEnv && existing?.navigateTo)) return false
   const api = await loadMiniProgramApi()
   const url = miniProgramPreviewUrl(sessionStorage.getItem(pathKey) || defaultPath, id)
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<boolean>((resolve, reject) => {
     let settled = false
-    const finish = (error?: Error) => {
+    const finish = (error?: Error, opened = true) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       if (error) reject(error)
-      else resolve()
+      else resolve(opened)
     }
     const timer = window.setTimeout(() => finish(new Error('WeChat navigation timed out')), 5000)
     api.getEnv(result => {
       if (settled) return
       if (!result.miniprogram) {
-        finish(new Error('Not a mini program'))
+        if (environment) finish(new Error('Not a mini program'))
+        else finish(undefined, false)
         return
       }
       api.navigateTo({
