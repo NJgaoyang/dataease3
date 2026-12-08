@@ -248,7 +248,8 @@ export const createChartBatcher = (options: Options) => {
     // cross a server permission-generation boundary.
     let entry = byKey.get(key)
     if (entry?.dispatched || entry?.done) entry = undefined
-    if (!entry && pending.length >= maxPending) return fallback()
+    if (!entry && pending.length >= maxPending)
+      return Promise.reject(new Error('Chart query queue is full'))
     if (!entry) {
       entry = {
         item: { requestId: options.nextId(), chart },

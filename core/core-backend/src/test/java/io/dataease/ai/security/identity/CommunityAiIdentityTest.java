@@ -41,8 +41,7 @@ class CommunityAiIdentityTest {
         var license = mock(F2CLicManage.class);
         legacy.addBean("license", license);
         access = new AiAccess(legacy.getBeanProvider(InteractiveAuthApi.class),
-                new AiDeploymentMode(legacy.getBeanProvider(F2CLicManage.class),
-                        legacy.getBeanProvider(InteractiveAuthApi.class), beans));
+                new AiDeploymentMode(beans));
         user = new UserEntity(); user.setId(7L); user.setAccount("u"); user.setName("User");
         var session = new UserSessionEntity(); session.setId("sid"); session.setSessionFamily("family");
         when(sessions.findById("sid")).thenReturn(Optional.of(session));
@@ -70,6 +69,13 @@ class CommunityAiIdentityTest {
 
     @AfterEach void clear() {
         EnterpriseIdentityContext.clear(); V3UserUtil.clear(); beans.close();
+    }
+
+    @Test void missingRbacAndHistoricalLicenseStateNeverAuthorizeExecution() {
+        assertThrows(AiErrors.Failure.class, () -> new AiDeploymentMode(null).current());
+        var deployment = new AiDeploymentMode(beans);
+        assertThrows(AiErrors.Failure.class, () -> deployment.inScope(
+                new AiDeploymentMode.State(AiDeploymentMode.Mode.LICENSED, "old"), () -> "denied"));
     }
 
     @Test void authenticatedCommunityModeBindsOrganizationAndSessionFamily() {

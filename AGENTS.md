@@ -33,7 +33,6 @@
 | `sdk/common` | 公共实体、认证基础、缓存、异常、响应、日志、国际化、迁移接口 |
 | `sdk/api/api-base` | 核心业务 API、DTO、请求和响应模型 |
 | `sdk/api/api-permissions` | 权限契约 |
-| `sdk/api/api-sync` | 同步契约 |
 | `sdk/extensions` | 图表、数据源、填报和同步扩展契约 |
 | `installer`、`Dockerfile` | 安装、部署、容器编排和配置模板 |
 | `drivers`、`mapFiles`、`staticResource` | 驱动、地图及静态资源 |

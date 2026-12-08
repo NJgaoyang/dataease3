@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @EnterpriseEndpointAccess
 public class ChartBatchServer {
     static final int MAX_ITEMS = 8;
+    static final int MIN_WORKERS = 2;
+    static final int MAX_WORKERS = 8;
     private final ChartDataApi charts;
     private final QueryPolicyGuard policy;
     private final PermissionManage permissions;
@@ -59,14 +61,14 @@ public class ChartBatchServer {
         this.enabled = enabled;
         this.timeoutSeconds = Math.max(5, Math.min(120, timeoutSeconds));
         AtomicInteger count = new AtomicInteger();
-        this.workers = new ThreadPoolExecutor(8, 8, 30, TimeUnit.SECONDS,
+        this.workers = new ThreadPoolExecutor(MIN_WORKERS, MAX_WORKERS, 30, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(64), task -> {
                     Thread thread = new Thread(task, "chart-batch-" + count.incrementAndGet());
                     thread.setDaemon(true);
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
         workers.allowCoreThreadTimeOut(true);
-        reaper.scheduleWithFixedDelay(this::expireProgressive, 2, 2, TimeUnit.SECONDS);
+        reaper.scheduleWithFixedDelay(this::maintainWorkers, 2, 2, TimeUnit.SECONDS);
     }
 
     public record Item(String requestId, ChartViewDTO chart) {}
@@ -80,11 +82,10 @@ public class ChartBatchServer {
         final long deadline;
         final Map<Future<ItemResult>, Job> jobs = new LinkedHashMap<>();
         final List<ItemResult> ready = new ArrayList<>();
-        final ExecutorCompletionService<ItemResult> completed;
-        ProgressiveBatch(QueryPolicyGuard.Snapshot snapshot, long deadline, Executor executor) {
+        final BlockingQueue<Future<ItemResult>> completed = new LinkedBlockingQueue<>();
+        ProgressiveBatch(QueryPolicyGuard.Snapshot snapshot, long deadline) {
             this.snapshot = snapshot;
             this.deadline = deadline;
-            this.completed = new ExecutorCompletionService<>(executor);
         }
     }
 
@@ -105,7 +106,7 @@ public class ChartBatchServer {
                     .map(item -> failure(item, ErrorCategory.UPSTREAM)).toList(), true);
         }
         String id = UUID.randomUUID().toString();
-        var batch = new ProgressiveBatch(snapshot, System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds), workers);
+        var batch = new ProgressiveBatch(snapshot, System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds));
         boolean registered = false;
         try {
             var original = V3UserUtil.getUser();
@@ -117,7 +118,7 @@ public class ChartBatchServer {
             var metadata = new ChartBatchContext.MetadataReadState(snapshot);
             for (Item item : items) {
                 try {
-                    var future = batch.completed.submit(() -> execute(item, snapshot, token, user, locale, readState, metadata));
+                    var future = submitWorker(() -> execute(item, snapshot, token, user, locale, readState, metadata), batch.completed);
                     batch.jobs.put(future, new Job(item, item.chart().getTableId(), future));
                 } catch (RejectedExecutionException saturated) {
                     batch.ready.add(failure(item, ErrorCategory.UPSTREAM));
@@ -211,10 +212,43 @@ public class ChartBatchServer {
         return actor;
     }
 
+    private Future<ItemResult> submitWorker(Callable<ItemResult> operation, BlockingQueue<Future<ItemResult>> completion) {
+        FutureTask<ItemResult> task = new FutureTask<>(operation) {
+            @Override protected void done() {
+                if (completion != null) completion.add(this);
+            }
+        };
+        synchronized (workers) {
+            // Scale only with actual demand. Never exceed the previous hard limit;
+            // the queue stays bounded even if several users refresh simultaneously.
+            int demand = workers.getActiveCount() + workers.getQueue().size() + 1;
+            int target = Math.min(MAX_WORKERS, Math.max(MIN_WORKERS, demand));
+            if (target > workers.getCorePoolSize()) workers.setCorePoolSize(target);
+            workers.execute(task);
+        }
+        return task;
+    }
+
+    private void maintainWorkers() {
+        try {
+            expireProgressive();
+        } finally {
+            synchronized (workers) {
+                if (workers.getActiveCount() == 0 && workers.getQueue().isEmpty()
+                        && workers.getCorePoolSize() > MIN_WORKERS) {
+                    workers.setCorePoolSize(MIN_WORKERS);
+                }
+            }
+        }
+    }
+
+    int queuedWorkerCount() { return workers.getQueue().size(); }
+
     private void cancelOutstanding(ProgressiveBatch batch) {
         for (Job job : batch.jobs.values()) {
             if (job.future().isDone()) continue;
             job.future().cancel(true);
+            if (job.future() instanceof Runnable task) workers.remove(task);
             try { JdbcQueryCancellation.cancelOwned(batch.snapshot.identity(), job.item().requestId()); }
             catch (Exception failure) { LogUtil.warn("Chart batch cancellation unavailable"); }
         }
@@ -269,7 +303,7 @@ public class ChartBatchServer {
             for (Item item : items) {
                 try {
                     Long datasetId = item.chart().getTableId();
-                    Future<ItemResult> future = workers.submit(() -> execute(item, snapshot, token, user, locale, readState, metadata));
+                    Future<ItemResult> future = submitWorker(() -> execute(item, snapshot, token, user, locale, readState, metadata), null);
                     jobs.add(new Job(item, datasetId, future));
                 } catch (RejectedExecutionException e) {
                     results.add(failure(item, ErrorCategory.UPSTREAM));
@@ -353,7 +387,10 @@ public class ChartBatchServer {
     private void cancel(Job job) {
         try { JdbcQueryCancellation.cancel(job.item().requestId()); }
         catch (Exception e) { LogUtil.error("Chart batch cancellation failed", e); }
-        finally { job.future().cancel(true); }
+        finally {
+            job.future().cancel(true);
+            if (job.future() instanceof Runnable task) workers.remove(task);
+        }
     }
 
     private static DEException invalid() {

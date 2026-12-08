@@ -13,8 +13,8 @@
     <modules>
         <module>extensions-view</module>
         <module>extensions-datasource</module>
-        <module>extensions-datafilling</module>
-        <module>extensions-sync</module>
+
+
     </modules>
 
     <artifactId>extensions</artifactId>

@@ -541,7 +541,7 @@ public class ResourceAuthorizationService {
         String key=type(kind);
         ResourceEntity root=resources.findByResourceTypeAndResourceId(key,rootId).orElseThrow(this::notFound);
         Long org=root.getOrganizationId();
-        if(org==null)throw forbidden();
+        requireWriteOrganization(kind, root, EnterpriseIdentityContext.requireVerifiedActor());
         record Entry(Long id,Long parent){}
         Deque<Entry> pending=new ArrayDeque<>();
         pending.add(new Entry(rootId,null));
@@ -651,9 +651,13 @@ public class ResourceAuthorizationService {
     }
 
     public boolean canDelete(Long resourceId){
-        return findByAnyType(resourceId).map(r->check(new BusiPerCheckDTO(resourceId,
-                BusiResourceEnum.valueOf(r.getResourceType().toUpperCase(Locale.ROOT)),AuthEnum.MANAGE))
-                && resources.findByResourceTypeAndParentResourceId(r.getResourceType(),resourceId).isEmpty()).orElse(false);
+        var actor = EnterpriseIdentityContext.verifiedActor();
+        return findByAnyType(resourceId).map(r->{
+            var kind=BusiResourceEnum.valueOf(r.getResourceType().toUpperCase(Locale.ROOT));
+            return writeOrganizationMatches(kind,r,actor)
+                    && check(new BusiPerCheckDTO(resourceId,kind,AuthEnum.MANAGE))
+                    && resources.findByResourceTypeAndParentResourceId(r.getResourceType(),resourceId).isEmpty();
+        }).orElse(false);
     }
 
     public List<ResourceVO> resourceTree(BusiResourceRequest request){
@@ -952,8 +956,24 @@ public class ResourceAuthorizationService {
         try { resourceType=BusiResourceEnum.valueOf(resource.getResourceType().toUpperCase(Locale.ROOT)); }
         catch(IllegalArgumentException | NullPointerException e){throw forbidden();}
         if(isRetiredMenu(type(resourceType),resource.getResourceId()))throw forbidden();
-        EnterpriseIdentityContext.requireVerifiedActor();
+        var actor=EnterpriseIdentityContext.requireVerifiedActor();
+        requireWriteOrganization(resourceType,resource,actor);
         require(new BusiPerCheckDTO(resource.getResourceId(),resourceType,AuthEnum.MANAGE));
+    }
+
+    /** Global administrator access is global for reads, but mutations of business
+     * rows run under their owning organization's session. A system administrator
+     * can switch to any organization without receiving a resource grant. */
+    private void requireWriteOrganization(BusiResourceEnum kind, ResourceEntity resource,
+                                          EnterpriseIdentityContext.Identity actor) {
+        if (!writeOrganizationMatches(kind, resource, actor)) throw forbidden();
+    }
+
+    private boolean writeOrganizationMatches(BusiResourceEnum kind, ResourceEntity resource,
+                                             EnterpriseIdentityContext.Identity actor) {
+        return actor != null && (kind == BusiResourceEnum.MENU
+                || resource.getOrganizationId() != null
+                && Objects.equals(resource.getOrganizationId(), actor.organizationId()));
     }
 
     private boolean canAuthorize(String type,Long resourceId){

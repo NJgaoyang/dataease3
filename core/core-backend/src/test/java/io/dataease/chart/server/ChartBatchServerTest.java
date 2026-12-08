@@ -30,6 +30,7 @@ class ChartBatchServerTest {
     private final ChartDataApi charts = mock(ChartDataApi.class);
     private final QueryPolicyGuard policy = mock(QueryPolicyGuard.class);
     private ChartBatchServer server;
+    private final String testSession = java.util.UUID.randomUUID().toString();
     private final MockHttpServletRequest request = new MockHttpServletRequest();
 
     @BeforeEach void setup() {
@@ -46,7 +47,7 @@ class ChartBatchServerTest {
     }
 
     private QueryPolicyGuard.Snapshot identity(long uid, long org, boolean admin) {
-        var actor = new EnterpriseIdentityContext.Identity(uid, org, admin, false, "session-" + uid + "-" + org, true);
+        var actor = new EnterpriseIdentityContext.Identity(uid, org, admin, false, testSession + "-" + uid + "-" + org, true);
         EnterpriseIdentityContext.set(actor);
         V3UserUtil.setUid(uid);
         V3UserUtil.setUser(new V3BaseUser(uid, org, "test", "test", true));
@@ -113,6 +114,33 @@ class ChartBatchServerTest {
         doThrow(new DEException(50005, "stale").setCategory(ErrorCategory.CONFLICT))
                 .when(policy).requireCurrentScoped(eq(snapshot), anyCollection());
         assertThrows(DEException.class, () -> server.batch(List.of(item(1,100)), request));
+    }
+
+    @Test void closingQueuedBatchReleasesItsQueueSlotsWithoutWaitingForSlowWorkers() throws Exception {
+        identity(10, 20, false);
+        var entered = new java.util.concurrent.CountDownLatch(ChartBatchServer.MAX_WORKERS);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            when(charts.getData(any())).thenAnswer(invocation -> {
+                entered.countDown();
+                if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new IllegalStateException("test timeout");
+                return invocation.getArgument(0);
+            });
+            var running = server.start(java.util.stream.IntStream.rangeClosed(1, 8)
+                    .mapToObj(id -> item(id, 100)).toList(), request);
+            // A second batch supplies extra demand if workers have not yet become active.
+            var queued = server.start(java.util.stream.IntStream.rangeClosed(9, 16)
+                    .mapToObj(id -> item(id, 200)).toList(), request);
+            assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            int before = server.queuedWorkerCount();
+            assertTrue(before > 0);
+            server.close(new ChartBatchServer.BatchPoll(queued.batchId()), request);
+            // Any tasks from the closed handle still in the queue are removed immediately.
+            assertTrue(server.queuedWorkerCount() < before);
+            release.countDown();
+            server.close(new ChartBatchServer.BatchPoll(running.batchId()), request);
+        } finally { release.countDown(); }
     }
 
     @Test void progressiveDeliveryReturnsFastChartBeforeSlowChartInSameBatch() throws Exception {

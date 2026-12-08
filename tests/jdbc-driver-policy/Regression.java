@@ -1,25 +1,13 @@
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.exception.DEException;
-import io.dataease.extensions.datasource.provider.ExtendedJdbcClassLoader;
 import io.dataease.extensions.datasource.provider.JdbcDriverPolicy;
-import io.dataease.extensions.sync.model.datasource.ConnectionObj;
-import io.dataease.extensions.sync.utils.ProviderUtil;
-import io.dataease.extensions.sync.vo.DatasourceConfiguration;
 
-import java.lang.reflect.Proxy;
-import java.net.URL;
-import java.sql.Connection;
-import java.sql.Driver;
-import java.sql.DriverPropertyInfo;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Properties;
-import java.util.logging.Logger;
 
 public class Regression {
     private static int checks;
-    private static String connectedUrl;
 
     public static void main(String[] args) throws Exception {
         Map<String, String> drivers = Map.ofEntries(
@@ -64,10 +52,6 @@ public class Regression {
         rejected(() -> JdbcDriverPolicy.resolveDriverClass("mysql", "org.postgresql.Driver"));
         rejected(() -> JdbcDriverPolicy.resolveDriverClass("mysql", "org.mariadb.jdbc.Driver "));
 
-        for (String type : new String[] {"mysql", "doris", "oracle", "db2", "sqlServer"}) {
-            verifyConnection(type, null, drivers.get(type.toLowerCase(Locale.ROOT)));
-            verifyConnection(type, drivers.get(type.toLowerCase(Locale.ROOT)), drivers.get(type.toLowerCase(Locale.ROOT)));
-        }
         for (String type : new String[] {"pg", "kingbase", "redshift"}) {
             String prefix;
             if (type.equals("pg")) {
@@ -102,31 +86,7 @@ public class Regression {
                 db2 + ":traceDirectory=/data/trace;", ""));
         equal(db2 + ":currentSchema=PUBLIC;", JdbcUrlSecurityPolicy.validate("db2", drivers.get("db2"),
                 db2 + ":currentSchema=PUBLIC;", ""));
-        try (RecordingLoader loader = new RecordingLoader()) {
-            DatasourceConfiguration configuration = configuration("mysql", "java.lang.Runtime");
-            connectedUrl = null;
-            rejected(() -> ProviderUtil.getConnection(configuration, loader));
-            equal(null, loader.loadedClass);
-            equal(null, connectedUrl);
-        }
-        System.out.println("PASS: " + checks + " checks; SDK/core driver policy and sync connection entry");
-    }
-
-    private static void verifyConnection(String type, String driver, String expected) throws Exception {
-        try (RecordingLoader loader = new RecordingLoader();
-             ConnectionObj connection = ProviderUtil.getConnection(configuration(type, driver), loader)) {
-            equal(expected, loader.loadedClass);
-            equal("jdbc:test:" + type, connectedUrl);
-            equal(true, connection.getConnection() != null);
-        }
-    }
-
-    private static DatasourceConfiguration configuration(String type, String driver) {
-        DatasourceConfiguration configuration = new DatasourceConfiguration();
-        configuration.setType(type);
-        configuration.setDriver(driver);
-        configuration.setJdbc("jdbc:test:" + type);
-        return configuration;
+        System.out.println("PASS: " + checks + " checks; SDK/core driver and URL policy");
     }
 
     private static void equal(Object expected, Object actual) {
@@ -163,49 +123,4 @@ public class Regression {
         throw new AssertionError("Expected illegal JDBC URL rejection");
     }
 
-    private static final class RecordingLoader extends ExtendedJdbcClassLoader {
-        private String loadedClass;
-
-        private RecordingLoader() {
-            super(new URL[0], Regression.class.getClassLoader());
-        }
-
-        @Override
-        public Class<?> loadClass(String name) {
-            loadedClass = name;
-            return RecordingDriver.class;
-        }
-    }
-
-    public static class RecordingDriver implements Driver {
-        @Override
-        public Connection connect(String url, Properties info) {
-            connectedUrl = url;
-            return (Connection) Proxy.newProxyInstance(Regression.class.getClassLoader(),
-                    new Class<?>[] {Connection.class}, (proxy, method, args) -> {
-                        if (method.getName().equals("close")) {
-                            return null;
-                        }
-                        throw new UnsupportedOperationException(method.getName());
-                    });
-        }
-
-        @Override
-        public boolean acceptsURL(String url) { return true; }
-
-        @Override
-        public DriverPropertyInfo[] getPropertyInfo(String url, Properties info) { return new DriverPropertyInfo[0]; }
-
-        @Override
-        public int getMajorVersion() { return 1; }
-
-        @Override
-        public int getMinorVersion() { return 0; }
-
-        @Override
-        public boolean jdbcCompliant() { return false; }
-
-        @Override
-        public Logger getParentLogger() { return Logger.getGlobal(); }
-    }
 }

@@ -292,20 +292,6 @@ public class Regression {
                 MediaType.APPLICATION_JSON, MappingJackson2HttpMessageConverter.class, null, response);
         check(wrapped instanceof io.dataease.result.ResultMessage);
         check(((io.dataease.result.ResultMessage) wrapped).getData() == maskedDto);
-        var syncUpdate = new org.springframework.core.MethodParameter(io.dataease.api.sync.datasource.api.SyncDatasourceApi.class
-                .getMethod("update", io.dataease.extensions.sync.model.datasource.DatasourceRequest.class), 0);
-        check(advice.supports(syncUpdate, Object.class, MappingJackson2HttpMessageConverter.class));
-        var syncTask = new io.dataease.extensions.sync.model.task.TaskInfoVO();
-        var source = new io.dataease.extensions.sync.model.task.Source();
-        var syncDs = new io.dataease.extensions.sync.model.datasource.DatasourceDTO();
-        syncDs.setConfiguration(original); source.setDatasource(syncDs); syncTask.setSource(source);
-        var taskParameter = new org.springframework.core.MethodParameter(io.dataease.api.sync.task.api.TaskApi.class
-                .getMethod("getOneById", String.class), -1);
-        var maskedTask = (io.dataease.extensions.sync.model.task.TaskInfoVO) responseAdvice.beforeBodyWrite(syncTask,
-                taskParameter, MediaType.APPLICATION_JSON, MappingJackson2HttpMessageConverter.class, null, response);
-        check(maskedTask.getClass() == syncTask.getClass());
-        check(!maskedTask.getSource().getDatasource().getConfiguration().contains("fixture-password"));
-        check(syncDs.getConfiguration().equals(original));
         var ordinaryMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
                 .standaloneSetup(new ConfigurationController())
                 .setControllerAdvice(advice, responseAdvice, new io.dataease.result.ResultResponseBodyAdvice()).build();
@@ -316,7 +302,7 @@ public class Regression {
         check(JSON.readTree(ordinaryResult.getContentAsString()).path("password").asText().equals("ordinary-sample"));
         Set<String> encryptedPaths = new HashSet<>();
         for (Class<?> apiContract : List.of(io.dataease.api.ds.DatasourceApi.class, io.dataease.api.ds.EngineApi.class,
-                io.dataease.api.sync.datasource.api.SyncDatasourceApi.class, io.dataease.api.sync.task.api.TaskApi.class, io.dataease.api.sensitive.SensitiveApi.class)) {
+                io.dataease.api.sensitive.SensitiveApi.class)) {
             String prefix = apiContract.getAnnotation(io.dataease.auth.DeApiPath.class).value()[0];
             for (var method : apiContract.getMethods()) {
                 var marker = method.getAnnotation(io.dataease.auth.ConfigurationSecurity.class);
@@ -327,7 +313,7 @@ public class Regression {
                 encryptedPaths.add(protectedPath);
             }
         }
-        check(encryptedPaths.size() == 19);
+        check(encryptedPaths.size() == 11);
         SensitiveRegression.run();
         EngineRegression.run();
         RsaRegression.run(root, temp);

@@ -1,4 +1,4 @@
-"""Run against current SDK sources and compiled sync classes without a database."""
+"""Run against current SDK sources and compiled datasource classes without a database."""
 import os
 from pathlib import Path
 import subprocess
@@ -18,7 +18,6 @@ def version(name):
 repository = Path(os.environ.get('DE_MAVEN_REPO', str(Path.home() / '.m2/repository')))
 paths = [
     root / 'sdk/extensions/extensions-datasource/target/classes',
-    root / 'sdk/extensions/extensions-sync/target/classes',
     repository / ('io/dataease/dataease-license-sdk/{0}/dataease-license-sdk-{0}.jar'
                   .format(version('dataease.version'))),
     repository / ('org/apache/commons/commons-lang3/{0}/commons-lang3-{0}.jar'
@@ -27,7 +26,7 @@ paths = [
 ]
 for path in paths:
     if not path.exists():
-        raise SystemExit(f'Missing prerequisite: {path}; compile extensions-sync and its dependencies first')
+        raise SystemExit(f'Missing prerequisite: {path}; compile extensions-datasource and its dependencies first')
 classpath = os.pathsep.join(map(str, paths))
 with tempfile.TemporaryDirectory(prefix='jdbc-driver-policy-') as output:
     sources = [

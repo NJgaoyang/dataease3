@@ -203,3 +203,15 @@ test('partial delivery frees admission for queued charts without waiting for the
   h.drain()
   await Promise.all(work.map(w => w.promise))
 })
+
+
+test('full pending queue rejects excess work without bypassing the bounded scheduler', async () => {
+  const h = setup(4, true)
+  const work = Array.from({ length: 128 }, (_, i) => h.query('chart-' + i))
+  await assert.rejects(h.query('overflow').promise, /Chart query queue is full/)
+  assert.equal(h.singles.length, 0)
+  // Cancel rather than executing 128 synthetic requests.
+  const settled = work.map(item => assert.rejects(item.promise, CanceledError))
+  work.forEach(item => item.abort())
+  await Promise.all(settled)
+})

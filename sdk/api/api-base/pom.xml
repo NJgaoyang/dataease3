@@ -29,15 +29,5 @@
             <artifactId>extensions-view</artifactId>
             <version>${project.version}</version>
         </dependency>
-        <dependency>
-            <groupId>io.dataease</groupId>
-            <artifactId>extensions-datafilling</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>io.dataease</groupId>
-            <artifactId>extensions-sync</artifactId>
-            <version>${project.version}</version>
-        </dependency>
     </dependencies>
 </project>
