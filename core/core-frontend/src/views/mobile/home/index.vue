@@ -210,6 +210,24 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 12px;
   padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  max-width: 1200px;
+  margin-inline: auto;
+}
+@media (min-width: 600px) {
+  .report-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 768px) {
+  .report-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .report-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 .report-state {
   color: #646a73;

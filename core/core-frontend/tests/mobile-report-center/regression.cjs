@@ -67,12 +67,17 @@ test('session expiration is native-friendly on mobile and does not change deskto
   mini.window.location.hash='#/de-link/abc'
   assert.equal(mini.recoverMobileReportSession(),false)
 })
-test('mobile homepage only mounts the approved three-column grid, and loads only metadata', () => {
+test('mobile homepage mounts the responsive grid and loads only metadata', () => {
   const shell=read('views/mobile/index.vue')
   const home=read('views/mobile/home/index.vue')
   const card=read('views/mobile/components/ReportCard.vue')
   assert.doesNotMatch(shell,/tabbar|Directory|Personal|activeTabbar/)
   assert.match(home,/repeat\(3, minmax\(0, 1fr\)\)/)
+  for (const [width,columns] of [[600,4],[768,5],[1024,6]]) {
+    const rule = new RegExp('@media \\(min-width: ' + width + 'px\\)\\s*\\{\\s*\\.report-grid\\s*\\{\\s*grid-template-columns: repeat\\(' + columns + ', minmax\\(0, 1fr\\)\\)')
+    assert.match(home,rule)
+  }
+  assert.match(home,/max-width: 1200px/)
   assert.match(home,/appearance\.getName/)
   assert.match(home,/flex: 0 0 48px/)
   assert.match(home,/listMobileDashboards\(\)/)
@@ -88,9 +93,14 @@ test('mobile homepage only mounts the approved three-column grid, and loads only
 })
 test('preview checks published dashboard first and retains original canvas, no secondary navigation', () => {
   const preview=read('views/mobile/panel/Mobile.vue')
-  assert.ok(preview.indexOf('await checkMobileDashboard(id)') < preview.indexOf('await initCanvasDataMobile('))
+  assert.ok(preview.indexOf('await checkMobileDashboard(id)') < preview.indexOf('await initPreview('))
   assert.match(preview,/resourceTable: 'core'/)
-  assert.match(preview,/dvInfo.mobileLayout/)
+  assert.match(preview,/if \(!desktopLayout && !dvInfo.mobileLayout\)/)
+  assert.match(preview,/desktopLayout \? initCanvasData : initCanvasDataMobile/)
+  assert.match(preview,/setMobileInPc\(!desktopLayout\)/)
+  assert.match(preview,/setInMobile\(!desktopLayout\)/)
+  assert.match(preview,/setInMobile\(false\)/)
+  assert.match(read('components/data-visualization/canvas/DePreview.vue'),/isMobileReportPreview\(\) \? inMobile.value : isMobile\(\)/)
   assert.match(preview,/retainPolicyRuntime\(invalidate\)/)
   assert.match(preview,/<de-preview/)
   assert.match(preview,/<canvas-opt-bar/)
@@ -99,7 +109,8 @@ test('preview checks published dashboard first and retains original canvas, no s
 })
 test('changed Vue templates and scripts parse', () => {
   for(const file of ['views/mobile/index.vue','views/mobile/home/index.vue','views/mobile/components/ReportCard.vue',
-    'views/mobile/panel/Mobile.vue','views/mobile/SessionExpired.vue','views/authorization/index.vue']) {
+    'views/mobile/panel/Mobile.vue','views/mobile/SessionExpired.vue','views/authorization/index.vue',
+    'components/data-visualization/canvas/DePreview.vue','components/visualization/CanvasOptBar.vue']) {
     const {descriptor,errors}=parse(read(file),{filename:file})
     assert.deepEqual(errors,[],file)
     assert.deepEqual(compileTemplate({source:descriptor.template.content,filename:file,id:file}).errors,[],file)
@@ -108,4 +119,50 @@ test('changed Vue templates and scripts parse', () => {
       assert.deepEqual(result.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error),[],file)
     }
   }
+})
+
+test('tablet detection handles iPad desktop UA, Android tablets, named tablet models and phone landscape', () => {
+  const context = { exports: {}, window: { location: { pathname: '/mobile.html', hash: '#/panel/mobile?dvId=123' } } }
+  vm.runInNewContext(ts.transpileModule(read('utils/mobileReportLayout.ts'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
+  }).outputText, context)
+  const { isReportTablet, useDesktopReportLayout, isTabletReportEntry, isMobileReportPreview } = context.exports
+  const tablets = [
+    { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) Mobile/15E148' },
+    { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari', maxTouchPoints: 5 },
+    { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel C) Chrome Safari' },
+    { userAgent: 'Mozilla/5.0 (Linux; Android 14; HUAWEI MatePad) Mobile Safari' },
+    { userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-T970) Mobile Safari' }
+  ]
+  for (const device of tablets) {
+    assert.equal(isReportTablet(device), true)
+    assert.equal(useDesktopReportLayout(device, 600), true)
+    assert.equal(useDesktopReportLayout(device, 1280), true)
+    assert.equal(isTabletReportEntry('/workbranch/index', device), true)
+    assert.equal(isTabletReportEntry('/login', device), true)
+    assert.equal(isTabletReportEntry('/preview', device), false)
+    assert.equal(isTabletReportEntry('/de-link/abc', device), false)
+  }
+  for (const device of [
+    { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari' },
+    { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome Mobile Safari' }
+  ]) {
+    assert.equal(isReportTablet(device), false)
+    assert.equal(useDesktopReportLayout(device, 393), false)
+    assert.equal(useDesktopReportLayout(device, 900), false)
+  }
+  const pc = { userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome', maxTouchPoints: 10 }
+  const mac = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari', maxTouchPoints: 0 }
+  for (const device of [pc, mac]) {
+    assert.equal(isReportTablet(device), false)
+    assert.equal(isTabletReportEntry('/workbranch/index', device), false)
+    assert.equal(useDesktopReportLayout(device, 767), false)
+    assert.equal(useDesktopReportLayout(device, 768), true)
+  }
+  assert.equal(isMobileReportPreview(), true)
+  context.window.location.hash = '#/preview'
+  assert.equal(isMobileReportPreview(), false)
+  const guard = read('permission.ts')
+  assert.match(guard, /isMobile\(\) \|\|\s+isReportTablet\(\)/)
+  assert.match(guard, /isMobile\(\) \|\| isTabletReportEntry\(to.path\)/)
 })

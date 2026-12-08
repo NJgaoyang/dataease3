@@ -9,6 +9,7 @@ import { usePageLoading } from '@/hooks/web/usePageLoading'
 import { getRoleRouters } from '@/api/common'
 import { useCache } from '@/hooks/web/useCache'
 import { isMobile, checkPlatform, isLarkPlatform, isPlatformClient } from '@/utils/utils'
+import { isReportTablet, isTabletReportEntry } from '@/utils/mobileReportLayout'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -173,6 +174,7 @@ router.beforeEach(async (to, from, next) => {
   if (to.path === '/authorization') {
     if (
       isMobile() ||
+      isReportTablet() ||
       /miniProgram/i.test(navigator.userAgent) ||
       (window as any).__wxjs_environment === 'miniprogram'
     ) {
@@ -194,7 +196,7 @@ router.beforeEach(async (to, from, next) => {
     await appStore.setAppModel()
     isDesktop = appStore.getDesktop
   }
-  if (isMobile() && !['/chart-view'].includes(to.path)) {
+  if ((isMobile() || isTabletReportEntry(to.path)) && !['/chart-view'].includes(to.path)) {
     done()
     loadDone()
     if (to.name === 'link') {
@@ -222,8 +224,7 @@ router.beforeEach(async (to, from, next) => {
       isDesktop ||
       (!isPlatformClient() && !isLarkPlatform())
     ) {
-      let pathname = window.location.pathname
-      pathname = pathname.substring(0, pathname.length - 1)
+      const pathname = window.location.pathname.replace(/index\.html$/, '').replace(/\/$/, '')
       let url = window.origin + pathname + '/mobile.html#/index'
       if (location.hash?.startsWith('#/preview')) {
         url = window.origin + pathname + '/mobile.html' + location.hash

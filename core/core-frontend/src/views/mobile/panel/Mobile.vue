@@ -2,7 +2,8 @@
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { reactive, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute } from 'vue-router_2'
-import { initCanvasDataMobile } from '@/utils/canvasUtils'
+import { initCanvasData, initCanvasDataMobile } from '@/utils/canvasUtils'
+import { useDesktopReportLayout } from '@/utils/mobileReportLayout'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { checkMobileDashboard } from '@/api/mobile/report'
 import DePreview from '@/components/data-visualization/canvas/DePreview.vue'
@@ -15,6 +16,8 @@ import { retainPolicyRuntime } from '@/config/axios/policyRuntime'
 const canvasQuery = useLatestQuery('canvas-load')
 const dvMainStore = dvMainStoreWithOut()
 const route = useRoute()
+// Keep a single canvas mode throughout the preview; rotation resizes the canvas without re-querying.
+const desktopLayout = useDesktopReportLayout()
 const state = reactive({
   canvasDataPreview: null,
   canvasStylePreview: null,
@@ -57,7 +60,10 @@ const load = async () => {
     if (typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id)) throw new Error('Invalid ID')
     await checkMobileDashboard(id)
     if (!isCurrent()) return
-    await initCanvasDataMobile(
+    dvMainStore.setNowPanelTrackInfo({})
+    dvMainStore.setNowPanelJumpInfoInner({})
+    const initPreview = desktopLayout ? initCanvasData : initCanvasDataMobile
+    await initPreview(
       id,
       {
         busiFlag: 'dashboard',
@@ -73,7 +79,7 @@ const load = async () => {
           error.value = '仪表板不可查看'
           return
         }
-        if (!dvInfo.mobileLayout) {
+        if (!desktopLayout && !dvInfo.mobileLayout) {
           error.value = '仪表板未开启移动端布局，暂无法查看。'
           return
         }
@@ -108,8 +114,8 @@ const onVisible = () => {
   if (!document.hidden && scope && !scope()) invalidate()
 }
 onMounted(() => {
-  dvMainStore.setMobileInPc(true)
-  dvMainStore.setInMobile(true)
+  dvMainStore.setMobileInPc(!desktopLayout)
+  dvMainStore.setInMobile(!desktopLayout)
   releasePolicy = retainPolicyRuntime(invalidate)
   window.addEventListener('de-permission-invalidated', invalidate)
   window.addEventListener('storage', onStorage)
@@ -139,6 +145,8 @@ watch(
 )
 onBeforeUnmount(() => {
   clear()
+  dvMainStore.setMobileInPc(false)
+  dvMainStore.setInMobile(false)
   releasePolicy?.()
   window.removeEventListener('de-permission-invalidated', invalidate)
   window.removeEventListener('storage', onStorage)
