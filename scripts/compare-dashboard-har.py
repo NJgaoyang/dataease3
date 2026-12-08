@@ -70,7 +70,7 @@ def summarize(entries, query_pattern, dataease=False):
             failures += 1
             continue
         body = response_json(entry)
-        if body is not None and "code" in body and body["code"] != 0:
+        if dataease and body is not None and "code" in body and body["code"] != 0:
             failures += 1
             continue
         if dataease and re.search(r"/batch(?:/(?:start|poll))?(?:\?|$)", entry["request"]["url"]):
@@ -92,6 +92,8 @@ def summarize(entries, query_pattern, dataease=False):
             if successes:
                 successful_ends.append(start + duration - origin)
         else:
+            # Datart deployments may use a different application-level code convention.
+            # Do not assume that their response envelope uses DataEase code=0.
             if body is None:
                 unknown_bodies += 1
             # HTTP-level completion only for non-batch requests without bodies.

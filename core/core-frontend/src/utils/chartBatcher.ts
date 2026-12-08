@@ -243,7 +243,8 @@ export const createChartBatcher = (options: Options) => {
     fallback: () => Promise<unknown>
   ): Promise<unknown> => {
     if (!current()) return Promise.reject(obsolete())
-    const key = JSON.stringify([query.scopeId, route]) + '\n' + JSON.stringify([query.purpose, chart])
+    const key =
+      JSON.stringify([query.scopeId, route]) + '\n' + JSON.stringify([query.purpose, chart])
     // Only callers in the exact same live request generation may join work
     // that is already dispatched. A new refresh gets a new AbortSignal, so
     // it must still obtain a fresh server authorization snapshot.
