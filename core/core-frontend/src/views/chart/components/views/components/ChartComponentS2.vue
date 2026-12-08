@@ -45,6 +45,7 @@ import {
 } from '@/utils/mobileTablePresentation'
 import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { canUpdateTableRows } from '@/utils/s2RowReuse'
+import { createSerialRenderQueue } from '@/utils/serialRenderQueue'
 import { formatterItem, valueFormatter } from '../../js/formatter'
 
 const dvMainStore = dvMainStoreWithOut()
@@ -297,6 +298,7 @@ let actualChart: ChartObj
 let lastRenderedChart: ChartObj | undefined
 let lastRenderedPageInfo: typeof state.pageInfo | undefined
 let sheetRenderPending = false
+const sheetRenderQueue = createSerialRenderQueue()
 let renderChartResolvers: Array<() => void> = []
 const resolveRenderChart = () => {
   const resolvers = renderChartResolvers
@@ -415,14 +417,23 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
   // Mobile report cards have their own DOM and interaction; non-pivot exports
   // use authorized result data. Do not render an invisible S2 canvas as well.
   if (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore) {
-    myChart?.facet?.timer?.stop()
-    myChart?.facet?.cancelScrollFrame()
-    myChart?.destroy()
-    myChart = null
-    sheetRenderPending = false
+    const version = ++chartRenderVersion
+    debounceRender.cancel()
+    resolveRenderChart()
     chartRuntime.instance = undefined
     lastRenderedChart = undefined
     lastRenderedPageInfo = undefined
+    // A previous asynchronous sheet render must settle before destroying its instance.
+    void sheetRenderQueue
+      .run(async () => {
+        if (chartComponentUnmounted || version !== chartRenderVersion) return
+        myChart?.facet?.timer?.stop()
+        myChart?.facet?.cancelScrollFrame()
+        myChart?.destroy()
+        myChart = null
+        sheetRenderPending = false
+      })
+      .catch(error => console.warn('S2 cleanup failed', error))
     return nextTick()
   }
   // Identical authorized results and presentation can keep the existing sheet.
@@ -460,113 +471,115 @@ const markSvgCellBackground = (cell: S2CellType) => {
   background.className = [...background.classList, backgroundClass].join(' ')
 }
 
-const debounceRender = debounce(async () => {
+const debounceRender = debounce(() => {
   const version = chartRenderVersion
   const resolvers = renderChartResolvers
   renderChartResolvers = []
   const current = () => !chartComponentUnmounted && version === chartRenderVersion
-  try {
-    if (
-      !current() ||
-      !actualChart ||
-      (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
-    ) {
-      return
-    }
-    if (
-      !sheetRenderPending &&
-      myChart?.facet &&
-      chartRuntime.instance === myChart &&
-      lastRenderedChart &&
-      isEqual(lastRenderedPageInfo, state.pageInfo) &&
-      canUpdateTableRows(lastRenderedChart, actualChart, isEqual)
-    ) {
-      const sheet = myChart
+  return sheetRenderQueue.run(async () => {
+    try {
+      if (
+        !current() ||
+        !actualChart ||
+        (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
+      ) {
+        return
+      }
+      if (
+        !sheetRenderPending &&
+        myChart?.facet &&
+        chartRuntime.instance === myChart &&
+        lastRenderedChart &&
+        isEqual(lastRenderedPageInfo, state.pageInfo) &&
+        canUpdateTableRows(lastRenderedChart, actualChart, isEqual)
+      ) {
+        const sheet = myChart
+        lastRenderedChart = undefined
+        sheetRenderPending = true
+        try {
+          sheet.facet?.timer?.stop()
+          sheet.facet?.cancelScrollFrame()
+          sheet.hideTooltip()
+          sheet.setDataCfg({ ...sheet.dataCfg, data: handleTableEmptyStrategy(actualChart) }, true)
+          await sheet.render()
+          if (current() && sheet === myChart) {
+            lastRenderedChart = actualChart
+            lastRenderedPageInfo = cloneDeep(state.pageInfo)
+            initScroll()
+          }
+          return
+        } catch {
+          if (!current()) return
+          // A failed update falls back to a new sheet with the current data.
+        } finally {
+          if (sheet === myChart) sheetRenderPending = false
+        }
+      }
+      if (!current()) return
       lastRenderedChart = undefined
+      lastRenderedPageInfo = undefined
+      myChart?.facet?.timer?.stop()
+      myChart?.facet?.cancelScrollFrame()
+      myChart?.destroy()
+      myChart?.getCanvasElement()?.remove()
+      myChart = null
+      const chartView = chartViewManager.getChartView(
+        actualChart.render,
+        actualChart.type
+      ) as S2ChartView<any>
+      myChart = chartView.drawChart({
+        container: containerId,
+        chart: toRaw(actualChart),
+        chartObj: myChart,
+        pageInfo: state.pageInfo,
+        action,
+        resizeAction,
+        touchAction
+      })
+      if (useSvgCrispBackground.value && myChart) {
+        const sheet = myChart
+        const createMergedCell = sheet.options.mergedCell
+        if (createMergedCell) {
+          // S2 批量创建合并格不触发单元格渲染事件，需在创建时标记背景。
+          sheet.setOptions({
+            mergedCell: (spreadsheet, cells, meta) => {
+              const cell = createMergedCell(spreadsheet, cells, meta)
+              markSvgCellBackground(cell)
+              return cell
+            }
+          })
+        }
+        // 普通数据格使用独立的批量渲染事件，滚动后新生成的背景也需要标记。
+        const markDataCellBackgrounds = () => {
+          sheet.facet.getDataCells().forEach(markSvgCellBackground)
+        }
+        sheet.on(S2Event.LAYOUT_CELL_RENDER, markSvgCellBackground)
+        sheet.on(S2Event.LAYOUT_AFTER_REAL_DATA_CELL_RENDER, markDataCellBackgrounds)
+      }
+      const sheet = myChart
+      const renderedChart = actualChart
+      const renderedPage = cloneDeep(state.pageInfo)
+      chartRuntime.instance = sheet
+      if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)
       sheetRenderPending = true
       try {
-        sheet.facet?.timer?.stop()
-        sheet.facet?.cancelScrollFrame()
-        sheet.hideTooltip()
-        sheet.setDataCfg({ ...sheet.dataCfg, data: handleTableEmptyStrategy(actualChart) }, true)
-        await sheet.render()
-        if (current() && sheet === myChart) {
-          lastRenderedChart = actualChart
-          lastRenderedPageInfo = cloneDeep(state.pageInfo)
-          initScroll()
+        await sheet?.render()
+        if (current() && sheet && sheet === myChart) {
+          lastRenderedChart = renderedChart
+          lastRenderedPageInfo = renderedPage
+          if (!cardMode.value) initScroll()
         }
-        return
-      } catch {
-        if (!current()) return
-        // A failed update falls back to a new sheet with the current data.
+      } catch (error) {
+        if (current()) console.warn('S2 render failed', error)
       } finally {
         if (sheet === myChart) sheetRenderPending = false
-      }
-    }
-    if (!current()) return
-    lastRenderedChart = undefined
-    lastRenderedPageInfo = undefined
-    myChart?.facet?.timer?.stop()
-    myChart?.facet?.cancelScrollFrame()
-    myChart?.destroy()
-    myChart?.getCanvasElement()?.remove()
-    myChart = null
-    const chartView = chartViewManager.getChartView(
-      actualChart.render,
-      actualChart.type
-    ) as S2ChartView<any>
-    myChart = chartView.drawChart({
-      container: containerId,
-      chart: toRaw(actualChart),
-      chartObj: myChart,
-      pageInfo: state.pageInfo,
-      action,
-      resizeAction,
-      touchAction
-    })
-    if (useSvgCrispBackground.value && myChart) {
-      const sheet = myChart
-      const createMergedCell = sheet.options.mergedCell
-      if (createMergedCell) {
-        // S2 批量创建合并格不触发单元格渲染事件，需在创建时标记背景。
-        sheet.setOptions({
-          mergedCell: (spreadsheet, cells, meta) => {
-            const cell = createMergedCell(spreadsheet, cells, meta)
-            markSvgCellBackground(cell)
-            return cell
-          }
-        })
-      }
-      // 普通数据格使用独立的批量渲染事件，滚动后新生成的背景也需要标记。
-      const markDataCellBackgrounds = () => {
-        sheet.facet.getDataCells().forEach(markSvgCellBackground)
-      }
-      sheet.on(S2Event.LAYOUT_CELL_RENDER, markSvgCellBackground)
-      sheet.on(S2Event.LAYOUT_AFTER_REAL_DATA_CELL_RENDER, markDataCellBackgrounds)
-    }
-    const sheet = myChart
-    const renderedChart = actualChart
-    const renderedPage = cloneDeep(state.pageInfo)
-    chartRuntime.instance = sheet
-    if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)
-    sheetRenderPending = true
-    try {
-      await sheet?.render()
-      if (current() && sheet && sheet === myChart) {
-        lastRenderedChart = renderedChart
-        lastRenderedPageInfo = renderedPage
-        if (!cardMode.value) initScroll()
       }
     } catch (error) {
       if (current()) console.warn('S2 render failed', error)
     } finally {
-      if (sheet === myChart) sheetRenderPending = false
+      resolvers.forEach(resolve => resolve())
     }
-  } catch (error) {
-    if (current()) console.warn('S2 render failed', error)
-  } finally {
-    resolvers.forEach(resolve => resolve())
-  }
+  })
 }, 500)
 
 const setupPage = (chart: ChartObj, resetPageInfo?: boolean) => {
@@ -1014,20 +1027,39 @@ const resize = (width, height) => {
     ) {
       return
     }
-    if (sheetRenderPending) {
-      resize(width, height)
-      return
-    }
-    if (!myChart?.facet) {
-      debounceRender()
-    } else {
-      myChart?.facet?.timer?.stop()
-      myChart?.changeSheetSize(width, height)
-      myChart?.render()
-      chartRuntime.instance = myChart
-      if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, myChart)
-    }
-    initScroll()
+    const version = chartRenderVersion
+    void sheetRenderQueue
+      .run(async () => {
+        if (
+          chartComponentUnmounted ||
+          version !== chartRenderVersion ||
+          (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
+        ) {
+          return
+        }
+        const sheet = myChart
+        if (!sheet?.facet) {
+          debounceRender()
+          return
+        }
+        sheetRenderPending = true
+        try {
+          sheet.facet?.timer?.stop()
+          sheet.changeSheetSize(width, height)
+          await sheet.render()
+          if (chartComponentUnmounted || version !== chartRenderVersion || sheet !== myChart)
+            return
+          chartRuntime.instance = sheet
+          if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)
+          initScroll()
+        } finally {
+          if (sheet === myChart) sheetRenderPending = false
+        }
+      })
+      .catch(error => {
+        if (!chartComponentUnmounted && version === chartRenderVersion)
+          console.warn('S2 resize failed', error)
+      })
   }, 500)
 }
 const preSize = [0, 0]

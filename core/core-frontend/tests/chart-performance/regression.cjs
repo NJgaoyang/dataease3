@@ -126,3 +126,32 @@ test('render reuse is fail-closed on config changes, and S2 checks the live runt
   assert.match(s2, /isEqual\(lastRenderedPageInfo, state\.pageInfo\)/)
   assert.match(s2, /const rankMaximum = computed/)
 })
+
+test('serial render queue never overlaps sheet mutation and recovers after failure', async () => {
+  const { createSerialRenderQueue } = load('src/utils/serialRenderQueue.ts')
+  const queue = createSerialRenderQueue()
+  const events = []
+  let release
+  const first = queue.run(async () => {
+    events.push('first-start')
+    await new Promise(resolve => { release = resolve })
+    events.push('first-end')
+    throw new Error('render failure')
+  })
+  const failure = assert.rejects(first, /render failure/)
+  const second = queue.run(async () => { events.push('second'); return 2 })
+  await flush()
+  assert.deepEqual(events, ['first-start'])
+  release()
+  await failure
+  assert.equal(await second, 2)
+  assert.deepEqual(events, ['first-start', 'first-end', 'second'])
+})
+
+test('S2 uses the same serialization boundary for draw, resize and card cleanup', () => {
+  const s2 = read('src/views/chart/components/views/components/ChartComponentS2.vue')
+  assert.match(s2, /const sheetRenderQueue = createSerialRenderQueue\(\)/)
+  assert.match(s2, /return sheetRenderQueue\.run\(async/)
+  assert.match(s2, /S2 resize failed/)
+  assert.match(s2, /S2 cleanup failed/)
+})
