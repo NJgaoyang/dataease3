@@ -100,3 +100,9 @@ test('retired route components cannot be restored by stale menu records', () => 
   assert.match(fs.readFileSync('src/router/establish.ts', 'utf8'),
     /if \(isRetiredMenuComponent\(router\.component\)\) continue/)
 })
+
+test('scheduled report management source and route are physically removed', () => {
+  for (const path of ['src/views/menu/system/report', 'src/views/pages/menu/system/report']) {
+    assert.equal(fs.existsSync(path), false, path)
+  }
+})

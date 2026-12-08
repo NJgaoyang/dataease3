@@ -86,3 +86,25 @@ identify successful progressive result pages rather than empty polls. Network
 completion is not chart paint; record actual first/last chart paint separately
 and repeat under matched cold/warm conditions. No benchmark or live AI call
 is implied by passing unit tests.
+
+## Retired scheduled report management
+
+The scheduled-report management route, page tree, dedicated API wrappers and
+report-only browser fixtures are removed. Normal visualization loading no
+longer consumes caller-selected historical delivery task filter settings.
+The database entities and historical schema are intentionally retained to
+avoid a destructive migration. This does not remove ordinary dashboard
+preview/export, chart filters, notification infrastructure, or community
+remote Excel/API datasource refresh schedules. The existing unsupported
+plugin chart placeholders remain fail-closed for imported legacy layouts.
+
+## Workspace and canvas metadata
+
+Workspace list queries require a matching registered leaf resource even
+for system administrators; visualization ownership must match the catalog.
+Non-system sessions retain the existing organization and RBAC restrictions.
+Canvas chart configuration loading first selects the chart IDs in the actual
+canvas, then parses JSON and loads dataset metadata only for those charts.
+Permission/session state is rechecked before delivering canvas metadata.
+The configuration request cache does not transfer an obsolete caller to a
+new login or organization. Batch queries are opt-in via server capability.

@@ -18,7 +18,6 @@ import io.dataease.api.visualization.dto.VisualizationViewTableDTO;
 import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
 import io.dataease.api.visualization.request.VisualizationWorkbranchQueryRequest;
 import io.dataease.api.visualization.vo.DataVisualizationVO;
-import io.dataease.api.visualization.vo.VisualizationReportFilterVO;
 import io.dataease.api.visualization.vo.VisualizationResourceVO;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.commons.constants.DataVisualizationConstants;
@@ -30,7 +29,6 @@ import io.dataease.dao.auto.entity.QCoreDatasetGroup;
 import io.dataease.dao.auto.entity.QCoreDatasource;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.operation.dao.auto.entity.QCoreOptRecent;
-import io.dataease.dao.auto.repo.VisualizationReportFilterRepository;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.model.BusiNodeRequest;
@@ -87,9 +85,6 @@ public class CoreVisualizationManage {
     private VisualizationStoreManage favorites;
     @Autowired
     private SnapshotCoreChartViewRepository snapshotCoreChartViewRepository;
-
-    @Resource
-    private VisualizationReportFilterRepository reportFilterRepository;
 
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         List<VisualizationNodeBO> nodes = new ArrayList<>();
@@ -673,21 +668,4 @@ public class CoreVisualizationManage {
         BeanUtils.copyBean(vo, entity);
         return vo;
     }
-
-    public List<VisualizationReportFilterVO> queryReportFilter(Long dvId, Long taskId) {
-        // 1. 查询实体列表
-        List<VisualizationReportFilter> entities = reportFilterRepository
-                .findByResourceIdAndTaskId(dvId, taskId);
-        // 2. 转换为VO列表
-        return entities.stream()
-                .map(this::convertToVo)
-                .collect(Collectors.toList());
-    }
-
-    private VisualizationReportFilterVO convertToVo(VisualizationReportFilter entity) {
-        VisualizationReportFilterVO vo = new VisualizationReportFilterVO();
-        BeanUtils.copyBean(vo, entity);
-        return vo;
-    }
-
 }
