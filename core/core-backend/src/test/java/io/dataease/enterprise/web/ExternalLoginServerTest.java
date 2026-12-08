@@ -35,6 +35,22 @@ class ExternalLoginServerTest {
         mvc.perform(get("/tpa/wechat-mini-app/token")).andExpect(status().isMethodNotAllowed());
     }
 
+    @Test void simpleUrlNeedsOnlyThreeFieldsAndNoAppHeader() throws Exception {
+        var service=mock(ExternalLoginService.class);
+        var body=new ExternalLoginService.SignedRequest("13800138001","1796630400000",null,"example",null);
+        when(service.url(isNull(),eq(body),any()))
+                .thenReturn(new ExternalLoginService.UrlResult("https://bi.example.com/#/authorization?ticket=example",60));
+        var mvc=MockMvcBuilders.standaloneSetup(new ExternalLoginServer(service))
+                .setControllerAdvice(new GlobalExceptionHandler(),new ResultResponseBodyAdvice()).build();
+        mvc.perform(post("/tpa/wechat-mini-app/url").contentType("application/json")
+                .content("{\"mobile\":\"13800138001\",\"timestamp\":\"1796630400000\",\"sign\":\"example\"}"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.url").value("https://bi.example.com/#/authorization?ticket=example"))
+                .andExpect(jsonPath("$.data.expiresIn").value(60));
+        verify(service).url(isNull(),eq(body),any());
+    }
+
     @Test void onlyTheThreeExactRoutesArePublic() {
         Object old=ReflectionTestUtils.getField(WhitelistUtils.class,"contextPath");
         try {

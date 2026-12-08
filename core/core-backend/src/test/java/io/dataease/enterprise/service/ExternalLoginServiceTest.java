@@ -61,6 +61,62 @@ class ExternalLoginServiceTest {
         return new ExternalLoginService.SignedRequest(ACCOUNT,ts,NONCE,sign(action,ACCOUNT,ts,NONCE,redirect),redirect);
     }
 
+    private static String simpleSign(String account,String timestamp) throws Exception {
+        var mac=Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
+        return HexFormat.of().formatHex(mac.doFinal((account+"\n"+timestamp).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static ExternalLoginService.SignedRequest simple(String timestamp) throws Exception {
+        return new ExternalLoginService.SignedRequest(ACCOUNT,timestamp,null,simpleSign(ACCOUNT,timestamp),null);
+    }
+
+    @Test void simpleUrlUsesFixedReportListAndReservesFullTimestampWindow() throws Exception {
+        String ts=Long.toString(System.currentTimeMillis()+30_000);
+        var body=simple(ts);
+        when(credentials.create(eq(7L),eq(10L),eq(ACCOUNT),eq("/index?miniProgram=1"),anyLong()))
+                .thenReturn("one-time-ticket");
+        var url=service.url(null,body,request);
+        assertEquals("https://bi.example.com/bi/#/authorization?ticket=one-time-ticket",url.url());
+        assertEquals(60,url.expiresIn());
+        var ordered=inOrder(credentials,users);
+        ordered.verify(credentials).reserveSignature(body.sign(),Long.parseLong(ts)+60_001);
+        ordered.verify(users).findByAccountForUpdate(ACCOUNT);
+        verifyNoInteractions(jwt);
+    }
+
+    @Test void simpleUrlRejectsTamperingExpiryFutureMixedFieldsAndTokenAction() throws Exception {
+        String ts=Long.toString(System.currentTimeMillis());
+        var body=simple(ts);
+        assertThrows(DEException.class,()->service.url(null,new ExternalLoginService.SignedRequest(
+                "13800138002",ts,null,body.sign(),null),request));
+        assertThrows(DEException.class,()->service.url(null,new ExternalLoginService.SignedRequest(
+                ACCOUNT,ts,null,"0".repeat(64),null),request));
+        assertThrows(DEException.class,()->service.url(null,simple(Long.toString(System.currentTimeMillis()-61_000)),request));
+        assertThrows(DEException.class,()->service.url(null,simple(Long.toString(System.currentTimeMillis()+61_000)),request));
+        assertThrows(DEException.class,()->service.url(APP,body,request));
+        assertThrows(DEException.class,()->service.url(null,new ExternalLoginService.SignedRequest(
+                ACCOUNT,ts,NONCE,body.sign(),null),request));
+        assertThrows(DEException.class,()->service.url(null,new ExternalLoginService.SignedRequest(
+                ACCOUNT,ts,null,body.sign(),"/panel/mobile?dvId=123"),request));
+        assertThrows(DEException.class,()->service.token(null,body,request));
+        assertThrows(DEException.class,()->service.url(null,signed("url",""),request));
+        verifyNoInteractions(users,credentials,jwt);
+    }
+
+    @Test void simpleUrlReplayAndIneligibleAccountCannotIssueTicket() throws Exception {
+        var body=simple(Long.toString(System.currentTimeMillis()));
+        doThrow(ExternalLoginCredentials.denied()).when(credentials).reserveSignature(eq(body.sign()),anyLong());
+        assertThrows(DEException.class,()->service.url(null,body,request));
+        verifyNoInteractions(users,jwt);
+        reset(credentials);
+        when(access.isSystemAdmin(7L)).thenReturn(true);
+        assertThrows(DEException.class,()->service.url(null,body,request));
+        verify(credentials).reserveSignature(eq(body.sign()),anyLong());
+        verify(credentials,never()).create(any(),any(),any(),any(),anyLong());
+        verifyNoInteractions(jwt);
+    }
+
     @Test void tokenUsesLoginAccountNotPhoneField() throws Exception {
         var result=service.token(APP,signed("token",""),request);
         assertEquals("jwt-token",result.token());

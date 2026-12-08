@@ -14,6 +14,8 @@ import java.util.Objects;
 
 @Service
 public class ExternalLoginService {
+    private static final long SIMPLE_URL_TOLERANCE_MS=60_000;
+    private static final String SIMPLE_URL_REDIRECT="/index?miniProgram=1";
     private final UserRepository users;
     private final UserSecurityRepository security;
     private final EnterpriseAccessService access;
@@ -56,6 +58,17 @@ public class ExternalLoginService {
         if(System.currentTimeMillis()>=deadline)throw ExternalLoginCredentials.denied();
     }
 
+    // Only the URL endpoint accepts the three-field protocol. No mixed/unsigned redirect.
+    private void verifySimpleUrl(SignedRequest request) {
+        long now=System.currentTimeMillis();
+        if(!enabled||!ExternalLoginSignature.verifySimpleUrl(secret,request.mobile(),request.timestamp(),
+                request.sign(),now,SIMPLE_URL_TOLERANCE_MS))
+            throw ExternalLoginCredentials.denied();
+        long deadline=Long.parseLong(request.timestamp())+SIMPLE_URL_TOLERANCE_MS+1;
+        credentials.reserveSignature(request.sign(),deadline);
+        if(System.currentTimeMillis()>=deadline)throw ExternalLoginCredentials.denied();
+    }
+
     private UserEntity eligible(String account) {
         revision.lockCurrent();
         var user=users.findByAccountForUpdate(account).orElseThrow(ExternalLoginCredentials::denied);
@@ -90,8 +103,15 @@ public class ExternalLoginService {
 
     @Transactional
     public UrlResult url(String caller,SignedRequest request,HttpServletRequest http) {
-        verify(caller,"url",request);
-        String redirect=safeRedirect(request.redirectUrl());
+        boolean simple=request!=null&&caller==null&&request.nonce()==null&&request.redirectUrl()==null;
+        String redirect;
+        if(simple) {
+            verifySimpleUrl(request);
+            redirect=SIMPLE_URL_REDIRECT;
+        } else {
+            verify(caller,"url",request);
+            redirect=safeRedirect(request.redirectUrl());
+        }
         String base=validatedBase(baseUrl);
         var user=eligible(request.mobile());
         String ticket=credentials.create(user.getId(),user.getDefaultOrgId(),user.getAccount(),redirect,System.currentTimeMillis()+ticketMs);

@@ -30,9 +30,18 @@ public class ExternalLoginCredentials {
     /** Commit the reservation before looking up any user; even a rejected login cannot replay it. */
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void reserve(String appId,String nonce,long expiresAt) {
+        reserveKey("n:"+hash(appId+"\n"+nonce),expiresAt);
+    }
+
+    /** Separate replay namespace; upper/lowercase hex must reserve the same credential. */
+    @Transactional(propagation=Propagation.REQUIRES_NEW)
+    public void reserveSignature(String signature,long expiresAt) {
+        reserveKey("s:"+hash(signature.toLowerCase(java.util.Locale.ROOT)),expiresAt);
+    }
+
+    private void reserveKey(String key,long expiresAt) {
         try {
-            jdbc.update("INSERT INTO core_external_login_credential(id,expires_at) VALUES(?,?)",
-                    "n:"+hash(appId+"\n"+nonce),expiresAt);
+            jdbc.update("INSERT INTO core_external_login_credential(id,expires_at) VALUES(?,?)",key,expiresAt);
         } catch (DuplicateKeyException replay) { throw denied(); }
     }
 

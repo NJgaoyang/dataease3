@@ -11,6 +11,38 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExternalLoginCredentialsTest {
+    @Test void simpleSignatureReplayIsPersistentCaseInsensitiveAndAtomic() throws Exception {
+        var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1","sa","");
+        var jdbc=new JdbcTemplate(ds);
+        jdbc.execute("CREATE TABLE core_external_login_credential(id VARCHAR(66) PRIMARY KEY,expires_at BIGINT NOT NULL)");
+        var tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
+        var first=new ExternalLoginCredentials(jdbc);
+        var restarted=new ExternalLoginCredentials(jdbc);
+        String sign="ab".repeat(32);
+        long deadline=System.currentTimeMillis()+120_001;
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var latch=new CountDownLatch(1);
+            Callable<Boolean> lower=()->{
+                latch.await();
+                try{tx.executeWithoutResult(s->first.reserveSignature(sign,deadline));return true;}
+                catch(DEException rejected){return false;}
+            };
+            Callable<Boolean> upper=()->{
+                latch.await();
+                try{tx.executeWithoutResult(s->restarted.reserveSignature(sign.toUpperCase(java.util.Locale.ROOT),deadline));return true;}
+                catch(DEException rejected){return false;}
+            };
+            var a=pool.submit(lower);var b=pool.submit(upper);latch.countDown();
+            assertNotEquals(a.get(10,TimeUnit.SECONDS),b.get(10,TimeUnit.SECONDS));
+        }
+        assertThrows(DEException.class,()->tx.executeWithoutResult(s->restarted.reserveSignature(sign,deadline)));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM core_external_login_credential",Integer.class));
+        assertEquals(deadline,jdbc.queryForObject("SELECT expires_at FROM core_external_login_credential",Long.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM core_external_login_credential WHERE id=?",Integer.class,sign));
+        tx.executeWithoutResult(s->restarted.cleanup());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM core_external_login_credential",Integer.class));
+    }
+
     @Test void persistentReplayAndConcurrentTicketConsumption() throws Exception {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1","sa","");
         var jdbc=new JdbcTemplate(ds);

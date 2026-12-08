@@ -5,7 +5,7 @@
 
 首页通过 GET /de2api/community/mobile/dashboards 获得仅含字符串 id、name 的列表。服务端筛选正式表、已发布（状态 1、2）、非删除、非目录、非私有复制占位，且与资源目录中的组织及叶节点一致，按创建时间和 ID 倒序。批量复用 RBAC 查看权限和权限版本重验。系统管理员全局、组织管理员本组织、业务角色按授权。接口不在匿名白名单，不允许分享或代理身份。GET /de2api/community/mobile/dashboards/{id} 在移动预览前重新验证。现有图表查询及行列权限保持不变。窄屏使用移动布局，未配置时明确提示；宽屏使用已发布 PC 布局，不依赖移动布局。所有终端均不读草稿。
 
-普通浏览器（包括使用 /index?miniProgram=1 免登录的 PC/手机浏览器）点击卡片使用现有 /panel/mobile?dvId=ID 路由，浏览器原生后退返回列表。miniProgram=1 仅标记小程序展示及会话模式，不证明微信原生导航能力；只有实际微信环境提示或已存在且 getEnv 确认的小程序桥接才使用原生导航。普通浏览器无桥接时不加载微信 SDK。列表恢复滚动位置，前台定期及恢复可见时重验授权；会话变化清除旧列表及预览内容。小程序会话过期显示重新进入提示，不提供密码登录入口。普通移动浏览器保留账号密码登录。默认 SSO redirectUrl /workbranch/index：普通浏览器按 768px 宽度决定入口，小程序始终进入 /index。
+普通浏览器（包括使用 /index?miniProgram=1 免登录的 PC/手机浏览器）点击卡片使用现有 /panel/mobile?dvId=ID 路由，浏览器原生后退返回列表。miniProgram=1 仅标记小程序展示及会话模式，不证明微信原生导航能力；只有实际微信环境提示或已存在且 getEnv 确认的小程序桥接才使用原生导航。普通浏览器无桥接时不加载微信 SDK。列表恢复滚动位置，前台定期及恢复可见时重验授权；会话变化清除旧列表及预览内容。小程序会话过期显示重新进入提示，不提供密码登录入口。普通移动浏览器保留账号密码登录。完整签名协议的默认 SSO redirectUrl /workbranch/index：普通浏览器按 768px 宽度决定入口，小程序始终进入 /index。三参数免登录 URL 固定 /index?miniProgram=1，普通浏览器也可直接打开报表。
 
 ## 手机和平板自适应
 
@@ -32,7 +32,7 @@ DataEase 已实现 wx.miniProgram.navigateTo 适配，优先使用宿主已有�
 /index?miniProgram=1&miniProgramPreviewPath=%2Fpages%2Fbi%2Fpreview
 ```
 
-小程序业务后端完成手机号身份核验和 HMAC 签名，继续请求现有 POST /de2api/tpa/wechat-mini-app/url（签名的最后一行必须是完整 redirectUrl）。返回一次性 URL。不要向小程序发送 JWT、密钥，不要把签名接口作为匿名按手机号换 token 服务。
+小程序业务后端完成手机号身份核验和 HMAC 签名，继续请求现有 POST /de2api/tpa/wechat-mini-app/url。报表列表可使用 mobile、timestamp、sign 三参数协议；原生预览页或自定义路径必须使用完整签名协议（签名的最后一行必须是完整 redirectUrl）。返回一次性 URL。不要向小程序发送 JWT、密钥，不要把签名接口作为匿名按手机号换 token 服务。
 
 建议小程序注册两个页面（可复用已有业务页面，只需匹配路径）：
 - /pages/bi/index：调用业务后端取得列表免登录 URL，以 web-view src 打开。
