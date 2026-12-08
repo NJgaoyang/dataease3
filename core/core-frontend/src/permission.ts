@@ -17,7 +17,12 @@ import { useLoading } from '@/hooks/web/useLoading'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
-import { readPermissionBootstrap, readPermissionRevision } from '@/api/permissionBootstrap'
+import {
+  preparePermissionBootstrap,
+  readPermissionBootstrap,
+  readPermissionRevision,
+  type PermissionBootstrap
+} from '@/api/permissionBootstrap'
 const { wsCache } = useCache()
 const permissionStore = usePermissionStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
@@ -58,7 +63,11 @@ const invalidatePermissions = () => {
   clearPermissionState()
 }
 
-const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean> => {
+const refreshPermissions = (
+  isDesktop: boolean,
+  force = false,
+  initialBootstrap?: PermissionBootstrap
+): Promise<boolean> => {
   if (!permissionScope?.()) {
     invalidatePermissions()
     permissionScope = captureAuthScope()
@@ -80,7 +89,7 @@ const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean>
         }
       }
       clearPermissionState()
-      const bootstrap = await readPermissionBootstrap()
+      const bootstrap = initialBootstrap ?? (await readPermissionBootstrap())
       if (!isCurrent()) return false
       const revision = bootstrap.broad
       await userStore.refreshRoleFlags(isCurrent, bootstrap.user)
@@ -238,8 +247,24 @@ router.beforeEach(async (to, from, next) => {
   wsCache.set('open-backend', defaultSort['basic.defaultOpen'] ?? '0')
   wsCache.set('embeddedExportMode-backend', defaultSort['basic.embeddedExportMode'] ?? 'sync')
   if ((wsCache.get('user.token') || isDesktop) && !to.path.startsWith('/de-link/')) {
+    let initialBootstrap: PermissionBootstrap | undefined
     if (!userStore.getUid) {
-      await userStore.setUser()
+      if (!isDesktop && to.path !== '/login') {
+        initialBootstrap = await preparePermissionBootstrap(captureAuthScope(), user =>
+          userStore.setUser(user)
+        )
+        if (!initialBootstrap) {
+          done()
+          loadDone()
+          next(false)
+          return
+        }
+      } else if (!(await userStore.setUser())) {
+        done()
+        loadDone()
+        next(false)
+        return
+      }
     }
     if (to.path === '/login') {
       next({ path: '/workbranch/index' })
@@ -247,7 +272,7 @@ router.beforeEach(async (to, from, next) => {
       permissionStore.setCurrentPath(to.path)
       const initialized = permissionStore.getIsAddRouters
       if (
-        !(await refreshPermissions(!!isDesktop)) &&
+        !(await refreshPermissions(!!isDesktop, false, initialBootstrap)) &&
         !(await refreshPermissions(!!isDesktop, true))
       ) {
         done()

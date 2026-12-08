@@ -4,6 +4,7 @@ import {
   updateAuthSessionIdentity,
   updateAuthSessionToken
 } from '@/utils/authSessionScope'
+import type { BootstrapUser } from '@/api/permissionBootstrap'
 import { clearConfigRequestCaches } from '@/utils/configRequestCache'
 import { clearResourceImages } from '@/utils/resourceImageCache'
 import { clearBindings } from '@/utils/platformBinding'
@@ -106,14 +107,13 @@ export const userStore = defineStore('user', {
       wsCache.set('user.systemAdmin', this.systemAdmin)
       wsCache.set('user.orgAdmin', this.orgAdmin)
     },
-    async setUser() {
+    async setUser(bootstrapUser?: BootstrapUser): Promise<boolean> {
       const isCurrent = captureAuthScope()
-      const user = await import('@/api/user')
-      const res = await user.userInfo()
-      const data = res.data
+      const profile = bootstrapUser ?? (await (await import('@/api/user')).userInfo()).data
+      const data = { ...profile }
       const locale = useLocaleStoreWithOut()
       const localeMap = await locale.getLocaleMap
-      if (!isCurrent()) return
+      if (!isCurrent()) return false
       data.language = resolveLocale(
         [data.language, wsCache.get('user.language'), ...getBrowserLanguages()],
         localeMap.map(item => item.lang)
@@ -139,10 +139,15 @@ export const userStore = defineStore('user', {
         this.proxyInfo = cachedProxyInfo
       }
       const previousLanguage = locale.getCurrentLocale?.lang
+      // Initial identity hydration deliberately advances the session generation.
+      // Capture again after the synchronous commit, not before it.
+      const committedScope = captureAuthScope()
       await this.setLanguage(data.language)
+      if (!committedScope()) return false
       if (previousLanguage !== this.language && !window.DataEaseBi) {
         window.location.reload()
       }
+      return true
     },
     setToken(token: string, rotation = false) {
       if (!rotation && wsCache.get('user.token') !== token) {

@@ -15,11 +15,25 @@ export const readPermissionRevision = async () => {
   return broad
 }
 
-interface PermissionBootstrap {
+export interface BootstrapUser {
+  id: string
+  oid: string
+  name?: string
+  language?: string
+  systemAdmin: boolean
+  orgAdmin: boolean
+}
+
+export interface PermissionBootstrap {
   broad: string
   menus: AppCustomRouteRecordRaw[]
-  user: { id: string; oid: string; systemAdmin: boolean; orgAdmin: boolean }
+  user: BootstrapUser
 }
+
+// Older servers may supply only the role flags. Keep the ordinary profile
+// request as a compatibility fallback rather than writing incomplete user data.
+export const hasBootstrapProfile = (user: BootstrapUser) =>
+  typeof user.name === 'string' && typeof user.language === 'string'
 
 export const readPermissionBootstrap = async (): Promise<PermissionBootstrap> => {
   const service = await getPolicyService()
@@ -34,8 +48,25 @@ export const readPermissionBootstrap = async (): Promise<PermissionBootstrap> =>
     typeof data?.broad !== 'string' ||
     !/^(0|[1-9][0-9]*)$/.test(data.broad) ||
     !Array.isArray(data.menus) ||
-    !data.user
+    typeof data.user?.id !== 'string' ||
+    !/^[1-9][0-9]*$/.test(data.user.id) ||
+    typeof data.user.oid !== 'string' ||
+    !/^[1-9][0-9]*$/.test(data.user.oid) ||
+    typeof data.user.systemAdmin !== 'boolean' ||
+    typeof data.user.orgAdmin !== 'boolean'
   )
     throw new Error('Invalid permission bootstrap')
   return data
+}
+
+// Return the original, coherent permission snapshot only after the profile is
+// installed by the caller. Never install a response from an obsolete login.
+export const preparePermissionBootstrap = async (
+  isCurrent: () => boolean,
+  hydrate: (user?: BootstrapUser) => Promise<boolean>
+): Promise<PermissionBootstrap | undefined> => {
+  const bootstrap = await readPermissionBootstrap()
+  if (!isCurrent()) return
+  if (!(await hydrate(hasBootstrapProfile(bootstrap.user) ? bootstrap.user : undefined))) return
+  return bootstrap
 }

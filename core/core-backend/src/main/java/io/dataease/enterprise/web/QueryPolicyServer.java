@@ -45,21 +45,30 @@ public class QueryPolicyServer {
     @jakarta.annotation.Resource
     private io.dataease.menu.manage.MenuManage menuManage;
 
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.service.UserService users;
+
     /** Cold navigation: menus, verified role flags and revision from one permission snapshot. */
     @GetMapping("/bootstrap")
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public java.util.Map<String,Object> bootstrap() {
         var snapshot = guard.capturePermissions();
         var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        var user = users.current();
+        if (user == null || !java.util.Objects.equals(user.getId(), actor.userId())
+                || !java.util.Objects.equals(user.getOid(), actor.organizationId())
+                || !java.util.Objects.equals(user.getSystemAdmin(), actor.systemAdmin())
+                || !java.util.Objects.equals(user.getOrgAdmin(), actor.organizationAdmin())) {
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,
+                    "i18n_error_version_conflict");
+        }
         var menus = menuManage.query(new java.util.ArrayList<>(menuManage.coreMenus()));
         var versions = guard.versions(snapshot, java.util.List.of());
         guard.requireCurrent(snapshot);
         return java.util.Map.of(
                 "broad", Long.toString(versions.broad()),
                 "menus", menus,
-                "user", java.util.Map.of(
-                        "id", actor.userId().toString(), "oid", actor.organizationId().toString(),
-                        "systemAdmin", actor.systemAdmin(), "orgAdmin", actor.organizationAdmin()));
+                "user", user);
     }
 
     @GetMapping("/revision")

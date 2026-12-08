@@ -3,7 +3,12 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { useNProgress } from '@/hooks/web/useNProgress'
 import { usePageLoading } from '@/hooks/web/usePageLoading'
 import { useCache } from '@/hooks/web/useCache'
-import { readPermissionBootstrap, readPermissionRevision } from '@/api/permissionBootstrap'
+import {
+  preparePermissionBootstrap,
+  readPermissionBootstrap,
+  readPermissionRevision,
+  type PermissionBootstrap
+} from '@/api/permissionBootstrap'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
@@ -73,7 +78,10 @@ let permissionScope: (() => boolean) | undefined
 let permissionRevision: string | undefined
 let lastPermissionCheck = 0
 
-const initializePermissionState = async (generation: number) => {
+const initializePermissionState = async (
+  generation: number,
+  initialBootstrap?: PermissionBootstrap
+) => {
   const scope = captureAuthScope()
   const isCurrent = () => generation === initGeneration && scope()
   if (permissionStore.getIsAddRouters) {
@@ -86,7 +94,7 @@ const initializePermissionState = async (generation: number) => {
     permissionStore.clear()
     interactiveStore.clear()
   }
-  const bootstrap = await readPermissionBootstrap()
+  const bootstrap = initialBootstrap ?? (await readPermissionBootstrap())
   // 应用响应前校验会话：旧会话的响应不得覆盖新会话
   if (!isCurrent()) return
   await userStore.refreshRoleFlags(isCurrent, bootstrap.user)
@@ -110,7 +118,7 @@ const initializePermissionState = async (generation: number) => {
   permissionStore.setIsAddRouters(true)
 }
 
-const ensurePermissionInitialized = (): Promise<void> => {
+const ensurePermissionInitialized = (initialBootstrap?: PermissionBootstrap): Promise<void> => {
   if (!permissionScope?.()) {
     invalidatePermissionInitialization()
     permissionScope = captureAuthScope()
@@ -123,7 +131,7 @@ const ensurePermissionInitialized = (): Promise<void> => {
     // 仅当仍属于当前会话时清理共享 Promise，避免旧任务清掉新会话的进行中任务
     if (generation === initGeneration) initPermissionPromise = undefined
   }
-  const promise = initializePermissionState(generation).then(
+  const promise = initializePermissionState(generation, initialBootstrap).then(
     () => settle(),
     error => {
       if (generation === initGeneration) {
@@ -176,8 +184,24 @@ router.beforeEach(async (to, _, next) => {
     next()
   } else if (wsCache.get('user.token')) {
     linkStore.setLinkToken('')
+    let initialBootstrap: PermissionBootstrap | undefined
     if (!userStore.getUid) {
-      await userStore.setUser()
+      if (!['/login', '/index', '/panel/mobile'].includes(to.path)) {
+        initialBootstrap = await preparePermissionBootstrap(captureAuthScope(), user =>
+          userStore.setUser(user)
+        )
+        if (!initialBootstrap) {
+          done()
+          loadDone()
+          next(false)
+          return
+        }
+      } else if (!(await userStore.setUser())) {
+        done()
+        loadDone()
+        next(false)
+        return
+      }
     }
     if (to.path === '/login') {
       next({ path: '/index' })
@@ -185,7 +209,7 @@ router.beforeEach(async (to, _, next) => {
       // Mobile report routes authorize directly through the server; no full resource tree.
       next()
     } else {
-      await ensurePermissionInitialized()
+      await ensurePermissionInitialized(initialBootstrap)
       next()
     }
   } else {

@@ -48,3 +48,42 @@ test('cold permission bootstrap retains final version and auth-scope checks', ()
   assert.match(code, /\(await readPermissionRevision\(\)\) !== revision/)
   assert.match(code, /generation === permissionGeneration && scope\(\)/)
 })
+
+test('cold permission bootstrap hydrates the complete profile without a second profile request', async () => {
+  const user = { id: '1', oid: '10', name: 'User', language: 'zh-CN', systemAdmin: false, orgAdmin: true }
+  let data = { broad: '7', menus: [], user }
+  let calls = 0
+  const api = load('src/api/permissionBootstrap.ts', {
+    '@/config/axios/policyService': {
+      getPolicyService: async () => async config => {
+        calls++
+        assert.equal(config.url, '/community/query-policy/bootstrap')
+        return { data }
+      }
+    }
+  })
+  const profiles = []
+  const hydrate = async value => { profiles.push(value); return true }
+  const result = await api.preparePermissionBootstrap(() => true, hydrate)
+  assert.equal(result, data)
+  assert.equal(profiles[0], user)
+  assert.equal(calls, 1)
+
+  data = { broad: '7', menus: [], user: { id: '1', oid: '10', systemAdmin: false, orgAdmin: true } }
+  await api.preparePermissionBootstrap(() => true, hydrate)
+  assert.equal(profiles[1], undefined)
+  assert.equal(await api.preparePermissionBootstrap(() => false, hydrate), undefined)
+  assert.equal(profiles.length, 2)
+  assert.equal(await api.preparePermissionBootstrap(() => true, async () => false), undefined)
+})
+
+test('permission bootstrap rejects malformed or missing role identity', async () => {
+  const api = load('src/api/permissionBootstrap.ts', {
+    '@/config/axios/policyService': {
+      getPolicyService: async () => async () => ({
+        data: { broad: '1', menus: [], user: { id: '1', oid: '10', systemAdmin: 'true' } }
+      })
+    }
+  })
+  await assert.rejects(api.readPermissionBootstrap(), /Invalid permission bootstrap/)
+})
