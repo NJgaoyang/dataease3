@@ -43,10 +43,11 @@ import { adaptCurThemeCommonStyle } from '@/utils/canvasStyle'
 import { useEmbedded } from '@/store/modules/embedded'
 import { changeComponentSizeWithScale } from '@/utils/changeComponentsSizeWithScale'
 import { useEmitt } from '@/hooks/web/useEmitt'
-import { check, compareStorage } from '@/utils/CrossPermission'
-import { useCache } from '@/hooks/web/useCache'
+import { check } from '@/utils/CrossPermission'
+import { probeEditorAccess, watchEditorAccess } from '@/utils/editorResourcePermission'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { ElMessage } from 'element-plus-secondary'
 import RealTimeListTree from '@/components/data-visualization/RealTimeListTree.vue'
-import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { watermarkFind } from '@/api/watermark'
 import { Base64 } from 'js-base64'
 import CanvasCacheDialog from '@/components/visualization/CanvasCacheDialog.vue'
@@ -68,23 +69,10 @@ const NewWindowHandler = defineAsyncComponent(
 const ThresholdDialog = defineAsyncComponent(
   () => import('@/views/component/threshold-warning/ThresholdDialog.vue')
 )
-const interactiveStore = interactiveStoreWithOut()
 const embeddedStore = useEmbedded()
-const { wsCache } = useCache()
 const dvPreviewRef = ref(null)
 const { t } = useI18n()
-const eventCheck = async e => {
-  if (e.key === 'screen-weight' && !compareStorage(e.oldValue, e.newValue)) {
-    const { resourceId, opt } = state
-    if (resourceId) {
-      const allowed =
-        opt === 'copy'
-          ? await checkPer(resourceId, opt)
-          : check(wsCache.get('screen-weight') || {}, resourceId, 7)
-      if (!allowed) revokeEditorAccess()
-    }
-  }
-}
+let stopEditorPermissionWatch: (() => void) | undefined
 const mainCanvasCoreRef = ref(null)
 const customTabsSortRef = ref(null)
 const appStore = useAppStoreWithOut()
@@ -459,18 +447,19 @@ watch(
   }
 )
 const checkPer = async (resourceId, opt) => {
-  if (!resourceId) {
-    return opt === 'create'
-  }
+  if (!resourceId) return opt === 'create'
+  const isCurrent = captureAuthScope()
   try {
     if (opt === 'copy') {
-      // 临时副本不在资源树中，由后端校验创建者后才允许恢复本地草稿。
+      // Private copy ownership is verified on the server.
       const response = await findCopyResource(resourceId, 'dataV')
-      return !!response.data
+      return isCurrent() && !editorAccessRevoked && !!response.data
     }
-    const request = { busiFlag: 'dataV', resourceTable: 'core' }
-    await interactiveStore.setInteractive(request, undefined, () => !editorAccessRevoked)
-    return check(wsCache.get('screen-weight') || {}, resourceId, 7)
+    const access = await probeEditorAccess(String(resourceId))
+    if (!isCurrent() || editorAccessRevoked) return false
+    if (access === 'denied') return check({}, resourceId, 7)
+    if (access === 'unavailable') ElMessage.error('暂时无法验证编辑权限，请重新打开数据大屏。')
+    return access === 'allowed'
   } catch (error) {
     console.error(error)
     return false
@@ -502,6 +491,8 @@ let editorAccessRevoked = false
 const revokeEditorAccess = () => {
   pendingCanvasDraft = undefined
   editorAccessRevoked = true
+  editorSession.fail()
+  stopEditorPermissionWatch?.()
   loadFinish.value = false
   canvasQuery.invalidate()
 }
@@ -529,7 +520,6 @@ onMounted(async () => {
   }
   window.addEventListener('blur', releaseAttachKey)
   window.addEventListener('message', winMsgHandle)
-  window.addEventListener('storage', eventCheck)
   const dvId = embeddedStore.dvId || router.currentRoute.value.query.dvId
   const pid = embeddedStore.pid || router.currentRoute.value.query.pid
   const templateParams =
@@ -544,6 +534,17 @@ onMounted(async () => {
     return
   }
   loadFinish.value = true
+  stopEditorPermissionWatch = watchEditorAccess(
+    'screen-weight',
+    () =>
+      loadFinish.value && !editorAccessRevoked && state.resourceId
+        ? { id: String(state.resourceId), opt: state.opt }
+        : undefined,
+    id => {
+      revokeEditorAccess()
+      check({}, id, 7)
+    }
+  )
   await nextTick()
   if (editorAccessRevoked) return
   initDataset()
@@ -631,7 +632,7 @@ onMounted(async () => {
 onUnmounted(() => {
   revokeEditorAccess()
   if (window.onkeydown === guardedEditorKeydown) window.onkeydown = previousKeydown
-  window.removeEventListener('storage', eventCheck)
+  stopEditorPermissionWatch?.()
   window.removeEventListener('blur', releaseAttachKey)
   eventBus.off('handleNew', handleNew)
   eventBus.off('tabSort', tabSort)

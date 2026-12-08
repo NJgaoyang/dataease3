@@ -30,17 +30,18 @@ import {
 } from '@/utils/canvasUtils'
 import DeCanvas from '@/views/canvas/DeCanvas.vue'
 import ViewEditor from '@/views/chart/components/editor/index.vue'
-import { check, compareStorage } from '@/utils/CrossPermission'
+import { check } from '@/utils/CrossPermission'
+import { probeEditorAccess, watchEditorAccess } from '@/utils/editorResourcePermission'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { ElMessage } from 'element-plus-secondary'
 import { useCache } from '@/hooks/web/useCache'
 import { cloneDeep } from 'lodash-es'
 import { useEmbedded } from '@/store/modules/embedded'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
-import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { watermarkFind } from '@/api/watermark'
 import { Base64 } from 'js-base64'
 import { deepCopy } from '@/utils/utils'
 import { getCanvasDraft } from '@/utils/canvasDraftCache'
-const interactiveStore = interactiveStoreWithOut()
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import eventBus from '@/utils/eventBus'
@@ -61,18 +62,7 @@ const { wsCache } = useCache()
 const canvasCacheOutRef = ref(null)
 const canvasCacheOutRefShow = ref(false)
 const deCanvasRef = ref(null)
-const eventCheck = async e => {
-  if (e.key === 'panel-weight' && !compareStorage(e.oldValue, e.newValue)) {
-    const { resourceId, opt } = state
-    if (resourceId) {
-      const allowed =
-        opt === 'copy'
-          ? await checkPer(resourceId, opt)
-          : check(wsCache.get('panel-weight') || {}, resourceId, 7)
-      if (!allowed) revokeEditorAccess()
-    }
-  }
-}
+let stopEditorPermissionWatch: (() => void) | undefined
 const dvMainStore = dvMainStoreWithOut()
 const snapshotStore = snapshotStoreWithOut()
 const requestStore = useRequestStoreWithOut()
@@ -170,18 +160,19 @@ const viewEditorShow = computed(() => {
   )
 })
 const checkPer = async (resourceId, opt) => {
-  if (!resourceId) {
-    return opt === 'create'
-  }
+  if (!resourceId) return opt === 'create'
+  const isCurrent = captureAuthScope()
   try {
     if (opt === 'copy') {
-      // 临时副本不在资源树中，由后端校验创建者后才允许恢复本地草稿。
+      // Private copy ownership is verified on the server.
       const response = await findCopyResource(resourceId, 'dashboard')
-      return !!response.data
+      return isCurrent() && !editorAccessRevoked && !!response.data
     }
-    const request = { busiFlag: 'dashboard', resourceTable: 'core' }
-    await interactiveStore.setInteractive(request, undefined, () => !editorAccessRevoked)
-    return check(wsCache.get('panel-weight') || {}, resourceId, 7)
+    const access = await probeEditorAccess(String(resourceId))
+    if (!isCurrent() || editorAccessRevoked) return false
+    if (access === 'denied') return check({}, resourceId, 7)
+    if (access === 'unavailable') ElMessage.error('暂时无法验证编辑权限，请重新打开仪表板。')
+    return access === 'allowed'
   } catch (error) {
     console.error(error)
     return false
@@ -213,6 +204,8 @@ let editorAccessRevoked = false
 const revokeEditorAccess = () => {
   pendingCanvasDraft = undefined
   editorAccessRevoked = true
+  editorSession.fail()
+  stopEditorPermissionWatch?.()
   loadFinish.value = false
   canvasCacheOutRefShow.value = false
   canvasQuery.invalidate()
@@ -339,7 +332,6 @@ onMounted(async () => {
       onMobileConfig()
     }
   })
-  window.addEventListener('storage', eventCheck)
   window.addEventListener('message', winMsgHandle)
   const resourceId = embeddedStore.resourceId || router.currentRoute.value.query.resourceId
   const pid = embeddedStore.pid || router.currentRoute.value.query.pid
@@ -355,6 +347,17 @@ onMounted(async () => {
     return
   }
   loadFinish.value = true
+  stopEditorPermissionWatch = watchEditorAccess(
+    'panel-weight',
+    () =>
+      loadFinish.value && !editorAccessRevoked && state.resourceId
+        ? { id: String(state.resourceId), opt: state.opt }
+        : undefined,
+    id => {
+      revokeEditorAccess()
+      check({}, id, 7)
+    }
+  )
   await nextTick()
   if (editorAccessRevoked) return
   initDataset()
@@ -484,7 +487,7 @@ const doRecoverToPublished = async () => {
 onUnmounted(() => {
   revokeEditorAccess()
   document.body.style.overflow = ''
-  window.removeEventListener('storage', eventCheck)
+  stopEditorPermissionWatch?.()
   window.removeEventListener('message', winMsgHandle)
 })
 </script>
