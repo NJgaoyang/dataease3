@@ -47,3 +47,42 @@ Business catalog mutations and recursive deletion use the same active-organizati
 constraint as canvas writes. System administrators can read globally and switch
 to any target organization before writing, without an explicit resource grant.
 Menu and explicit organization-scoped grant management remain separate.
+
+## Production acceptance after the cold-start and query changes
+
+The combined permission bootstrap returns the same current-user profile as
+`/user/info` together with menus and a checked policy revision. A cold PC
+navigation can reuse that response; mobile report-list and preview routes
+continue to avoid loading the full resource tree. Final policy and session
+checks are retained. Older profile-less bootstrap responses still use the
+ordinary user endpoint.
+
+Chart field enumeration now verifies that separately authorized datasets
+belong to the canvas organization, including published shares. Batch queries
+may reuse an in-flight response only for the same live AbortSignal and
+purpose; new refresh generations get fresh server authorization. JDBC
+buffered row decoding observes the existing cancellation registration on each
+row. No change is made to SQL retry or StarRocks driver cursor settings.
+
+Before production acceptance, run the SDK and backend suites, the frontend
+lint and regression suites, and the ordinary local package.sh. Verify an
+isolated test organization's custom-role field restrictions, drill-through,
+cross-filtering, both exports, copy/import and share expiration, with a
+second organization to check denial. Verify configured AI and mobile SSO
+against actual test accounts; do not use production keys in test fixtures.
+
+For controlled performance comparison, export a HAR for each system from a
+fresh browser navigation of equivalent dashboards. Keep both HAR files local
+(they can contain credentials or report data). Run:
+
+```bash
+python3 scripts/compare-dashboard-har.py --dataease dataease.har \
+  --datart datart.har --datart-query-pattern 'YOUR_DATART_QUERY_ENDPOINT_REGEX'
+```
+
+The script reports only aggregate request timings and detected result counts,
+never the URL or response content. The HAR must include response content to
+identify successful progressive result pages rather than empty polls. Network
+completion is not chart paint; record actual first/last chart paint separately
+and repeat under matched cold/warm conditions. No benchmark or live AI call
+is implied by passing unit tests.

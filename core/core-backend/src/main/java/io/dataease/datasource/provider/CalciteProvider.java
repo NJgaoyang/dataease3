@@ -922,7 +922,7 @@ public class CalciteProvider extends Provider {
                 executed = System.nanoTime();
                 try (ResultSet rows = resultSet) {
                     fieldList = getField(rows, datasourceRequest);
-                    dataList = getData(rows, datasourceRequest);
+                    dataList = getData(rows, datasourceRequest, cancellation);
                 }
                 cancellation.checkCancelled();
                 read = System.nanoTime();
@@ -1116,7 +1116,8 @@ public class CalciteProvider extends Provider {
             if (StringUtils.containsIgnoreCase(f, "ROWNUM")) {
                 continue;
             }
-            String l = StringUtils.isNotEmpty(metaData.getColumnLabel(j + 1)) ? metaData.getColumnLabel(j + 1) : f;
+            String label = metaData.getColumnLabel(j + 1);
+            String l = StringUtils.isNotEmpty(label) ? label : f;
             String t = metaData.getColumnTypeName(j + 1).toUpperCase();
             TableField field = new TableField();
             field.setOriginName(l);
@@ -1131,7 +1132,9 @@ public class CalciteProvider extends Provider {
         return fieldList;
     }
 
-    private List<String[]> getData(ResultSet rs, DatasourceRequest datasourceRequest) throws Exception {
+    List<String[]> getData(ResultSet rs, DatasourceRequest datasourceRequest,
+                           io.dataease.enterprise.security.JdbcQueryCancellation.Registration cancellation) throws Exception {
+        cancellation.checkCancelled();
         String targetCharset = null;
         String originCharset = null;
         if (datasourceRequest != null && datasourceRequest.getDatasource().getType().equalsIgnoreCase("oracle")) {
@@ -1154,19 +1157,20 @@ public class CalciteProvider extends Provider {
             typeNames[i] = metaData.getColumnTypeName(i + 1);
         }
         while (rs.next()) {
+            // Buffered result sets can continue to yield rows after Statement.cancel().
+            // Stop decoding immediately instead of keeping the worker and heap occupied.
+            cancellation.checkCancelled();
             String[] row = new String[columnCount];
             for (int j = 0; j < columnCount; j++) {
                 int columnType = types[j];
                 switch (columnType) {
                     case Types.DATE:
-                        if (rs.getDate(j + 1) != null) {
-                            row[j] = rs.getDate(j + 1).toString();
-                        }
+                        java.sql.Date date = rs.getDate(j + 1);
+                        row[j] = date == null ? null : date.toString();
                         break;
                     case Types.TIMESTAMP:
-                        if (rs.getTimestamp(j + 1) != null) {
-                            row[j] = rs.getTimestamp(j + 1).toString();
-                        }
+                        Timestamp timestamp = rs.getTimestamp(j + 1);
+                        row[j] = timestamp == null ? null : timestamp.toString();
                         break;
                     case Types.BOOLEAN:
                         row[j] = rs.getBoolean(j + 1) ? "1" : "0";
@@ -1181,16 +1185,17 @@ public class CalciteProvider extends Provider {
                             row[j] = readBinaryValue(rs, j + 1, columnTypeName);
                         } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
                             row[j] = "";
-                        } else if (targetCharset != null && StringUtils.isNotEmpty(rs.getString(j + 1)) && columnType == Types.CLOB) {
-                            if (originCharset == null) {
-                                row[j] = new String(rs.getString(j + 1).getBytes(), targetCharset);
-                            } else {
-                                row[j] = new String(rs.getString(j + 1).getBytes(originCharset), targetCharset);
-                            }
-                        } else if (targetCharset != null && StringUtils.isNotEmpty(rs.getString(j + 1)) && (columnType != Types.NVARCHAR && columnType != Types.NCHAR)) {
-                            row[j] = new String(rs.getBytes(j + 1), targetCharset);
                         } else {
-                            row[j] = rs.getString(j + 1);
+                            String text = rs.getString(j + 1);
+                            if (targetCharset != null && StringUtils.isNotEmpty(text) && columnType == Types.CLOB) {
+                                row[j] = new String(originCharset == null ? text.getBytes() : text.getBytes(originCharset),
+                                        targetCharset);
+                            } else if (targetCharset != null && StringUtils.isNotEmpty(text)
+                                    && columnType != Types.NVARCHAR && columnType != Types.NCHAR) {
+                                row[j] = new String(rs.getBytes(j + 1), targetCharset);
+                            } else {
+                                row[j] = text;
+                            }
                         }
 
                         break;
@@ -1198,6 +1203,7 @@ public class CalciteProvider extends Provider {
             }
             list.add(row);
         }
+        cancellation.checkCancelled();
         return list;
     }
 
