@@ -169,6 +169,12 @@ public class VisualizationResourceGuard {
         var chartIds = VisualizationUtils.canvasViewIds(resource.getComponentData());
         if (charts.findBySceneId(link.resourceId()).stream().noneMatch(c -> chartIds.contains(c.getId()) && Objects.equals(c.getTableId(), id))
                 || !authorization.checkFor(link.creator(), link.orgId(), new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, permission))) throw denied();
+        requireCanvasDatasetReference(resource, id);
+    }
+
+    private void requireCanvasDatasetReference(DataVisualizationInfo canvas, Long datasetId) {
+        if (canvas == null) throw denied();
+        authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, datasetId, canvas.getOrgId());
     }
 
     /**
@@ -185,7 +191,9 @@ public class VisualizationResourceGuard {
             return id;
         }
         if (id == null || id <= 0) {
-            if (sceneId != null && sceneId > 0) canvas(sceneId, AuthEnum.READ);
+            if (sceneId != null && sceneId > 0) {
+                requireCanvasDatasetReference(canvas(sceneId, AuthEnum.READ), tableId);
+            }
             return null;
         }
         var core = charts.findById(id);
@@ -193,7 +201,7 @@ public class VisualizationResourceGuard {
         if (core.isEmpty() && draft.isEmpty()) {
             if (sceneId != null && sceneId > 0) {
                 if (canvases.findById(sceneId).isEmpty()) requireTemplatePreview(sceneId, id);
-                else canvas(sceneId, AuthEnum.MANAGE);
+                else requireCanvasDatasetReference(canvas(sceneId, AuthEnum.MANAGE), tableId);
             }
             return null;
         }
@@ -201,8 +209,9 @@ public class VisualizationResourceGuard {
         Long storedTable = core.isPresent() ? core.get().getTableId() : draft.get().getTableId();
         if ((sceneId != null && !Objects.equals(storedScene, sceneId))
                 || (draft.isPresent() && !Objects.equals(draft.get().getSceneId(), storedScene))) throw denied();
-        canvas(storedScene, core.isEmpty() || !Objects.equals(storedTable, tableId)
+        var resource = canvas(storedScene, core.isEmpty() || !Objects.equals(storedTable, tableId)
                 ? AuthEnum.MANAGE : AuthEnum.READ);
+        requireCanvasDatasetReference(resource, tableId);
         return id;
     }
 

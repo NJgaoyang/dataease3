@@ -243,11 +243,23 @@ export const createChartBatcher = (options: Options) => {
     fallback: () => Promise<unknown>
   ): Promise<unknown> => {
     if (!current()) return Promise.reject(obsolete())
-    const key = JSON.stringify([query.scopeId, route]) + '\n' + JSON.stringify(chart)
-    // Coalesce only queued entries. Joining an already dispatched entry could
-    // cross a server permission-generation boundary.
+    const key = JSON.stringify([query.scopeId, route]) + '\n' + JSON.stringify([query.purpose, chart])
+    // Only callers in the exact same live request generation may join work
+    // that is already dispatched. A new refresh gets a new AbortSignal, so
+    // it must still obtain a fresh server authorization snapshot.
     let entry = byKey.get(key)
-    if (entry?.dispatched || entry?.done) entry = undefined
+    if (
+      entry?.done ||
+      (entry?.dispatched &&
+        !live(entry).some(
+          subscriber =>
+            subscriber.query.signal === query.signal &&
+            subscriber.query.purpose === query.purpose &&
+            subscriber.sameSession() &&
+            sameSession()
+        ))
+    )
+      entry = undefined
     if (!entry && pending.length >= maxPending)
       return Promise.reject(new Error('Chart query queue is full'))
     if (!entry) {

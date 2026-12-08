@@ -42,11 +42,10 @@ const setup = (size = 4, progressive = false, limit = 8) => {
     nextId: () => (++id).toString(16).padStart(32, '0'),
     batchSize: () => size
   })
-  const query = (name, { scope = 1, route = '#/dashboard', chart = { id: name }, session = () => true } = {}) => {
-    const controller = new AbortController()
+  const query = (name, { scope = 1, route = '#/dashboard', chart = { id: name }, session = () => true, controller = new AbortController(), purpose = 'chart' } = {}) => {
     let valid = true
     const current = () => valid && !controller.signal.aborted && session()
-    const promise = batcher.run(chart, { scopeId: scope, signal: controller.signal }, route,
+    const promise = batcher.run(chart, { scopeId: scope, signal: controller.signal, purpose }, route,
       current, session, async () => {
         singles.push(name)
         return { code: 0, data: { value: name } }
@@ -214,4 +213,30 @@ test('full pending queue rejects excess work without bypassing the bounded sched
   const settled = work.map(item => assert.rejects(item.promise, CanceledError))
   work.forEach(item => item.abort())
   await Promise.all(settled)
+})
+
+test('dispatched work is reused only within the same live request generation', async () => {
+  const h = setup()
+  const generation = new AbortController()
+  const first = h.query('a', { controller: generation })
+  const other = h.query('b')
+  h.drain()
+  const same = h.query('a', { controller: generation })
+  const refreshed = h.query('a')
+  const freshSibling = h.query('c')
+  h.drain()
+  assert.equal(h.batches.length, 2)
+  assert.equal(h.batches[0].items.length, 2)
+  assert.equal(h.batches[1].items.length, 2)
+  h.respond(h.batches[0], item => ({ code: 0, data: { value: 'first-' + item.chart.id } }))
+  h.respond(h.batches[1], item => ({ code: 0, data: { value: 'fresh-' + item.chart.id } }))
+  const [a, duplicate, next] = await Promise.all([
+    first.promise, same.promise, refreshed.promise
+  ])
+  await other.promise
+  assert.equal(a.data.value, 'first-a')
+  a.data.value = 'changed'
+  assert.equal(duplicate.data.value, 'first-a')
+  assert.equal(next.data.value, 'fresh-a')
+  await freshSibling.promise
 })
