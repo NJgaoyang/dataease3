@@ -26,14 +26,18 @@ export const validMiniProgramPath = (value: unknown): value is string =>
 
 // The signed SSO redirect can choose the host application's registered preview page.
 // This flag changes UI/navigation only; it never grants a resource permission.
-export const configureMiniProgramView = (redirect: unknown) => {
-  if (!mobilePage()) return
-  const query = new URLSearchParams(
-    typeof redirect === 'string' ? redirect.split('?')[1] || '' : ''
-  )
-  const mini = isMiniProgramEnvironment() || query.get('miniProgram') === '1'
+const redirectQuery = (redirect: unknown) =>
+  new URLSearchParams(typeof redirect === 'string' ? redirect.split('?')[1] || '' : '')
+
+export const isMiniProgramLogin = (redirect: unknown) =>
+  isMiniProgramEnvironment() || redirectQuery(redirect).get('miniProgram') === '1'
+
+export const configureMiniProgramView = (redirect: unknown, mobileTarget = mobilePage()) => {
   sessionStorage.removeItem(marker)
   sessionStorage.removeItem(pathKey)
+  if (!mobileTarget) return
+  const query = redirectQuery(redirect)
+  const mini = isMiniProgramLogin(redirect)
   if (!mini) return
   sessionStorage.setItem(marker, '1')
   const path = query.get('miniProgramPreviewPath')

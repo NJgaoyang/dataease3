@@ -103,12 +103,12 @@ test('mobile homepage mounts the responsive grid and loads only metadata', () =>
 })
 test('preview checks published dashboard first and retains original canvas, no secondary navigation', () => {
   const preview=read('views/mobile/panel/Mobile.vue')
-  assert.ok(preview.indexOf('await checkMobileDashboard(id)') < preview.indexOf('await initPreview('))
+  assert.ok(preview.indexOf("await checkMobileDashboard(id, query.fork('authorize'))") < preview.indexOf('await initPreview('))
   assert.match(preview,/resourceTable: 'core'/)
-  assert.match(preview,/if \(!desktopLayout && !dvInfo.mobileLayout\)/)
-  assert.match(preview,/desktopLayout \? initCanvasData : initCanvasDataMobile/)
-  assert.match(preview,/setMobileInPc\(!desktopLayout\)/)
-  assert.match(preview,/setInMobile\(!desktopLayout\)/)
+  assert.match(preview,/if \(!selectedDesktop && !dvInfo.mobileLayout\)/)
+  assert.match(preview,/selectedDesktop \? initCanvasData : initCanvasDataMobile/)
+  assert.match(preview,/setMobileInPc\(!selectedDesktop\)/)
+  assert.match(preview,/setInMobile\(!selectedDesktop\)/)
   assert.match(preview,/setInMobile\(false\)/)
   assert.match(read('components/data-visualization/canvas/DePreview.vue'),/isMobileReportPreview\(\) \? inMobile.value : isMobile\(\)/)
   assert.match(preview,/retainPolicyRuntime\(invalidate\)/)
@@ -131,48 +131,158 @@ test('changed Vue templates and scripts parse', () => {
   }
 })
 
-test('tablet detection handles iPad desktop UA, Android tablets, named tablet models and phone landscape', () => {
-  const context = { exports: {}, window: { location: { pathname: '/mobile.html', hash: '#/panel/mobile?dvId=123' } } }
+test('canvas mode uses exactly the CSS viewport boundary, independent of device identity', () => {
+  const context = { exports: {}, window: { innerWidth: 768, location: { pathname: '/mobile.html', hash: '#/panel/mobile?dvId=123' } } }
   vm.runInNewContext(ts.transpileModule(read('utils/mobileReportLayout.ts'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
   }).outputText, context)
-  const { isReportTablet, useDesktopReportLayout, isTabletReportEntry, isMobileReportPreview } = context.exports
-  const tablets = [
-    { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) Mobile/15E148' },
-    { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari', maxTouchPoints: 5 },
-    { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel C) Chrome Safari' },
-    { userAgent: 'Mozilla/5.0 (Linux; Android 14; HUAWEI MatePad) Mobile Safari' },
-    { userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-T970) Mobile Safari' }
-  ]
-  for (const device of tablets) {
-    assert.equal(isReportTablet(device), true)
-    assert.equal(useDesktopReportLayout(device, 600), true)
-    assert.equal(useDesktopReportLayout(device, 1280), true)
-    assert.equal(isTabletReportEntry('/workbranch/index', device), true)
-    assert.equal(isTabletReportEntry('/login', device), true)
-    assert.equal(isTabletReportEntry('/preview', device), false)
-    assert.equal(isTabletReportEntry('/de-link/abc', device), false)
-  }
-  for (const device of [
-    { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari' },
-    { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome Mobile Safari' }
-  ]) {
-    assert.equal(isReportTablet(device), false)
-    assert.equal(useDesktopReportLayout(device, 393), false)
-    assert.equal(useDesktopReportLayout(device, 900), false)
-  }
-  const pc = { userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome', maxTouchPoints: 10 }
-  const mac = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari', maxTouchPoints: 0 }
-  for (const device of [pc, mac]) {
-    assert.equal(isReportTablet(device), false)
-    assert.equal(isTabletReportEntry('/workbranch/index', device), false)
-    assert.equal(useDesktopReportLayout(device, 767), false)
-    assert.equal(useDesktopReportLayout(device, 768), true)
-  }
+  const { useDesktopReportLayout, observeReportLayout, isResponsiveReportEntry, isMobileReportPreview } = context.exports
+  for (const width of [320, 599, 600, 767, 767.9]) assert.equal(useDesktopReportLayout(width), false)
+  for (const width of [768, 769, 1023, 1024, 1440]) assert.equal(useDesktopReportLayout(width), true)
+  assert.equal(useDesktopReportLayout(), true)
+  context.window.innerWidth = 767
+  assert.equal(useDesktopReportLayout(), false)
+  for (const path of ['/', '/login', '/workbranch/index']) assert.equal(isResponsiveReportEntry(path), true)
+  for (const path of ['/preview', '/dashboard', '/de-link/abc', '/admin-login']) assert.equal(isResponsiveReportEntry(path), false)
   assert.equal(isMobileReportPreview(), true)
   context.window.location.hash = '#/preview'
   assert.equal(isMobileReportPreview(), false)
+
+  const listeners = new Set()
+  const viewport = {
+    innerWidth: 390,
+    addEventListener: (name, fn) => { assert.equal(name, 'resize'); listeners.add(fn) },
+    removeEventListener: (name, fn) => { assert.equal(name, 'resize'); listeners.delete(fn) }
+  }
+  const changes = []
+  const stop = observeReportLayout(mode => changes.push(mode), viewport)
+  for (const width of [599, 600, 767, 768, 800, 1024, 1023, 768, 767, 600, 390, 768]) {
+    viewport.innerWidth = width
+    for (const listener of listeners) listener()
+  }
+  assert.deepEqual(changes,[true,false,true])
+  stop()
+  assert.equal(listeners.size,0)
   const guard = read('permission.ts')
-  assert.match(guard, /isMobile\(\) \|\|\s+isReportTablet\(\)/)
-  assert.match(guard, /isMobile\(\) \|\| isTabletReportEntry\(to.path\)/)
+  assert.match(guard, /if \(!useDesktopReportLayout\(\) \|\| isMiniProgramEnvironment\(\)\)/)
+  assert.match(guard, /const responsiveEntry = isResponsiveReportEntry\(to.path\)/)
+  const preview = read('views/mobile/panel/Mobile.vue')
+  assert.match(preview,/releaseLayout = observeReportLayout/)
+  assert.match(preview,/releaseLayout\?\.\(\)/)
+  assert.match(preview,/canvasQuery.invalidate\(\)/)
+  assert.match(preview,/const selectedDesktop = desktopLayout.value/)
+  assert.match(preview,/accessInvalidated \|\| \(scope && !scope\(\)\)/)
+  assert.match(preview,/current === generation && auth\(\)/)
+})
+test('signed mini program redirect works even on a wide desktop-like WebView', () => {
+  const b = bridge(false,'/index.html')
+  const redirect = '/index?miniProgram=1&miniProgramPreviewPath=%2Fpages%2Freport%2Fview'
+  assert.equal(b.isMiniProgramLogin(redirect),true)
+  assert.equal(b.isMiniProgramLogin('/workbranch/index'),false)
+  b.configureMiniProgramView(redirect,true)
+  b.window.location.pathname='/mobile.html'
+  assert.equal(b.isMiniProgramView(),true)
+  assert.equal(b.state.get('de-mini-program-preview-path'),'/pages/report/view')
+  b.configureMiniProgramView('/workbranch/index',true)
+  assert.equal(b.isMiniProgramView(),false)
+  const page=read('views/authorization/index.vue')
+  assert.match(page,/miniProgram.value = isMiniProgramLogin\(data.redirectUrl\)/)
+  assert.match(page,/configureMiniProgramView\(data.redirectUrl, mobileTarget\)/)
+  assert.match(page,/externalLoginDestination\(data.redirectUrl, mobileTarget, miniProgram.value\)/)
+})
+
+test('live preview switches published canvases across 768px, cancels old work, and stays closed after revocation', async () => {
+  const { descriptor } = parse(read('views/mobile/panel/Mobile.vue'))
+  const callbacks = {}
+  const ref = value => ({ value })
+  const calls = []
+  let generation = 0
+  let authorized = true
+  let layoutListener
+  let stopCount = 0
+  let policyInvalidator
+  const store = {
+    setMobileInPc: value => calls.push(['mobileInPc', value]),
+    setInMobile: value => calls.push(['inMobile', value]),
+    setNowPanelTrackInfo() {},
+    setNowPanelJumpInfoInner() {}
+  }
+  const query = {
+    invalidate: () => { generation++ },
+    start: () => {
+      const version = ++generation
+      const request = { isCurrent: () => version === generation, finish() {}, fork: () => request }
+      return request
+    }
+  }
+  const pending = []
+  const init = mode => (id, options, callback) => new Promise(resolve => {
+    pending.push({ mode, id, options, callback, resolve })
+  })
+  const dependencies = {
+    vue: {
+      reactive: value => value, ref,
+      nextTick: fn => Promise.resolve().then(fn),
+      onMounted: fn => { callbacks.mount = fn },
+      onBeforeUnmount: fn => { callbacks.unmount = fn },
+      watch: () => {}
+    },
+    'vue-router_2': { useRoute: () => ({ query: { dvId: '123' } }) },
+    '@/hooks/web/useQueryScope': { useLatestQuery: () => query },
+    '@/utils/canvasUtils': { initCanvasData: init('pc'), initCanvasDataMobile: init('mobile') },
+    '@/utils/mobileReportLayout': {
+      useDesktopReportLayout: () => false,
+      observeReportLayout: fn => { layoutListener = fn; return () => { stopCount++ } }
+    },
+    '@/utils/authSessionScope': { captureAuthScope: () => () => authorized },
+    '@/api/mobile/report': { checkMobileDashboard: async (id, req) => { calls.push(['check', id, req.isCurrent()]) } },
+    '@/store/modules/data-visualization/dvMain': { dvMainStoreWithOut: () => store },
+    '@/utils/imgUtils': { downloadCanvas2() {} },
+    '@/hooks/web/useEmitt': { useEmitt() {} },
+    '@/config/axios/policyRuntime': { retainPolicyRuntime: fn => { policyInvalidator = fn; return () => {} } }
+  }
+  const context = {
+    exports: {}, require: name => dependencies[name] || {},
+    window: { addEventListener() {}, removeEventListener() {} },
+    document: { addEventListener() {}, removeEventListener() {} },
+    console
+  }
+  const code = descriptor.scriptSetup.content + '\nthis.inspect = () => ({ state, loading, error })'
+  vm.runInNewContext(ts.transpileModule(code, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
+  }).outputText, context)
+  const flush = async () => { for (let i=0;i<12;i++) await Promise.resolve() }
+  const payload = name => ({ canvasDataResult: [], canvasStyleResult: { name }, dvInfo: { type: 'dashboard', status: 1, mobileLayout: true }, canvasViewInfoPreview: {} })
+  callbacks.mount()
+  await flush()
+  assert.equal(pending[0].mode,'mobile')
+  layoutListener(true)
+  await flush()
+  assert.equal(pending[1].mode,'pc')
+  assert.equal(pending[0].options.queryRequest.isCurrent(),false)
+  assert.equal(pending[0].options.isCurrent(),false)
+  pending[0].callback(payload('stale mobile'))
+  pending[0].resolve()
+  await flush()
+  assert.equal(context.inspect().state.canvasStylePreview,null)
+  pending[1].callback(payload('pc'))
+  pending[1].resolve()
+  await flush()
+  assert.equal(context.inspect().state.canvasStylePreview.name,'pc')
+  assert.equal(context.inspect().loading.value,false)
+  layoutListener(false)
+  await flush()
+  assert.equal(pending[2].mode,'mobile')
+  policyInvalidator()
+  layoutListener(true)
+  pending[2].callback(payload('revoked'))
+  pending[2].resolve()
+  await flush()
+  assert.equal(pending.length,3)
+  assert.equal(context.inspect().state.canvasStylePreview,null)
+  assert.match(context.inspect().error.value,/权限或会话已变化/)
+  assert.equal(calls.filter(call => call[0]==='check').length,3)
+  callbacks.unmount()
+  assert.equal(stopCount,1)
+  assert.equal(calls.at(-1)[1],false)
 })

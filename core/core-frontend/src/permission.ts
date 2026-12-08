@@ -9,7 +9,8 @@ import { usePageLoading } from '@/hooks/web/usePageLoading'
 import { getRoleRouters } from '@/api/common'
 import { useCache } from '@/hooks/web/useCache'
 import { isMobile, checkPlatform, isLarkPlatform, isPlatformClient } from '@/utils/utils'
-import { isReportTablet, isTabletReportEntry } from '@/utils/mobileReportLayout'
+import { isResponsiveReportEntry, useDesktopReportLayout } from '@/utils/mobileReportLayout'
+import { isMiniProgramEnvironment } from '@/utils/miniProgramNavigation'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -172,12 +173,7 @@ router.beforeEach(async (to, from, next) => {
   loadStart()
   // The public one-time ticket exchange must not initialize the old session or discard the hash.
   if (to.path === '/authorization') {
-    if (
-      isMobile() ||
-      isReportTablet() ||
-      /miniProgram/i.test(navigator.userAgent) ||
-      (window as any).__wxjs_environment === 'miniprogram'
-    ) {
+    if (!useDesktopReportLayout() || isMiniProgramEnvironment()) {
       const base = window.location.pathname.replace(/index\.html$/, '').replace(/\/$/, '')
       window.location.replace(base + '/mobile.html#' + to.fullPath)
       return
@@ -196,7 +192,11 @@ router.beforeEach(async (to, from, next) => {
     await appStore.setAppModel()
     isDesktop = appStore.getDesktop
   }
-  if ((isMobile() || isTabletReportEntry(to.path)) && !['/chart-view'].includes(to.path)) {
+  const responsiveEntry = isResponsiveReportEntry(to.path)
+  const reportEntry = responsiveEntry
+    ? !useDesktopReportLayout() || isMiniProgramEnvironment()
+    : isMobile()
+  if (reportEntry && !['/chart-view'].includes(to.path)) {
     done()
     loadDone()
     if (to.name === 'link') {
@@ -235,6 +235,7 @@ router.beforeEach(async (to, from, next) => {
         url = `${url.slice(0, hashIndex)}${window.location.search}${url.slice(hashIndex)}`
       }
       window.location.href = url
+      return
     }
   }
   // 运行模式已确定；这些配置互不依赖，全部加载完成后再继续路由初始化。

@@ -6,7 +6,12 @@ import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { cleanPlatformFlag } from '@/utils/utils'
 import { externalLoginData, externalLoginDestination } from './external-login'
-import { configureMiniProgramView, isMiniProgramView } from '@/utils/miniProgramNavigation'
+import {
+  configureMiniProgramView,
+  isMiniProgramView,
+  isMiniProgramLogin
+} from '@/utils/miniProgramNavigation'
+import { useDesktopReportLayout } from '@/utils/mobileReportLayout'
 
 const route = useRoute()
 const user = useUserStoreWithOut()
@@ -52,14 +57,20 @@ onMounted(async () => {
     user.setExp(data.exp)
     user.setTime(Date.now())
     // A fresh SPA instance loads the new identity and menu permissions through the normal guard.
-    configureMiniProgramView(data.redirectUrl)
-    miniProgram.value = isMiniProgramView()
-    const target = externalLoginDestination(
-      data.redirectUrl,
-      window.location.pathname.endsWith('/mobile.html'),
-      miniProgram.value
+    // The server-returned signed redirect can identify a mini program even when
+    // the WebView presents a desktop UA or its native bridge is not ready.
+    miniProgram.value = isMiniProgramLogin(data.redirectUrl)
+    const currentMobile = window.location.pathname.endsWith('/mobile.html')
+    const explicitReport = ['/index', '/panel/mobile'].includes(
+      data.redirectUrl?.split('?')[0] || ''
     )
-    window.history.replaceState(null, '', window.location.pathname + '#' + target)
+    const mobileTarget =
+      currentMobile || miniProgram.value || explicitReport || !useDesktopReportLayout()
+    configureMiniProgramView(data.redirectUrl, mobileTarget)
+    const target = externalLoginDestination(data.redirectUrl, mobileTarget, miniProgram.value)
+    const base = window.location.pathname.replace(/(?:index|mobile)\.html$/, '').replace(/\/$/, '')
+    const page = mobileTarget ? base + '/mobile.html' : window.location.pathname
+    window.history.replaceState(null, '', page + '#' + target)
     window.location.reload()
   } catch {
     failed.value = true

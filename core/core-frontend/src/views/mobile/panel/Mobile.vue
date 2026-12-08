@@ -3,7 +3,7 @@ import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { reactive, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute } from 'vue-router_2'
 import { initCanvasData, initCanvasDataMobile } from '@/utils/canvasUtils'
-import { useDesktopReportLayout } from '@/utils/mobileReportLayout'
+import { observeReportLayout, useDesktopReportLayout } from '@/utils/mobileReportLayout'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { checkMobileDashboard } from '@/api/mobile/report'
 import DePreview from '@/components/data-visualization/canvas/DePreview.vue'
@@ -16,8 +16,8 @@ import { retainPolicyRuntime } from '@/config/axios/policyRuntime'
 const canvasQuery = useLatestQuery('canvas-load')
 const dvMainStore = dvMainStoreWithOut()
 const route = useRoute()
-// Keep a single canvas mode throughout the preview; rotation resizes the canvas without re-querying.
-const desktopLayout = useDesktopReportLayout()
+// Change canvas only at the 768px boundary; each change rechecks published-resource access.
+const desktopLayout = ref(useDesktopReportLayout())
 const state = reactive({
   canvasDataPreview: null,
   canvasStylePreview: null,
@@ -33,9 +33,12 @@ const downloadStatus = ref(false)
 let generation = 0
 let scope: (() => boolean) | undefined
 let releasePolicy: (() => void) | undefined
+let releaseLayout: (() => void) | undefined
+let accessInvalidated = false
 
 const clear = () => {
   generation++
+  canvasQuery.invalidate()
   state.canvasDataPreview = null
   state.canvasStylePreview = null
   state.canvasViewInfoPreview = null
@@ -43,26 +46,39 @@ const clear = () => {
   loading.value = false
 }
 const invalidate = () => {
+  accessInvalidated = true
   clear()
   error.value = '权限或会话已变化，请返回后重新打开仪表板。'
 }
 
 const load = async () => {
+  // A resize must never reopen a preview whose permission/session was invalidated.
+  if (accessInvalidated || (scope && !scope())) {
+    invalidate()
+    return
+  }
   clear()
   const current = generation
   const auth = captureAuthScope()
   scope = auth
   const id = route.query.dvId
+  const selectedDesktop = desktopLayout.value
+  const query = canvasQuery.start()
   const isCurrent = () => current === generation && auth()
   error.value = ''
   loading.value = true
   try {
+    // Unmount the previous canvas before changing its global presentation flags.
+    await nextTick()
+    if (!isCurrent()) return
+    dvMainStore.setMobileInPc(!selectedDesktop)
+    dvMainStore.setInMobile(!selectedDesktop)
     if (typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id)) throw new Error('Invalid ID')
-    await checkMobileDashboard(id)
+    await checkMobileDashboard(id, query.fork('authorize'))
     if (!isCurrent()) return
     dvMainStore.setNowPanelTrackInfo({})
     dvMainStore.setNowPanelJumpInfoInner({})
-    const initPreview = desktopLayout ? initCanvasData : initCanvasDataMobile
+    const initPreview = selectedDesktop ? initCanvasData : initCanvasDataMobile
     await initPreview(
       id,
       {
@@ -70,7 +86,7 @@ const load = async () => {
         resourceTable: 'core',
         mobileReportPreview: true,
         awaitLoad: true,
-        queryRequest: canvasQuery.start(),
+        queryRequest: query,
         isCurrent
       },
       ({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview, curPreviewGap }) => {
@@ -79,7 +95,7 @@ const load = async () => {
           error.value = '仪表板不可查看'
           return
         }
-        if (!desktopLayout && !dvInfo.mobileLayout) {
+        if (!selectedDesktop && !dvInfo.mobileLayout) {
           error.value = '仪表板未开启移动端布局，暂无法查看。'
           return
         }
@@ -96,6 +112,7 @@ const load = async () => {
   } catch {
     if (isCurrent()) error.value = '仪表板加载失败或无查看权限，请返回后重试。'
   } finally {
+    query.finish()
     if (current === generation) loading.value = false
   }
 }
@@ -114,8 +131,10 @@ const onVisible = () => {
   if (!document.hidden && scope && !scope()) invalidate()
 }
 onMounted(() => {
-  dvMainStore.setMobileInPc(!desktopLayout)
-  dvMainStore.setInMobile(!desktopLayout)
+  releaseLayout = observeReportLayout(desktop => {
+    desktopLayout.value = desktop
+    if (!accessInvalidated) void load()
+  })
   releasePolicy = retainPolicyRuntime(invalidate)
   window.addEventListener('de-permission-invalidated', invalidate)
   window.addEventListener('storage', onStorage)
@@ -144,6 +163,7 @@ watch(
   () => void load()
 )
 onBeforeUnmount(() => {
+  releaseLayout?.()
   clear()
   dvMainStore.setMobileInPc(false)
   dvMainStore.setInMobile(false)

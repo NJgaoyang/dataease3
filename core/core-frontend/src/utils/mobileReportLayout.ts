@@ -1,35 +1,29 @@
-// Tablet detection is scoped to the report viewer; do not change global isMobile(),
-// which is also used by PC editing, shared links and embedded components.
-export interface ReportDevice {
-  userAgent: string
-  platform?: string
-  maxTouchPoints?: number
-}
+// Match the CSS grid breakpoint. Only the available CSS viewport width selects
+// the published canvas; device names, orientation and physical pixels do not.
+export const REPORT_LAYOUT_BREAKPOINT = 768
 
-export const isReportTablet = (device: ReportDevice = navigator): boolean => {
-  const ua = device.userAgent
-  return (
-    /iPad|Silk|Galaxy Tab|MatePad|Lenovo Tab|Xiaomi Pad|OnePlus Pad|PlayBook|tablet|\bSM-T\d/i.test(
-      ua
-    ) ||
-    (/Macintosh/i.test(ua) && (device.maxTouchPoints || 0) > 1) ||
-    (/Android/i.test(ua) && !/Mobile|Phone/i.test(ua))
-  )
-}
+export const useDesktopReportLayout = (width: number = window.innerWidth): boolean =>
+  width >= REPORT_LAYOUT_BREAKPOINT
 
-export const useDesktopReportLayout = (
-  device: ReportDevice = navigator,
-  width: number = window.innerWidth
-): boolean => {
-  if (isReportTablet(device)) return true
-  // A phone remains on its mobile canvas even in landscape.
-  if (/iPhone|iPod|Android|Mobile|Phone/i.test(device.userAgent)) return false
-  // Explicitly opened viewer on a wide unknown/desktop device: use the available space.
-  return width >= 768
-}
+export const isResponsiveReportEntry = (path: string) =>
+  ['/', '/login', '/workbranch/index'].includes(path)
 
-export const isTabletReportEntry = (path: string, device: ReportDevice = navigator) =>
-  isReportTablet(device) && ['/', '/login', '/workbranch/index'].includes(path)
+// Listen only for transitions across the breakpoint, not each resize event.
+// The existing canvas resize detector handles resizing within the same mode.
+export const observeReportLayout = (
+  onChange: (desktop: boolean) => void,
+  viewport: Pick<Window, 'innerWidth' | 'addEventListener' | 'removeEventListener'> = window
+) => {
+  let previous = useDesktopReportLayout(viewport.innerWidth)
+  const resize = () => {
+    const next = useDesktopReportLayout(viewport.innerWidth)
+    if (next === previous) return
+    previous = next
+    onChange(next)
+  }
+  viewport.addEventListener('resize', resize)
+  return () => viewport.removeEventListener('resize', resize)
+}
 
 export const isMobileReportPreview = () =>
   typeof window !== 'undefined' &&

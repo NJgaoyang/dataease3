@@ -4,7 +4,7 @@ import WebStorageCache from 'web-storage-cache'
 type CacheType = 'localStorage' | 'sessionStorage'
 
 const getPathPrefix = () => {
-  const pathname = window.location.pathname.replace('mobile.html', '')
+  const pathname = window.location.pathname.replace(/(?:index|mobile)\.html$/, '')
   const match = pathname.match(/^\/([^\/]+)/)
   return match ? `${match[1]}_` : 'de_v3_'
 }
