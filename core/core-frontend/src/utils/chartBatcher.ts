@@ -34,6 +34,14 @@ interface Entry {
 }
 interface Options {
   send: (items: ChartBatchItem[]) => Promise<ChartBatchResponse>
+  progressive?: (
+    items: ChartBatchItem[],
+    publish: (items: ChartBatchResult[]) => void,
+    current: () => boolean,
+    sameSession: () => boolean
+  ) => Promise<ChartBatchResponse>
+  progressiveEnabled?: () => boolean
+  inFlightLimit?: () => number
   cancel: (requestId: string) => Promise<unknown>
   nextId: () => string
   batchSize: () => number
@@ -49,6 +57,11 @@ export const createChartBatcher = (options: Options) => {
   const byKey = new Map<string, Entry>()
   const maxPending = 128
   let active = 0
+  let inFlight = 0
+  const progressiveEnabled = () => !!options.progressive && options.progressiveEnabled?.() === true
+  const capacity = () => Math.max(1, Math.min(8, options.inFlightLimit?.() ?? 8))
+  const canDispatch = () =>
+    active < (progressiveEnabled() ? 4 : 2) && (!progressiveEnabled() || inFlight < capacity())
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const finish = (subscriber: Subscriber, error: unknown, result?: unknown) => {
@@ -82,7 +95,14 @@ export const createChartBatcher = (options: Options) => {
       })
     )
   }
-  const execute = async (entries: Entry[]) => {
+  const execute = async (entries: Entry[], progressive: boolean) => {
+    let outstanding = entries.length
+    const release = (count: number) => {
+      const released = Math.min(outstanding, count)
+      outstanding -= released
+      inFlight -= released
+      schedule()
+    }
     try {
       if (entries.length === 1 && live(entries[0]).length === 1) {
         await single(entries[0])
@@ -91,11 +111,57 @@ export const createChartBatcher = (options: Options) => {
       entries.forEach(entry => {
         entry.dispatched = true
       })
-      const response = await options.send(entries.map(entry => entry.item))
+      const received = new Set<string>()
+      const expected = new Map(entries.map(entry => [entry.item.requestId, entry]))
+      const publish = (items: ChartBatchResult[], final = false) => {
+        if (!Array.isArray(items)) throw new Error('Invalid chart batch response')
+        const page = new Map<string, ChartBatchResult>()
+        for (const result of items) {
+          if (
+            !result ||
+            typeof result.requestId !== 'string' ||
+            !Number.isInteger(result.code) ||
+            (result.code === 0 && (result.data === null || typeof result.data !== 'object')) ||
+            !expected.has(result.requestId) ||
+            received.has(result.requestId) ||
+            page.has(result.requestId)
+          )
+            throw new Error('Invalid chart batch item')
+          page.set(result.requestId, result)
+        }
+        if (final && received.size + page.size !== entries.length)
+          throw new Error('Incomplete chart batch response')
+        for (const [id, result] of page) {
+          received.add(id)
+          release(1)
+          const entry = expected.get(id)
+          remove(entry)
+          settleObsolete(entry)
+          const subscribers = live(entry)
+          for (const subscriber of subscribers) {
+            const value = subscribers.length === 1 ? result : JSON.parse(JSON.stringify(result))
+            finish(subscriber, undefined, value)
+          }
+        }
+      }
+      const items = entries.map(entry => entry.item)
+      const response =
+        progressive && options.progressive
+          ? await options.progressive(
+              items,
+              publish,
+              () => entries.some(entry => live(entry).length > 0),
+              () =>
+                entries.some(entry =>
+                  entry.subscribers.some(subscriber => subscriber.sameSession())
+                )
+            )
+          : await options.send(items)
       if (
         response?.available === false &&
         Array.isArray(response.items) &&
-        !response.items.length
+        !response.items.length &&
+        received.size === 0
       ) {
         // Explicit server opt-out only. Never retry ambiguous transport,
         // authorization, signature or business failures.
@@ -107,33 +173,7 @@ export const createChartBatcher = (options: Options) => {
       }
       if (response?.available !== true || !Array.isArray(response.items))
         throw new Error('Invalid chart batch response')
-      const results = new Map<string, ChartBatchResult>()
-      for (const result of response.items) {
-        if (
-          !result ||
-          typeof result.requestId !== 'string' ||
-          !Number.isInteger(result.code) ||
-          (result.code === 0 && (result.data === null || typeof result.data !== 'object')) ||
-          results.has(result.requestId)
-        )
-          throw new Error('Invalid chart batch item')
-        results.set(result.requestId, result)
-      }
-      if (
-        results.size !== entries.length ||
-        entries.some(entry => !results.has(entry.item.requestId))
-      )
-        throw new Error('Incomplete chart batch response')
-      for (const entry of entries) {
-        remove(entry)
-        const result = results.get(entry.item.requestId)
-        settleObsolete(entry)
-        const subscribers = live(entry)
-        for (const subscriber of subscribers) {
-          const value = subscribers.length === 1 ? result : JSON.parse(JSON.stringify(result))
-          finish(subscriber, undefined, value)
-        }
-      }
+      publish(response.items, true)
     } catch (error) {
       for (const entry of entries) {
         if (
@@ -149,12 +189,13 @@ export const createChartBatcher = (options: Options) => {
       }
     } finally {
       active--
+      release(outstanding)
       schedule()
     }
   }
   const drain = () => {
     timer = undefined
-    while (pending.length && active < 2) {
+    while (pending.length && canDispatch()) {
       const first = pending.shift()
       if (!first) break
       settleObsolete(first)
@@ -165,7 +206,11 @@ export const createChartBatcher = (options: Options) => {
       // A batch is scoped to a single canvas generation and auth/route.
       const scope = first.key.slice(0, first.key.indexOf('\n'))
       const entries = [first]
-      const size = Math.max(1, Math.min(8, options.batchSize()))
+      const progressive = progressiveEnabled()
+      const size = Math.max(
+        1,
+        Math.min(8, options.batchSize(), progressive ? capacity() - inFlight : 8)
+      )
       for (let i = 0; i < pending.length && entries.length < size; ) {
         const candidate = pending[i]
         if (candidate.key.slice(0, candidate.key.indexOf('\n')) !== scope) {
@@ -179,12 +224,13 @@ export const createChartBatcher = (options: Options) => {
       }
       // No queued task may cross an authentication or route boundary.
       active++
-      void execute(entries)
+      inFlight += entries.length
+      void execute(entries, progressive)
     }
     schedule()
   }
   function schedule() {
-    if (!pending.length || active >= 2 || timer !== undefined) return
+    if (!pending.length || !canDispatch() || timer !== undefined) return
     timer = setTimeout(drain, options.windowMs ?? 16)
   }
 

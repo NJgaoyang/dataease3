@@ -24,9 +24,14 @@ public final class JdbcQueryCancellation {
     private static final LinkedHashMap<Key,Long> CANCELLED = new LinkedHashMap<>();
     private record Key(Long user, Long org, String session, String request) {}
     private static Key key(String id) {
-        var actor = EnterpriseIdentityContext.get();
-        if (actor == null || actor.sessionId() == null || !actor.mfaVerified() || V3UserUtil.getLink() != null
-                || V3UserUtil.getProxy().isProxy() || id == null || !id.matches("[0-9a-f]{32}")) return null;
+        if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()) return null;
+        return key(EnterpriseIdentityContext.get(), id);
+    }
+
+    private static Key key(EnterpriseIdentityContext.Identity actor, String id) {
+        if (actor == null || actor.userId() == null || actor.organizationId() == null
+                || actor.sessionId() == null || !actor.mfaVerified()
+                || id == null || !id.matches("[0-9a-f]{32}")) return null;
         return new Key(actor.userId(), actor.organizationId(), actor.sessionId(), id);
     }
 
@@ -86,7 +91,15 @@ public final class JdbcQueryCancellation {
     }
 
     public static void cancel(String id) throws SQLException {
-        Key key = key(id);
+        cancel(key(id));
+    }
+
+    /** Internal scheduler cleanup only; actor is captured by the authenticated batch coordinator. */
+    public static void cancelOwned(EnterpriseIdentityContext.Identity actor, String id) throws SQLException {
+        cancel(key(actor, id));
+    }
+
+    private static void cancel(Key key) throws SQLException {
         if (key == null) return;
         Entry entry;
         synchronized (LOCK) {

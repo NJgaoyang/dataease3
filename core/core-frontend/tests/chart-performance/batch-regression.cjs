@@ -16,7 +16,7 @@ const deferred = () => {
   const promise = new Promise((a, b) => { resolve = a; reject = b })
   return { promise, resolve, reject }
 }
-const setup = (size = 4) => {
+const setup = (size = 4, progressive = false, limit = 8) => {
   const timers = []
   const context = {
     exports: {}, require,
@@ -29,6 +29,13 @@ const setup = (size = 4) => {
     send(items) {
       const work = deferred()
       batches.push({ items, ...work })
+      return work.promise
+    },
+    progressiveEnabled: () => progressive,
+    inFlightLimit: () => limit,
+    progressive(items, publish, current, sameSession) {
+      const work = deferred()
+      batches.push({ items, publish, current, sameSession, ...work })
       return work.promise
     },
     cancel: async id => { cancelled.push(id) },
@@ -146,4 +153,53 @@ test('transport failures and malformed responses never retry SQL automatically',
   h.batches[1].resolve({ available: true, items: [] })
   await Promise.all(malformed)
   assert.equal(h.singles.length, 0)
+})
+
+test('progressive delivery resolves the fast chart while its sibling is still executing', async () => {
+  const h = setup(4, true)
+  const slow = h.query('slow'), fast = h.query('fast')
+  let slowSettled = false
+  slow.promise.then(() => { slowSettled = true })
+  h.drain()
+  const batch = h.batches[0]
+  batch.publish([{ requestId: batch.items[1].requestId, code: 0, data: { value: 'fast' } }])
+  assert.equal((await fast.promise).data.value, 'fast')
+  assert.equal(slowSettled, false)
+  batch.resolve({ available: true, items: [
+    { requestId: batch.items[0].requestId, code: 0, data: { value: 'slow' } }
+  ] })
+  assert.equal((await slow.promise).data.value, 'slow')
+})
+
+test('progressive responses reject duplicate and missing IDs without reissuing queries', async () => {
+  const h = setup(4, true)
+  const a = h.query('a'), b = h.query('b')
+  const rejection = assert.rejects(b.promise, /Invalid chart batch item/)
+  h.drain()
+  const batch = h.batches[0]
+  const first = { requestId: batch.items[0].requestId, code: 0, data: { value: 'a' } }
+  batch.publish([first])
+  assert.equal((await a.promise).data.value, 'a')
+  batch.resolve({ available: true, items: [first] })
+  await rejection
+  assert.equal(h.singles.length, 0)
+})
+
+test('partial delivery frees admission for queued charts without waiting for the slow batch', async () => {
+  const h = setup(2, true, 4)
+  const work = Array.from({ length: 6 }, (_, i) => h.query(String(i)))
+  h.drain()
+  assert.equal(h.batches.length, 2)
+  const first = h.batches[0]
+  first.publish([{ requestId: first.items[1].requestId, code: 0, data: { value: '1' } }])
+  assert.equal((await work[1].promise).data.value, '1')
+  h.drain()
+  // One freed slot is used independently; a one-item request follows the direct path.
+  await flush()
+  assert.deepEqual(h.singles, ['4'])
+  first.resolve({ available: true, items: [{ requestId: first.items[0].requestId, code: 0, data: { value: '0' } }] })
+  h.respond(h.batches[1])
+  await flush()
+  h.drain()
+  await Promise.all(work.map(w => w.promise))
 })

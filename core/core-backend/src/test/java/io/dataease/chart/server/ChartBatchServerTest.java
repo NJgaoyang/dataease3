@@ -115,6 +115,66 @@ class ChartBatchServerTest {
         assertThrows(DEException.class, () -> server.batch(List.of(item(1,100)), request));
     }
 
+    @Test void progressiveDeliveryReturnsFastChartBeforeSlowChartInSameBatch() throws Exception {
+        var snapshot = identity(10, 20, false);
+        var slow = new java.util.concurrent.CountDownLatch(1);
+        var fast = new java.util.concurrent.CountDownLatch(1);
+        try {
+            when(charts.getData(any())).thenAnswer(invocation -> {
+                ChartViewDTO chart = invocation.getArgument(0);
+                assertEquals(snapshot.identity(), EnterpriseIdentityContext.requireVerifiedActor());
+                if (chart.getTableId() == 100L) {
+                    if (!slow.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("test timeout");
+                } else fast.countDown();
+                return chart;
+            });
+            var handle = server.start(List.of(item(1,100), item(2,200)), request);
+            assertFalse(handle.done());
+            assertTrue(fast.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            var input = new ChartBatchServer.BatchPoll(handle.batchId());
+            var first = server.poll(input, request);
+            assertFalse(first.done());
+            assertEquals(1, first.items().size());
+            assertEquals(item(2,200).requestId(), first.items().getFirst().requestId());
+            assertEquals(0, first.items().getFirst().code());
+            verify(policy).requireCurrentScoped(snapshot, Set.of(200L));
+            slow.countDown();
+            var last = server.poll(input, request);
+            assertTrue(last.done());
+            assertEquals(1, last.items().size());
+            assertEquals(item(1,100).requestId(), last.items().getFirst().requestId());
+            verify(policy).requireCurrentScoped(snapshot, Set.of(100L));
+            assertThrows(DEException.class, () -> server.poll(input, request));
+        } finally { slow.countDown(); }
+    }
+
+    @Test void progressiveHandleCannotBeUsedAcrossUsersOrOrganizations() throws Exception {
+        identity(10, 20, false);
+        when(charts.getData(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var handle = server.start(List.of(item(1,100)), request);
+        var input = new ChartBatchServer.BatchPoll(handle.batchId());
+        identity(10, 21, false);
+        assertThrows(DEException.class, () -> server.poll(input, request));
+        assertThrows(DEException.class, () -> server.close(input, request));
+        identity(11, 20, true);
+        assertThrows(DEException.class, () -> server.poll(input, request));
+        identity(10, 20, false);
+        var result = server.poll(input, request);
+        assertTrue(result.done());
+        assertEquals(0, result.items().getFirst().code());
+    }
+
+    @Test void progressiveResultIsDiscardedWhenPermissionRevisionChanges() throws Exception {
+        var snapshot = identity(10,20,false);
+        when(charts.getData(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var handle = server.start(List.of(item(1,100)), request);
+        var input = new ChartBatchServer.BatchPoll(handle.batchId());
+        doThrow(new DEException(50005,"stale").setCategory(ErrorCategory.CONFLICT))
+                .when(policy).requireCurrentScoped(eq(snapshot), anyCollection());
+        assertThrows(DEException.class, () -> server.poll(input, request));
+        assertThrows(DEException.class, () -> server.poll(input, request));
+    }
+
     @Test void invalidIdsDuplicateIdsAndExportAreRejectedBeforeExecution() {
         identity(10, 20, false);
         var item = item(1,100);

@@ -67,6 +67,7 @@ dataease:
   query:
     batch:
       enabled: ${DATAEASE_QUERY_BATCH_ENABLED:true}
+      progressive-enabled: ${DATAEASE_QUERY_BATCH_PROGRESSIVE_ENABLED:true}
       timeout-seconds: ${DATAEASE_QUERY_BATCH_TIMEOUT_SECONDS:90}
     reuse:
       enabled: ${DATAEASE_QUERY_REUSE_ENABLED:false}

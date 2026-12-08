@@ -89,4 +89,24 @@ batch:
 - Menu reads now reuse role IDs, catalog rows and grants within one menu response only; the existing evaluator, reserved-menu rules and administrator checks are retained.
 - `chartQueryBatch` in community capabilities lets authenticated dashboard reads skip the batch opt-out round trip when batching is disabled. Unknown capability values retain existing compatibility behavior.
 - The desktop export drawer is loaded only on its first use rather than at application mount.
-- Batch response still waits for all items; streaming/independent result delivery and broader metadata reuse require separate integration verification.
+- Legacy batch response still waits for all items; new builds use the progressive protocol below by default when batching is enabled.
+
+## 第五阶段：按完成顺序领取图表结果
+
+保留旧 `POST /chartData/getData/batch` 接口。新版前端使用能力标志 `chartQueryProgressive`：
+- `POST /chartData/getData/batch/start` 接纳同一批次，返回随机批次句柄。
+- `POST /chartData/getData/batch/poll` 仅返回已完成项，单次等待最多 750ms；最后一页 `done=true`。
+- `POST /chartData/getData/batch/close` 取消剩余项；废弃句柄到期清理。仍可按原 requestId 取消单图表。
+- 每次领取重新校验原会话、组织、权限版本；所有端点沿用普通 JSON/HMAC 请求，未引入 SSE。错误不触发 SQL 自动重试。
+- PC 最多 8 个未返回查询、移动端最多 4 个，最多 4 个正在领取的批次。已返回项释放查询额度，不必等待整批结束。后端保持原有线程及接纳上限。
+
+```yaml
+batch:
+  enabled: true
+  progressive-enabled: true
+  timeout-seconds: 90
+```
+
+如需比较旧批量模式，配置 `DATAEASE_QUERY_BATCH_PROGRESSIVE_ENABLED=false`；如需独立单请求对照，配置 `DATAEASE_QUERY_BATCH_ENABLED=false`。三种模式均遵守相同授权，实际性能需用相同报表、相同用户、相同 StarRocks SQL、相同网络和冷热缓存条件对比。逐项返回减少慢图表拖累，不等于保证总 SQL 执行时间下降。
+
+测试：`ChartBatchServerTest`、`tests/chart-performance/batch-regression.cjs`、`tests/chart-performance/progressive-regression.cjs`。

@@ -17,7 +17,7 @@ export const registerLegacyCancellation = (config: AxiosRequestConfig) => {
   const path = `/${url.replace(/^\//, '').split('?')[0]}`
   // Batch items own their individual cancellation IDs; a route-level legacy
   // token would incorrectly cancel sibling charts.
-  if (path === '/chartData/getData/batch') return
+  if (path === '/chartData/getData/batch' || path.startsWith('/chartData/getData/batch/')) return
   if (!legacyReads.some(url => path === url || path.startsWith(`${url}/`))) return
   const key = path === '/chartData/getData' ? `chartData/getData/${config.data.id}` : url
   let cancel: (message?: string) => void

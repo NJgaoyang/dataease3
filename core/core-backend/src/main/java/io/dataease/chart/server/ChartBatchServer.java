@@ -38,9 +38,17 @@ public class ChartBatchServer {
     private final QueryPolicyGuard policy;
     private final PermissionManage permissions;
     private final boolean enabled;
+    @Value("${dataease.query.batch.progressive-enabled:true}")
+    private boolean progressiveEnabled = true;
     private final long timeoutSeconds;
     private final ThreadPoolExecutor workers;
     private final Semaphore admission = new Semaphore(8);
+    private final ConcurrentMap<String, ProgressiveBatch> progressive = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService reaper = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "chart-batch-reaper");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public ChartBatchServer(ChartDataApi charts, QueryPolicyGuard policy, PermissionManage permissions,
                             @Value("${dataease.query.batch.enabled:false}") boolean enabled,
@@ -58,12 +66,175 @@ public class ChartBatchServer {
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
         workers.allowCoreThreadTimeOut(true);
+        reaper.scheduleWithFixedDelay(this::expireProgressive, 2, 2, TimeUnit.SECONDS);
     }
 
     public record Item(String requestId, ChartViewDTO chart) {}
     public record ItemResult(String requestId, int code, String msg, ChartViewDTO data) {}
     public record BatchResult(boolean available, List<ItemResult> items) {}
     private record Job(Item item, Long datasetId, Future<ItemResult> future) {}
+    public record BatchHandle(boolean available, String batchId, List<ItemResult> items, boolean done) {}
+    public record BatchPoll(String batchId) {}
+    private static final class ProgressiveBatch {
+        final QueryPolicyGuard.Snapshot snapshot;
+        final long deadline;
+        final Map<Future<ItemResult>, Job> jobs = new LinkedHashMap<>();
+        final List<ItemResult> ready = new ArrayList<>();
+        final ExecutorCompletionService<ItemResult> completed;
+        ProgressiveBatch(QueryPolicyGuard.Snapshot snapshot, long deadline, Executor executor) {
+            this.snapshot = snapshot;
+            this.deadline = deadline;
+            this.completed = new ExecutorCompletionService<>(executor);
+        }
+    }
+
+    /**
+     * Two-phase delivery uses normal authenticated JSON requests, not an HTTP
+     * streaming response. The original batch API remains compatible.
+     */
+    @PostMapping("/chartData/getData/batch/start")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public BatchHandle start(@RequestBody List<Item> items, HttpServletRequest request) {
+        requireBatchActor(request);
+        var snapshot = policy.capture();
+        if (!enabled || !progressiveEnabled) return new BatchHandle(false, null, List.of(), true);
+        validate(items);
+        if (!admission.tryAcquire()) {
+            policy.requireCurrent(snapshot);
+            return new BatchHandle(true, null, items.stream()
+                    .map(item -> failure(item, ErrorCategory.UPSTREAM)).toList(), true);
+        }
+        String id = UUID.randomUUID().toString();
+        var batch = new ProgressiveBatch(snapshot, System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds), workers);
+        boolean registered = false;
+        try {
+            var original = V3UserUtil.getUser();
+            var user = original == null ? null : new V3BaseUser(original.getId(), original.getOid(),
+                    original.getAccount(), original.getName(), original.getEnable());
+            String token = request.getHeader(AuthConstant.TOKEN_KEY);
+            Locale locale = LocaleContextHolder.getLocale();
+            var readState = new PermissionManage.BatchReadState();
+            var metadata = new ChartBatchContext.MetadataReadState(snapshot);
+            for (Item item : items) {
+                try {
+                    var future = batch.completed.submit(() -> execute(item, snapshot, token, user, locale, readState, metadata));
+                    batch.jobs.put(future, new Job(item, item.chart().getTableId(), future));
+                } catch (RejectedExecutionException saturated) {
+                    batch.ready.add(failure(item, ErrorCategory.UPSTREAM));
+                }
+            }
+            policy.requireCurrent(snapshot);
+            if (batch.jobs.isEmpty()) return new BatchHandle(true, null, List.copyOf(batch.ready), true);
+            progressive.put(id, batch);
+            registered = true;
+            return new BatchHandle(true, id, List.of(), false);
+        } finally {
+            if (!registered) {
+                try { cancelOutstanding(batch); }
+                finally { admission.release(); }
+            }
+        }
+    }
+
+    @PostMapping("/chartData/getData/batch/poll")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public BatchHandle poll(@RequestBody BatchPoll input, HttpServletRequest request) {
+        var batch = ownedBatch(input, request);
+        synchronized (batch) {
+            if (progressive.get(input.batchId()) != batch) throw denied();
+            try {
+                policy.requireCurrent(batch.snapshot);
+                var output = new ArrayList<>(batch.ready);
+                var datasets = new LinkedHashSet<Long>();
+                var completed = batch.completed.poll();
+                if (completed == null && output.isEmpty() && !batch.jobs.isEmpty()) {
+                    long wait = Math.max(0L, Math.min(TimeUnit.MILLISECONDS.toNanos(750),
+                            batch.deadline - System.nanoTime()));
+                    completed = batch.completed.poll(wait, TimeUnit.NANOSECONDS);
+                }
+                while (completed != null) {
+                    var job = batch.jobs.remove(completed);
+                    if (job != null) {
+                        ItemResult result;
+                        try { result = completed.get(); }
+                        catch (ExecutionException | CancellationException e) { result = failure(job.item(), ErrorCategory.INTERNAL); }
+                        output.add(result);
+                        if (result.code() == 0) datasets.add(job.datasetId());
+                    }
+                    completed = batch.completed.poll();
+                }
+                if (System.nanoTime() >= batch.deadline && !batch.jobs.isEmpty()) {
+                    for (Job job : batch.jobs.values()) output.add(failure(job.item(), ErrorCategory.UPSTREAM_TIMEOUT));
+                    cancelOutstanding(batch);
+                }
+                // Never publish a completed item against a different session or revision.
+                policy.requireCurrentScoped(batch.snapshot, datasets);
+                batch.ready.clear();
+                boolean done = batch.jobs.isEmpty();
+                if (done) closeProgressive(input.batchId(), batch);
+                return new BatchHandle(true, done ? null : input.batchId(), List.copyOf(output), done);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                closeProgressive(input.batchId(), batch);
+                throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal");
+            } catch (RuntimeException failure) {
+                closeProgressive(input.batchId(), batch);
+                throw failure;
+            }
+        }
+    }
+
+    @PostMapping("/chartData/getData/batch/close")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public void close(@RequestBody BatchPoll input, HttpServletRequest request) {
+        var actor = requireBatchActor(request);
+        if (input == null || input.batchId() == null) return;
+        var batch = progressive.get(input.batchId());
+        if (batch == null) return;
+        if (!actor.equals(batch.snapshot.identity())) throw denied();
+        synchronized (batch) { closeProgressive(input.batchId(), batch); }
+    }
+
+    private ProgressiveBatch ownedBatch(BatchPoll input, HttpServletRequest request) {
+        var actor = requireBatchActor(request);
+        if (input == null || input.batchId() == null || input.batchId().length() != 36) throw denied();
+        var batch = progressive.get(input.batchId());
+        if (batch == null || !actor.equals(batch.snapshot.identity())) throw denied();
+        return batch;
+    }
+
+    private EnterpriseIdentityContext.Identity requireBatchActor(HttpServletRequest request) {
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
+        if (actor.sessionId() == null || request.getHeader("X-EMBEDDED-TOKEN") != null
+                || request.getHeader("X-DE-ADMIN-PROXY") != null
+                || io.dataease.utils.ServletUtils.isEmbeddedRequest()) throw denied();
+        return actor;
+    }
+
+    private void cancelOutstanding(ProgressiveBatch batch) {
+        for (Job job : batch.jobs.values()) {
+            if (job.future().isDone()) continue;
+            job.future().cancel(true);
+            try { JdbcQueryCancellation.cancelOwned(batch.snapshot.identity(), job.item().requestId()); }
+            catch (Exception failure) { LogUtil.warn("Chart batch cancellation unavailable"); }
+        }
+        batch.jobs.clear();
+        workers.purge();
+    }
+
+    private void closeProgressive(String id, ProgressiveBatch batch) {
+        if (!progressive.remove(id, batch)) return;
+        try { cancelOutstanding(batch); }
+        finally { batch.ready.clear(); admission.release(); }
+    }
+
+    private void expireProgressive() {
+        for (var entry : progressive.entrySet()) {
+            var batch = entry.getValue();
+            if (System.nanoTime() - batch.deadline < TimeUnit.SECONDS.toNanos(10)) continue;
+            synchronized (batch) { closeProgressive(entry.getKey(), batch); }
+        }
+    }
 
     @PostMapping("/chartData/getData/batch")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
@@ -193,5 +364,11 @@ public class ChartBatchServer {
     }
 
     @PreDestroy
-    public void shutdown() { workers.shutdownNow(); }
+    public void shutdown() {
+        reaper.shutdownNow();
+        for (var entry : progressive.entrySet()) {
+            synchronized (entry.getValue()) { closeProgressive(entry.getKey(), entry.getValue()); }
+        }
+        workers.shutdownNow();
+    }
 }

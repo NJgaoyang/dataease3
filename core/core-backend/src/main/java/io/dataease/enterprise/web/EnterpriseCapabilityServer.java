@@ -18,6 +18,8 @@ public class EnterpriseCapabilityServer {
     private final io.dataease.enterprise.service.ExternalLoginService externalLogin;
     @org.springframework.beans.factory.annotation.Value("${dataease.query.batch.enabled:false}")
     private boolean chartQueryBatch;
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.batch.progressive-enabled:true}")
+    private boolean chartQueryProgressive;
 
     public EnterpriseCapabilityServer(io.dataease.enterprise.security.PasswordPolicy passwordPolicy,
                                       io.dataease.enterprise.service.ExternalLoginService externalLogin) {
@@ -61,6 +63,7 @@ public class EnterpriseCapabilityServer {
         result.put("scheduledDataFilling", false);
         result.put("xpackDataSync", false);
         result.put("chartQueryBatch", chartQueryBatch);
+        result.put("chartQueryProgressive", chartQueryBatch && chartQueryProgressive);
         return result;
     }
 }

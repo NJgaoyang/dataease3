@@ -4,6 +4,10 @@ import type { DataEaseError } from '@/config/axios/error'
 import { AxiosHeaders, CanceledError } from 'axios'
 import { createChartRequestScheduler } from '@/utils/chartRequestScheduler'
 import { createChartBatcher, type ChartBatchResponse } from '@/utils/chartBatcher'
+import {
+  createChartProgressiveTransport,
+  type ChartBatchHandle
+} from '@/utils/chartProgressiveTransport'
 import { policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { chartClock, recordChartTiming } from '@/utils/chartPerformance'
 import { captureAuthScope } from '@/utils/authSessionScope'
@@ -93,6 +97,7 @@ export const deleteChartField = async (id): Promise<IResponse> => {
 const chartRequests = createChartRequestScheduler(() => (isMobile() ? 4 : 6))
 const chartBatcher = createChartBatcher({
   batchSize: () => (isMobile() ? 2 : 4),
+  inFlightLimit: () => (isMobile() ? 4 : 8),
   nextId: () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), value =>
       value.toString(16).padStart(2, '0')
@@ -104,6 +109,27 @@ const chartBatcher = createChartBatcher({
     })
     return response.data as ChartBatchResponse
   },
+  progressiveEnabled: () =>
+    useAppStoreWithOut().communityCapabilities.chartQueryProgressive === true,
+  progressive: createChartProgressiveTransport({
+    start: async items => {
+      const response = await request.post({ url: '/chartData/getData/batch/start', data: items })
+      return response.data as ChartBatchHandle
+    },
+    poll: async batchId => {
+      const response = await request.post({
+        url: '/chartData/getData/batch/poll',
+        data: { batchId }
+      })
+      return response.data as ChartBatchHandle
+    },
+    close: batchId =>
+      request.post({
+        url: '/chartData/getData/batch/close',
+        data: { batchId },
+        handleErrorLocally: true
+      })
+  }),
   cancel: requestId =>
     request.post({
       url: '/community/query-policy/cancel?requestId=' + encodeURIComponent(requestId),
