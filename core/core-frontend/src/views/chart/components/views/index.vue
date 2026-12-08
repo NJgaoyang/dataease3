@@ -43,6 +43,7 @@ import { useFilter } from '@/hooks/web/useFilter'
 import { DynamicTimeError } from '@/custom-component/v-query/dynamic-default-time'
 import { FixedTimeError } from '@/custom-component/v-query/fixed-time-value'
 import { useChartViewportLoad } from '@/hooks/web/useChartViewportLoad'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { useDelayedChartLoading } from '@/hooks/web/useDelayedChartLoading'
 import { chartClock, recordChartTiming, recordChartPaint } from '@/utils/chartPerformance'
 import { useCache } from '@/hooks/web/useCache'
@@ -308,9 +309,8 @@ const chartRuntime = provideChartRuntimeCache(
 const instanceSuffixId = computed(() => `${suffixId.value}-${chartRuntime.id}`)
 const chartAreaRef = ref<HTMLElement | null>(null)
 const viewportLoadEnabled = () =>
-  !isMobile() &&
-  !dvMainStore.inMobile &&
-  !dvMainStore.mobileInPc &&
+  ((!isMobile() && !dvMainStore.inMobile && !dvMainStore.mobileInPc) ||
+    (isMobileReportPreview() && dvMainStore.inMobile && showPosition.value === 'preview')) &&
   !view.value.isPlugin &&
   !view.value.plugin?.isPlugin &&
   dvInfo.value.type === 'dashboard' &&

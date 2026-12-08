@@ -77,13 +77,14 @@ test('定时刷新保留刷新来源和原生回调', () => {
   assert.equal(state.calls[0][2], true)
 })
 
-test('插件、移动端、大屏和编辑态不启用桌面原生图表懒加载', () => {
+test('仅桌面预览及独立移动报表预览启用原生图表懒加载', () => {
   const enabledSource = source.slice(
     source.indexOf('const viewportLoadEnabled ='),
     source.indexOf('const viewportLoad =')
   )
   const state = {
     isMobile: () => false,
+    isMobileReportPreview: () => false,
     dvMainStore: { inMobile: false, mobileInPc: false },
     dvInfo: { value: { type: 'dashboard' } },
     view: { value: {} },
@@ -103,6 +104,10 @@ test('插件、移动端、大屏和编辑态不启用桌面原生图表懒加�
   assert.equal(state.enabled(), false)
   state.showPosition.value = 'preview'
   state.dvMainStore.inMobile = true
+  assert.equal(state.enabled(), false)
+  state.isMobileReportPreview = () => true
+  assert.equal(state.enabled(), true)
+  state.showPosition.value = 'canvas'
   assert.equal(state.enabled(), false)
 })
 

@@ -16,6 +16,7 @@ import {
   toRefs
 } from 'vue'
 import { getData } from '@/api/chart'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { ChartLibraryType } from '@/views/chart/components/js/panel/types'
@@ -814,6 +815,7 @@ const renderG2 = async (
               clearG2SliderAdapter()
               clearG2LegendPaginationAdapter()
               unbindMapTooltipPosition(chartContainer.value)
+              const firstInstance = !myChart
               myChart?.destroy()
               myChart = null
               const chartInstance = await chartView.drawChart(drawOptions)
@@ -839,6 +841,14 @@ const renderG2 = async (
               // 在这里统一应用性能策略，可以避免大数据首次进入页面时创建海量标签并执行昂贵动画
               // 优化后的 options 会保留在当前实例中，刷新和容器调整触发 forceFit 时也会直接复用
               chartView.optimizeLargeData(chartInstance)
+              if (
+                firstInstance &&
+                dataReady &&
+                ((isMobileReportPreview() && dvMainStore.inMobile) ||
+                  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+              ) {
+                chartView.optimizeInitialAnimation(chartInstance)
+              }
               const legendContainer = document.getElementById(containerId)
               chartInstance.options(
                 applyG2TiledLegend(

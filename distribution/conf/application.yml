@@ -66,8 +66,8 @@ dataease:
   # Opt in only after the isolated StarRocks and multi-user regression passes.
   query:
     reuse:
-      enabled: false
-      ttl-ms: 0 # 0 = concurrent reuse only; maximum 3000 ms
+      enabled: ${DATAEASE_QUERY_REUSE_ENABLED:false}
+      ttl-ms: ${DATAEASE_QUERY_REUSE_TTL_MS:0} # 0 = concurrent reuse only; maximum 3000 ms
   sqlbot:
     encrypt: false
     log: false

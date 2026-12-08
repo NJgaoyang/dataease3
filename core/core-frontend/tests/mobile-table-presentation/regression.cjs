@@ -66,7 +66,7 @@ test('hidden fields are excluded; unconfigured or missing fields fall back to ta
   assert.equal(resolveMobileTable(c).mode,'table')
   assert.equal(resolveMobileTable(chart([{amount:1}])).mode,'table')
 })
-test('production S2 preview uses actual preview route and retains original interaction/export renderer',()=>{
+test('production S2 preview uses actual preview route and skips hidden non-pivot sheet',()=>{
   const file='src/views/chart/components/views/components/ChartComponentS2.vue'
   const source=fs.readFileSync(file,'utf8')
   const {descriptor,errors}=parse(source)
@@ -79,4 +79,6 @@ test('production S2 preview uses actual preview route and retains original inter
   assert.match(source,/mobileTable.value = null/)
   assert.match(source,/mobile-table-s2-hidden/)
   assert.match(source,/chartRuntime.instance = myChart/)
+  assert.match(source,/cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore/)
+  assert.match(source,/chartRuntime.instance = undefined/)
 })

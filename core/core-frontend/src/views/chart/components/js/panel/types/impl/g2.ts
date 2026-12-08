@@ -838,6 +838,12 @@ export abstract class G2ChartView<
     return true
   }
 
+  /** Avoid expensive mark entrance animation for mobile/reduced-motion first paint. */
+  public optimizeInitialAnimation(chart: P): void {
+    if (!getChartRefreshAdapter(this.name)) return
+    chart.options(optimizeLargeDataSpec(chart.options() as LargeDataSpec, false))
+  }
+
   /** 在首次渲染前统一应用视图主题字体 */
   public applyThemeFont(chart?: P, fontFamily?: string): void {
     if (!chart || !fontFamily || fontFamily === 'inherit') {

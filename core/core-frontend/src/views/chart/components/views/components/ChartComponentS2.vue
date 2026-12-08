@@ -44,6 +44,7 @@ import {
   type MobileField
 } from '@/utils/mobileTablePresentation'
 import { isMobileReportPreview } from '@/utils/mobileReportLayout'
+import { canUpdateTableRows } from '@/utils/s2RowReuse'
 import { formatterItem, valueFormatter } from '../../js/formatter'
 
 const dvMainStore = dvMainStoreWithOut()
@@ -295,6 +296,7 @@ let chartComponentUnmounted = false
 let actualChart: ChartObj
 let lastRenderedChart: ChartObj | undefined
 let lastRenderedPageInfo: typeof state.pageInfo | undefined
+let sheetRenderPending = false
 let renderChartResolvers: Array<() => void> = []
 const resolveRenderChart = () => {
   const resolvers = renderChartResolvers
@@ -410,12 +412,26 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
           state.totalItems
         )
       : null
+  // Mobile report cards have their own DOM and interaction; non-pivot exports
+  // use authorized result data. Do not render an invisible S2 canvas as well.
+  if (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore) {
+    myChart?.facet?.timer?.stop()
+    myChart?.facet?.cancelScrollFrame()
+    myChart?.destroy()
+    myChart = null
+    sheetRenderPending = false
+    chartRuntime.instance = undefined
+    lastRenderedChart = undefined
+    lastRenderedPageInfo = undefined
+    return nextTick()
+  }
   // Identical authorized results and presentation can keep the existing sheet.
-  // A changed page, schema, data, style or invalidated runtime still rebuilds.
+  // Changed rows use the conservative adapter below; complex tables rebuild.
   if (
     dataReady &&
     myChart?.facet &&
     chartRuntime.instance === myChart &&
+    !sheetRenderPending &&
     isEqual(lastRenderedChart, actualChart) &&
     isEqual(lastRenderedPageInfo, state.pageInfo)
   ) {
@@ -444,11 +460,50 @@ const markSvgCellBackground = (cell: S2CellType) => {
   background.className = [...background.classList, backgroundClass].join(' ')
 }
 
-const debounceRender = debounce(() => {
+const debounceRender = debounce(async () => {
+  const version = chartRenderVersion
+  const resolvers = renderChartResolvers
+  renderChartResolvers = []
+  const current = () => !chartComponentUnmounted && version === chartRenderVersion
   try {
-    if (chartComponentUnmounted) {
+    if (
+      !current() ||
+      !actualChart ||
+      (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
+    ) {
       return
     }
+    if (
+      !sheetRenderPending &&
+      myChart?.facet &&
+      chartRuntime.instance === myChart &&
+      lastRenderedChart &&
+      isEqual(lastRenderedPageInfo, state.pageInfo) &&
+      canUpdateTableRows(lastRenderedChart, actualChart, isEqual)
+    ) {
+      const sheet = myChart
+      lastRenderedChart = undefined
+      sheetRenderPending = true
+      try {
+        sheet.facet?.timer?.stop()
+        sheet.facet?.cancelScrollFrame()
+        sheet.hideTooltip()
+        sheet.setDataCfg({ ...sheet.dataCfg, data: handleTableEmptyStrategy(actualChart) }, true)
+        await sheet.render()
+        if (current() && sheet === myChart) {
+          lastRenderedChart = actualChart
+          lastRenderedPageInfo = cloneDeep(state.pageInfo)
+          initScroll()
+        }
+        return
+      } catch {
+        if (!current()) return
+        // A failed update falls back to a new sheet with the current data.
+      } finally {
+        if (sheet === myChart) sheetRenderPending = false
+      }
+    }
+    if (!current()) return
     lastRenderedChart = undefined
     lastRenderedPageInfo = undefined
     myChart?.facet?.timer?.stop()
@@ -492,23 +547,25 @@ const debounceRender = debounce(() => {
     const sheet = myChart
     const renderedChart = actualChart
     const renderedPage = cloneDeep(state.pageInfo)
-    const version = chartRenderVersion
-    const result = sheet?.render()
     chartRuntime.instance = sheet
     if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)
-    if (!cardMode.value) initScroll()
-    void Promise.resolve(result)
-      .then(() => {
-        if (sheet && sheet === myChart && version === chartRenderVersion && !chartComponentUnmounted) {
-          lastRenderedChart = renderedChart
-          lastRenderedPageInfo = renderedPage
-        }
-      })
-      .catch(error => {
-        if (version === chartRenderVersion) console.warn('S2 render failed', error)
-      })
+    sheetRenderPending = true
+    try {
+      await sheet?.render()
+      if (current() && sheet && sheet === myChart) {
+        lastRenderedChart = renderedChart
+        lastRenderedPageInfo = renderedPage
+        if (!cardMode.value) initScroll()
+      }
+    } catch (error) {
+      if (current()) console.warn('S2 render failed', error)
+    } finally {
+      if (sheet === myChart) sheetRenderPending = false
+    }
+  } catch (error) {
+    if (current()) console.warn('S2 render failed', error)
   } finally {
-    resolveRenderChart()
+    resolvers.forEach(resolve => resolve())
   }
 }, 500)
 
@@ -941,12 +998,24 @@ const resize = (width, height) => {
     timer = null
   }
   // 全屏切换会将原编辑画布短暂隐藏，零尺寸不能写入 S2 实例
-  if (chartComponentUnmounted || width <= 1 || height <= 1) {
+  if (
+    chartComponentUnmounted ||
+    (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore) ||
+    width <= 1 ||
+    height <= 1
+  ) {
     return
   }
   timer = setTimeout(() => {
     timer = null
-    if (chartComponentUnmounted) {
+    if (
+      chartComponentUnmounted ||
+      (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
+    ) {
+      return
+    }
+    if (sheetRenderPending) {
+      resize(width, height)
       return
     }
     if (!myChart?.facet) {
