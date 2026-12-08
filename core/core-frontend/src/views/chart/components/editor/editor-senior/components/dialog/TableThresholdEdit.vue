@@ -981,7 +981,7 @@ init()
                   :aria-label="t('chart.condition_apply_to')"
                   @change="changeThreshold"
                 >
-                  <el-checkbox v-for="scope in scopeOptions" :key="scope" :label="scope">
+                  <el-checkbox v-for="scope in scopeOptions" :key="scope" :value="scope">
                     {{ t(scopeLabels[scope]) }}
                   </el-checkbox>
                 </el-checkbox-group>

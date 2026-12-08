@@ -141,7 +141,7 @@ const handleCheckAllChange = (val: any) => {
         >
           <template #default="{ index, style }">
             <div class="list-item_primary" :style="style">
-              <el-checkbox :label="tableListWithSearch[index].value">
+              <el-checkbox :value="tableListWithSearch[index].value">
                 {{ tableListWithSearch[index].label }}</el-checkbox
               >
             </div>

@@ -17,6 +17,7 @@ import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components-secondary/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components-secondary/resolvers'
 import { createG2LayoutOptimizerPlugin, createG2LayoutPlugin } from './g2-layout'
+import { createElementPlusCompatibilityPlugin } from './element-plus-compat.cjs'
 const root = process.cwd()
 
 export function pathResolve(dir: string) {
@@ -33,6 +34,7 @@ export default {
     materialExtension(),
     // 在 G2 模块解析前接入 DataEase 布局校正，升级 G2 时需验证内部 layout 入口
     createG2LayoutPlugin(root),
+    createElementPlusCompatibilityPlugin(root),
     Vue(),
     svgLoader({
       svgo: false,
