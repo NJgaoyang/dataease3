@@ -25,8 +25,8 @@ if [[ -r "$manifest" ]]; then
   LC_ALL=C sort -u "$manifest" > "$expected"
   find "$DATAEASE_HOME/lib" -maxdepth 1 -type f -name '*.jar' -printf '%f\n' | LC_ALL=C sort -u > "$actual"
 
-  missing="$(comm -23 "$expected" "$actual")"
-  stale="$(comm -13 "$expected" "$actual")"
+  missing="$(LC_ALL=C comm --check-order -23 "$expected" "$actual")"
+  stale="$(LC_ALL=C comm --check-order -13 "$expected" "$actual")"
   if [[ -n "$missing" ]]; then
     echo "Runtime library set is incomplete. Missing JARs:" >&2
     printf '%s\n' "$missing" >&2
