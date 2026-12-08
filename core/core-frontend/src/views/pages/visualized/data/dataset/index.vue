@@ -1299,11 +1299,13 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
           <template v-if="['row', 'column'].includes(activeName) && canAuthorizeDataset">
             <div class="table-row-column">
               <DatasetRowPermissions
+                :key="nodeInfo.id"
                 v-if="activeName === 'row'"
                 :active-name="activeName"
                 :dataset-id="nodeInfo.id"
               />
               <DatasetColumnPermissions
+                :key="nodeInfo.id"
                 v-if="activeName === 'column'"
                 :active-name="activeName"
                 :dataset-id="nodeInfo.id"

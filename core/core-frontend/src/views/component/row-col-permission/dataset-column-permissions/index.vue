@@ -15,6 +15,7 @@ import {
   shallowRef,
   computed,
   onBeforeMount,
+  onBeforeUnmount,
   watch,
   toRefs,
 } from "vue";
@@ -162,7 +163,25 @@ const authTarge = ref(false);
 const isIndeterminate = ref(false);
 const curCol = reactive<CurCol>(cloneDeep(defaultCol));
 const targetObjs = shallowRef<{ name: string; id: string }[]>([]);
-const subjectTreeMap = reactive<Record<string, any[]>>({});
+const fieldsReady = ref(false);
+const fieldLoadFailed = ref(false);
+const subjectsReady = ref(false);
+const whitelistReady = ref(false);
+const saving = ref(false);
+const missingRules = ref(false);
+let disposed = false;
+let dialogGeneration = 0;
+let fieldGeneration = 0;
+let listGeneration = 0;
+let subjectGeneration = 0;
+let whitelistGeneration = 0;
+const permissionsReady = computed(() =>
+  fieldsReady.value && subjectsReady.value && whitelistReady.value &&
+  !missingRules.value && !saving.value
+);
+const currentDialog = (generation: number) =>
+  !disposed && update_column_permission.value && dialogGeneration === generation &&
+  String(columnPermissionForm.datasetId) === String(datasetId.value);
 const targetObjTreeProps = {
   label: "name",
   value: "id",
@@ -203,7 +222,7 @@ const previewFormatter = (val) => {
   return "";
 };
 
-watch([columnPermissionForm.authTargetId], ([val]) => {
+watch(() => columnPermissionForm.authTargetId, (val) => {
   if (val) {
     authTarge.value = false;
   }
@@ -226,6 +245,12 @@ onBeforeMount(() => {
   defaultForm.datasetId = props.datasetId;
   initFieldLists();
   search();
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  dialogGeneration++;
+  fieldGeneration++;
+  listGeneration++;
 });
 
 const typeList = ["role", "user"];
@@ -267,10 +292,23 @@ const formatterWhiteListUsers = (_, __, cellValue) => {
     : "-";
 };
 
-const initFieldLists = () => {
-  listFieldByDatasetGroup(datasetId.value).then((res) => {
+const initFieldLists = async () => {
+  const generation = ++fieldGeneration;
+  const id = datasetId.value;
+  fieldsReady.value = false;
+  fieldLoadFailed.value = false;
+  filedList.value = [];
+  try {
+    const res = await listFieldByDatasetGroup(id);
+    if (disposed || generation !== fieldGeneration || id !== datasetId.value) return;
+    if (!Array.isArray(res.data)) throw new Error("Invalid dataset fields");
     filedList.value = res.data;
-  });
+    fieldsReady.value = true;
+  } catch {
+    if (!disposed && generation === fieldGeneration && id === datasetId.value) {
+      fieldLoadFailed.value = true;
+    }
+  }
 };
 
 const validateAuthTarge = () => {
@@ -284,57 +322,63 @@ const onTypeChange = (authType?: "role" | "user") => {
   columnPermissionForm.whiteListUser = [];
   columnPermissionForm.authTargetId = "";
   const currentType = authType || columnPermissionForm.authTargetType;
-  nextTick(() => {
-    fetchTypeObjsList(currentType);
-  });
+  fetchTypeObjsList(currentType);
 };
 
-const loadWhiteUserList = () => {
-  whiteListUsers.value = [];
+const loadWhiteUserList = async () => {
+  const generation = dialogGeneration;
+  const request = ++whitelistGeneration;
   const { authTargetType, authTargetId } = columnPermissionForm;
-  let param = {};
-  param = {
-    authTargetId: authTargetId,
-    section: 1,
-    authTargetType: authTargetType,
-    datasetId: datasetId.value,
-  };
-  whiteListUsersForPermissions(param).then((res) => {
-    whiteListUsers.value = res.data || [];
-  });
-};
-
-const permissionInfo = (item) => {
-  const params = {
-    authTargetId: item.authTargetId,
-    authTargetType: item.authTargetType,
-  };
+  whiteListUsers.value = [];
+  whitelistReady.value = false;
+  if (authTargetType === "user" || !authTargetId) {
+    whitelistReady.value = true;
+    return;
+  }
+  try {
+    const res = await whiteListUsersForPermissions({
+      authTargetId, section: 1, authTargetType, datasetId: datasetId.value,
+    });
+    if (currentDialog(generation) && request === whitelistGeneration) {
+      whiteListUsers.value = res.data || [];
+      whitelistReady.value = true;
+    }
+  } catch {
+    // A failed load must not silently replace a saved whitelist.
+  }
 };
 
 const setDesensitizationRules = ref(false);
 
-const search = () => {
-  columnPermissionList(
-    paginationConfig.currentPage,
-    paginationConfig.pageSize,
-    datasetId.value,
-  ).then((res) => {
+const search = async () => {
+  const generation = ++listGeneration;
+  const id = datasetId.value;
+  try {
+    const res = await columnPermissionList(paginationConfig.currentPage, paginationConfig.pageSize, id);
+    if (disposed || generation !== listGeneration || id !== datasetId.value) return;
     const columnList = res.data.records;
+    state.columnList = columnList.map((ele) => ({
+      ...ele,
+      permissions: JSON.parse(ele.permissions),
+      whiteListUser: JSON.parse(ele.whiteListUser || "[]") || [],
+    }));
     paginationConfig.total = res.data.total;
-    state.columnList = columnList.map((ele) => {
-      const item: Column = {
-        ...ele,
-        permissions: JSON.parse(ele.permissions),
-        whiteListUser: JSON.parse(ele.whiteListUser),
-      };
-      permissionInfo(item);
-      return item;
-    });
-    paginationConfig.total = 1;
-  });
+  } catch {
+    if (!disposed && generation === listGeneration) {
+      state.columnList = [];
+      paginationConfig.total = 0;
+    }
+  }
 };
 
 const create = (permissionObj) => {
+  if (!fieldsReady.value || disposed || saving.value) return;
+  dialogGeneration++;
+  subjectsReady.value = false;
+  whitelistReady.value = false;
+  missingRules.value = false;
+  colKeywords.value = "";
+  Object.assign(columnPermissionForm, cloneDeep(defaultForm));
   Object.assign(curCol, cloneDeep(defaultCol));
   if (!permissionObj) {
     targetObjs.value = [];
@@ -345,6 +389,7 @@ const create = (permissionObj) => {
         id: filed.id,
         name: filed.name,
         deType: filed.deType,
+        selected: false,
         opt: "Prohibit",
         desensitizationRule: {
           builtInRule: "CompleteDesensitization",
@@ -363,7 +408,10 @@ const create = (permissionObj) => {
     );
     Object.assign(columnPermissionForm, cloneDeep(permissionObj));
 
-    let columnsPermissions = columnPermissionForm.permissions.columns;
+    let columnsPermissions = columnPermissionForm.permissions.columns || [];
+    missingRules.value = columnsPermissions.some(rule =>
+      rule.selected && !filedList.value.some(field => String(field.id) === String(rule.id))
+    );
     columnPermissionForm.permissions.columns = [];
 
     for (let i = 0; i < filedList.value.length; i++) {
@@ -371,6 +419,7 @@ const create = (permissionObj) => {
         id: filedList.value[i].id,
         name: filedList.value[i].name,
         deType: filedList.value[i].deType,
+        selected: false,
         opt: "Prohibit",
         desensitizationRule: {
           builtInRule: "CompleteDesensitization",
@@ -380,8 +429,8 @@ const create = (permissionObj) => {
         },
       };
       for (let j = 0; j < columnsPermissions.length; j++) {
-        if (item.id === columnsPermissions[j].id) {
-          item.selected = columnsPermissions[j].selected;
+        if (String(item.id) === String(columnsPermissions[j].id)) {
+          item.selected = columnsPermissions[j].selected === true;
           item.opt = columnsPermissions[j].opt;
           if (columnsPermissions[j].desensitizationRule !== undefined) {
             item.desensitizationRule =
@@ -392,39 +441,49 @@ const create = (permissionObj) => {
       columnPermissionForm.permissions.columns.push(item);
     }
   }
-  targetObjs.value = [];
-  const type = columnPermissionForm.authTargetType === "user" ? 0 : 1;
-  getSubjectTreeByType(type).then((treeData) => {
-    targetObjs.value = treeData;
-  });
-  loadWhiteUserList();
   state.tableData = [...columnPermissionForm.permissions.columns];
   update_column_permission.value = true;
+  const type = columnPermissionForm.authTargetType === "user" ? 0 : 1;
+  loadSubjects(type);
+  loadWhiteUserList();
   initSelect();
 };
 
 const initSelect = () => {
   isUpdateTableData.value = true;
   mapId.value = [];
+  const generation = dialogGeneration;
   nextTick(() => {
+    if (!currentDialog(generation)) return;
     state.tableData.forEach((ele) => {
       if (ele.selected) {
         mapId.value.push(ele.id);
-        tableDesensitization.value.toggleRowSelection(ele, true);
+        tableDesensitization.value?.toggleRowSelection(ele, true);
       }
     });
     isUpdateTableData.value = false;
   });
 };
 
-const fetchTypeObjsList = (authType?: "role" | "user") => {
+const loadSubjects = async (type: number) => {
+  const generation = dialogGeneration;
+  const request = ++subjectGeneration;
   targetObjs.value = [];
-  const type =
-    (authType || columnPermissionForm.authTargetType) === "user" ? 0 : 1;
-  getSubjectTreeByType(type).then((treeData) => {
-    targetObjs.value = treeData;
-  });
+  subjectsReady.value = false;
+  try {
+    const treeData = await getSubjectTreeByType(type);
+    if (currentDialog(generation) && request === subjectGeneration) {
+      targetObjs.value = treeData;
+      subjectsReady.value = true;
+    }
+  } catch {
+    // Keep the confirm button disabled until the authorization subjects are loaded.
+  }
+};
+const fetchTypeObjsList = (authType?: "role" | "user") => {
+  const type = (authType || columnPermissionForm.authTargetType) === "user" ? 0 : 1;
   columnPermissionForm.whiteListUser = [];
+  loadSubjects(type);
   loadWhiteUserList();
 };
 
@@ -457,23 +516,16 @@ const getSubjectTreeByType = (type: number) => {
     return Promise.resolve([]);
   }
 
-  const cacheKey = `subject_${currentDatasetId}_${type}`;
-  if (subjectTreeMap[cacheKey]) {
-    return Promise.resolve(subjectTreeMap[cacheKey]);
-  }
-
   return rowPermissionsSubjectTreeApi({
     system: false,
     datasetId: currentDatasetId,
     type,
     lazy: false,
-  }).then((res) => {
-    const treeData = normalizeSubjectTree(res.data || []);
-    subjectTreeMap[cacheKey] = treeData;
-    return treeData;
-  });
+  }).then((res) => normalizeSubjectTree(res.data || []));
 };
 const closeDialog = () => {
+  if (saving.value) return;
+  dialogGeneration++;
   update_column_permission.value = false;
   resetTaskForm();
 };
@@ -485,6 +537,10 @@ const resetTaskForm = () => {
   Object.assign(curCol, cloneDeep(defaultCol));
   state.tableData = [];
   isIndeterminate.value = false;
+  subjectsReady.value = false;
+  whitelistReady.value = false;
+  missingRules.value = false;
+  isUpdateTableData.value = false;
 };
 
 const deletePermission = (item) => {
@@ -516,26 +572,30 @@ const changeUserList = () => {
   authTarge.value = false;
 };
 
-const save = () => {
-  if (validateAuthTarge()) return;
-  let params: Omit<ColumnForm, "whiteListUser" | "permissions"> & {
-    permissions?: string;
-    whiteListUser?: string;
-  } = {
-    ...cloneDeep(columnPermissionForm),
-    whiteListUser: JSON.stringify(columnPermissionForm.whiteListUser),
-    permissions: JSON.stringify(columnPermissionForm.permissions),
+const save = async () => {
+  if (!permissionsReady.value || !currentDialog(dialogGeneration) || validateAuthTarge()) return;
+  const generation = dialogGeneration;
+  const form = cloneDeep(columnPermissionForm);
+  const params = {
+    ...form,
+    id: form.id || undefined,
+    enable: form.permissions.enable,
+    whiteListUser: JSON.stringify(form.whiteListUser || []),
+    permissions: JSON.stringify(form.permissions),
   };
-  saveColumnPermission(params).then(() => {
-    ElMessage({
-      message: t("dataset.save_success"),
-      type: "success",
-      showClose: true,
-    });
+  saving.value = true;
+  try {
+    await saveColumnPermission(params);
+    if (!currentDialog(generation)) return;
+    ElMessage({ message: t("dataset.save_success"), type: "success", showClose: true });
+    saving.value = false;
+    closeDialog();
     search();
-  });
-  update_column_permission.value = false;
-  resetTaskForm();
+  } catch {
+    // Keep the current form on error; the HTTP interceptor reports the failure.
+  } finally {
+    if (!disposed && generation === dialogGeneration) saving.value = false;
+  }
 };
 const selectCur = (ele) => {
   Object.assign(curCol, cloneDeep(ele));
@@ -607,6 +667,7 @@ const handleCurrentChange = (currentPage: number) => {
     v-if="props.activeName === 'column'"
     class="add-row-column"
     secondary
+    :disabled="!fieldsReady"
     @click="create(null)"
   >
     <template #icon>
@@ -615,6 +676,9 @@ const handleCurrentChange = (currentPage: number) => {
       /></Icon>
     </template>
     {{ t("common.add") }}
+  </el-button>
+  <el-button v-if="fieldLoadFailed" text @click="initFieldLists">
+    {{ t("common.refresh") }}
   </el-button>
   <GridTable
     v-if="props.activeName === 'column'"
@@ -647,7 +711,7 @@ const handleCurrentChange = (currentPage: number) => {
       width="130"
     >
       <template #default="scope">
-        <el-button @click="create(scope.row)" text>
+        <el-button :disabled="!fieldsReady" @click="create(scope.row)" text>
           <template #icon>
             <Icon name="icon_edit_outlined"
               ><icon_edit_outlined class="svg-icon"
@@ -669,7 +733,7 @@ const handleCurrentChange = (currentPage: number) => {
     modal-class="column-permissions"
     :wrapperClosable="false"
     :size="896"
-    v-loading="loadingRowPermission"
+    v-loading="loadingRowPermission || saving"
     v-model="update_column_permission"
     direction="rtl"
     :before-close="closeDialog"
@@ -817,11 +881,12 @@ const handleCurrentChange = (currentPage: number) => {
         </el-select>
       </div>
     </template>
+    <el-alert v-if="missingRules" type="warning" :closable="false" :title="t('auth.permission_load_failed')" />
     <template #footer>
-      <el-button secondary @click="closeDialog">{{
+      <el-button secondary :disabled="saving" @click="closeDialog">{{
         t("dataset.cancel")
       }}</el-button>
-      <el-button type="primary" @click="save()"
+      <el-button type="primary" :disabled="!permissionsReady" :loading="saving" @click="save()"
         >{{ t("dataset.confirm") }}
       </el-button>
     </template>
