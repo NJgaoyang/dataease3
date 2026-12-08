@@ -77,6 +77,7 @@ public class PermissionManage {
     private record DatasetKey(SubjectKey subject, Long dataset) {}
     private static final class QueryReadState {
         final Map<DatasetKey,Boolean> exemptions = new HashMap<>();
+        final Map<Long,CoreDatasetTableField> policyFields = new HashMap<>();
         final Map<DatasetKey,List<DataSetColumnPermissionsDTO>> columns = new HashMap<>();
         final Map<SubjectKey,List<Long>> roles = new HashMap<>();
         final Map<SubjectKey,List<Long>> organizations = new HashMap<>();
@@ -654,7 +655,17 @@ public class PermissionManage {
         if (id == null) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), "数据权限规则缺少字段");
         }
-        CoreDatasetTableField ele = coreDatasetTableFieldRepository.findById(id).orElse(null);
+        // Reuse only the stored metadata during this guarded request. Every caller
+        // still gets a new DTO and validates dataset ownership and dependencies.
+        var scope = queryReads.get();
+        CoreDatasetTableField ele = scope != null
+                ? scope.policyFields.get(id) : null;
+        if (ele == null) {
+            ele = coreDatasetTableFieldRepository.findById(id).orElse(null);
+            if (scope != null && ele != null && scope.policyFields.size() < 4096) {
+                scope.policyFields.put(id, ele);
+            }
+        }
         if (ele == null) {
             // A stale row-permission rule must fail closed. Returning null here causes
             // WhereTree2Str to silently omit the predicate and may broaden data access.

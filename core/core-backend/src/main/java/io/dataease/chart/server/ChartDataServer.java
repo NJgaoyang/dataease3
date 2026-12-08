@@ -15,6 +15,7 @@ import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.dataset.server.DatasetFieldServer;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.exception.DEException;
+import io.dataease.enterprise.security.JdbcQueryCancellation;
 import io.dataease.exportCenter.manage.ExportCenterDownLoadManage;
 import io.dataease.exportCenter.manage.ExportCenterManage;
 import io.dataease.exportCenter.manage.ExportContentService;
@@ -98,6 +99,7 @@ public class ChartDataServer implements ChartDataApi {
     @Override
     public ChartViewDTO getData(ChartViewDTO chartViewDTO) throws Exception {
         long started = System.nanoTime();
+        JdbcQueryCancellation.requireNotCancelled();
         var securitySnapshot = queryPolicy.capture();
         boolean template = CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(chartViewDTO.getDataFrom());
         if (template) {
@@ -107,11 +109,15 @@ public class ChartDataServer implements ChartDataApi {
         }
         if (chartViewDTO.getChartExtRequest() != null) chartViewDTO.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
         long authorized = System.nanoTime();
+        JdbcQueryCancellation.requireNotCancelled();
         try (var policyReads = permissionManage.openQueryReadScope()) {
             // 从模板数据获取
             if (template) {
                 var dto = extendDataManage.getChartDataInfo(chartViewDTO.getId(), chartViewDTO);
+                long calculated = System.nanoTime();
+                JdbcQueryCancellation.requireNotCancelled();
                 queryPolicy.requireCurrent(securitySnapshot);
+                publishChartTiming(started, authorized, calculated, calculated, System.nanoTime());
                 return dto;
             } else {
                 DatasetUtils.viewDecode(chartViewDTO);
@@ -125,15 +131,19 @@ public class ChartDataServer implements ChartDataApi {
                     }
                 }
                 long calculated = System.nanoTime();
+                JdbcQueryCancellation.requireNotCancelled();
                 DatasetUtils.viewEncode(dto);
                 chartDataManage.encodeData(dto);
                 long encoded = System.nanoTime();
+                JdbcQueryCancellation.requireNotCancelled();
                 queryPolicy.requireCurrent(securitySnapshot, chartViewDTO.getTableId());
+                long finished = System.nanoTime();
+                publishChartTiming(started, authorized, calculated, encoded, finished);
                 LogUtil.info("Chart query id=" + chartViewDTO.getId()
                         + " authorize_ms=" + (authorized - started) / 1_000_000
                         + " calculate_ms=" + (calculated - authorized) / 1_000_000
                         + " encode_ms=" + (encoded - calculated) / 1_000_000
-                        + " recheck_ms=" + (System.nanoTime() - encoded) / 1_000_000);
+                        + " recheck_ms=" + (finished - encoded) / 1_000_000);
                 return dto;
             }
         }  catch (Exception e) {
@@ -142,6 +152,18 @@ public class ChartDataServer implements ChartDataApi {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_data_error"));
         }
         return null;
+    }
+
+    // Only durations are exposed; no query SQL, parameters, credentials or policy details.
+    private void publishChartTiming(long started, long authorized, long calculated, long encoded, long finished) {
+        var attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes instanceof ServletRequestAttributes servlet && servlet.getResponse() != null) {
+            servlet.getResponse().addHeader("Server-Timing",
+                    "de-auth;dur=" + (authorized - started) / 1_000_000
+                    + ", de-calc;dur=" + (calculated - authorized) / 1_000_000
+                    + ", de-encode;dur=" + (encoded - calculated) / 1_000_000
+                    + ", de-recheck;dur=" + (finished - encoded) / 1_000_000);
+        }
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)

@@ -26,6 +26,9 @@ const setup = (plugin = false) => {
     view: { value: { isPlugin: plugin } },
     loadPlugin: { value: false },
     loading: { value: false },
+    chartClock: () => 0,
+    recordChartTiming: () => undefined,
+    recordChartPaint: () => undefined,
     isAutoRefreshing: { value: false },
     chartComponent: {
       value: { calcData: (...args) => calls.push(args), invokeMethod: data => calls.push(data) }

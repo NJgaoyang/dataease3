@@ -297,6 +297,7 @@ function chartHarness(file, scope) {
       return undefined
     },
     chartRenderVersion: 0,
+    showPosition: { value: 'preview' },
     chartData: { value: 'initial' },
     mobileTable: { value: null },
     isError: { value: false },

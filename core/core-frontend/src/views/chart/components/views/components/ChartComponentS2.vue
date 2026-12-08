@@ -30,7 +30,7 @@ import { storeToRefs } from 'pinia'
 import { S2ChartView } from '@/views/chart/components/js/panel/types/impl/s2'
 import { ElMessage, ElPagination } from 'element-plus-secondary'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
-import { defaultsDeep, cloneDeep, debounce } from 'lodash-es'
+import { defaultsDeep, cloneDeep, debounce, isEqual } from 'lodash-es'
 import { BASE_VIEW_CONFIG } from '../../editor/util/chart'
 import { customAttrTrans, customStyleTrans, recursionTransObj } from '@/utils/canvasStyle'
 import { deepCopy, isISOMobile, isMobile } from '@/utils/utils'
@@ -182,13 +182,17 @@ const cardClick = (event: MouseEvent, row, field: MobileField) => {
     }
   })
 }
-const rankWidth = (row, field: MobileField) => {
-  const max = Math.max(
-    1,
-    ...(mobileTable.value?.rows || []).map(item => Math.abs(Number(item[field.key])) || 0)
-  )
-  return Math.min(100, ((Math.abs(Number(row[field.key])) || 0) / max) * 100) + '%'
-}
+const rankMaximum = computed(() => {
+  const field = mobileTable.value?.measures[0]
+  return field
+    ? (mobileTable.value?.rows || []).reduce(
+        (max, row) => Math.max(max, Math.abs(Number(row[field.key])) || 0),
+        1
+      )
+    : 1
+})
+const rankWidth = (row, field: MobileField) =>
+  Math.min(100, ((Math.abs(Number(row[field.key])) || 0) / rankMaximum.value) * 100) + '%'
 
 const chartRuntime = provideChartRuntimeCache(
   () => props.view as Chart,
@@ -236,8 +240,13 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
     }
     if (viewInfo.tableId || viewInfo['dataFrom'] === 'template') {
       isError.value = false
-      const v = JSON.parse(JSON.stringify(viewInfo))
-      return getData(v, request)
+      const v = JSON.parse(JSON.stringify({ ...viewInfo, data: undefined }))
+      return getData(
+        v,
+        request,
+        ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
+        true
+      )
         .then(async res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
@@ -284,6 +293,8 @@ let myChart: SpreadSheet = null
 let chartComponentUnmounted = false
 // 实际渲染的图表信息，适应缩放
 let actualChart: ChartObj
+let lastRenderedChart: ChartObj | undefined
+let lastRenderedPageInfo: typeof state.pageInfo | undefined
 let renderChartResolvers: Array<() => void> = []
 const resolveRenderChart = () => {
   const resolvers = renderChartResolvers
@@ -399,6 +410,17 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
           state.totalItems
         )
       : null
+  // Identical authorized results and presentation can keep the existing sheet.
+  // A changed page, schema, data, style or invalidated runtime still rebuilds.
+  if (
+    dataReady &&
+    myChart?.facet &&
+    chartRuntime.instance === myChart &&
+    isEqual(lastRenderedChart, actualChart) &&
+    isEqual(lastRenderedPageInfo, state.pageInfo)
+  ) {
+    return Promise.resolve()
+  }
   return new Promise<void>(resolve => {
     renderChartResolvers.push(resolve)
     const version = ++chartRenderVersion
@@ -427,6 +449,8 @@ const debounceRender = debounce(() => {
     if (chartComponentUnmounted) {
       return
     }
+    lastRenderedChart = undefined
+    lastRenderedPageInfo = undefined
     myChart?.facet?.timer?.stop()
     myChart?.facet?.cancelScrollFrame()
     myChart?.destroy()
@@ -465,10 +489,24 @@ const debounceRender = debounce(() => {
       sheet.on(S2Event.LAYOUT_CELL_RENDER, markSvgCellBackground)
       sheet.on(S2Event.LAYOUT_AFTER_REAL_DATA_CELL_RENDER, markDataCellBackgrounds)
     }
-    myChart?.render()
-    chartRuntime.instance = myChart
-    if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, myChart)
+    const sheet = myChart
+    const renderedChart = actualChart
+    const renderedPage = cloneDeep(state.pageInfo)
+    const version = chartRenderVersion
+    const result = sheet?.render()
+    chartRuntime.instance = sheet
+    if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)
     if (!cardMode.value) initScroll()
+    void Promise.resolve(result)
+      .then(() => {
+        if (sheet && sheet === myChart && version === chartRenderVersion && !chartComponentUnmounted) {
+          lastRenderedChart = renderedChart
+          lastRenderedPageInfo = renderedPage
+        }
+      })
+      .catch(error => {
+        if (version === chartRenderVersion) console.warn('S2 render failed', error)
+      })
   } finally {
     resolveRenderChart()
   }

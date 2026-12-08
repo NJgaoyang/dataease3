@@ -408,8 +408,13 @@ const calcData = (view, callback) => {
     if (view.tableId || view['dataFrom'] === 'template') {
       state.loading = true
       isError.value = false
-      const v = JSON.parse(JSON.stringify(view))
-      return getData(v, request)
+      const v = JSON.parse(JSON.stringify({ ...view, data: undefined }))
+      return getData(
+        v,
+        request,
+        ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
+        true
+      )
         .then(res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {

@@ -532,7 +532,7 @@ const checkSelected = param => {
 
 /**
  * 查询图表数据并传递刷新来源，开发模拟仅在显式开启时修改响应副本
- * autoRefresh 只标记定时刷新，手动查询仍使用完整绘制流程
+ * autoRefresh 标记定时刷新；已完成查询也可尝试经配置校验的局部更新
  */
 
 const dataQuery = useLatestQuery('chart-data')
@@ -554,8 +554,13 @@ const calcData = async (view, callback, autoRefresh = false) => {
     }
     if (view.tableId || view['dataFrom'] === 'template') {
       isError.value = false
-      const v = JSON.parse(JSON.stringify(view))
-      return getData(v, request)
+      const v = JSON.parse(JSON.stringify({ ...view, data: undefined }))
+      return getData(
+        v,
+        request,
+        ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
+        true
+      )
         .then(async res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
@@ -789,7 +794,8 @@ const renderG2 = async (
                 quadrantDefaultBaseline
               }
               if (
-                autoRefresh &&
+                (autoRefresh || dataReady) &&
+                instanceLibrary === ChartLibraryType.G2 &&
                 myChart &&
                 (await chartView.updateData(drawOptions, () => {
                   assistLineCleanup?.()

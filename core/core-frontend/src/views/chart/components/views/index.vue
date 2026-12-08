@@ -43,6 +43,8 @@ import { useFilter } from '@/hooks/web/useFilter'
 import { DynamicTimeError } from '@/custom-component/v-query/dynamic-default-time'
 import { FixedTimeError } from '@/custom-component/v-query/fixed-time-value'
 import { useChartViewportLoad } from '@/hooks/web/useChartViewportLoad'
+import { useDelayedChartLoading } from '@/hooks/web/useDelayedChartLoading'
+import { chartClock, recordChartTiming, recordChartPaint } from '@/utils/chartPerformance'
 import { useCache } from '@/hooks/web/useCache'
 
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -298,6 +300,7 @@ const hasDrillIcon = computed(() => {
 })
 
 const loading = ref(false)
+const loadingVisible = useDelayedChartLoading(loading)
 const chartRuntime = provideChartRuntimeCache(
   () => view.value as Chart,
   () => showPosition.value
@@ -727,8 +730,7 @@ const queryData = debounce((firstLoad = false, autoRefresh = false) => {
   if (showPosition.value.includes('viewDialog') || autoRefresh) {
     queryFilter = chartRuntime.request
   }
-  let params = cloneDeep(view.value)
-  params['chartExtRequest'] = queryFilter
+  const params = { ...view.value, chartExtRequest: queryFilter }
   chartExtRequest.value = queryFilter
   if (view.value.isPlugin && !loadPlugin.value) {
     view.value.chartExtRequest = queryFilter
@@ -748,16 +750,25 @@ const calcData = (params, autoRefresh = false) => {
   chartRuntime.request = cloneDeep(params.chartExtRequest)
   if (chartRuntime.publishToStore)
     dvMainStore.setLastViewRequestInfo(params.id, params.chartExtRequest)
-  const request = cloneDeep(params)
+  const snapshot = { ...params }
+  if (!view.value.isPlugin) delete snapshot.data
+  const request = cloneDeep(snapshot)
+  const queuedAt = chartClock()
   viewportLoad.run(() => {
-    if (version === chartQueryVersion) performCalcData(request, autoRefresh)
+    if (version !== chartQueryVersion) return
+    recordChartTiming('viewport-wait', params.id, queuedAt)
+    performCalcData(request, autoRefresh)
   })
 }
 
 const performCalcData = (params, autoRefresh = false) => {
   const version = chartQueryVersion
+  const started = chartClock()
   const complete = () => {
-    if (version === chartQueryVersion) loading.value = false
+    if (version !== chartQueryVersion || !loading.value) return
+    loading.value = false
+    recordChartTiming('query-to-render-ready', params.id, started)
+    recordChartPaint(params.id, started, () => version === chartQueryVersion)
   }
   if (chartComponent?.value) {
     isAutoRefreshing.value = autoRefresh
@@ -912,6 +923,8 @@ onMounted(() => {
   if (!view.value.isPlugin) {
     state.drillClickDimensionList = view.value?.chartExtRequest?.drill ?? []
     queryData(!showPosition.value.includes('viewDialog'))
+    // A mounted renderer is ready; only later continuous filter changes need debounce.
+    queryData.flush()
   } else {
     const searched = queryScope
       ? queryScope.loadedCharts.has(element.value.id)
@@ -1114,7 +1127,7 @@ const loadingFlag = computed(() => {
     !isAutoRefreshing.value &&
     (canvasStyleData.value.refreshViewLoading ||
       (searchCount.value === 0 && innerSearchCount === 0)) &&
-    loading.value
+    loadingVisible.value
   )
 })
 

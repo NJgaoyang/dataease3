@@ -1,7 +1,13 @@
 import type { QueryRequest } from '@/config/axios/queryScope'
 import request from '@/config/axios'
 import type { DataEaseError } from '@/config/axios/error'
-import { AxiosHeaders } from 'axios'
+import { AxiosHeaders, CanceledError } from 'axios'
+import { createChartRequestScheduler } from '@/utils/chartRequestScheduler'
+import { chartClock, recordChartTiming } from '@/utils/chartPerformance'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { useCache } from '@/hooks/web/useCache'
+import { useEmbedded } from '@/store/modules/embedded'
+import { isLink, isMobile } from '@/utils/utils'
 import { originNameHandleWithArr, originNameHandleBackWithArr } from '@/utils/CalculateFields'
 import { cloneDeep } from 'lodash-es'
 import { Base64 } from 'js-base64'
@@ -81,9 +87,19 @@ export const deleteChartField = async (id): Promise<IResponse> => {
 }
 
 // 通过图表对象获取数据
-export const getData = async (data, queryRequest?: QueryRequest): Promise<IResponse> => {
-  delete data.data
-  const copyData = cloneDeep(data)
+const chartRequests = createChartRequestScheduler(() => (isMobile() ? 4 : 6))
+
+export const getData = async (
+  data,
+  queryRequest?: QueryRequest,
+  schedule = false,
+  prepared = false
+): Promise<IResponse> => {
+  // Never retain result rows in request snapshots or mutate the caller's chart.
+  const query = { ...data }
+  delete query.data
+  // Native renderers pass a private JSON snapshot; other callers retain defensive copying.
+  const copyData = prepared ? query : cloneDeep(query)
   // K线图查询时先按横轴降序取最新数据，渲染阶段再恢复升序
   if (copyData.type === 'stock-line' && copyData.xAxis?.length) {
     copyData.xAxis[0].sort = 'desc'
@@ -102,54 +118,86 @@ export const getData = async (data, queryRequest?: QueryRequest): Promise<IRespo
   const dataFields = ['fields', 'sourceFields']
   originNameHandleWithArr(copyData, fields)
   let chartError: DataEaseError | undefined
-  return request
-    .post({
-      url: '/chartData/getData',
-      data: copyData,
-      queryRequest,
-      handleErrorLocally: (error: DataEaseError) => {
-        const headers = AxiosHeaders.from(error.response?.headers)
-        const reason = headers.get('X-DE-Error-Reason') || error.category
-        // 此处只处理 /chartData/getData 的错误响应，40001/50002 在图表内展示
-        // 错误码不代表具体根因，认证、资源权限标记及其他错误保留全局处理
-        if (
-          !error.response ||
-          (error.code !== 40001 && error.code !== 50002) ||
-          error.httpStatus === 401 ||
-          headers.has('DE-GATEWAY-FLAG') ||
-          headers.has('DE-FORBIDDEN-FLAG') ||
-          (reason && reason !== 'INTERNAL') ||
-          error.messageKey === 'i18n_error_key_changed' ||
-          error.message.includes('rsa info has been changed')
-        ) {
-          return false
+  const execute = () =>
+    request
+      .post({
+        url: '/chartData/getData',
+        data: copyData,
+        queryRequest,
+        handleErrorLocally: (error: DataEaseError) => {
+          const headers = AxiosHeaders.from(error.response?.headers)
+          const reason = headers.get('X-DE-Error-Reason') || error.category
+          // 此处只处理 /chartData/getData 的错误响应，40001/50002 在图表内展示
+          // 错误码不代表具体根因，认证、资源权限标记及其他错误保留全局处理
+          if (
+            !error.response ||
+            (error.code !== 40001 && error.code !== 50002) ||
+            error.httpStatus === 401 ||
+            headers.has('DE-GATEWAY-FLAG') ||
+            headers.has('DE-FORBIDDEN-FLAG') ||
+            (reason && reason !== 'INTERNAL') ||
+            error.messageKey === 'i18n_error_key_changed' ||
+            error.message.includes('rsa info has been changed')
+          ) {
+            return false
+          }
+          chartError = error
+          return true
         }
-        chartError = error
-        return true
-      }
+      })
+      .catch(error => {
+        if (!chartError || error !== chartError) throw error
+        // 复用图表已有的非零业务码展示分支，兼容非 2xx 错误响应
+        return { code: chartError.code, msg: chartError.message }
+      })
+      .then(res => {
+        if (res.code === 0) {
+          originNameHandleBackWithArr(res?.data, fields)
+          // 动态计算字段在数据中，也需要转码
+          originNameHandleWithArr(res?.data?.data, dataFields)
+          originNameHandleBackWithArr(res?.data?.data, dataFields)
+          originNameHandleBackWithArr(res?.data?.data?.left, ['fields'])
+          originNameHandleBackWithArr(res?.data?.data?.right, ['fields'])
+          return res?.data
+        } else {
+          originNameHandleBackWithArr(res, fields)
+          originNameHandleBackWithArr(res?.data, dataFields)
+          originNameHandleBackWithArr(res?.data?.left, ['fields'])
+          originNameHandleBackWithArr(res?.data?.right, ['fields'])
+          return res
+        }
+      })
+  const started = chartClock()
+  try {
+    if (!schedule || !queryRequest) return await execute()
+    const { wsCache } = useCache()
+    const embedded = useEmbedded()
+    // Special access modes retain the existing direct request path.
+    const localSession = () =>
+      !isLink() &&
+      !embedded.token &&
+      !embedded.baseUrl &&
+      !wsCache.get('user.proxyInfo')?.proxy &&
+      !!wsCache.get('user.token') &&
+      !wsCache.get('app.desktop')
+    if (!localSession()) return await execute()
+    const sameSession = captureAuthScope()
+    const route = window.location.hash
+    return await chartRequests.run(queryRequest.signal, () => {
+      if (
+        !queryRequest.isCurrent() ||
+        !sameSession() ||
+        !localSession() ||
+        route !== window.location.hash
+      )
+        throw new CanceledError('Obsolete queued chart query')
+      recordChartTiming('request-queue', copyData.id, started)
+      return execute()
     })
-    .catch(error => {
-      if (!chartError || error !== chartError) throw error
-      // 复用图表已有的非零业务码展示分支，兼容非 2xx 错误响应
-      return { code: chartError.code, msg: chartError.message }
-    })
-    .then(res => {
-      if (res.code === 0) {
-        originNameHandleBackWithArr(res?.data, fields)
-        // 动态计算字段在数据中，也需要转码
-        originNameHandleWithArr(res?.data?.data, dataFields)
-        originNameHandleBackWithArr(res?.data?.data, dataFields)
-        originNameHandleBackWithArr(res?.data?.data?.left, ['fields'])
-        originNameHandleBackWithArr(res?.data?.data?.right, ['fields'])
-        return res?.data
-      } else {
-        originNameHandleBackWithArr(res, fields)
-        originNameHandleBackWithArr(res?.data, dataFields)
-        originNameHandleBackWithArr(res?.data?.left, ['fields'])
-        originNameHandleBackWithArr(res?.data?.right, ['fields'])
-        return res
-      }
-    })
+  } finally {
+    recordChartTiming('request-to-decoded-response', copyData.id, started)
+    queryRequest?.finish()
+  }
 }
 
 export const innerExportDetails = async (data): Promise<IResponse> => {
