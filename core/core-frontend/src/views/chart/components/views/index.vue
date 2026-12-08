@@ -1560,9 +1560,9 @@ const clearG2Tooltip = () => {
       :drill-filters="state.drillFilters"
       @onDrillJump="drillJump"
     />
-    <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+    <OpenHandler v-if="appStore.hasCommunityCapability('embeddedIntegration')" ref="openHandler" />
     <ViewCategoryHandler
-      v-if="appStore.getXpackValid && !pluginLoaded && view.isPlugin"
+      v-if="appStore.hasCommunityCapability('plugin') && !pluginLoaded && view.isPlugin"
       @load-plugin-category="loadPluginCategory"
     >
     </ViewCategoryHandler>

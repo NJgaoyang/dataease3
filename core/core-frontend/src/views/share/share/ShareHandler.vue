@@ -194,10 +194,7 @@
       </div>
     </div>
     <ShareVisitorPermissions
-      v-if="
-        shareEnable &&
-        (appStore.getXpackValid || appStore.hasCommunityCapability('shareVisitorPermission'))
-      "
+      v-if="shareEnable && appStore.hasCommunityCapability('shareVisitorPermission')"
       v-model="visitorChoices"
       :allowed="state.detailInfo.allowedVisitorPermissions ?? 7"
     />
@@ -388,7 +385,7 @@ const copyInfo = async () => {
         }
       }
       savingPermissions.value = true
-      if (appStore.getXpackValid || appStore.hasCommunityCapability('shareVisitorPermission')) {
+      if (appStore.hasCommunityCapability('shareVisitorPermission')) {
         await request.post({
           url: '/share/visitorPermissions',
           data: {

@@ -1630,7 +1630,7 @@ let p = null
 const XpackLoaded = () => p(true)
 onMounted(async () => {
   isEdit.value = false
-  if (appStore.getXpackValid) {
+  if (appStore.hasCommunityCapability('embeddedIntegration')) {
     await new Promise(r => (p = r))
   }
   await initEdite()
@@ -3392,10 +3392,17 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
       <el-button type="primary" @click="confirmGroupField">{{ t('dataset.confirm') }} </el-button>
     </template>
   </el-dialog>
-  <NewWindowHandler v-if="appStore.getXpackValid" @loaded="XpackLoaded" @load-fail="XpackLoaded" />
-  <DsCategoryHandler v-if="appStore.getXpackValid" @load-ds-plugin="loadDsPlugin" />
+  <NewWindowHandler
+    v-if="appStore.hasCommunityCapability('embeddedIntegration')"
+    @loaded="XpackLoaded"
+    @load-fail="XpackLoaded"
+  />
+  <DsCategoryHandler
+    v-if="appStore.hasCommunityCapability('plugin')"
+    @load-ds-plugin="loadDsPlugin"
+  />
   <Dataset
-    v-if="appStore.getXpackValid && state.dataSourceList"
+    v-if="appStore.hasCommunityCapability('plugin') && state.dataSourceList"
     ref="datasetCheckRef"
     :is-edit="isEdit"
     :ds-list="state.dataSourceList"

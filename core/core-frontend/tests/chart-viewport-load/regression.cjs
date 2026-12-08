@@ -139,7 +139,7 @@ test('模板导出先补齐屏外数据，再校验并生成快照和数据包',
     prePareTemplateBaseData: (_, callback) =>
       callback({ canvasDataResult: '[]', canvasStyleResult: '{}' }),
     dvInfo: { value: { id: 'dashboard', type: 'dashboard' } },
-    useAppStoreWithOut: () => ({ getXpackValid: false }),
+    useAppStoreWithOut: () => ({ hasCommunityCapability: () => false }),
     findStaticSource: async (style, components) => {
       assert.equal(typeof style, 'object')
       assert.ok(Array.isArray(components))

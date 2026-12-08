@@ -44,7 +44,7 @@ const engineTypeOptions = computed(() => {
 })
 const feLabelPrefix = computed(() => (nodeInfo.type === 'StarRocks' ? 'FE ' : ''))
 const loadDsPlugin = () => {
-  if (!appStore.getXpackValid) return
+  if (!appStore.hasCommunityCapability('plugin')) return
   request.get({ url: '/xpackComponent/dsPlugins' }).then(res => {
     pluginDs.value = res?.data || []
   })

@@ -341,7 +341,7 @@ const editQueryCriteria = () => {
               {{ t('visualization.sort') }}
             </li>
             <EditBarHandler
-              v-if="appStore.getXpackValid"
+              v-if="appStore.hasCommunityCapability('thresholdWarning')"
               :chart="curComponent"
               is-screen
               resource-table="snapshot"

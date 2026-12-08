@@ -662,7 +662,7 @@ onMounted(async () => {
   if (window.location.hash.includes('#/dvCanvas')) {
     newWindowFromDiv.value = true
   }
-  if (appStore.getXpackValid) {
+  if (appStore.hasCommunityCapability('embeddedIntegration')) {
     await xpackReadyPromise
     if (editorAccessRevoked) return
   }
@@ -914,11 +914,13 @@ eventBus.on('tabSort', tabSort)
     </el-container>
   </div>
   <NewWindowHandler
-    v-if="appStore.getXpackValid"
+    v-if="appStore.hasCommunityCapability('embeddedIntegration')"
     @loaded="XpackLoaded"
     @load-fail="XpackLoaded"
   ></NewWindowHandler>
-  <ThresholdDialog v-if="loadFinish && appStore.getXpackValid"></ThresholdDialog>
+  <ThresholdDialog
+    v-if="loadFinish && appStore.hasCommunityCapability('thresholdWarning')"
+  ></ThresholdDialog>
   <canvas-cache-dialog
     :key="String(state.resourceId)"
     v-if="loadFinish"

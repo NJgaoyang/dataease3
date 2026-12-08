@@ -906,9 +906,12 @@ const sortTypeTip = computed(() => {
   return sortList.find(ele => ele.value === state.curSortType)?.name
 })
 
+const canAuthorizeDataset = computed(
+  () => appStore.hasCommunityCapability('rowColumnPermission') && nodeInfo.weight >= 9
+)
 const tablePanes = ref([])
 const tablePaneList = computed(() => {
-  return nodeInfo.weight >= 7 ? [...defaultTab, ...tablePanes.value] : [...defaultTab]
+  return canAuthorizeDataset.value ? [...defaultTab, ...tablePanes.value] : [...defaultTab]
 })
 const panelLoad = paneInfo => {
   tablePanes.value = paneInfo
@@ -1223,7 +1226,7 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
                 :name="ele.name"
               ></el-tab-pane>
             </el-tabs>
-            <Pane v-if="appStore.getXpackValid" @loaded="panelLoad" />
+            <Pane v-if="canAuthorizeDataset" @loaded="panelLoad" />
           </div>
         </div>
         <div class="dataset-table-info">
@@ -1293,15 +1296,15 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
               </template>
             </div>
           </template>
-          <template v-if="['row', 'column'].includes(activeName)">
+          <template v-if="['row', 'column'].includes(activeName) && canAuthorizeDataset">
             <div class="table-row-column">
               <DatasetRowPermissions
-                v-if="appStore.getXpackValid"
+                v-if="activeName === 'row'"
                 :active-name="activeName"
                 :dataset-id="nodeInfo.id"
               />
               <DatasetColumnPermissions
-                v-if="appStore.getXpackValid"
+                v-if="activeName === 'column'"
                 :active-name="activeName"
                 :dataset-id="nodeInfo.id"
               />

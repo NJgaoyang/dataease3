@@ -94,7 +94,10 @@ const initOpenHandler = newWindow => {
     @add-ds-window="addDsWindow"
     :state-obj="state"
   />
-  <OpenHandler v-if="appStore.getXpackValid" ref="openHandler"></OpenHandler>
+  <OpenHandler
+    v-if="appStore.hasCommunityCapability('embeddedIntegration')"
+    ref="openHandler"
+  ></OpenHandler>
 </template>
 
 <style lang="less" scoped>

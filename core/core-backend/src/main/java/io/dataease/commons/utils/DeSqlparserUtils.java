@@ -10,10 +10,8 @@ import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.dto.TableFieldWithValue;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
-import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.extensions.view.dto.SqlVariableDetails;
 import io.dataease.i18n.Translator;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.utils.JsonUtil;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.operators.relational.InExpression;
@@ -230,17 +228,7 @@ public class DeSqlparserUtils {
                     prefix = datasourceType.getPrefix();
                     suffix = datasourceType.getSuffix();
                 } else {
-                    if (LicenseUtil.licenseValid()) {
-                        List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-                        List<XpackPluginsDatasourceVO> list = xpackPluginsDatasourceVOS.stream().filter(ele -> StringUtils.equals(ele.getType(), value.getType())).toList();
-                        if (ObjectUtils.isNotEmpty(list)) {
-                            XpackPluginsDatasourceVO first = list.getFirst();
-                            prefix = first.getPrefix();
-                            suffix = first.getSuffix();
-                        } else {
-                            DEException.throwException("当前数据源插件不存在");
-                        }
-                    }
+                    DEException.throwException("Datasource type not supported in community runtime.");
                 }
 
                 sql = replaceQuotedIdentifiers(sql, prefix, suffix);

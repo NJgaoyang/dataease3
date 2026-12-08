@@ -14,8 +14,6 @@ interface AppState {
   isIframe: boolean
   embeddedTab: boolean
   arrowSide: boolean
-  xpackValid: boolean
-  xpackValidLoaded: boolean
   communityEnterprise: boolean
   communityCapabilities: Record<string, boolean>
   communityCapabilitiesLoaded: boolean
@@ -33,8 +31,6 @@ export const useAppStore = defineStore('app', {
       embeddedTab: false,
       desktop: false,
       arrowSide: false,
-      xpackValid: false,
-      xpackValidLoaded: false,
       communityEnterprise: false,
       communityCapabilities: {},
       communityCapabilitiesLoaded: false
@@ -68,9 +64,6 @@ export const useAppStore = defineStore('app', {
     getDesktop(): boolean {
       return this.desktop
     },
-    getXpackValid(): boolean {
-      return this.xpackValid
-    },
     getCommunityEnterprise(): boolean {
       return this.communityEnterprise
     },
@@ -85,15 +78,6 @@ export const useAppStore = defineStore('app', {
       const data = res.data
       this.desktop = data
       wsCache.set('app.desktop', this.desktop)
-    },
-    async setXpackValid() {
-      // Commercial license state is distinct from independently implemented community features.
-      this.xpackValid = false
-      this.xpackValidLoaded = true
-    },
-    async refreshXpackValid() {
-      this.xpackValidLoaded = false
-      await this.setXpackValid()
     },
     async setCommunityCapabilities() {
       if (this.communityCapabilitiesLoaded) return

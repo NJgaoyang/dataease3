@@ -193,7 +193,11 @@ const setupMobileInitialization = interactiveStore => {
     interactiveStore: interactiveStore,
     captureAuthScope: () => () => true,
     window: { addEventListener: () => {} },
-    getRoleRouters: () => new Promise((resolve, reject) => menus.push({ resolve, reject })),
+    readPermissionBootstrap: () => new Promise((resolve, reject) => menus.push({
+      resolve: items => resolve({ menus: items, broad: '1', user: {} }), reject
+    })),
+    readPermissionRevision: async () => '1',
+    userStore: { refreshRoleFlags: async () => {} },
     permissionStore: {
       get getIsAddRouters() {
         return permission.ready

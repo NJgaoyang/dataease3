@@ -74,8 +74,8 @@ const Menu = defineAsyncComponent(() => import('./components/Menu.vue'))
       ></Main>
     </el-container>
   </div>
-  <PwdInvalidTips v-if="appStore.getXpackValid"></PwdInvalidTips>
-  <ProxyWarn v-if="appStore.getXpackValid"></ProxyWarn>
+  <PwdInvalidTips v-if="appStore.hasCommunityCapability('securitySettings')"></PwdInvalidTips>
+  <ProxyWarn v-if="appStore.hasCommunityCapability('proxyLogin')"></ProxyWarn>
 </template>
 
 <style lang="less" scoped>

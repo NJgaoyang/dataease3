@@ -16,13 +16,14 @@ const load = (path, imports) => {
   return context.exports
 }
 
-test('legacy XPack compatibility API does not send network requests', async () => {
-  const api = load('src/api/plugin.ts', { '@/config/axios': { get: () => assert.fail('unexpected request') } })
-  const result = await api.xpackModelApi()
-  assert.equal(result.code, 0)
-  assert.equal(result.data, false)
+test('community frontend has no legacy license state or remote extension loader', () => {
+  const app = fs.readFileSync('src/store/modules/app.ts', 'utf8')
+  assert.doesNotMatch(app, /getXpackValid|xpackValid|setXpackValid/)
+  assert.equal(fs.existsSync('src/api/plugin.ts'), false)
+  const loader = fs.readFileSync('src/components/plugin/src/adapters.ts', 'utf8')
+  assert.match(loader, /PluginLoadError\(\s*'UNAVAILABLE'/)
+  assert.doesNotMatch(loader, /new Function|axios|request\.get/)
 })
-
 test('community HMAC uses the status endpoint and fails closed on malformed responses', async () => {
   const urls = []
   let body = { code: 0, data: { version: 2, enabled: false } }

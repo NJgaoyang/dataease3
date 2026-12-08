@@ -189,7 +189,7 @@ class MaterialResourceAccessTest {
         doThrow(permissionDenied()).when(auth).checkAuth(manage);
         V3UserUtil.setUid(11L);
 
-        try (var license = new MaterialTestLicense()) {
+        {
             assertEquals(Set.of(123L), access.authorize(published, false));
             assertThrows(DEException.class, () -> access.authorize(published, true));
             assertThrows(DEException.class, () -> access.authorize(draft, false));
@@ -210,7 +210,7 @@ class MaterialResourceAccessTest {
         var manage = new BusiPerCheckDTO(101L, BusiResourceEnum.SCREEN, AuthEnum.MANAGE);
         V3UserUtil.setUid(12L);
 
-        try (var license = new MaterialTestLicense()) {
+        {
             assertEquals(Set.of(456L), access.authorize(draft, true));
             assertEquals(Set.of(456L), access.authorize(draft, false));
         }
@@ -229,7 +229,7 @@ class MaterialResourceAccessTest {
         V3UserUtil.setUid(11L);
         var otherOrg = resourceContext(202L, "core");
 
-        try (var license = new MaterialTestLicense()) {
+        {
             assertEquals(Set.of(123L), access.authorize(resourceContext(101L, "core"), false));
             assertThrows(DEException.class, () -> access.authorize(otherOrg, false));
             assertThrows(DEException.class, () -> access.authorize(otherOrg, true));
@@ -267,7 +267,7 @@ class MaterialResourceAccessTest {
         var context = resourceContext(101L, "core");
         V3UserUtil.setLink(new LinkIdentity(301L, 11L, 101L, 10L));
 
-        try (var license = new MaterialTestLicense();
+        try (
              var beans = mockStatic(CommonBeanFactory.class)) {
             beans.when(() -> CommonBeanFactory.getBean(ShareVisitorPermissionManage.class)).thenReturn(permissions);
             beans.when(() -> CommonBeanFactory.getBean(InteractiveAuthApi.class)).thenReturn(auth);
@@ -291,7 +291,7 @@ class MaterialResourceAccessTest {
 
     @Test
     void embeddedEditorsCanSelectMaterialsAndReadTheirDrafts() {
-        try (var license = new MaterialTestLicense(); var servlet = mockStatic(ServletUtils.class)) {
+        try (var servlet = mockStatic(ServletUtils.class)) {
             servlet.when(ServletUtils::isEmbeddedRequest).thenReturn(true);
             V3UserUtil.setUid(13L);
             for (String type : List.of("dashboard", "dataV")) {
@@ -318,7 +318,7 @@ class MaterialResourceAccessTest {
         var read = new BusiPerCheckDTO(101L, BusiResourceEnum.SCREEN, AuthEnum.READ);
         var manage = new BusiPerCheckDTO(101L, BusiResourceEnum.SCREEN, AuthEnum.MANAGE);
         doThrow(permissionDenied()).when(auth).checkAuth(manage);
-        try (var license = new MaterialTestLicense(); var servlet = mockStatic(ServletUtils.class)) {
+        try (var servlet = mockStatic(ServletUtils.class)) {
             servlet.when(ServletUtils::isEmbeddedRequest).thenReturn(true);
             V3UserUtil.setUid(13L);
             assertEquals(Set.of(123L), access.authorize(context, false));

@@ -3,7 +3,7 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { useNProgress } from '@/hooks/web/useNProgress'
 import { usePageLoading } from '@/hooks/web/usePageLoading'
 import { useCache } from '@/hooks/web/useCache'
-import { getRoleRouters } from '@/api/common'
+import { readPermissionBootstrap, readPermissionRevision } from '@/api/permissionBootstrap'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
@@ -62,9 +62,8 @@ const interactiveStore = interactiveStoreWithOut()
 const { loadStart, loadDone } = usePageLoading()
 const whiteList = ['/login', '/panel', '/DashboardEmpty', '/preview', '/spreadsheet-preview'] // 不重定向白名单
 
-// 外观与 xpack 有效性属于全局配置：首次导航加载即可，无需每次导航重复请求
+// 外观和独立功能能力在首次导航并行初始化
 let appearanceLoaded = false
-let xpackChecked = false
 
 // 首次导航并发去重：同一登录会话内复用进行中的初始化 Promise；失败后清理以便重试
 let initPermissionPromise: Promise<void> | undefined
@@ -75,16 +74,23 @@ let permissionScope: (() => boolean) | undefined
 const initializePermissionState = async (generation: number) => {
   const scope = captureAuthScope()
   const isCurrent = () => generation === initGeneration && scope()
-  const roleRouters = (await getRoleRouters()) || []
+  const bootstrap = await readPermissionBootstrap()
   // 应用响应前校验会话：旧会话的响应不得覆盖新会话
   if (!isCurrent()) return
-  const routers: any[] = roleRouters as AppCustomRouteRecordRaw[]
+  await userStore.refreshRoleFlags(isCurrent, bootstrap.user)
+  if (!isCurrent()) return
+  const routers = bootstrap.menus
   routers.forEach(item => (item['top'] = true))
   await permissionStore.generateRoutes(routers as AppCustomRouteRecordRaw[])
   // 生成路由会写入 Store，之后再校验一次，避免为过期会话初始化交互状态
   if (!isCurrent()) return
   await interactiveStore.initInteractive(true, isCurrent)
   // 交互初始化完成后再校验，会话已变则不回写完成标志
+  if (!isCurrent()) return
+  if ((await readPermissionRevision()) !== bootstrap.broad) {
+    if (isCurrent()) invalidatePermissionInitialization()
+    throw new Error('Permission revision changed during initialization')
+  }
   if (!isCurrent()) return
   // 全部初始化成功后再置位，避免中途失败被误判为已完成
   permissionStore.setIsAddRouters(true)
@@ -140,12 +146,8 @@ router.beforeEach(async (to, _, next) => {
   }
   const appearanceStore = useAppearanceStoreWithOut()
   if (!appearanceLoaded) {
-    await appearanceStore.setAppearance()
+    await Promise.all([appearanceStore.setAppearance(), appStore.setCommunityCapabilities()])
     appearanceLoaded = true
-  }
-  if (!xpackChecked && to.path !== '/index') {
-    await appStore.setXpackValid()
-    xpackChecked = true
   }
   if (to.name === 'link') {
     next()

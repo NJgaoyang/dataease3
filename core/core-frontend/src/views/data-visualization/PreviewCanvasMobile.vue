@@ -159,7 +159,7 @@ const loadCanvasDataAsync = async (dvId, dvType) => {
 let p = null
 const XpackLoaded = () => p(true)
 onMounted(async () => {
-  if (appStore.getXpackValid) {
+  if (appStore.hasCommunityCapability('embeddedIntegration')) {
     await new Promise(r => (p = r))
   }
   dvMainStore.setMobileInPc(true)
@@ -223,7 +223,7 @@ defineExpose({
     img-type="noneWhite"
   />
   <NewWindowHandler
-    v-if="appStore.getXpackValid"
+    v-if="appStore.hasCommunityCapability('embeddedIntegration')"
     @loaded="XpackLoaded"
     @load-fail="XpackLoaded"
   ></NewWindowHandler>

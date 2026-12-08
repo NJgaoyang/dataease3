@@ -138,7 +138,10 @@ const selectDs = ({ type }) => {
       </div>
     </template>
 
-    <DsCategoryHandler v-if="appStore.getXpackValid" @load-ds-plugin="loadDsPlugin" />
+    <DsCategoryHandler
+      v-if="appStore.hasCommunityCapability('plugin')"
+      @load-ds-plugin="loadDsPlugin"
+    />
   </div>
 </template>
 

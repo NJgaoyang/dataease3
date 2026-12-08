@@ -26,7 +26,7 @@ const setup = () => {
   }
   const result = vm.runInNewContext(code, {
     appearanceStore: { setAppearance: request('appearance'), setFontList: request('fonts') },
-    appStore: { setXpackValid: request('xpack'), setCommunityCapabilities: request('capabilities') },
+    appStore: { setCommunityCapabilities: request('capabilities') },
     getDefaultSettings: request('defaults'),
     getCachedDefaultSettings: request('defaults'),
     wsCache: { set: (...args) => writes.push(args) }
@@ -35,12 +35,11 @@ const setup = () => {
 }
 test('all configuration requests start before any response and navigation waits for all', async () => {
   const ctx = setup()
-  assert.deepEqual(ctx.calls, ['appearance', 'fonts', 'xpack', 'capabilities', 'defaults'])
+  assert.deepEqual(ctx.calls, ['appearance', 'fonts', 'capabilities', 'defaults'])
   const settings = { 'basic.defaultSort': 'custom-sort', 'basic.defaultOpen': 'custom-open', 'basic.embeddedExportMode': 'async' }
   let complete = false
   ctx.result.then(() => { complete = true })
-  ctx.pending[4].resolve(settings)
-  ctx.pending[3].resolve()
+  ctx.pending[3].resolve(settings)
   ctx.pending[1].resolve()
   ctx.pending[2].resolve()
   await Promise.resolve()
@@ -60,7 +59,7 @@ test('missing settings retain existing fallback values', async () => {
     ['TreeSort-backend', '1'], ['open-backend', '0'], ['embeddedExportMode-backend', 'sync']
   ])
 })
-for (const failing of ['appearance', 'fonts', 'xpack', 'capabilities', 'defaults']) {
+for (const failing of ['appearance', 'fonts', 'capabilities', 'defaults']) {
   test(`${failing} failure rejects initialization without applying partial defaults`, async () => {
     const ctx = setup()
     const error = new Error(`${failing} failed`)

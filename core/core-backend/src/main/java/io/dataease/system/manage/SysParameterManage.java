@@ -8,7 +8,6 @@ import io.dataease.datasource.manage.DatasourceScheduleManage;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import io.dataease.font.manage.FontSettingsManage;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.system.dao.auto.entity.CoreSysSetting;
 import io.dataease.system.dao.auto.mapper.CoreSysSettingRepository;
 import io.dataease.utils.BeanUtils;
@@ -299,12 +298,10 @@ public class SysParameterManage {
         return coreSysSettingRepository.findAll(spec);
     }
 
-    @XpackInteract(value = "perSetting")
     public List<SettingItemVO> convert(List<CoreSysSetting> sysSettings) {
         return sysSettings.stream().sorted(Comparator.comparing(CoreSysSetting::getSort)).map(item -> BeanUtils.copyBean(new SettingItemVO(), item)).toList();
     }
 
-    @XpackInteract(value = "perSetting", replace = true)
     public List<Object> getUiList() {
         List<Object> result = new ArrayList<>();
         result.add(buildSettingItem("community", true));
@@ -313,7 +310,6 @@ public class SysParameterManage {
         return result;
     }
 
-    @XpackInteract(value = "perSetting", replace = true)
     public Integer defaultLogin() {
         return 0;
     }
@@ -392,7 +388,6 @@ public class SysParameterManage {
         coreSysSettingRepository.saveAll(List.of(domainVo, idVo, enabledVo, validVo));
     }
 
-    @XpackInteract(value = "perSetting", before = false)
     @Transactional
     public void saveBasic(List<SettingItemVO> vos) {
         String key = "basic.";

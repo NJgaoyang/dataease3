@@ -198,7 +198,10 @@ const loadPluginCategory = data => {
       </el-row>
     </el-scrollbar>
   </el-row>
-  <ViewCategoryHandler v-if="appStore.getXpackValid" @load-plugin-category="loadPluginCategory">
+  <ViewCategoryHandler
+    v-if="appStore.hasCommunityCapability('plugin')"
+    @load-plugin-category="loadPluginCategory"
+  >
   </ViewCategoryHandler>
 </template>
 

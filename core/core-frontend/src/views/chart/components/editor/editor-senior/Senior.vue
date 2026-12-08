@@ -342,7 +342,7 @@ const removeJumpSenior = () => {
           </collapse-switch-item>
 
           <SeniorHandler
-            v-if="appStore.getXpackValid && chart.id"
+            v-if="appStore.hasCommunityCapability('thresholdWarning') && chart.id"
             :chart="chart"
             :themes="themes"
             :is-screen="dvInfo.type === 'dataV'"

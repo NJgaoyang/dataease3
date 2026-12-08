@@ -15,7 +15,6 @@ import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
@@ -134,7 +133,6 @@ public class DataSourceManage {
                 dto.getPid(), dto.getName(), leaf);
     }
 
-    @XpackInteract(value = "larkManage", replace = true)
     public String getTenantAccessToken() {
         return null;
     }

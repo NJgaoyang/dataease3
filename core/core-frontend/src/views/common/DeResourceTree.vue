@@ -913,7 +913,7 @@ defineExpose({
       ></de-resource-create-opt-v2>
     </el-scrollbar>
   </div>
-  <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+  <OpenHandler v-if="appStore.hasCommunityCapability('embeddedIntegration')" ref="openHandler" />
 </template>
 <style lang="less" scoped>
 .filter-icon-span {

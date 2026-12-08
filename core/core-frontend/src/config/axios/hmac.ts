@@ -4,7 +4,7 @@ import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus-secondary'
 import { getHmacMessage } from './hmacMessage'
 
-const hmac_white_list = ['/xpackModel']
+const hmac_white_list: string[] = []
 export const securityConfig = async (config: InternalAxiosRequestConfig, requestPath: string) => {
   if (hmac_white_list.some(item => requestPath.includes(item))) {
     return

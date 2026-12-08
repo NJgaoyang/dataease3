@@ -186,7 +186,7 @@
       </el-row>
     </el-row>
   </el-row>
-  <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+  <OpenHandler v-if="appStore.hasCommunityCapability('embeddedIntegration')" ref="openHandler" />
 </template>
 
 <script setup lang="ts">

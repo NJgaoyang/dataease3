@@ -19,7 +19,6 @@ import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import io.dataease.result.PageResult;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.share.dao.auto.entity.QXpackShare;
 import io.dataease.share.dao.auto.entity.XpackShare;
@@ -344,7 +343,7 @@ public class XpackShareManage {
             vo.setShareDisable(true);
             return vo;
         }
-        boolean inIframeError = request.isInIframe() && !LicenseUtil.licenseValid();
+        boolean inIframeError = request.isInIframe();
         if (inIframeError) {
             return new XpackShareProxyVO();
         }

@@ -44,6 +44,12 @@ public class EnterpriseCapabilityServer {
         result.put("audit", true);
         result.put("sessionManagement", true);
         result.put("smtp", true);
+        result.put("materialBundle", false);
+        result.put("embeddedIntegration", false);
+        result.put("thresholdWarning", false);
+        result.put("platformBinding", false);
+        result.put("proxyLogin", false);
+        result.put("dataFilling", false);
         result.put("plugin", false);
         result.put("lineage", true);
         result.put("webhook", false);

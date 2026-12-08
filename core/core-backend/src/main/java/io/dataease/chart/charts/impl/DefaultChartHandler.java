@@ -21,7 +21,6 @@ import io.dataease.extensions.datasource.dto.TableFieldWithValue;
 import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
-import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.chart.manage.ChartFilterTreeService;
 import io.dataease.engine.trans.CustomWhere2Str;
 import io.dataease.extensions.view.dto.*;
@@ -30,7 +29,6 @@ import io.dataease.extensions.view.filter.FilterTreeObj;
 import io.dataease.extensions.view.plugin.AbstractChartPlugin;
 import io.dataease.extensions.view.util.ChartDataUtil;
 import io.dataease.extensions.view.util.FieldUtil;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
@@ -416,17 +414,7 @@ public class DefaultChartHandler extends AbstractChartPlugin {
             prefix = datasourceType.getPrefix();
             suffix = datasourceType.getSuffix();
         } else {
-            if (LicenseUtil.licenseValid()) {
-                List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-                List<XpackPluginsDatasourceVO> list = xpackPluginsDatasourceVOS.stream().filter(ele -> StringUtils.equals(ele.getType(), dsType)).toList();
-                if (ObjectUtils.isNotEmpty(list)) {
-                    XpackPluginsDatasourceVO first = list.getFirst();
-                    prefix = first.getPrefix();
-                    suffix = first.getSuffix();
-                } else {
-                    DEException.throwException("当前数据源插件不存在");
-                }
-            }
+            DEException.throwException("Datasource type not supported in community runtime.");
         }
 
         List<String> fieldList = new ArrayList<>();
@@ -455,17 +443,7 @@ public class DefaultChartHandler extends AbstractChartPlugin {
             prefix = datasourceType.getPrefix();
             suffix = datasourceType.getSuffix();
         } else {
-            if (LicenseUtil.licenseValid()) {
-                List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-                List<XpackPluginsDatasourceVO> list = xpackPluginsDatasourceVOS.stream().filter(ele -> StringUtils.equals(ele.getType(), dsType)).toList();
-                if (ObjectUtils.isNotEmpty(list)) {
-                    XpackPluginsDatasourceVO first = list.getFirst();
-                    prefix = first.getPrefix();
-                    suffix = first.getSuffix();
-                } else {
-                    DEException.throwException("当前数据源插件不存在");
-                }
-            }
+            DEException.throwException("Datasource type not supported in community runtime.");
         }
 
         List<String> fieldList = new ArrayList<>();

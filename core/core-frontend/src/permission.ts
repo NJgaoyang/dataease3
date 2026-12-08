@@ -17,7 +17,7 @@ import { useLoading } from '@/hooks/web/useLoading'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
-import { getPolicyService } from '@/config/axios/policyService'
+import { readPermissionBootstrap, readPermissionRevision } from '@/api/permissionBootstrap'
 const { wsCache } = useCache()
 const permissionStore = usePermissionStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
@@ -56,46 +56,6 @@ const invalidatePermissions = () => {
   permissionRevision = undefined
   lastPermissionCheck = 0
   clearPermissionState()
-}
-
-const readPermissionRevision = async () => {
-  const service = await getPolicyService()
-  const result = await service<{ data: { broad: string } }, { data: { broad: string } }>({
-    url: '/community/query-policy/scoped-revision',
-    method: 'post',
-    data: [],
-    timeout: 8000,
-    handleErrorLocally: true
-  })
-  const broad = result.data?.broad
-  if (typeof broad !== 'string' || !/^(0|[1-9][0-9]*)$/.test(broad))
-    throw new Error('Invalid permission revision')
-  return broad
-}
-
-interface PermissionBootstrap {
-  broad: string
-  menus: AppCustomRouteRecordRaw[]
-  user: { id: string; oid: string; systemAdmin: boolean; orgAdmin: boolean }
-}
-
-const readPermissionBootstrap = async (): Promise<PermissionBootstrap> => {
-  const service = await getPolicyService()
-  const result = await service<{ data: PermissionBootstrap }, { data: PermissionBootstrap }>({
-    url: '/community/query-policy/bootstrap',
-    method: 'get',
-    timeout: 8000,
-    handleErrorLocally: true
-  })
-  const data = result.data
-  if (
-    typeof data?.broad !== 'string' ||
-    !/^(0|[1-9][0-9]*)$/.test(data.broad) ||
-    !Array.isArray(data.menus) ||
-    !data.user
-  )
-    throw new Error('Invalid permission bootstrap')
-  return data
 }
 
 const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean> => {
@@ -266,10 +226,9 @@ router.beforeEach(async (to, from, next) => {
     }
   }
   // 运行模式已确定；这些配置互不依赖，全部加载完成后再继续路由初始化。
-  const [, , , , defaultSort] = await Promise.all([
+  const [, , , defaultSort] = await Promise.all([
     appearanceStore.setAppearance(),
     appearanceStore.setFontList(),
-    appStore.setXpackValid(),
     appStore.setCommunityCapabilities(),
     getCachedDefaultSettings()
   ])

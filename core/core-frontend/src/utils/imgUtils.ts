@@ -108,7 +108,7 @@ export async function download2AppTemplate(downloadType, canvasDom, name, attach
         prePareTemplateBaseData(localCanvas?.dvInfo.id || dvInfo.value.id, resolve, localCanvas)
       }
     })
-    const materialBundle = useAppStoreWithOut().getXpackValid
+    const materialBundle = useAppStoreWithOut().hasCommunityCapability('materialBundle')
       ? (await exportMaterialBundle(canvasStyleResult, canvasDataResult)).data
       : null
     const staticResource = materialBundle

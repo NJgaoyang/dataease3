@@ -63,11 +63,8 @@ import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.Configuration;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
-import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.i18n.Translator;
 import io.dataease.job.schedule.ScheduleManager;
-import io.dataease.license.config.XpackInteract;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.log.DeLog;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
@@ -460,9 +457,7 @@ public class DatasourceServer implements DatasourceApi {
         } else if (dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
             requestDatasource.setEnableDataFill(null);
         } else {
-            if (!LicenseUtil.licenseValid()) {
-                requestDatasource.setEnableDataFill(null);
-            }
+            requestDatasource.setEnableDataFill(null);
             checkParams(dataSourceDTO.getConfiguration());
         }
 
@@ -1214,49 +1209,9 @@ public class DatasourceServer implements DatasourceApi {
         return request.getId() != null && request.getId() > 0 ? request.getId() : null;
     }
 
-    /** Only this explicit import path may copy a separately authorized sync target's credentials. */
+    /** XPack synchronization import is intentionally unavailable in the independent runtime. */
     private BusiDsRequest syncImportRequest(BusiDsRequest request) {
-        if (StringUtils.isBlank(request.getSyncSourceId()) || request.getId() != null
-                || request.getCopySourceId() != null || request.getType() != null
-                || request.getConfiguration() != null || request.getApiConfigurationStr() != null
-                || request.getParamsStr() != null || request.getSyncSetting() != null
-                || request.getPid() == null || request.getPid() < 0) {
-            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
-        }
-        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null
-                || !LicenseUtil.licenseValid() || syncDatasourceImportProvider == null) {
-            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-        }
-        // Use the current organization's directory tree, including the root's own permission.
-        InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
-        BusiNodeRequest directories = new BusiNodeRequest();
-        directories.setBusiFlag("datasource");
-        directories.setLeaf(false);
-        directories.setWeight(AuthEnum.MANAGE.getWeight());
-        if (auth == null || !writableImportDirectory(auth.resource(directories), request.getPid())) {
-            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-        }
-        var source = syncDatasourceImportProvider.loadAuthorized(request.getSyncSourceId());
-        if (source == null || StringUtils.isBlank(source.getType())
-                || StringUtils.isBlank(source.getConfiguration())) {
-            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
-        }
-        // Do not copy client connection fields or metadata into this server-built request.
-        BusiDsRequest imported = new BusiDsRequest();
-        imported.setName(request.getName());
-        imported.setPid(request.getPid());
-        imported.setType(source.getType());
-        imported.setDescription(source.getDescription());
-        imported.setConfiguration(source.getConfiguration());
-        return imported;
-    }
-
-    private boolean writableImportDirectory(List<BusiNodeVO> nodes, Long pid) {
-        if (nodes == null) return false;
-        return nodes.stream().filter(Objects::nonNull).anyMatch(node ->
-                (Objects.equals(node.getId(), pid) && Boolean.FALSE.equals(node.getLeaf())
-                        && node.getWeight() != null && node.getWeight() >= AuthEnum.MANAGE.getWeight())
-                        || writableImportDirectory(node.getChildren(), pid));
+        throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
     }
 
     private String restoreConfiguration(String encoded, Long id, String type) {
@@ -1306,10 +1261,6 @@ public class DatasourceServer implements DatasourceApi {
 
     private void preCheckDs(DatasourceDTO datasource) throws DEException {
         List<String> list = datasourceTypes().stream().map(DatasourceConfiguration.DatasourceType::getType).collect(Collectors.toList());
-        if (LicenseUtil.licenseValid()) {
-            List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-            xpackPluginsDatasourceVOS.forEach(ele -> list.add(ele.getType()));
-        }
 
         if (!list.contains(datasource.getType())) {
             DEException.throwException("Datasource type not supported.");
@@ -1466,8 +1417,6 @@ public class DatasourceServer implements DatasourceApi {
         return new PageResult<>(pager.getContent(), pager.getTotalElements(), pageable);
     }
 
-
-    @XpackInteract(value = "syncDatasourceStatus", before = false)
     public void updateDatasourceStatus() {
         Specification<CoreDatasource> findTypeNotInSpec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -1481,7 +1430,6 @@ public class DatasourceServer implements DatasourceApi {
                 commonThreadPool.addTask(() -> {
                     try {
                         LogUtil.info("Begin to check ds status: " + datasource.getName());
-                        LicenseUtil.validate();
                         validate(datasource);
                         LogUtil.info("Finish to check ds status: " + datasource.getName());
                     } catch (Exception e) {
@@ -1496,7 +1444,6 @@ public class DatasourceServer implements DatasourceApi {
             commonThreadPool.addTask(() -> {
                 try {
                     LogUtil.info("Begin to check engine status: " + engine.getName());
-                    LicenseUtil.validate();
                     engineManage.validate(engine, true);
                     LogUtil.info("Finish to check engine status: " + engine.getName());
                 } catch (Exception e) {
