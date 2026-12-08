@@ -81,7 +81,7 @@ dataease:
   sso:
     enabled: ${DATAEASE_SSO_ENABLED:true}
     app-id: ${DATAEASE_SSO_APP_ID:external-system}
-    secret: ${DATAEASE_SSO_SECRET:}
+    secret: ${DATAEASE_SSO_SECRET:8c8d5ebc8f725b357f2ec02bafff0aa581933ee40dc7e5c9dc398b9f08054b2b}
     web-base-url: ${DATAEASE_SSO_WEB_BASE_URL:}
     timestamp-tolerance-seconds: 300
     ticket-expire-seconds: 60
