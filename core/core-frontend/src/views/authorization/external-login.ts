@@ -1,5 +1,5 @@
 // Only accept a server-returned local SPA route; never navigate to a supplied origin.
-export const externalLoginDestination = (value: unknown, mobile: boolean) => {
+export const externalLoginDestination = (value: unknown, mobile: boolean, miniProgram = false) => {
   const fallback = mobile ? '/index' : '/workbranch/index'
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return fallback
   if (
@@ -11,6 +11,7 @@ export const externalLoginDestination = (value: unknown, mobile: boolean) => {
   const path = value.split('?')[0]
   if (path.includes('%') || ['/authorization', '/login', '/admin-login'].includes(path))
     return fallback
+  if (mobile && miniProgram && !['/index', '/panel/mobile'].includes(path)) return fallback
   if (mobile && !['/index', '/preview', '/panel', '/panel/mobile'].includes(path)) return fallback
   return value
 }

@@ -37,6 +37,7 @@ function environment() {
       tryHideLoading: key => loading.push(['hide', key])
     },
     '@/store/modules/permission': { usePermissionStoreWithOut: () => permission },
+    '@/store/modules/user': { useUserStoreWithOut: () => ({ clear() {} }) },
     '@/store/modules/embedded': { useEmbedded: () => ({}) },
     '@/store/modules/link': { useLinkStoreWithOut: () => ({}) },
     '@/utils/utils': { isMobile: () => false, getLocale: () => 'en', isLink: () => false },
@@ -82,11 +83,19 @@ function environment() {
     const context = {
       exports,
       AbortController,
+      Blob,
+      FormData,
+      crypto: require('node:crypto').webcrypto,
       console,
       setTimeout,
       clearTimeout,
+      setInterval: () => 1,
+      clearInterval: () => undefined,
+      document: { hidden: false, addEventListener() {}, removeEventListener() {} },
       window: {
+        addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
         location: {
+          pathname: '/index.html', hash: '',
           reload() {
             return undefined
           }
@@ -116,6 +125,7 @@ function environment() {
         if (name === './hmacMessage') return { getHmacMessage: async () => '' }
         if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ts'))
         if (name.startsWith('@/config/axios/')) return load('src/' + name.slice(2) + '.ts')
+        if (['@/utils/errorToastDedupe', '@/utils/locale', '@/utils/miniProgramNavigation'].includes(name)) return load('src/' + name.slice(2) + '.ts')
         return require(name)
       }
     }

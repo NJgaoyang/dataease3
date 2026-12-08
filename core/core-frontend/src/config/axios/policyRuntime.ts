@@ -50,6 +50,11 @@ export const onPolicyTokenRotated = (previous: string, next: string) => {
 export const policyRuntimeBlocked = () => blocked || suspended
 export const hasPolicyRuntime = () => listeners.size > 0
 
+const mobileReportPreview = () =>
+  typeof window !== 'undefined' &&
+  window.location?.pathname?.endsWith('/mobile.html') &&
+  /^#\/panel\/mobile(?:\?|$)/.test(window.location.hash)
+
 const hideRenderedData = () => {
   if (!document.body || notice) return
   const body = document.body
@@ -75,11 +80,15 @@ const hideRenderedData = () => {
   retryButton.style.cssText = buttonStyle + ';background:#fff;color:#303133'
   retryButton.onclick = () => void poll()
   const reload = document.createElement('button')
-  reload.textContent = '保存草稿并重新验证'
+  reload.textContent = mobileReportPreview() ? '重新验证' : '保存草稿并重新验证'
   reload.style.cssText = buttonStyle + ';background:#3370ff;border-color:#3370ff;color:#fff'
   reload.onclick = async () => {
     reload.disabled = true
     try {
+      if (mobileReportPreview()) {
+        window.location.reload()
+        return
+      }
       const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
       if (!(await preserveEditorDraft())) {
         if (noticeMessage)
@@ -154,9 +163,10 @@ const invalidate = (reason = 'unknown') => {
   hideRenderedData()
   if (retryButton) retryButton.hidden = true
   if (noticeMessage)
-    noticeMessage.textContent =
-      '权限或会话需要重新验证（' + reason + '）。编辑内容仍保留，确认草稿写入后可安全刷新。'
-  checkpoint()
+    noticeMessage.textContent = mobileReportPreview()
+      ? '权限或会话需要重新验证，请重新验证或返回小程序。'
+      : '权限或会话需要重新验证（' + reason + '）。编辑内容仍保留，确认草稿写入后可安全刷新。'
+  if (!mobileReportPreview()) checkpoint()
 }
 
 // Failed verification is not evidence of a policy change. Hide old data and
@@ -176,7 +186,7 @@ const suspendEditor = () => {
   if (noticeMessage)
     noticeMessage.textContent =
       '暂时无法验证权限，数据已隐藏。系统会自动重试；权限未变化时将原地恢复，无需刷新页面。'
-  checkpoint()
+  if (!mobileReportPreview()) checkpoint()
 }
 
 // Return false for obsolete responses; a delayed response must never reset a

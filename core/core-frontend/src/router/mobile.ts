@@ -25,6 +25,13 @@ export const routes: AppRouteRecordRaw[] = [
     component: () => import('@/views/authorization/index.vue')
   },
   {
+    path: '/session-expired',
+    name: 'sessionExpired',
+    hidden: true,
+    meta: {},
+    component: () => import('@/views/mobile/SessionExpired.vue')
+  },
+  {
     path: '/login',
     name: 'login',
     hidden: true,

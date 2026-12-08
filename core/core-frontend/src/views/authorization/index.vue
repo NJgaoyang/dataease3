@@ -6,12 +6,14 @@ import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { cleanPlatformFlag } from '@/utils/utils'
 import { externalLoginData, externalLoginDestination } from './external-login'
+import { configureMiniProgramView, isMiniProgramView } from '@/utils/miniProgramNavigation'
 
 const route = useRoute()
 const user = useUserStoreWithOut()
 const { wsCache } = useCache()
 const { t } = useI18n()
 const failed = ref(false)
+const miniProgram = ref(isMiniProgramView())
 
 onMounted(async () => {
   const ticket = route.query.ticket
@@ -50,9 +52,12 @@ onMounted(async () => {
     user.setExp(data.exp)
     user.setTime(Date.now())
     // A fresh SPA instance loads the new identity and menu permissions through the normal guard.
+    configureMiniProgramView(data.redirectUrl)
+    miniProgram.value = isMiniProgramView()
     const target = externalLoginDestination(
       data.redirectUrl,
-      window.location.pathname.endsWith('/mobile.html')
+      window.location.pathname.endsWith('/mobile.html'),
+      miniProgram.value
     )
     window.history.replaceState(null, '', window.location.pathname + '#' + target)
     window.location.reload()
@@ -69,8 +74,18 @@ const toLogin = () => {
 
 <template>
   <main class="authorization-page" role="status">
-    <p>{{ failed ? t('login.external_login_failed') : t('login.external_login_pending') }}</p>
-    <el-button v-if="failed" type="primary" @click="toLogin">{{ t('login.btn') }}</el-button>
+    <p>
+      {{
+        failed && miniProgram
+          ? '免登录失败，请返回小程序重新进入。'
+          : failed
+          ? t('login.external_login_failed')
+          : t('login.external_login_pending')
+      }}
+    </p>
+    <el-button v-if="failed && !miniProgram" type="primary" @click="toLogin">{{
+      t('login.btn')
+    }}</el-button>
   </main>
 </template>
 

@@ -12,6 +12,7 @@ import { useAppStoreWithOut } from '@/store/modules/app'
 import { useLoading } from '@/hooks/web/useLoading'
 import { h } from 'vue'
 import { captureAuthScope } from '@/utils/authSessionScope'
+import { isMiniProgramView } from '@/utils/miniProgramNavigation'
 
 const permissionStore = usePermissionStoreWithOut()
 const { wsCache } = useCache()
@@ -133,12 +134,16 @@ router.beforeEach(async (to, _, next) => {
     next()
     return
   }
+  if (to.path === '/session-expired') {
+    next()
+    return
+  }
   const appearanceStore = useAppearanceStoreWithOut()
   if (!appearanceLoaded) {
     await appearanceStore.setAppearance()
     appearanceLoaded = true
   }
-  if (!xpackChecked) {
+  if (!xpackChecked && to.path !== '/index') {
     await appStore.setXpackValid()
     xpackChecked = true
   }
@@ -151,17 +156,22 @@ router.beforeEach(async (to, _, next) => {
     }
     if (to.path === '/login') {
       next({ path: '/index' })
+    } else if (to.path === '/index' || to.path === '/panel/mobile') {
+      // Mobile report routes authorize directly through the server; no full resource tree.
+      next()
     } else {
       await ensurePermissionInitialized()
       next()
     }
   } else {
     invalidatePermissionInitialization()
-    if (whiteList.includes(to.path) || to.name === 'link') {
+    if (to.path === '/login' && isMiniProgramView()) {
+      next('/session-expired')
+    } else if (whiteList.includes(to.path) || to.name === 'link') {
       next()
     } else {
       linkStore.setLinkToken('')
-      next('/login') // 否则全部重定向到登录页
+      next(isMiniProgramView() ? '/session-expired' : '/login')
     }
   }
 })

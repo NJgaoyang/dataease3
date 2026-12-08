@@ -20,6 +20,8 @@ test('only safe local redirects and supported mobile routes are retained', () =>
   assert.equal(externalLoginDestination('/preview?dvId=123', false), '/preview?dvId=123')
   assert.equal(externalLoginDestination('/preview?dvId=123', true), '/preview?dvId=123')
   assert.equal(externalLoginDestination('/workbranch/index', true), '/index')
+  assert.equal(externalLoginDestination('/preview?dvId=123', true, true), '/index')
+  assert.equal(externalLoginDestination('/panel/mobile?dvId=123', true, true), '/panel/mobile?dvId=123')
 })
 test('only successful nonexpired token response is accepted', () => {
   assert.equal(externalLoginData({code:0,data:{token:'jwt',exp:2000}},true,1000).token,'jwt')

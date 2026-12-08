@@ -171,7 +171,11 @@ router.beforeEach(async (to, from, next) => {
   loadStart()
   // The public one-time ticket exchange must not initialize the old session or discard the hash.
   if (to.path === '/authorization') {
-    if (isMobile()) {
+    if (
+      isMobile() ||
+      /miniProgram/i.test(navigator.userAgent) ||
+      (window as any).__wxjs_environment === 'miniprogram'
+    ) {
       const base = window.location.pathname.replace(/index\.html$/, '').replace(/\/$/, '')
       window.location.replace(base + '/mobile.html#' + to.fullPath)
       return

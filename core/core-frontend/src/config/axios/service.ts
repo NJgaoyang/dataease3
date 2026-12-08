@@ -25,6 +25,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 // 顶层捕获会永久得到降级透传 t（永远返回 key）。必须在函数体内实时调用 useI18n()。
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { clearCache } from '@/utils/cacheUtil'
+import { isMobileReportRoute, recoverMobileReportSession } from '@/utils/miniProgramNavigation'
 import { securityConfig } from './hmac'
 import { getHmacFailure } from './hmacError'
 import { getHmacMessage } from './hmacMessage'
@@ -402,6 +403,7 @@ const rejectBusinessResponse = async (
       if (obsoleteUserRequest(response.config)) return Promise.reject(failure)
       clearCache()
       useUserStoreWithOut().clear()
+      if (recoverMobileReportSession()) return Promise.reject(failure)
       let queryRedirectPath = '/workbranch/index'
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
@@ -510,7 +512,10 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
   const refreshFailure =
     normalized.httpStatus === 401 && /^\/?login\/refresh(?:\?|$)/.test(error.config?.url || '')
   const gatewayFailure =
-    refreshFailure || header.has('DE-GATEWAY-FLAG') || reason === 'UNAUTHENTICATED'
+    refreshFailure ||
+    header.has('DE-GATEWAY-FLAG') ||
+    reason === 'UNAUTHENTICATED' ||
+    (normalized.httpStatus === 401 && isMobileReportRoute())
   const embeddedRequest = AxiosHeaders.from(error.config?.headers).has('X-EMBEDDED-TOKEN')
   if (embeddedRequest && (gatewayFailure || normalized.httpStatus === 401)) {
     ElMessage({
@@ -558,6 +563,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     if (obsoleteUserRequest(error.config)) return Promise.reject(normalized)
     clearCache()
     useUserStoreWithOut().clear()
+    if (recoverMobileReportSession()) return Promise.reject(normalized)
     if (!(userToken && inPlatformClient)) {
       const flag = header.get('DE-GATEWAY-FLAG') || 'Invalid%20token'
       localStorage.setItem('DE-GATEWAY-FLAG', flag.toString())

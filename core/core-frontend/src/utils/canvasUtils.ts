@@ -851,13 +851,19 @@ export function initCanvasDataMobile(dvId, params, callBack) {
       getPanelAllLinkageInfo(dvInfo.id, params.resourceTable, params.queryRequest?.fork('linkage'))
         .then(rsp => {
           if (params.queryRequest && !params.queryRequest.isCurrent()) return
+          if (params.isCurrent && !params.isCurrent()) return
           dvMainStore.setNowPanelTrackInfo(rsp.data)
         })
         .catch(() => undefined)
       // 刷新跳转信息
-      queryVisualizationJumpInfo(dvInfo.id, 'snapshot', params.queryRequest?.fork('jump'))
+      queryVisualizationJumpInfo(
+        dvInfo.id,
+        params.mobileReportPreview ? 'core' : 'snapshot',
+        params.queryRequest?.fork('jump')
+      )
         .then(rsp => {
           if (params.queryRequest && !params.queryRequest.isCurrent()) return
+          if (params.isCurrent && !params.isCurrent()) return
           dvMainStore.setNowPanelJumpInfo(rsp.data)
         })
         .catch(() => undefined)

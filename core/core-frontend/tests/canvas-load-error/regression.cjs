@@ -24,7 +24,9 @@ for (const file of ['data-visualization/PreviewShow.vue', 'dashboard/DashboardPr
         })
       )
     }
+    let generation = 0
     const context = {
+      canvasQuery: { start() { const current = ++generation; return { isCurrent: () => generation === current, finish() {} } } },
       props: { showPosition: 'preview' },
       showPosition: { value: 'preview' },
       dataInitState: { value: true },
