@@ -42,6 +42,26 @@ public class QueryPolicyServer {
         return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()),"datasets",scoped);
     }
 
+    @jakarta.annotation.Resource
+    private io.dataease.menu.manage.MenuManage menuManage;
+
+    /** Cold navigation: menus, verified role flags and revision from one permission snapshot. */
+    @GetMapping("/bootstrap")
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
+    public java.util.Map<String,Object> bootstrap() {
+        var snapshot = guard.capturePermissions();
+        var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+        var menus = menuManage.query(new java.util.ArrayList<>(menuManage.coreMenus()));
+        var versions = guard.versions(snapshot, java.util.List.of());
+        guard.requireCurrent(snapshot);
+        return java.util.Map.of(
+                "broad", Long.toString(versions.broad()),
+                "menus", menus,
+                "user", java.util.Map.of(
+                        "id", actor.userId().toString(), "oid", actor.organizationId().toString(),
+                        "systemAdmin", actor.systemAdmin(), "orgAdmin", actor.organizationAdmin()));
+    }
+
     @GetMapping("/revision")
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public java.util.Map<String,String> revision(){

@@ -6,7 +6,6 @@ import { getCachedDefaultSettings } from '@/api/common'
 import { useNProgress } from '@/hooks/web/useNProgress'
 import { usePermissionStoreWithOut, pathValid, getFirstAuthMenu } from '@/store/modules/permission'
 import { usePageLoading } from '@/hooks/web/usePageLoading'
-import { getRoleRouters } from '@/api/common'
 import { useCache } from '@/hooks/web/useCache'
 import { isMobile, checkPlatform, isLarkPlatform, isPlatformClient } from '@/utils/utils'
 import { isResponsiveReportEntry, useDesktopReportLayout } from '@/utils/mobileReportLayout'
@@ -74,6 +73,31 @@ const readPermissionRevision = async () => {
   return broad
 }
 
+interface PermissionBootstrap {
+  broad: string
+  menus: AppCustomRouteRecordRaw[]
+  user: { id: string; oid: string; systemAdmin: boolean; orgAdmin: boolean }
+}
+
+const readPermissionBootstrap = async (): Promise<PermissionBootstrap> => {
+  const service = await getPolicyService()
+  const result = await service<{ data: PermissionBootstrap }, { data: PermissionBootstrap }>({
+    url: '/community/query-policy/bootstrap',
+    method: 'get',
+    timeout: 8000,
+    handleErrorLocally: true
+  })
+  const data = result.data
+  if (
+    typeof data?.broad !== 'string' ||
+    !/^(0|[1-9][0-9]*)$/.test(data.broad) ||
+    !Array.isArray(data.menus) ||
+    !data.user
+  )
+    throw new Error('Invalid permission bootstrap')
+  return data
+}
+
 const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean> => {
   if (!permissionScope?.()) {
     invalidatePermissions()
@@ -87,19 +111,21 @@ const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean>
   const isCurrent = () => generation === permissionGeneration && scope()
   const promise = (async () => {
     try {
-      const revision = await readPermissionRevision()
-      if (!isCurrent()) return false
-      if (permissionRevision === revision && permissionStore.getIsAddRouters) {
-        lastPermissionCheck = Date.now()
-        return true
+      if (permissionStore.getIsAddRouters) {
+        const revision = await readPermissionRevision()
+        if (!isCurrent()) return false
+        if (permissionRevision === revision) {
+          lastPermissionCheck = Date.now()
+          return true
+        }
       }
       clearPermissionState()
-      const [roleRouters] = await Promise.all([
-        getRoleRouters(),
-        userStore.refreshRoleFlags(isCurrent)
-      ])
+      const bootstrap = await readPermissionBootstrap()
       if (!isCurrent()) return false
-      const routers = (roleRouters || []).filter(item => !isDesktop || item.name !== 'system')
+      const revision = bootstrap.broad
+      await userStore.refreshRoleFlags(isCurrent, bootstrap.user)
+      if (!isCurrent()) return false
+      const routers = bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
       routers.forEach(item => {
         item['top'] = true
       })

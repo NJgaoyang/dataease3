@@ -92,9 +92,11 @@ export const userStore = defineStore('user', {
       wsCache.delete('user.systemAdmin')
       wsCache.delete('user.orgAdmin')
     },
-    async refreshRoleFlags(isCurrent: () => boolean) {
-      const { userInfo } = await import('@/api/user')
-      const { data } = await userInfo()
+    async refreshRoleFlags(
+      isCurrent: () => boolean,
+      bootstrapUser?: { id: string; oid: string; systemAdmin: boolean; orgAdmin: boolean }
+    ) {
+      const data = bootstrapUser ?? (await (await import('@/api/user')).userInfo()).data
       if (!isCurrent()) return
       if (String(data?.id) !== String(this.uid) || String(data?.oid) !== String(this.oid)) {
         throw new Error('Permission identity changed')

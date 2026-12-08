@@ -86,44 +86,40 @@ export interface AxiosInstanceWithLoading extends AxiosInstance {
   ): Promise<R>
 }
 
-const getTimeOut = () => {
-  let time = 100
-  const url = PATH_URL + '/sysParameter/requestTimeOut'
-  const xhr = new XMLHttpRequest()
-  xhr.onreadystatechange = () => {
-    if (xhr.readyState === 4 && xhr.status === 200) {
-      if (xhr.responseText) {
-        try {
-          const response = JSON.parse(xhr.responseText)
-          if (response.code === 0) {
-            time = response.data
-          } else {
-            // 模块求值期早于 setupI18n，i18n 未就绪，此处暂不国际化（保留中文）
-            ElMessage.error('系统异常，请联系管理员')
-          }
-        } catch (e) {
-          // 模块求值期早于 setupI18n，i18n 未就绪，此处暂不国际化（保留中文）
-          ElMessage.error('系统异常，请联系管理员')
-        }
-      } else {
-        // 模块求值期早于 setupI18n，i18n 未就绪，此处暂不国际化（保留中文）
-        ElMessage.error('网络异常，请联系网管')
-      }
-    }
-  }
-
-  xhr.open('get', url, false)
-  xhr.send()
-  return time
-}
-
-// 创建axios实例
-const time = getTimeOut()
+// Use the previous fallback immediately; load the deployment setting without blocking
+// module evaluation, locale initialization or the first route.
+const time = 100
 window._de_get_time_out = time
 const service: AxiosInstanceWithLoading = axios.create({
-  baseURL: PATH_URL, // api 的 base_url
-  timeout: time ? time * 1000 : config.request_timeout // 请求超时时间
+  baseURL: PATH_URL,
+  timeout: time * 1000
 })
+
+const loadRequestTimeout = () => {
+  const xhr = new XMLHttpRequest()
+  xhr.onload = () => {
+    if (xhr.status !== 200) return
+    try {
+      const response = JSON.parse(xhr.responseText)
+      const seconds = Number(response.data)
+      if (response.code === 0 && Number.isFinite(seconds) && seconds > 0) {
+        window._de_get_time_out = seconds
+        service.defaults.timeout = seconds * 1000
+      }
+    } catch {
+      // Keep the existing fallback when the public setting is unavailable.
+    }
+  }
+  try {
+    xhr.open('get', PATH_URL + '/sysParameter/requestTimeOut', true)
+    xhr.timeout = 10000
+    xhr.send()
+  } catch {
+    // A failed configuration request must not prevent the application from starting.
+  }
+}
+loadRequestTimeout()
+
 const permissionStore = usePermissionStoreWithOut()
 const linkStore = useLinkStoreWithOut()
 let reloadingLink = false
