@@ -85,7 +85,7 @@ test('mobile homepage mounts the responsive grid and loads only metadata', () =>
   vm.runInNewContext(brandSource + '\nthis.brand = brand', context)
   for (const name of ['', 'DataEase', '  DataEase  ']) {
     appearance.getName = name
-    assert.equal(context.brand(), '宜租了BI')
+    assert.equal(context.brand(), '宜租乐BI')
   }
   appearance.getName = '自定义名称'
   assert.equal(context.brand(), '自定义名称')

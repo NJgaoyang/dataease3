@@ -19,7 +19,7 @@ const user = useUserStoreWithOut()
 const { wsCache } = useCache()
 const brand = computed(() => {
   const name = appearance.getName?.trim()
-  return name && name !== 'DataEase' ? name : '宜租了BI'
+  return name && name !== 'DataEase' ? name : '宜租乐BI'
 })
 const reports = ref<MobileDashboard[]>([])
 const loading = ref(true)
