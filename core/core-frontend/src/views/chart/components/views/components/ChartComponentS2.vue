@@ -1005,7 +1005,9 @@ defineExpose({
 })
 
 let timer
+let resizeGeneration = 0
 const resize = (width, height) => {
+  const resizeVersion = ++resizeGeneration
   if (timer) {
     clearTimeout(timer)
     timer = null
@@ -1033,6 +1035,7 @@ const resize = (width, height) => {
         if (
           chartComponentUnmounted ||
           version !== chartRenderVersion ||
+          resizeVersion !== resizeGeneration ||
           (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
         ) {
           return
@@ -1047,7 +1050,12 @@ const resize = (width, height) => {
           sheet.facet?.timer?.stop()
           sheet.changeSheetSize(width, height)
           await sheet.render()
-          if (chartComponentUnmounted || version !== chartRenderVersion || sheet !== myChart)
+          if (
+            chartComponentUnmounted ||
+            version !== chartRenderVersion ||
+            resizeVersion !== resizeGeneration ||
+            sheet !== myChart
+          )
             return
           chartRuntime.instance = sheet
           if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)

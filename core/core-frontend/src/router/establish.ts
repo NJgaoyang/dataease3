@@ -1,16 +1,16 @@
 import { isExternal } from '@/utils/validate'
 import { cloneDeep } from 'lodash-es'
 import { MATERIAL_LIBRARY_ENTRY_ENABLED } from '@/config/material'
-// import { proxyMapping } from '@/views/proxy/mapping'
+import { isRetiredMenuComponent } from '@/utils/retiredMenuComponent'
 const modules = import.meta.glob('../views/pages/**/*.vue')
 export const Layout = () => import('@/layout/index.vue')
-//const xpackComName = 'components/plugin'
 export const LayoutTransition = () => import('@/layout/components/LayoutTransition.vue')
 // 后端控制路由生成
 export const generateRoutesFn2 = (routes: AppCustomRouteRecordRaw[]): AppRouteRecordRaw[] => {
   const res: AppRouteRecordRaw[] = []
 
   for (const router of routes) {
+    if (isRetiredMenuComponent(router.component)) continue
     if (!MATERIAL_LIBRARY_ENTRY_ENABLED && router.component === '/menu/system/material/index') {
       continue
     }

@@ -87,3 +87,16 @@ test('permission bootstrap rejects malformed or missing role identity', async ()
   })
   await assert.rejects(api.readPermissionBootstrap(), /Invalid permission bootstrap/)
 })
+
+test('retired route components cannot be restored by stale menu records', () => {
+  const { isRetiredMenuComponent } = load('src/utils/retiredMenuComponent.ts', {})
+  for (const component of [
+    'menu/system/report', '/menu/system/report/index',
+    'menu/system/sync', 'menu/setting/plugin/index', '/menu/data/data-filling'
+  ]) assert.equal(isRetiredMenuComponent(component), true)
+  for (const component of [null, 'Layout', 'menu/system/sysuser', 'visualized/data/dataset',
+    'menu/system/reporting', 'menu/setting/plugin-settings'
+  ]) assert.equal(isRetiredMenuComponent(component), false)
+  assert.match(fs.readFileSync('src/router/establish.ts', 'utf8'),
+    /if \(isRetiredMenuComponent\(router\.component\)\) continue/)
+})

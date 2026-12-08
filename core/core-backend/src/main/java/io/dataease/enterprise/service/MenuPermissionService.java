@@ -19,8 +19,14 @@ public class MenuPermissionService {
         return identity!=null&&(identity.systemAdmin()||authorization.check(new BusiPerCheckDTO(menuId,BusiResourceEnum.MENU,AuthEnum.READ)));
     }
 
+    static boolean isRetiredMenuComponent(String component) {
+        return component != null && component.matches(
+                "^/?menu/(?:system/(?:report|sync)|setting/plugin|data/data-filling)(?:/.*)?$");
+    }
+
     public List<CoreMenu> filterVisible(List<CoreMenu> menus){
-        menus=menus.stream().filter(m->!io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(m.getId())).toList();
+        menus=menus.stream().filter(m->!io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(m.getId())
+                && !isRetiredMenuComponent(m.getComponent())).toList();
         EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.verifiedActor();
         if(identity==null)return List.of();
         if(identity.systemAdmin())return menus;

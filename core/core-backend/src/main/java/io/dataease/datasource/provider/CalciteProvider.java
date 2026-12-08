@@ -403,10 +403,13 @@ public class CalciteProvider extends Provider {
     @Override
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
         DatasourceSchemaDTO value = dsMap.entrySet().iterator().next().getValue();
-        try (Connection connection = getConnectionFromPool(value.getId());) {
-            // 获取数据库version
-            if (connection != null) {
-                value.setDsVersion(connection.getMetaData().getDatabaseMajorVersion());
+        try {
+            // Version discovery needs a connection, but SQL parsing and dialect
+            // formatting are CPU-only. Release the pool slot before that work.
+            try (Connection connection = getConnectionFromPool(value.getId())) {
+                if (connection != null) {
+                    value.setDsVersion(connection.getMetaData().getDatabaseMajorVersion());
+                }
             }
             SqlParser parser = SqlParser.create(sql, SqlParser.Config.DEFAULT.withLex(Lex.JAVA));
             SqlNode sqlNode = parser.parseStmt();
