@@ -4,6 +4,8 @@ package io.dataease.visualization.manage;
 import com.querydsl.core.types.Projections;
 import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.dsl.NumberExpression;
+import com.querydsl.core.types.dsl.PathBuilder;
+import io.dataease.enterprise.domain.ResourceEntity;
 import com.querydsl.jpa.JPAExpressions;
 import io.dataease.api.permissions.auth.vo.PermissionValVO;
 import io.dataease.constant.AuthEnum;
@@ -506,6 +508,17 @@ public class CoreVisualizationManage {
                     optRecent.optType.ne(OptConstants.OPT_TYPE.DELETE)).exists());
         }
 
+        // Catalog registration is required for all identities, including global administrators.
+        // The business canvas and its registration must agree on ownership. System administrators
+        // still read all registered organizations without explicit grants.
+        Long organization = actor.systemAdmin() ? null : actor.organizationId();
+        datasetQuery.where(registeredLeaf(dataset.id, BusiResourceEnum.DATASET, null, organization));
+        datasourceQuery.where(registeredLeaf(datasource.id, BusiResourceEnum.DATASOURCE, null, organization));
+        visualizationQuery.where(visualization.type.eq("dashboard")
+                .and(registeredLeaf(visualization.id, BusiResourceEnum.PANEL, visualization.orgId, organization))
+                .or(visualization.type.eq("dataV")
+                        .and(registeredLeaf(visualization.id, BusiResourceEnum.SCREEN, visualization.orgId, organization))));
+
         if (!actor.systemAdmin()) {
             datasetQuery.where(readableIds(dataset.id, permissions.get(BusiResourceEnum.DATASET)));
             datasourceQuery.where(readableIds(datasource.id, permissions.get(BusiResourceEnum.DATASOURCE)));
@@ -532,6 +545,19 @@ public class CoreVisualizationManage {
                     : permissions.get(kind).get(row.getResourceId()).getWeight());
         }
         return new PageImpl<>(page.rows(), pageable, page.total());
+    }
+
+    static BooleanExpression registeredLeaf(NumberExpression<Long> id, BusiResourceEnum kind,
+                                            NumberExpression<Long> businessOrganization, Long organization) {
+        var registration = new PathBuilder<>(ResourceEntity.class, "workspaceRegistration");
+        var owner = registration.getNumber("organizationId", Long.class);
+        var predicate = registration.getString("resourceType").eq(kind.name().toLowerCase(Locale.ROOT))
+                .and(registration.getNumber("resourceId", Long.class).eq(id))
+                .and(registration.getBoolean("leaf").isTrue())
+                .and(owner.isNotNull());
+        if (businessOrganization != null) predicate = predicate.and(owner.eq(businessOrganization));
+        if (organization != null) predicate = predicate.and(owner.eq(organization));
+        return JPAExpressions.selectOne().from(registration).where(predicate).exists();
     }
 
     private static BooleanExpression readableIds(NumberExpression<Long> id, Map<Long, PermissionValVO> permissions) {

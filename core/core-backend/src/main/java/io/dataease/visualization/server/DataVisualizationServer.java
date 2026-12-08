@@ -214,6 +214,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO findById(DataVisualizationBaseRequest request) {
+        if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        var permissionSnapshot = queryPolicy.capturePermissions();
         Long dvId = request.getId();
         String busiFlag = request.getBusiFlag();
         String resourceTable = StringUtils.defaultIfBlank(request.getResourceTable(), CommonConstants.RESOURCE_TABLE.CORE)
@@ -252,9 +254,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 result.setCreatorName(userName);
             }
             //获取图表信息
-            List<ChartViewDTO> chartViewDTOS = chartViewManege.listBySceneId(dvId, resourceTable);
+            Set<Long> viewIds = VisualizationUtils.canvasViewIds(result.getComponentData());
+            List<ChartViewDTO> chartViewDTOS = chartViewManege.listBySceneId(dvId, resourceTable, viewIds);
             if (!CollectionUtils.isEmpty(chartViewDTOS)) {
-                Set<Long> viewIds = VisualizationUtils.canvasViewIds(result.getComponentData());
                 Map<Long, ChartViewDTO> viewInfo = chartViewDTOS.stream()
                         .filter(item -> viewIds.contains(item.getId()))
                         .collect(Collectors.toMap(ChartViewDTO::getId, chartView -> chartView));
@@ -265,15 +267,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
             BeanUtils.copyBean(watermarkVO, watermark);
             result.setWatermarkInfo(watermarkVO);
 
-            if (DataVisualizationConstants.QUERY_SOURCE.REPORT.equals(request.getSource()) && request.getTaskId() != null) {
-                //获取定时报告过自定义过滤组件信息
-
-                List<VisualizationReportFilterVO> filterVOS = coreVisualizationManage.queryReportFilter(dvId, request.getTaskId());
-                if (!CollectionUtils.isEmpty(filterVOS)) {
-                    Map<Long, VisualizationReportFilterVO> reportFilterInfo = filterVOS.stream().collect(Collectors.toMap(VisualizationReportFilterVO::getFilterId, filterVo -> filterVo));
-                    result.setReportFilterInfo(reportFilterInfo);
-                }
-            }
+            // Scheduled reports are retired. A caller-supplied task ID must not
+            // read legacy delivery filter settings through the normal canvas endpoint.
             if (ObjectUtils.isNotEmpty(request.getShowWatermark()) && !request.getShowWatermark()) {
                 VisualizationWatermarkVO watermarkInfo = result.getWatermarkInfo();
                 String settingContent = null;
@@ -291,6 +286,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     : Objects.equals(visible.getPid(), -1L) ? AuthEnum.MANAGE.getWeight()
                     : resourceAuthorization.currentPermission(destinationType(visible.getType()), dvId).getWeight();
             result.setWeight(weight);
+            queryPolicy.requireCurrent(permissionSnapshot);
             return result;
         } else {
             DEException.throwException(Translator.get("i18n_resource_not_exists"));

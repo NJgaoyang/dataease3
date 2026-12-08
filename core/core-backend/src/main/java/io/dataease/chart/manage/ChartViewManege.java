@@ -149,6 +149,12 @@ public class ChartViewManege {
      * sceneId 为仪表板或者数据大屏id
      */
     public List<ChartViewDTO> listBySceneId(Long sceneId, String resourceTable) {
+        return listBySceneId(sceneId, resourceTable, null);
+    }
+
+    /** A canvas supplies its actual chart IDs before decoding chart JSON and reading dataset fields. */
+    public List<ChartViewDTO> listBySceneId(Long sceneId, String resourceTable, Set<Long> visibleCharts) {
+        if (visibleCharts != null && visibleCharts.isEmpty()) return Collections.emptyList();
         List<CoreChartView> coreChartViews;
         if (resourceTable.equalsIgnoreCase("snapshot")) {
             coreChartViews = snapshotCoreChartViewRepository.findBySceneId(sceneId).stream().map(ele -> {
@@ -158,6 +164,9 @@ public class ChartViewManege {
             }).collect(Collectors.toList());
         } else {
             coreChartViews = coreChartViewRepository.findBySceneId(sceneId);
+        }
+        if (visibleCharts != null) {
+            coreChartViews = coreChartViews.stream().filter(chart -> visibleCharts.contains(chart.getId())).toList();
         }
         List<ChartViewDTO> chartViewDTOS = transChart(coreChartViews);
         if (!CollectionUtils.isEmpty(chartViewDTOS)) {
@@ -494,8 +503,8 @@ public class ChartViewManege {
                 .fetch();
         DataVisualizationInfo dvInfo = dataVisualizationInfoRepository.findById(resourceId).orElse(null);
         if (dvInfo != null && !CollectionUtils.isEmpty(result)) {
-            String componentData = dvInfo.getComponentData();
-            return result.stream().filter(item -> componentData.indexOf(String.valueOf(item.getId())) > 0).toList();
+            var viewIds = io.dataease.visualization.utils.VisualizationUtils.canvasViewIds(dvInfo.getComponentData());
+            return result.stream().filter(item -> viewIds.contains(item.getId())).toList();
         } else {
             return result;
         }
