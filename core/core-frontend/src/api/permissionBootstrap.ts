@@ -68,7 +68,8 @@ export const preparePermissionBootstrap = async (
   if (!isCurrent()) return
   const bootstrap = await readPermissionBootstrap()
   if (!isCurrent()) return
+  // Initial profile installation intentionally advances the auth generation.
+  // hydrate owns the pre-commit check and post-commit identity validation.
   if (!(await hydrate(hasBootstrapProfile(bootstrap.user) ? bootstrap.user : undefined))) return
-  if (!isCurrent()) return
   return bootstrap
 }

@@ -23,7 +23,8 @@ fi
   shopt -s nullglob
   cases=(tests/*/regression.cjs tests/chart-performance/*-regression.cjs)
   (( ${#cases[@]} > 0 )) || { echo "No frontend regressions found" >&2; exit 1; }
-  node --test "${cases[@]}"
+  # Keep independent test processes bounded on standalone build hosts.
+  node --test --test-concurrency=4 "${cases[@]}"
 )
 echo "Local compile and regression checks completed for $(git rev-parse HEAD)."
 echo "Deployment, real database/browser, AI provider and performance acceptance remain separate."

@@ -77,11 +77,13 @@ test('cold permission bootstrap hydrates the complete profile without a second p
   assert.equal(calls, before)
   assert.equal(profiles.length, 2)
   assert.equal(await api.preparePermissionBootstrap(() => true, async () => false), undefined)
+  // Profile hydration itself advances the identity generation; a successful
+  // committed hydrate must not be rejected by the pre-hydration scope.
   let current = true
   assert.equal(await api.preparePermissionBootstrap(() => current, async () => {
     current = false
     return true
-  }), undefined)
+  }), data)
 })
 
 test('permission bootstrap rejects malformed or missing role identity', async () => {
