@@ -280,7 +280,8 @@ export const createChartBatcher = (options: Options) => {
       entry = undefined
     if (!entry && pending.length >= maxPending) {
       reclaimPending()
-      if (pending.length >= maxPending) return Promise.reject(new Error('Chart query queue is full'))
+      if (pending.length >= maxPending)
+        return Promise.reject(new Error('Chart query queue is full'))
     }
     if (!entry) {
       entry = {
@@ -297,7 +298,8 @@ export const createChartBatcher = (options: Options) => {
     // slow live subscriber keeps this entry active across many refreshes.
     settleObsolete(entry)
     entry.subscribers = live(entry)
-    if (entry.subscribers.length >= 32) return Promise.reject(new Error('Chart query queue is full'))
+    if (entry.subscribers.length >= 32)
+      return Promise.reject(new Error('Chart query queue is full'))
     const owned = entry
     return new Promise((resolve, reject) => {
       const subscriber: Subscriber = {
