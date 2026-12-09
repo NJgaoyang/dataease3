@@ -156,14 +156,16 @@ public class ChartViewManege {
     public List<ChartViewDTO> listBySceneId(Long sceneId, String resourceTable, Set<Long> visibleCharts) {
         if (visibleCharts != null && visibleCharts.isEmpty()) return Collections.emptyList();
         List<CoreChartView> coreChartViews;
+        boolean narrow=visibleCharts!=null && visibleCharts.size()<=256;
         if (resourceTable.equalsIgnoreCase("snapshot")) {
-            coreChartViews = snapshotCoreChartViewRepository.findBySceneId(sceneId).stream().map(ele -> {
+            coreChartViews = (narrow?snapshotCoreChartViewRepository.findBySceneIdAndIdIn(sceneId,visibleCharts):
+                    snapshotCoreChartViewRepository.findBySceneId(sceneId)).stream().map(ele -> {
                 CoreChartView coreChartView = new CoreChartView();
                 BeanUtils.copyBean(coreChartView, ele);
                 return coreChartView;
             }).collect(Collectors.toList());
         } else {
-            coreChartViews = coreChartViewRepository.findBySceneId(sceneId);
+            coreChartViews = narrow?coreChartViewRepository.findBySceneIdAndIdIn(sceneId,visibleCharts):coreChartViewRepository.findBySceneId(sceneId);
         }
         if (visibleCharts != null) {
             coreChartViews = coreChartViews.stream().filter(chart -> visibleCharts.contains(chart.getId())).toList();

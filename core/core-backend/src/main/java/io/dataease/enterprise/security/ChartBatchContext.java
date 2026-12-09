@@ -27,6 +27,13 @@ import java.util.Objects;
 /** Explicit, server-created worker context. Never share a mutable servlet request/response. */
 public final class ChartBatchContext {
     private static final ThreadLocal<ChartBatchContext> CURRENT = new ThreadLocal<>();
+    private static final VersionedChartCache SHARED = new VersionedChartCache();
+    private static volatile boolean sharedEnabled;
+    static void configureShared(boolean enabled) { sharedEnabled=enabled;SHARED.clear(); }
+    private static <T> T versioned(ChartBatchContext context,String kind,Object id,Supplier<T> load,
+                                   java.util.function.ToIntFunction<T> size) {
+        return sharedEnabled?SHARED.read(context.snapshot,kind,id,load,size):load.get();
+    }
     private final QueryPolicyGuard.Snapshot snapshot;
     private final String token;
     private final String requestId;
@@ -90,7 +97,8 @@ public final class ChartBatchContext {
         if(current==null || sql==null || sql.length()>32768)return load.get();
         var cache=current.metadata.starRocksSql;
         if(cache.size()>=64&&!cache.containsKey(sql))return load.get();
-        return cache.computeIfAbsent(sql,key->load.get());
+        return cache.computeIfAbsent(sql,key->versioned(current,"dialect",key,load,
+                value->2*(key.length()+value.length())));
     }
 
     public static List<ResourceGrantEntity> resourceGrants(String type,Long id,Supplier<List<ResourceGrantEntity>> load) {
@@ -121,8 +129,10 @@ public final class ChartBatchContext {
             var result=cache.computeIfAbsent(id,key->{
                 loaded[0]=true;
                 long start=System.nanoTime();
-                try { return loader.load(); }
-                catch(Exception failure){throw new CompletionException(failure);}
+                try { return versioned(current,"union",key,()->{
+                    try{return loader.load();}
+                    catch(Exception failure){throw new CompletionException(failure);}
+                },value->value.sql()==null?0:256+2*value.sql().length()); }
                 finally{PerformanceMonitor.stage("unionCompile",System.nanoTime()-start);}
             });
             if(result!=null&&!loaded[0])PerformanceMonitor.counter("unionReuse",1);
@@ -146,7 +156,8 @@ public final class ChartBatchContext {
         if (current == null || id == null || id <= 0) return load.get();
         var cache = current.metadata.datasets;
         if (cache.size() >= 128 && !cache.containsKey(id)) return copyDataset(load.get());
-        return copyDataset(timedLoad(cache,id,key -> Optional.ofNullable(copyDataset(load.get()))).orElse(null));
+        return copyDataset(timedLoad(cache,id,key -> Optional.ofNullable(versioned(current,"dataset",key,
+                ()->copyDataset(load.get()),row->1024+(row.getInfo()==null?0:2*row.getInfo().length())))).orElse(null));
     }
 
     public static CoreDatasource datasourceMetadata(Long id, Supplier<CoreDatasource> load) {
@@ -203,10 +214,19 @@ public final class ChartBatchContext {
         if(cache.size()>=32 && !cache.containsKey(id)) return load.get();
         var uncached = new java.util.concurrent.atomic.AtomicReference<List<CoreDatasetTableField>>();
         var stored=timedLoad(cache,id,key->{
-            var rows=load.get();
-            // Do not retain very large schema snapshots.
-            if(rows.size()>4096){uncached.set(rows);return null;}
-            return rows.stream().map(ChartBatchContext::copyField).toList();
+            return versioned(current,"checkedFields",key,()->{
+                var rows=load.get();
+                if(rows.size()>4096){uncached.set(rows);return null;}
+                return rows.stream().map(ChartBatchContext::copyField).toList();
+            },value->{
+                long bytes=0;
+                for(var field:value) {
+                    bytes+=1024L+2L*java.util.Objects.toString(field.getOriginName(),"").length()
+                            +2L*java.util.Objects.toString(field.getName(),"").length();
+                    if(bytes>256*1024)return 256*1024+1;
+                }
+                return (int)bytes;
+            });
         });
         if(stored==null)return uncached.get();
         return stored.stream().map(ChartBatchContext::copyField).collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));

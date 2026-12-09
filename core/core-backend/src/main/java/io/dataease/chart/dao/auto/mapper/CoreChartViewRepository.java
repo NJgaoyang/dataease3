@@ -54,6 +54,8 @@ public interface CoreChartViewRepository extends JpaRepository<CoreChartView, Lo
         }
     }
 
+    List<CoreChartView> findBySceneIdAndIdIn(Long sceneId, Collection<Long> ids);
+
     default List<CoreChartView> findBySceneId(Long sceneId) {
         Specification<CoreChartView> spec = (root, query, cb) ->
                 cb.equal(root.get("sceneId"), sceneId);

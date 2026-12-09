@@ -235,6 +235,25 @@ class ChartBatchContextTest {
         }
     }
 
+    @Test void crossRequestVersionCacheNeverSharesAcrossSessionsOrRevisions() {
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"s",true);
+        EnterpriseIdentityContext.set(actor);
+        var cache=new VersionedChartCache();
+        var snapshot=new QueryPolicyGuard.Snapshot(7,actor,null);
+        var reads=new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Supplier<String> load=()->"value"+reads.incrementAndGet();
+        try {
+            assertEquals("value1",cache.read(snapshot,"sql",42L,load,String::length));
+            assertEquals("value1",cache.read(snapshot,"sql",42L,load,String::length));
+            assertEquals("value2",cache.read(new QueryPolicyGuard.Snapshot(8,actor,null),"sql",42L,load,String::length));
+            var other=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"other",true);
+            EnterpriseIdentityContext.set(other);
+            assertEquals("value3",cache.read(new QueryPolicyGuard.Snapshot(7,other,null),"sql",42L,load,String::length));
+            assertEquals("value4",cache.read(snapshot,"sql",42L,load,String::length));
+            assertEquals("value5",cache.read(snapshot,"sql",42L,load,String::length));
+        }finally{EnterpriseIdentityContext.clear();}
+    }
+
     @Test void databaseVersionIsScopedToBatchAndFailedDiscoveryIsNotCached() throws Exception {
         var actor = new EnterpriseIdentityContext.Identity(1L, 2L, false, false, "version-session", true);
         var snapshot = new QueryPolicyGuard.Snapshot(7, actor, null);

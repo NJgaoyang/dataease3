@@ -15,6 +15,44 @@ type FirstScreen = {
 }
 type ReportScope = { trace: string; current: () => boolean; first: FirstScreen }
 const traces = new Map<string, ReportScope>()
+const longTasks: { start: number; duration: number }[] = []
+let observerStarted = false
+let longTaskSupported = false
+const startLongTaskObserver = () => {
+  if (observerStarted) return
+  observerStarted = true
+  try {
+    if (
+      typeof PerformanceObserver === 'undefined' ||
+      !PerformanceObserver.supportedEntryTypes?.includes('longtask')
+    )
+      return
+    const observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        if (entry.duration >= 50)
+          longTasks.push({ start: entry.startTime, duration: entry.duration })
+      }
+      if (longTasks.length > 256) longTasks.splice(0, longTasks.length - 256)
+    })
+    observer.observe({ type: 'longtask', buffered: true })
+    longTaskSupported = true
+  } catch {
+    // Unsupported browser. Leave the metric absent instead of recording zero.
+  }
+}
+const longTaskStages = (start: number, end: number): Stages => {
+  if (!longTaskSupported) return {}
+  const overlaps = longTasks
+    .map(task =>
+      Math.max(0, Math.min(end, task.start + task.duration) - Math.max(start, task.start))
+    )
+    .filter(duration => duration > 0)
+  return {
+    longTasks: overlaps.length,
+    longTaskMs: millis(overlaps.reduce((sum, duration) => sum + duration, 0)),
+    longTaskMax: millis(Math.max(0, ...overlaps))
+  }
+}
 const traceId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
     byte.toString(16).padStart(2, '0')
@@ -35,6 +73,7 @@ export const beginReportPerformance = (id: unknown) => {
   } catch {
     return
   }
+  startLongTaskObserver()
   const start = performance.now()
   traces.delete(key)
   if (traces.size >= 128) traces.delete(traces.keys().next().value)
@@ -137,7 +176,12 @@ const publishFirst = (reportId: string, scope: ReportScope) => {
       trace: scope.trace,
       elapsedMs: millis((first.pending ? performance.now() : first.lastReady) - first.start),
       success: first.pending === 0 && first.failed === 0,
-      stages: { charts: first.total, failed: first.failed, pending: first.pending }
+      stages: {
+        charts: first.total,
+        failed: first.failed,
+        pending: first.pending,
+        ...longTaskStages(first.start, first.lastReady)
+      }
     },
     scope.current
   )
@@ -262,6 +306,7 @@ export const finishChartPerformance = (id: unknown, current: () => boolean, succ
     clearTimeout(timer)
     const ok = chart.success && success && current() && valid()
     if (painted) stages.paint = millis(performance.now() - completed)
+    Object.assign(stages, longTaskStages(chart.start, completed))
     if (chart.first) {
       chart.scope.first.pending--
       chart.scope.first.lastReady = Math.max(chart.scope.first.lastReady, performance.now())

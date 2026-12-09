@@ -323,6 +323,18 @@ service.interceptors.response.use(
       linkStore.setLinkToken(response.headers['x-de-link-token'])
     }
 
+    if (
+      response.config.url === '/chartData/getData/batch/stream' &&
+      response.config.responseType === 'stream'
+    ) {
+      if (
+        String(response.headers['content-type']).startsWith('application/x-ndjson') &&
+        typeof response.data?.getReader === 'function'
+      )
+        return response
+      void response.data?.cancel?.().catch(() => undefined)
+      return Promise.reject(new Error('Invalid chart stream response'))
+    }
     if (response.config.responseType === 'blob') {
       // Successful binary responses keep their original shape. JSON errors are handled below.
       if (!(response.data instanceof Blob) || !response.data.type.includes('json')) return response

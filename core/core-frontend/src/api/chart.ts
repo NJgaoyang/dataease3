@@ -8,7 +8,8 @@ import {
   createChartProgressiveTransport,
   type ChartBatchHandle
 } from '@/utils/chartProgressiveTransport'
-import { policyRuntimeBlocked } from '@/config/axios/policyRuntime'
+import { observePolicyRevision, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
+import { createChartStreamTransport } from '@/utils/chartStreamTransport'
 import { chartClock, recordChartTiming } from '@/utils/chartPerformance'
 import { copyChartQueryAxes } from '@/utils/chartRequestSnapshot'
 import {
@@ -105,8 +106,21 @@ export const deleteChartField = async (id): Promise<IResponse> => {
 
 // 通过图表对象获取数据
 const chartRequests = createChartRequestScheduler(() => (isMobile() ? 4 : 6))
+const streamCharts = createChartStreamTransport(async (items, signal) => {
+  const response = await request.post({
+    url: '/chartData/getData/batch/stream',
+    data: items,
+    adapter: 'fetch',
+    responseType: 'stream',
+    signal,
+    headers: { Accept: 'application/x-ndjson' }
+  })
+  return response.data
+}, observePolicyRevision)
+
 const chartBatcher = createChartBatcher({
-  batchSize: () => (isMobile() ? 2 : 4),
+  batchSize: () =>
+    isMobile() ? 2 : useAppStoreWithOut().communityCapabilities.chartQueryStream === true ? 8 : 4,
   inFlightLimit: () => (isMobile() ? 4 : 8),
   nextId: () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), value =>
@@ -121,29 +135,40 @@ const chartBatcher = createChartBatcher({
   },
   progressiveEnabled: () =>
     useAppStoreWithOut().communityCapabilities.chartQueryProgressive === true,
-  progressive: createChartProgressiveTransport({
-    start: async items => {
-      const response = await request.post({
-        url: '/chartData/getData/batch/start',
-        params: { waitMs: 900 },
-        data: items
-      })
-      return response.data as ChartBatchHandle
-    },
-    poll: async batchId => {
-      const response = await request.post({
-        url: '/chartData/getData/batch/poll',
-        data: { batchId }
-      })
-      return response.data as ChartBatchHandle
-    },
-    close: batchId =>
-      request.post({
-        url: '/chartData/getData/batch/close',
-        data: { batchId },
-        handleErrorLocally: true
-      })
-  }),
+  progressive: async (items, publish, current, sameSession) => {
+    if (
+      !isMobile() &&
+      useAppStoreWithOut().communityCapabilities.chartQueryStream === true &&
+      typeof ReadableStream !== 'undefined' &&
+      typeof fetch === 'function'
+    ) {
+      const result = await streamCharts(items, publish, current)
+      if (result.available) return result
+    }
+    return createChartProgressiveTransport({
+      start: async items => {
+        const response = await request.post({
+          url: '/chartData/getData/batch/start',
+          params: { waitMs: 900 },
+          data: items
+        })
+        return response.data as ChartBatchHandle
+      },
+      poll: async batchId => {
+        const response = await request.post({
+          url: '/chartData/getData/batch/poll',
+          data: { batchId }
+        })
+        return response.data as ChartBatchHandle
+      },
+      close: batchId =>
+        request.post({
+          url: '/chartData/getData/batch/close',
+          data: { batchId },
+          handleErrorLocally: true
+        })
+    })(items, publish, current, sameSession)
+  },
   cancel: requestId =>
     request.post({
       url: '/community/query-policy/cancel?requestId=' + encodeURIComponent(requestId),

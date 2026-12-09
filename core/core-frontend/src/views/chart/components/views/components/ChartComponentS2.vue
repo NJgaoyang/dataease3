@@ -16,6 +16,7 @@ import {
 } from 'vue'
 import { getData } from '@/api/chart'
 import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
+import { chartRenderFrame } from '@/utils/chartRenderFrame'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import {
@@ -260,6 +261,9 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
       )
         .then(async res => {
           if (!request.isCurrent()) return
+          if (showPosition.value === 'preview' && !(await chartRenderFrame(request.isCurrent)))
+            return
+          if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
             isError.value = true
             errMsg.value = res.msg
@@ -284,7 +288,13 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
                 const countRequest = request.fork('chart-page-count')
                 try {
                   const count = await getData(
-                    { ...v, monitorQueryId: undefined, paginationCountMode: 'only' },
+                    {
+                      ...v,
+                      monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
+                        b.toString(16).padStart(2, '0')
+                      ).join(''),
+                      paginationCountMode: 'only'
+                    },
                     countRequest,
                     true,
                     true

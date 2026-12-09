@@ -26,6 +26,8 @@ public interface SnapshotCoreChartViewRepository extends JpaRepository<SnapshotC
         }
     }
 
+    List<SnapshotCoreChartView> findBySceneIdAndIdIn(Long sceneId, java.util.Collection<Long> ids);
+
     default List<SnapshotCoreChartView> findBySceneId(Long sceneId) {
         Specification<SnapshotCoreChartView> spec = (root, query, cb) ->
                 cb.equal(root.get("sceneId"), sceneId);

@@ -65,6 +65,33 @@ class ChartBatchServerTest {
         return new ChartBatchServer.Item(String.format("%032x", id), chart);
     }
 
+    @Test void ndjsonStreamUsesOneResponseAndChecksEveryDelivery() throws Exception {
+        var snapshot=identity(10,20,false);
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        org.springframework.test.util.ReflectionTestUtils.setField(server,"streamEnabled",true);
+        org.springframework.test.util.ReflectionTestUtils.setField(server,"json",mapper);
+        when(charts.getData(any())).thenAnswer(invocation->invocation.getArgument(0));
+        when(policy.requireStreamCurrent(eq(snapshot),anyCollection())).thenAnswer(invocation->{
+            java.util.Collection<Long> datasets=invocation.getArgument(1);
+            var map=new java.util.LinkedHashMap<Long,Long>();
+            datasets.forEach(id->map.put(id,2L));
+            return new io.dataease.enterprise.security.DataPolicyRevision.Versions(5L,3L,5L,map);
+        });
+        var response=new org.springframework.mock.web.MockHttpServletResponse();
+        server.stream(List.of(item(1,100),item(2,200)),request,response);
+        assertEquals("application/x-ndjson;charset=UTF-8",response.getContentType());
+        var seen=new java.util.HashSet<String>();
+        com.fasterxml.jackson.databind.JsonNode last=null;
+        for(String line:response.getContentAsString().split("\n")){
+            last=mapper.readTree(line);
+            assertEquals("5",last.get("revision").asText());
+            for(var item:last.get("items"))assertTrue(seen.add(item.get("requestId").asText()));
+        }
+        assertNotNull(last);assertTrue(last.get("done").asBoolean());
+        assertEquals(2,seen.size());
+        verify(policy,atLeastOnce()).requireStreamCurrent(eq(snapshot),anyCollection());
+    }
+
     @Test void eachChartUsesTrustedWorkerIdentityAndOneDeniedItemDoesNotLeakOrBlockSibling() throws Exception {
         var snapshot = identity(10, 20, false);
         when(charts.getData(any())).thenAnswer(invocation -> {

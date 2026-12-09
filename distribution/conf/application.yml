@@ -65,9 +65,14 @@ dataease:
       max-lifetime-ms: 1800000
   # Opt in only after the isolated StarRocks and multi-user regression passes.
   query:
+    identity-join: ${DATAEASE_QUERY_IDENTITY_JOIN:true}
+    compiler:
+      warmup: ${DATAEASE_QUERY_COMPILER_WARMUP:true}
+      version-cache: ${DATAEASE_QUERY_COMPILER_VERSION_CACHE:false}
     batch:
       enabled: ${DATAEASE_QUERY_BATCH_ENABLED:true}
       progressive-enabled: ${DATAEASE_QUERY_BATCH_PROGRESSIVE_ENABLED:true}
+      stream-enabled: ${DATAEASE_QUERY_BATCH_STREAM_ENABLED:false}
       timeout-seconds: ${DATAEASE_QUERY_BATCH_TIMEOUT_SECONDS:90}
     starrocks:
       window-count: ${DATAEASE_QUERY_STARROCKS_WINDOW_COUNT:false}

@@ -20,6 +20,8 @@ public class QueryPolicyGuard {
     private final EnterpriseJwtService jwt;
     private final EnterpriseAccessService access;
     private final LinkTokenVerifier links;
+    @jakarta.annotation.Resource
+    private QueryIdentityReader queryIdentityReader;
 
     public QueryPolicyGuard(DataPolicyRevision revision,EnterpriseJwtService jwt,EnterpriseAccessService access,
                             @Qualifier("linkTokenValidationManage") LinkTokenVerifier links){
@@ -63,10 +65,10 @@ public class QueryPolicyGuard {
     // Fresh persistence context: do not reuse session/user entities read before the SQL ran.
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireCurrent(Snapshot snapshot){
-        verifyCurrent(snapshot,java.util.List.of());
+        verifyCurrent(snapshot,java.util.List.of(),false);
     }
 
-    private void verifyCurrent(Snapshot snapshot,java.util.Collection<Long> datasetIds){
+    private DataPolicyRevision.Versions verifyCurrent(Snapshot snapshot,java.util.Collection<Long> datasetIds,boolean stream){
         if(snapshot==null||!matchesCurrent(snapshot))throw stale();
         if (V3UserUtil.getProxy().isProxy()) throw denied();
         if (snapshot.link() == null && !Objects.equals(snapshot.identity(), EnterpriseIdentityContext.requireVerifiedActor())) throw denied();
@@ -84,10 +86,12 @@ public class QueryPolicyGuard {
                 if(!creator.isEnabled()||creator.isLocked())throw denied();
             }else{
                 var token = batch == null ? request.getHeader(AuthConstant.TOKEN_KEY) : batch.token();
-                if(token==null||token.isBlank()||!Objects.equals(snapshot.identity(),access.identity(jwt.verify(token))))throw denied();
+                if(token==null||token.isBlank())throw denied();
+                var current=queryIdentityReader==null?access.identity(jwt.verify(token)):queryIdentityReader.verify(token);
+                if(!Objects.equals(snapshot.identity(),current))throw denied();
             }
         }catch(com.auth0.jwt.exceptions.JWTVerificationException|SecurityException|IllegalArgumentException e){throw denied();}
-        boolean scoped=batch==null && datasetIds!=null && !datasetIds.isEmpty()
+        boolean scoped=batch==null && datasetIds!=null && (stream || !datasetIds.isEmpty())
                 && datasetIds.size()<=256 && snapshot.link()==null && !snapshot.permissionsOnly();
         DataPolicyRevision.Versions versions=scoped?revision.versions(datasetIds):null;
         if(scoped) {
@@ -98,13 +102,14 @@ public class QueryPolicyGuard {
         var response=servlet == null ? null : servlet.getResponse();
         if(response!=null) {
             response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.securityRevision()));
-            if(versions!=null) {
+            if(versions!=null && !versions.datasets().isEmpty()) {
                 String scopes=versions.datasets().entrySet().stream()
                         .map(entry->entry.getKey()+":"+entry.getValue())
                         .collect(java.util.stream.Collectors.joining(","));
                 response.setHeader("X-DE-Data-Policy-Scope",versions.broad()+";"+scopes);
             }
         }
+        return versions;
     }
 
     /** A scoped response is published only after the same global generation is rechecked.
@@ -116,7 +121,16 @@ public class QueryPolicyGuard {
 
     @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void requireCurrentScoped(Snapshot snapshot, java.util.Collection<Long> datasetIds){
-        verifyCurrent(snapshot,datasetIds);
+        verifyCurrent(snapshot,datasetIds,false);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public DataPolicyRevision.Versions requireStreamCurrent(Snapshot snapshot,java.util.Collection<Long> datasetIds){
+        if(snapshot==null||snapshot.link()!=null||snapshot.permissionsOnly()||datasetIds==null||datasetIds.size()>256)
+            throw denied();
+        var versions=verifyCurrent(snapshot,datasetIds,true);
+        if(versions==null)throw denied();
+        return versions;
     }
 
     public DataPolicyRevision.Versions versions(Snapshot snapshot, java.util.Collection<Long> datasets){

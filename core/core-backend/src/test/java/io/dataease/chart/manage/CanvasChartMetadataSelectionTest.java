@@ -39,12 +39,13 @@ class CanvasChartMetadataSelectionTest {
         var removed = new CoreChartView();
         removed.setId(12L);
         removed.setTableId(99L);
-        when(core.findBySceneId(1L)).thenReturn(List.of(visible, removed));
+        when(core.findBySceneIdAndIdIn(1L,Set.of(11L))).thenReturn(List.of(visible, removed));
         var dto = new ChartViewDTO();
         dto.setId(11L);
         doReturn(List.of(dto)).when(manage).transChart(List.of(visible));
         assertEquals(List.of(dto), manage.listBySceneId(1L, "core", Set.of(11L)));
         verify(manage).transChart(List.of(visible));
+        verify(core,never()).findBySceneId(1L);
         verifyNoInteractions(fields);
     }
 }

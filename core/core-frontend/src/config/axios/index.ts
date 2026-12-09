@@ -18,6 +18,7 @@ const request = async (option: any): Promise<any> => {
     queryRequest,
     handleErrorLocally,
     onUploadProgress,
+    adapter,
     headers = {}
   } = option
   let requestData = data
@@ -37,6 +38,7 @@ const request = async (option: any): Promise<any> => {
     queryRequest,
     handleErrorLocally,
     onUploadProgress,
+    adapter,
     params,
     data: requestData,
     responseType: responseType,

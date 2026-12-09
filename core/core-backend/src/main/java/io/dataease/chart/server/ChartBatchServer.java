@@ -44,6 +44,10 @@ public class ChartBatchServer {
     private final boolean enabled;
     @Value("${dataease.query.batch.progressive-enabled:true}")
     private boolean progressiveEnabled = true;
+    @Value("${dataease.query.batch.stream-enabled:false}")
+    private boolean streamEnabled;
+    @jakarta.annotation.Resource
+    private com.fasterxml.jackson.databind.ObjectMapper json;
     private final long timeoutSeconds;
     private final ThreadPoolExecutor workers;
     private final Semaphore admission = new Semaphore(8);
@@ -104,6 +108,11 @@ public class ChartBatchServer {
     public BatchHandle start(@RequestBody List<Item> items, HttpServletRequest request) {
         requireBatchActor(request);
         var snapshot = policy.capture();
+        return startWithSnapshot(items,request,snapshot,initialWaitMillis(request.getParameter("waitMs")),"start");
+    }
+
+    private BatchHandle startWithSnapshot(List<Item> items,HttpServletRequest request,QueryPolicyGuard.Snapshot snapshot,
+                                          long waitMs,String phase) {
         if (!enabled || !progressiveEnabled) return new BatchHandle(false, null, List.of(), true);
         validate(items);
         if (!admission.tryAcquire()) {
@@ -140,11 +149,10 @@ public class ChartBatchServer {
             // Older clients still receive an immediate handle. New clients can hold
             // the first HTTP response briefly and receive the first completed charts
             // directly, avoiding a second authentication/HTTP round trip.
-            long waitMs = initialWaitMillis(request.getParameter("waitMs"));
             BatchHandle first;
             if (waitMs > 0) {
                 try {
-                    first = collect(batch, id, waitMs, "start");
+                    first = collect(batch, id, waitMs, phase);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal");
@@ -168,6 +176,91 @@ public class ChartBatchServer {
             if (!registered) {
                 try { cancelOutstanding(batch); }
                 finally { admission.release(); }
+            }
+        }
+    }
+
+    /** Synchronous servlet streaming keeps the original authenticated request context.
+     * Existing bounded admission, workers, deadline and cancellation still apply.
+     * No new worker pool and no fallback after a partially delivered stream. */
+    @PostMapping("/chartData/getData/batch/stream")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public void stream(@RequestBody List<Item> items,HttpServletRequest request,
+                       jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        requireBatchActor(request);
+        var snapshot=policy.capture();
+        if(!streamEnabled || !enabled || !progressiveEnabled) {
+            response.setStatus(200);
+            response.setContentType("application/x-ndjson");
+            response.getOutputStream().write("{\"available\":false,\"done\":true,\"items\":[]}\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return;
+        }
+        validate(items);
+        var ids=new HashMap<String,Long>();
+        items.forEach(item->ids.put(item.requestId(),item.chart().getTableId()));
+        String handle=null;
+        String streamId=UUID.randomUUID().toString();
+        int frame=0,delivered=0;
+        Long report=items.getFirst().chart().getSceneId();
+        String trace=items.getFirst().chart().getMonitorTraceId();
+        if(items.stream().anyMatch(item->!Objects.equals(items.getFirst().chart().getSceneId(),item.chart().getSceneId())
+                || !Objects.equals(items.getFirst().chart().getMonitorTraceId(),item.chart().getMonitorTraceId()))) {
+            report=null;trace=null;
+        }
+        var writer=json.writer().without(com.fasterxml.jackson.databind.SerializationFeature.INDENT_OUTPUT);
+        try {
+            long collectStarted=System.nanoTime();
+            var page=startWithSnapshot(items,request,snapshot,900,"stream");
+            handle=page.batchId();
+            response.setContentType("application/x-ndjson");
+            response.setCharacterEncoding("UTF-8");
+            response.setHeader("Cache-Control","no-store, no-transform");
+            response.setHeader("X-Accel-Buffering","no");
+            for(;;){
+                // Serialize only the completed cohort before the last live check.
+                byte[] data=writer.writeValueAsBytes(page.items());
+                if(data.length>16*1024*1024)throw new java.io.IOException("Chart stream frame too large");
+                var datasets=page.items().stream().filter(item->item.code()==0)
+                        .map(item->ids.get(item.requestId())).filter(Objects::nonNull).distinct().toList();
+                long verifyStarted=System.nanoTime();
+                var versions=policy.requireStreamCurrent(snapshot,datasets);
+                long verified=System.nanoTime();
+                String scope=datasets.isEmpty()?null:versions.broad()+";"+versions.datasets().entrySet().stream()
+                        .map(entry->entry.getKey()+":"+entry.getValue()).collect(java.util.stream.Collectors.joining(","));
+                var prefix=new LinkedHashMap<String,Object>();
+                prefix.put("available",page.available());prefix.put("done",page.done());
+                prefix.put("revision",Long.toString(versions.security()));
+                prefix.put("scope",scope);
+                byte[] header=writer.writeValueAsBytes(prefix);
+                var out=response.getOutputStream();
+                out.write(header,0,header.length-1);
+                out.write(",\"items\":".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.write(data);out.write('}');out.write('\n');out.flush();
+                delivered+=page.items().size();
+                frame++;
+                if(performanceMonitor!=null)performanceMonitor.batchDelivery(streamId,report,trace,items.size(),
+                        page.items().size(),Math.max(0,items.size()-delivered),frame,false,true,
+                        (verifyStarted-collectStarted)/1_000_000,(verified-verifyStarted)/1_000_000);
+                if(page.done())break;
+                collectStarted=System.nanoTime();
+                var batch=progressive.get(handle);
+                if(batch==null)throw denied();
+                synchronized(batch) {
+                    if(progressive.get(handle)!=batch)throw denied();
+                    page=collect(batch,handle,750,"stream");
+                    if(page.done())closeProgressive(handle,batch);
+                }
+            }
+        }catch(InterruptedException interrupted){
+            Thread.currentThread().interrupt();
+            if(!response.isCommitted())throw DEException.of(ErrorCategory.UPSTREAM,"i18n_error_internal");
+        }catch(RuntimeException failure){
+            if(!response.isCommitted())throw failure;
+            // End without a terminal frame. The client rejects any undelivered items.
+        }finally{
+            if(handle!=null){
+                var batch=progressive.get(handle);
+                if(batch!=null)synchronized(batch){closeProgressive(handle,batch);}
             }
         }
     }
@@ -230,14 +323,15 @@ public class ChartBatchServer {
         }
         // Never publish a completed item against a different session or revision.
         long collected = System.nanoTime();
-        policy.requireCurrentScoped(batch.snapshot, datasets);
+        // The stream verifies after serializing the frame, immediately before publication.
+        if(!"stream".equals(phase))policy.requireCurrentScoped(batch.snapshot, datasets);
         long verified = System.nanoTime();
         LogUtil.info("Chart batch delivery phase=" + phase + " items=" + output.size()
                 + " collect_ms=" + (collected-started)/1_000_000
                 + " verify_ms=" + (verified-collected)/1_000_000);
         batch.deliveryCount++;
-        if(performanceMonitor!=null)performanceMonitor.batchDelivery(id,batch.reportId,batch.trace,batch.totalItems,
-                output.size(),batch.jobs.size(),batch.deliveryCount,"poll".equals(phase),
+        if(performanceMonitor!=null && !"stream".equals(phase))performanceMonitor.batchDelivery(id,batch.reportId,batch.trace,batch.totalItems,
+                output.size(),batch.jobs.size(),batch.deliveryCount,"poll".equals(phase),false,
                 (collected-started)/1_000_000,(verified-collected)/1_000_000);
         batch.ready.clear();
         boolean done = batch.jobs.isEmpty();

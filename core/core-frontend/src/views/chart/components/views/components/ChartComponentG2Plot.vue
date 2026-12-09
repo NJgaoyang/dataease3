@@ -17,6 +17,7 @@ import {
 } from 'vue'
 import { getData } from '@/api/chart'
 import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
+import { chartRenderFrame } from '@/utils/chartRenderFrame'
 import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
@@ -564,6 +565,9 @@ const calcData = async (view, callback, autoRefresh = false) => {
         true
       )
         .then(async res => {
+          if (!request.isCurrent()) return
+          if (showPosition.value === 'preview' && !(await chartRenderFrame(request.isCurrent)))
+            return
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
             isError.value = true

@@ -44,6 +44,7 @@ type SearchResult = {
   pending: number
   dropped: number
   metadataPool?: { active: number; idle: number; total: number; waiting: number; maximum: number }
+  summary?: { samples: number; meanMs: number | null; maxMs: number | null }
 }
 const today = (): [Date, Date] => [dayjs().startOf('day').toDate(), dayjs().endOf('day').toDate()]
 const dates = ref<[Date, Date]>(today())
@@ -52,6 +53,8 @@ const kind = ref<
 >('REPORT')
 const keyword = ref('')
 const success = ref('')
+const queryPhase = ref('')
+const summary = ref<SearchResult['summary']>()
 const minMs = ref<number>()
 const page = ref(1)
 const size = ref(20)
@@ -102,6 +105,14 @@ const stageLabels: Record<string, string> = {
   countMerged: '合并 COUNT 次数',
   countOnly: '独立 COUNT 次数',
   countDeferred: '延后 COUNT 次数',
+  versionCacheHit: '跨请求版本缓存命中',
+  processAge: '进程启动后时间（上限 10 分钟）',
+  querySequence: '本进程查询序号',
+  earlyQuery: '启动初期查询标记',
+  longTasks: '主线程长任务数',
+  longTaskMs: '主线程长任务重叠时间',
+  longTaskMax: '最长任务重叠时间',
+  streamFrame: '流式交付帧序号',
   sqlCount: '实际 SQL 次数',
   poolActive: '使用中连接',
   poolIdle: '空闲连接',
@@ -222,6 +233,11 @@ const detailRows = computed(() => {
           'result'
         ]
   const notes: Record<string, string> = {
+    earlyQuery: '本进程前 20 次图表请求为启动初期采样，不等于数据库冷缓存',
+    longTaskMs: '浏览器主线程 50ms 以上任务与本图表时间重叠；不同图表可能重复覆盖',
+    longTaskMax: '不是单张图表独占 CPU 时间',
+    processAge: '超过 10 分钟记录上限，不代表准确进程运行时长',
+    streamFrame: '同一 HTTP 连接中的结果帧，不是新的 HTTP 请求',
     response: '包含后端处理及剩余响应耗时',
     server: '包含在发送至响应解析中',
     responseOther: '包含批次调度、网络、序列化和响应解析；不等于纯网络耗时',
@@ -268,7 +284,12 @@ const detailRows = computed(() => {
       'countDeferred',
       'sqlCount',
       'unionReuse',
-      'httpCount'
+      'httpCount',
+      'versionCacheHit',
+      'querySequence',
+      'earlyQuery',
+      'longTasks',
+      'streamFrame'
     ].includes(key)
       ? '次'
       : [
@@ -308,6 +329,7 @@ const search = async (reset = false) => {
         keyword: keyword.value.trim(),
         success: success.value === '' ? undefined : success.value === 'true',
         minMs: minMs.value,
+        queryPhase: kind.value === 'CHART_SERVER' ? queryPhase.value || undefined : undefined,
         trace: linked.value?.trace,
         reportId: linked.value?.reportId,
         userId: linked.value?.userId,
@@ -327,9 +349,11 @@ const search = async (reset = false) => {
     dropped.value = data.dropped
     pending.value = data.pending
     metadataPool.value = data.metadataPool
+    summary.value = data.summary
   } catch {
     if (current !== sequence || !scope()) return
     rows.value = []
+    summary.value = undefined
     total.value = 0
     error.value = '查询失败，请确认当前账号为系统管理员后重试。'
   } finally {
@@ -340,6 +364,7 @@ const reset = () => {
   dates.value = today()
   keyword.value = ''
   success.value = ''
+  queryPhase.value = ''
   minMs.value = undefined
   linked.value = undefined
   void search(true)
@@ -357,6 +382,7 @@ const showRelated = (row: MonitorRow, target: typeof kind.value = 'CHART_CLIENT'
   kind.value = target
   keyword.value = ''
   success.value = ''
+  queryPhase.value = ''
   minMs.value = undefined
   // Include events just before midnight as well as queries after canvas readiness.
   dates.value = [
@@ -429,6 +455,11 @@ onBeforeUnmount(() => {
         <el-option label="成功" value="true" />
         <el-option label="失败" value="false" />
       </el-select>
+      <el-select v-if="kind === 'CHART_SERVER'" v-model="queryPhase" style="width: 130px">
+        <el-option label="全部查询阶段" value="" />
+        <el-option label="启动初期" value="early" />
+        <el-option label="常规查询" value="normal" />
+      </el-select>
       <el-input-number
         v-model="minMs"
         :min="0"
@@ -456,6 +487,9 @@ onBeforeUnmount(() => {
     />
     <div class="table-info">
       <span>共 {{ total }} 条记录</span>
+      <span v-if="kind === 'CHART_SERVER' && summary?.samples">
+        筛选范围平均 {{ summary.meanMs?.toFixed(1) }} ms · 最大 {{ summary.maxMs }} ms
+      </span>
       <span v-if="pending || dropped">待写入 {{ pending }} · 本次启动丢弃 {{ dropped }}</span>
       <span v-if="metadataPool" :class="{ slow: metadataPool.waiting > 0 }">
         元数据库连接池（实时）：使用 {{ metadataPool.active }}/{{ metadataPool.maximum }} · 空闲
@@ -524,6 +558,15 @@ onBeforeUnmount(() => {
           >{{ stage(row, 'batchDelivered') ?? '—' }} /
           {{ stage(row, 'batchItems') ?? '—' }}</template
         >
+      </el-table-column>
+      <el-table-column v-if="kind === 'CHART_SERVER'" label="查询阶段" min-width="115">
+        <template #default="{ row }">{{
+          stage(row, 'earlyQuery') == null
+            ? '—'
+            : stage(row, 'earlyQuery') === 1
+            ? '启动初期'
+            : '常规'
+        }}</template>
       </el-table-column>
       <el-table-column v-if="kind === 'CHART_SERVER'" label="SQL 次数" min-width="90">
         <template #default="{ row }">{{ stage(row, 'sqlCount') ?? '—' }}</template>

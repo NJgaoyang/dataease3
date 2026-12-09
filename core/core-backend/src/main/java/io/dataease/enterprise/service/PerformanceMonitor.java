@@ -23,6 +23,8 @@ public class PerformanceMonitor implements ApplicationRunner {
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(PerformanceMonitor.class);
     private static final ThreadLocal<Context> CURRENT = new ThreadLocal<>();
     private static final int SQL_LIMIT = 8192;
+    private static final long BOOT_NANOS=System.nanoTime();
+    private static final AtomicLong CHART_SEQUENCE=new AtomicLong();
     private final JdbcTemplate jdbc;
     private final EnterpriseAccessService access;
     private final ArrayBlockingQueue<Event> queue = new ArrayBlockingQueue<>(1024);
@@ -44,6 +46,12 @@ public class PerformanceMonitor implements ApplicationRunner {
         Context prior = CURRENT.get();
         CURRENT.set(new Context(report, chart, validTrace(trace) ? trace : null,
                 validTrace(queryId) ? queryId : null,new LinkedHashMap<>()));
+        if(chart!=null){
+            long sequence=CHART_SEQUENCE.incrementAndGet();
+            counter("processAge",Math.min(600000,(System.nanoTime()-BOOT_NANOS)/1_000_000));
+            counter("querySequence",Math.min(600000,sequence));
+            counter("earlyQuery",sequence<=20?1:0);
+        }
         return () -> { if (prior == null) CURRENT.remove(); else CURRENT.set(prior); };
     }
     public static boolean validTrace(String trace) {
@@ -67,7 +75,8 @@ public class PerformanceMonitor implements ApplicationRunner {
             "dialect","metaLoad","metaWait","unionCompile","unionReuse",
             "canvasResponse","canvasDecode","canvasAdapt","canvasInstall","countMerged","sqlCount","poolActive","poolIdle","poolTotal","poolWaiting","poolMaximum",
             "httpCount","batchItems","batchDelivered","batchRemaining","collect","verify","poll",
-            "canvasAuth","canvasRead","canvasCharts","canvasDecorate","canvasRecheck","countOnly","countDeferred");
+            "canvasAuth","canvasRead","canvasCharts","canvasDecorate","canvasRecheck","countOnly","countDeferred",
+            "versionCacheHit","processAge","querySequence","earlyQuery","longTasks","longTaskMs","longTaskMax","streamFrame");
     public static boolean validStages(Map<String,Long> stages) {
         return stages!=null && stages.size()<=STAGES.size() && stages.entrySet().stream().allMatch(e->
                 e.getKey()!=null && STAGES.contains(e.getKey()) && e.getValue()!=null && e.getValue()>=0 && e.getValue()<=600000);
@@ -181,15 +190,21 @@ public class PerformanceMonitor implements ApplicationRunner {
 
     public void batchDelivery(String id,Long report,String trace,int items,int delivered,int remaining,
                               int httpCount,boolean poll,long collectMs,long verifyMs) {
+        batchDelivery(id,report,trace,items,delivered,remaining,httpCount,poll,false,collectMs,verifyMs);
+    }
+
+    public void batchDelivery(String id,Long report,String trace,int items,int delivered,int remaining,
+                              int httpCount,boolean poll,boolean stream,long collectMs,long verifyMs) {
         var actor=EnterpriseIdentityContext.verifiedActor();
         if(actor==null||!ready)return;
         try {
             offer(new Event(UUID.randomUUID().toString(),"BATCH",System.currentTimeMillis(),
                     actor.userId(),actor.organizationId(),report,null,null,validTrace(trace)?trace:null,
                     null,false,collectMs+verifyMs,null,null,null,null,true,id.replace("-",""),
-                    timingJson(Map.of("httpCount",(long)httpCount,"batchItems",(long)items,
+                    timingJson(Map.of("httpCount",stream?1L:(long)httpCount,"batchItems",(long)items,
                             "batchDelivered",(long)delivered,"batchRemaining",(long)remaining,
-                            "poll",poll?1L:0L,"collect",collectMs,"verify",verifyMs))));
+                            "poll",poll?1L:0L,"collect",collectMs,"verify",verifyMs,
+                            "streamFrame",stream?(long)httpCount:0L))));
         }catch(RuntimeException failure){dropped.incrementAndGet();}
     }
 
@@ -251,7 +266,11 @@ public class PerformanceMonitor implements ApplicationRunner {
 
     public record Search(String kind, Long from, Long to, String keyword, Boolean success,
                          Long minMs, String trace, Long reportId, Long userId, Long orgId,
-                         Integer page, Integer size, String queryId) {
+                         Integer page, Integer size, String queryId,String queryPhase) {
+        public Search(String kind,Long from,Long to,String keyword,Boolean success,Long minMs,
+                      String trace,Long reportId,Long userId,Long orgId,Integer page,Integer size,String queryId) {
+            this(kind,from,to,keyword,success,minMs,trace,reportId,userId,orgId,page,size,queryId,null);
+        }
         public Search(String kind,Long from,Long to,String keyword,Boolean success,Long minMs,
                       String trace,Long reportId,Long userId,Long orgId,Integer page,Integer size) {
             this(kind,from,to,keyword,success,minMs,trace,reportId,userId,orgId,page,size,null);
@@ -262,7 +281,8 @@ public class PerformanceMonitor implements ApplicationRunner {
                       String sourceId,String sourceName,String trace,String sql,boolean truncated,
                       long elapsedMs,Long poolMs,Long executeMs,Long readMs,Long rows,boolean success,String queryId,String timingJson) {}
     public record PoolSnapshot(int active,int idle,int total,int waiting,int maximum) {}
-    public record Result(List<Row> records,long total,boolean available,long dropped,int pending,PoolSnapshot metadataPool) {}
+    public record Summary(long samples,Double meanMs,Long maxMs) {}
+    public record Result(List<Row> records,long total,boolean available,long dropped,int pending,PoolSnapshot metadataPool,Summary summary) {}
 
     private PoolSnapshot poolSnapshot() {
         try {
@@ -281,7 +301,7 @@ public class PerformanceMonitor implements ApplicationRunner {
     public Result search(Search q) {
         access.requireSystemAdmin();
         if (q==null) throw invalid();
-        if (!ready) return new Result(List.of(),0,false,dropped.get(),queue.size(),poolSnapshot());
+        if (!ready) return new Result(List.of(),0,false,dropped.get(),queue.size(),poolSnapshot(),null);
         long now = System.currentTimeMillis();
         var day = LocalDate.now(ZoneId.systemDefault());
         long from = q.from() == null ? day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() : q.from();
@@ -319,7 +339,22 @@ public class PerformanceMonitor implements ApplicationRunner {
             where.append(" AND (r.name LIKE ? ESCAPE '!' OR d.name LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!' OR e.sql_text LIKE ? ESCAPE '!' OR CAST(e.report_id AS CHAR) LIKE ? ESCAPE '!')");
             args.addAll(Collections.nCopies(5,like));
         }
-        Long total=jdbc.queryForObject("SELECT COUNT(*) "+where,Long.class,args.toArray());
+        if(q.queryPhase()!=null&&!q.queryPhase().isBlank()){
+            if(!"CHART_SERVER".equals(q.kind())||!Set.of("early","normal").contains(q.queryPhase()))throw invalid();
+            where.append(" AND (e.timing_json LIKE ? OR e.timing_json LIKE ?)");
+            String marker="early".equals(q.queryPhase())?"%\"earlyQuery\":1":"%\"earlyQuery\":0";
+            args.add(marker+",%");args.add(marker+"}");
+        }
+        Summary summary=null;
+        long total;
+        if("CHART_SERVER".equals(q.kind())){
+            summary=jdbc.queryForObject("SELECT COUNT(*),AVG(e.elapsed_ms),MAX(e.elapsed_ms) "+where,
+                    (rs,i)->new Summary(rs.getLong(1),rs.getObject(2,Double.class),rs.getObject(3,Long.class)),args.toArray());
+            total=summary==null?0:summary.samples();
+        }else{
+            Long count=jdbc.queryForObject("SELECT COUNT(*) "+where,Long.class,args.toArray());
+            total=count==null?0:count;
+        }
         args.add(size);args.add((page-1)*size);
         List<Row> rows=jdbc.query("""
             SELECT e.*,r.name AS report_name,d.name AS source_name,u.name AS user_name,o.name AS org_name
@@ -333,7 +368,7 @@ public class PerformanceMonitor implements ApplicationRunner {
                 rs.getObject("read_ms",Long.class),rs.getObject("row_count",Long.class),rs.getBoolean("success"),
                 rs.getString("query_id"),rs.getString("timing_json")
             ),args.toArray());
-        return new Result(rows,total==null?0:total,true,dropped.get(),queue.size(),poolSnapshot());
+        return new Result(rows,total,true,dropped.get(),queue.size(),poolSnapshot(),summary);
     }
     private static DEException invalid() {
         return DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
