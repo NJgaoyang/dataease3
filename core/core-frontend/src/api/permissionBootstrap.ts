@@ -73,3 +73,18 @@ export const preparePermissionBootstrap = async (
   if (!(await hydrate(hasBootstrapProfile(bootstrap.user) ? bootstrap.user : undefined))) return
   return bootstrap
 }
+
+// An authenticated bootstrap may deliberately handle HTTP errors locally.
+// Only an explicit authentication rejection of the still-current cold session
+// may discard its cached credentials. A timeout or a forbidden resource must not.
+export const recoverColdPermissionSession = (
+  error: unknown,
+  isCurrent: () => boolean,
+  clear: () => void
+): boolean => {
+  if (!error || typeof error !== 'object' || !isCurrent()) return false
+  const failure = error as { httpStatus?: number; category?: string }
+  if (failure.httpStatus !== 401 && failure.category !== 'UNAUTHENTICATED') return false
+  clear()
+  return true
+}

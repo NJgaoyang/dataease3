@@ -16,9 +16,11 @@ import { useEmbedded } from '@/store/modules/embedded'
 import { useLoading } from '@/hooks/web/useLoading'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
+import { presentError } from '@/config/axios/errorPresenter'
 import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import {
   preparePermissionBootstrap,
+  recoverColdPermissionSession,
   readPermissionBootstrap,
   readPermissionRevision,
   type PermissionBootstrap
@@ -249,19 +251,39 @@ router.beforeEach(async (to, from, next) => {
   if ((wsCache.get('user.token') || isDesktop) && !to.path.startsWith('/de-link/')) {
     let initialBootstrap: PermissionBootstrap | undefined
     if (!userStore.getUid) {
-      if (!isDesktop && to.path !== '/login') {
-        initialBootstrap = await preparePermissionBootstrap(captureAuthScope(), user =>
-          userStore.setUser(user)
-        )
-        if (!initialBootstrap) {
+      const isCurrent = captureAuthScope()
+      try {
+        if (!isDesktop && to.path !== '/login') {
+          initialBootstrap = await preparePermissionBootstrap(isCurrent, user =>
+            userStore.setUser(user)
+          )
+          if (!initialBootstrap) {
+            done()
+            loadDone()
+            next(false)
+            return
+          }
+        } else if (!(await userStore.setUser())) {
           done()
           loadDone()
           next(false)
           return
         }
-      } else if (!(await userStore.setUser())) {
+      } catch (error) {
         done()
         loadDone()
+        if (!isCurrent()) {
+          next(false)
+          return
+        }
+        if (
+          !from.matched.length &&
+          recoverColdPermissionSession(error, isCurrent, () => userStore.clear())
+        ) {
+          next({ path: '/login', query: { redirect: to.fullPath }, replace: true })
+          return
+        }
+        presentError(error)
         next(false)
         return
       }

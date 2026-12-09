@@ -5,6 +5,7 @@ import { usePageLoading } from '@/hooks/web/usePageLoading'
 import { useCache } from '@/hooks/web/useCache'
 import {
   preparePermissionBootstrap,
+  recoverColdPermissionSession,
   readPermissionBootstrap,
   readPermissionRevision,
   type PermissionBootstrap
@@ -17,6 +18,7 @@ import { useAppStoreWithOut } from '@/store/modules/app'
 import { useLoading } from '@/hooks/web/useLoading'
 import { h } from 'vue'
 import { captureAuthScope } from '@/utils/authSessionScope'
+import { presentError } from '@/config/axios/errorPresenter'
 import { isMiniProgramView } from '@/utils/miniProgramNavigation'
 
 const permissionStore = usePermissionStoreWithOut()
@@ -159,7 +161,7 @@ const invalidatePermissionInitialization = () => {
 
 window.addEventListener('de-permission-invalidated', invalidatePermissionInitialization)
 
-router.beforeEach(async (to, _, next) => {
+router.beforeEach(async (to, from, next) => {
   if (to.path.startsWith('/de-link/')) {
     open()
   }
@@ -186,19 +188,39 @@ router.beforeEach(async (to, _, next) => {
     linkStore.setLinkToken('')
     let initialBootstrap: PermissionBootstrap | undefined
     if (!userStore.getUid) {
-      if (!['/login', '/index', '/panel/mobile'].includes(to.path)) {
-        initialBootstrap = await preparePermissionBootstrap(captureAuthScope(), user =>
-          userStore.setUser(user)
-        )
-        if (!initialBootstrap) {
+      const isCurrent = captureAuthScope()
+      try {
+        if (!['/login', '/index', '/panel/mobile'].includes(to.path)) {
+          initialBootstrap = await preparePermissionBootstrap(isCurrent, user =>
+            userStore.setUser(user)
+          )
+          if (!initialBootstrap) {
+            done()
+            loadDone()
+            next(false)
+            return
+          }
+        } else if (!(await userStore.setUser())) {
           done()
           loadDone()
           next(false)
           return
         }
-      } else if (!(await userStore.setUser())) {
+      } catch (error) {
         done()
         loadDone()
+        if (!isCurrent()) {
+          next(false)
+          return
+        }
+        if (
+          !from.matched.length &&
+          recoverColdPermissionSession(error, isCurrent, () => userStore.clear())
+        ) {
+          next(isMiniProgramView() ? '/session-expired' : { path: '/login', replace: true })
+          return
+        }
+        presentError(error)
         next(false)
         return
       }

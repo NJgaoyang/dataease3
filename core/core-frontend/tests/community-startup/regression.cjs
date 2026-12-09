@@ -130,3 +130,20 @@ test('legacy threshold forms have no deleted report API or disabled remote notif
     }).errors, [])
   }
 })
+
+
+test('cold permission recovery clears only the current explicitly rejected login', () => {
+  const { recoverColdPermissionSession } = load('src/api/permissionBootstrap.ts', {
+    '@/config/axios/policyService': {}
+  })
+  let clears = 0
+  const clear = () => clears++
+  for (const error of [new Error('timeout'), { httpStatus: 403, category: 'FORBIDDEN' }, { httpStatus: 503 }, undefined]) {
+    assert.equal(recoverColdPermissionSession(error, () => true, clear), false)
+  }
+  assert.equal(recoverColdPermissionSession({ httpStatus: 401 }, () => false, clear), false)
+  assert.equal(clears, 0)
+  assert.equal(recoverColdPermissionSession({ httpStatus: 401 }, () => true, clear), true)
+  assert.equal(recoverColdPermissionSession({ category: 'UNAUTHENTICATED' }, () => true, clear), true)
+  assert.equal(clears, 2)
+})
