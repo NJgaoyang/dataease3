@@ -26,7 +26,8 @@ const setup = () => {
   vm.runInNewContext(compile('src/utils/preserveEditorDraft.ts'), context)
   const start = async () => {
     const result = context.exports.preserveEditorDraft()
-    while (!finish) await Promise.resolve()
+    for (let i = 0; i < 20 && !finish; i++) await Promise.resolve()
+    assert.equal(typeof finish, 'function')
     return { result, finish }
   }
   return { start, storage, auth: auth.exports }

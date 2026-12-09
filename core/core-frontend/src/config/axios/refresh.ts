@@ -3,6 +3,7 @@ import { refreshApi } from '@/api/login'
 import { onPolicyTokenRotated } from './policyRuntime'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useRequestStoreWithOut } from '@/store/modules/request'
+import { captureAuthScope } from '@/utils/authSessionScope'
 
 import { isLink } from '@/utils/utils'
 const { wsCache } = useCache()
@@ -35,8 +36,11 @@ const rejectCachedRequests = (error: unknown) => {
 }
 
 // The request queue belongs to this tab. A shared storage lock cannot release another tab's queue.
-let activeRefresh: { token: string; uid: unknown; oid: unknown } | undefined
+let activeRefresh:
+  | { token: string; uid: unknown; oid: unknown; isCurrent: () => boolean }
+  | undefined
 const isRefreshOwner = (flight: NonNullable<typeof activeRefresh>) =>
+  flight.isCurrent() &&
   wsCache.get('user.token') === flight.token &&
   wsCache.get('user.uid') === flight.uid &&
   wsCache.get('user.oid') === flight.oid
@@ -99,7 +103,8 @@ export const configHandler = config => {
         const flight = {
           token: wsCache.get('user.token'),
           uid: wsCache.get('user.uid'),
-          oid: wsCache.get('user.oid')
+          oid: wsCache.get('user.oid'),
+          isCurrent: captureAuthScope()
         }
         activeRefresh = flight
         refreshApi(Date.now())
@@ -110,7 +115,13 @@ export const configHandler = config => {
               rejectCachedRequests(obsoleteSession())
               return
             }
-            if (res?.data?.token) {
+            const expiresAt = Number(res?.data?.exp)
+            if (
+              typeof res?.data?.token === 'string' &&
+              res.data.token.trim() &&
+              Number.isFinite(expiresAt) &&
+              expiresAt > Date.now()
+            ) {
               userStore.setToken(res.data.token, true)
               onPolicyTokenRotated(flight.token, res.data.token)
               userStore.setExp(res.data.exp)
@@ -118,7 +129,7 @@ export const configHandler = config => {
               config.headers['X-DE-TOKEN'] = res.data.token
               delayExecute(res.data.token)
             } else {
-              rejectCachedRequests(new Error('Refresh response is missing a token'))
+              rejectCachedRequests(new Error('Refresh response has invalid credentials or expiry'))
             }
           })
           .catch(error => {

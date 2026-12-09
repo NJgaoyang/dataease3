@@ -118,6 +118,9 @@ public class QueryResultReuse {
             var result = load.get();
             JdbcQueryCancellation.requireNotCancelled();
             byte[] bytes = encode(result);
+            // Serialization can take time for large results. Do not publish a
+            // canceled leader's completed payload to waiting callers or cache.
+            JdbcQueryCancellation.requireNotCancelled();
             if (bytes != null && ttlNanos > 0) synchronized (lock) {
                 expire(System.nanoTime());
                 Cached old = cache.put(key, new Cached(System.nanoTime(), bytes));
