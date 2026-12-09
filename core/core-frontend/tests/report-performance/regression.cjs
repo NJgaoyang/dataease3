@@ -5,13 +5,19 @@ const ts = require('typescript')
 const { test } = require('node:test')
 const { webcrypto } = require('node:crypto')
 
-const setup = () => {
+const setup = (browser = false) => {
   const requests = []
   let generation = 1
   let token = 'session'
   let link = false
   let clock = 0
+  const timers = new Map()
+  let timerId = 0
+  const frames = []
   const context = {
+    setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, at: clock + delay }); return id },
+    clearTimeout: id => timers.delete(id),
+    ...(browser ? { window: {}, requestAnimationFrame: fn => frames.push(fn) } : {}),
     exports: {},
     crypto: webcrypto,
     performance: { now: () => clock },
@@ -30,6 +36,12 @@ const setup = () => {
   }).outputText, context)
   return { ...context.exports, requests,
     advance: value => { clock += value }, invalidate: () => { generation++ },
+    frame: () => frames.splice(0).forEach(fn => fn()),
+    flushTimers: async () => {
+      for (const [id, task] of [...timers]) {
+        if (task.at <= clock && timers.delete(id)) await task.fn()
+      }
+    },
     guest: () => { link = true }, logout: () => { token = null }
   }
 }
@@ -68,4 +80,90 @@ test('reopening a report replaces its trace; stale sessions and share visitors n
   assert.equal(m.beginReportPerformance('2'), undefined)
   m.logout()
   assert.equal(m.beginReportPerformance('3'), undefined)
+})
+
+test('chart stages and first screen use real completion times, not collection delay', async () => {
+  const m = setup(true)
+  const completeReport = m.beginReportPerformance('100')
+  m.advance(10)
+  const id = m.beginChartPerformance('100', '200', 5, true)
+  m.advance(5)
+  m.chartRequestStarted(id)
+  m.advance(20)
+  m.chartRequestDispatched(id)
+  m.advance(80)
+  const backendId = 'ab'.repeat(16)
+  m.chartResponseReceived(id, backendId, true, 55)
+  m.advance(8)
+  m.chartResponseDecoded(id)
+  m.advance(30)
+  m.finishChartPerformance(id, () => true)
+  completeReport(true)
+  m.advance(16)
+  m.frame()
+  m.advance(16)
+  m.frame()
+  m.advance(350)
+  await m.flushTimers()
+  m.advance(500)
+  await m.flushTimers()
+  await settle()
+  const events = m.requests.flatMap(r => r.url.endsWith('/client') ? r.data : [])
+  const chart = events.find(e => e.kind === 'CHART_CLIENT')
+  const first = events.find(e => e.kind === 'FIRST_PAINT')
+  assert.equal(chart.queryId, backendId)
+  assert.equal(chart.elapsedMs, 148)
+  for (const [key, value] of Object.entries({ viewport: 5, prepare: 5, queue: 20, response: 80, server: 55, responseOther: 25, decode: 8, render: 30, paint: 32 }))
+    assert.equal(chart.stages[key], value, key)
+  assert.equal(first.elapsedMs, 185)
+  assert.equal(first.stages.charts, 1)
+  assert.equal(first.success, true)
+})
+
+test('stale or cancelled chart measurements cannot be published', async () => {
+  const m = setup(true)
+  m.beginReportPerformance('100')
+  const first = m.beginChartPerformance('100', '200', 0, true)
+  m.cancelChartPerformance(first)
+  m.finishChartPerformance(first, () => true)
+  const second = m.beginChartPerformance('100', '200', 0, true)
+  m.finishChartPerformance(second, () => true)
+  m.invalidate()
+  m.frame()
+  m.frame()
+  m.advance(2000)
+  await m.flushTimers()
+  assert.equal(m.requests.length, 0)
+})
+
+test('native prepared query skips duplicate full clone but encoded axes are detached', () => {
+  const context = { exports: {} }
+  const code = ts.transpileModule(fs.readFileSync('src/utils/chartRequestSnapshot.ts', 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }
+  }).outputText
+  vm.runInNewContext(code, context)
+  const { markChartRequestSnapshot, rendererChartRequest, copyChartQueryAxes } = context.exports
+  const config = { xAxis: [{ originName: 'raw', sort: 'asc' }], customAttr: { a: 1 } }
+  assert.notEqual(rendererChartRequest(config), config)
+  const snapshot = markChartRequestSnapshot(structuredClone(config))
+  assert.equal(rendererChartRequest(snapshot), snapshot)
+  const payload = { ...snapshot }
+  copyChartQueryAxes(payload, ['xAxis'])
+  payload.xAxis[0].originName = 'encoded'
+  payload.xAxis[0].sort = 'desc'
+  assert.equal(snapshot.xAxis[0].originName, 'raw')
+  assert.equal(snapshot.xAxis[0].sort, 'asc')
+})
+
+test('performance monitoring page compiles as a Vue single-file component', () => {
+  const { parse, compileScript, compileTemplate } = require('@vue/compiler-sfc')
+  const filename = 'src/views/pages/performance/index.vue'
+  const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id: filename })
+  const template = compileTemplate({
+    source: descriptor.template.content, filename, id: filename,
+    compilerOptions: { bindingMetadata: script.bindings, expressionPlugins: ['typescript'] }
+  })
+  assert.deepEqual(template.errors, [])
 })

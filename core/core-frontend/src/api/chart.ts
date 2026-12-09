@@ -10,7 +10,15 @@ import {
 } from '@/utils/chartProgressiveTransport'
 import { policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { chartClock, recordChartTiming } from '@/utils/chartPerformance'
-import { reportTrace } from '@/utils/reportPerformance'
+import { copyChartQueryAxes } from '@/utils/chartRequestSnapshot'
+import {
+  reportTrace,
+  chartRequestStarted,
+  chartRequestDispatched,
+  chartResponseReceived,
+  chartResponseDecoded,
+  chartMonitorTrace
+} from '@/utils/reportPerformance'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { useCache } from '@/hooks/web/useCache'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -149,13 +157,12 @@ export const getData = async (
   delete query.data
   // Native renderers pass a private JSON snapshot; other callers retain defensive copying.
   const copyData = prepared ? query : cloneDeep(query)
+  const monitorId = copyData.monitorQueryId
+  chartRequestStarted(monitorId)
   delete copyData.monitorTraceId
-  const trace = reportTrace(copyData.sceneId)
+  delete copyData.monitorServerMs
+  const trace = chartMonitorTrace(monitorId) || reportTrace(copyData.sceneId)
   if (trace && !isLink()) copyData.monitorTraceId = trace
-  // K线图查询时先按横轴降序取最新数据，渲染阶段再恢复升序
-  if (copyData.type === 'stock-line' && copyData.xAxis?.length) {
-    copyData.xAxis[0].sort = 'desc'
-  }
   const fields = [
     'xAxis',
     'xAxisExt',
@@ -167,11 +174,17 @@ export const getData = async (
     'extTooltip',
     'extColor'
   ]
+  if (prepared) copyChartQueryAxes(copyData, fields)
+  // K线图查询时先按横轴降序取最新数据，渲染阶段再恢复升序
+  if (copyData.type === 'stock-line' && copyData.xAxis?.length) {
+    copyData.xAxis[0].sort = 'desc'
+  }
   const dataFields = ['fields', 'sourceFields']
   originNameHandleWithArr(copyData, fields)
   let chartError: DataEaseError | undefined
-  const execute = () =>
-    request
+  const execute = () => {
+    chartRequestDispatched(monitorId)
+    return request
       .post({
         url: '/chartData/getData',
         data: copyData,
@@ -202,7 +215,18 @@ export const getData = async (
         // 复用图表已有的非零业务码展示分支，兼容非 2xx 错误响应
         return { code: chartError.code, msg: chartError.message }
       })
+  }
   const decode = res => {
+    chartResponseReceived(
+      monitorId,
+      res?.data?.monitorQueryId,
+      res?.code === 0,
+      res?.data?.monitorServerMs
+    )
+    if (res?.data && typeof res.data === 'object') {
+      delete res.data.monitorQueryId
+      delete res.data.monitorServerMs
+    }
     if (res.code === 0) {
       originNameHandleBackWithArr(res?.data, fields)
       // 动态计算字段在数据中，也需要转码
@@ -219,9 +243,14 @@ export const getData = async (
       return res
     }
   }
+  const decoded = res => {
+    const value = decode(res)
+    chartResponseDecoded(monitorId)
+    return value
+  }
   const started = chartClock()
   try {
-    if (!schedule || !queryRequest) return decode(await execute())
+    if (!schedule || !queryRequest) return decoded(await execute())
     const { wsCache } = useCache()
     const embedded = useEmbedded()
     // Special access modes retain the existing direct request path.
@@ -232,7 +261,7 @@ export const getData = async (
       !wsCache.get('user.proxyInfo')?.proxy &&
       !!wsCache.get('user.token') &&
       !wsCache.get('app.desktop')
-    if (!localSession()) return decode(await execute())
+    if (!localSession()) return decoded(await execute())
     const sameSession = captureAuthScope()
     const route = window.location.hash
     const current = () =>
@@ -257,10 +286,15 @@ export const getData = async (
       !copyData.isExcelExport &&
       String(copyData.dataFrom).toLowerCase() !== 'template'
     const response = batchable
-      ? await chartBatcher.run(copyData, queryRequest, route, current, sameSession, single)
+      ? await chartBatcher.run(copyData, queryRequest, route, current, sameSession, single, () =>
+          chartRequestDispatched(monitorId)
+        )
       : await single()
     if (!current()) throw new CanceledError('Obsolete chart response')
-    return decode(response)
+    return decoded(response)
+  } catch (error) {
+    chartResponseReceived(monitorId, undefined, false)
+    throw error
   } finally {
     recordChartTiming('request-to-decoded-response', copyData.id, started)
     queryRequest?.finish()

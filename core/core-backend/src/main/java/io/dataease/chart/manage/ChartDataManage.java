@@ -530,6 +530,12 @@ public class ChartDataManage {
         ChartCalcDataResult calcResult = chartHandler.calcChartResult(view, formatResult, filterResult, sqlMap, sqlMeta, provider);
         long queryFinished = System.nanoTime();
         ChartViewDTO result = chartHandler.buildChart(view, calcResult, formatResult, filterResult);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("metadata",metadataFinished-metadataStarted);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("policy",policyFinished-metadataFinished);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("filter",compileStarted-policyFinished);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("compile",compileFinished-compileStarted);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("provider",queryFinished-compileFinished);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("result",System.nanoTime()-queryFinished);
         logger.info("Chart calculation id={} metadata_ms={} policy_ms={} filter_ms={} compile_ms={} execute_ms={} result_ms={}",
                 view.getId(), (metadataFinished-metadataStarted)/1_000_000,
                 (policyFinished-metadataFinished)/1_000_000,(compileStarted-policyFinished)/1_000_000,

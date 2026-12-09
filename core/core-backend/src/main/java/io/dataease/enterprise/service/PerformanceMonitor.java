@@ -34,11 +34,15 @@ public class PerformanceMonitor implements ApplicationRunner {
         this.jdbc = jdbc; this.access = access;
     }
 
-    public record Context(Long report, Long chart, String trace) {}
+    public record Context(Long report, Long chart, String trace, String queryId, Map<String,Long> stages) {}
     public interface Scope extends AutoCloseable { @Override void close(); }
     public static Scope open(Long report, Long chart, String trace) {
+        return open(report,chart,trace,null);
+    }
+    public static Scope open(Long report, Long chart, String trace, String queryId) {
         Context prior = CURRENT.get();
-        CURRENT.set(new Context(report, chart, validTrace(trace) ? trace : null));
+        CURRENT.set(new Context(report, chart, validTrace(trace) ? trace : null,
+                validTrace(queryId) ? queryId : null,new LinkedHashMap<>()));
         return () -> { if (prior == null) CURRENT.remove(); else CURRENT.set(prior); };
     }
     public static boolean validTrace(String trace) {
@@ -47,9 +51,52 @@ public class PerformanceMonitor implements ApplicationRunner {
 
     record Event(String id, String kind, long at, Long uid, Long oid, Long report,
                  Long chart, Long source, String trace, String sql, boolean truncated,
-                 long elapsed, Long pool, Long execute, Long read, Long rows, boolean success) {}
+                 long elapsed, Long pool, Long execute, Long read, Long rows, boolean success,
+                 String queryId, String timingJson) {
+        Event(String id,String kind,long at,Long uid,Long oid,Long report,Long chart,Long source,
+              String trace,String sql,boolean truncated,long elapsed,Long pool,Long execute,Long read,Long rows,boolean success) {
+            this(id,kind,at,uid,oid,report,chart,source,trace,sql,truncated,elapsed,pool,execute,read,rows,success,null,null);
+        }
+    }
+
+    private static final Set<String> STAGES = Set.of("auth","calculate","encode","recheck","metadata",
+            "policy","filter","compile","provider","result","viewport","prepare","queue","response",
+            "decode","render","paint","charts","failed","pending","server","responseOther");
+    public static boolean validStages(Map<String,Long> stages) {
+        return stages!=null && stages.size()<=STAGES.size() && stages.entrySet().stream().allMatch(e->
+                e.getKey()!=null && STAGES.contains(e.getKey()) && e.getValue()!=null && e.getValue()>=0 && e.getValue()<=600000);
+    }
+    private static String timingJson(Map<String,Long> stages) {
+        var json=new StringJoiner(",","{","}");
+        stages.forEach((key,value)->json.add("\""+key+"\":"+value));
+        return json.toString();
+    }
+    public static void stage(String name,long nanos) {
+        var scope=CURRENT.get();
+        if(scope!=null && STAGES.contains(name)) scope.stages().put(name,Math.max(0,nanos/1_000_000));
+    }
+    public void chartServer(long elapsed,boolean success) {
+        var scope=CURRENT.get();
+        if(scope==null || scope.chart()==null || scope.report()==null || !ready) return;
+        try {
+            var actor=EnterpriseIdentityContext.verifiedActor();
+            if(actor==null)return;
+            offer(new Event(UUID.randomUUID().toString(),"CHART_SERVER",System.currentTimeMillis(),
+                    actor.userId(),actor.organizationId(),scope.report(),scope.chart(),null,scope.trace(),
+                    null,false,elapsed,null,null,null,null,success,scope.queryId(),timingJson(scope.stages())));
+        }catch(RuntimeException ignored){dropped.incrementAndGet();}
+    }
+    public record ClientEvent(String kind,Long reportId,Long chartId,String trace,String queryId,
+                              long elapsedMs,boolean success,Map<String,Long> stages) {}
+    public void client(ClientEvent event) {
+        var actor=EnterpriseIdentityContext.requireVerifiedActor();
+        offer(new Event(UUID.randomUUID().toString(),event.kind(),System.currentTimeMillis(),
+                actor.userId(),actor.organizationId(),event.reportId(),event.chartId(),null,event.trace(),
+                null,false,event.elapsedMs(),null,null,null,null,event.success(),event.queryId(),timingJson(event.stages())));
+    }
 
     @Override public void run(ApplicationArguments args) {
+        ready = false;
         try {
             jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS core_performance_event (
@@ -57,16 +104,33 @@ public class PerformanceMonitor implements ApplicationRunner {
                   created_at BIGINT NOT NULL, user_id BIGINT NOT NULL, org_id BIGINT NOT NULL,
                   report_id BIGINT NULL, chart_id BIGINT NULL, source_id BIGINT NULL,
                   trace_id VARCHAR(32) NULL, sql_text TEXT NULL, truncated BOOLEAN NOT NULL,
+                  query_id VARCHAR(32) NULL, timing_json TEXT NULL,
                   elapsed_ms BIGINT NOT NULL, pool_ms BIGINT NULL, execute_ms BIGINT NULL,
                   read_ms BIGINT NULL, row_count BIGINT NULL, success BOOLEAN NOT NULL,
                   INDEX idx_perf_time (kind,created_at), INDEX idx_perf_report (report_id,created_at),
                   INDEX idx_perf_trace (trace_id,report_id,user_id,org_id), INDEX idx_perf_expiry (created_at)
                 )
                 """);
+            // Upgrade existing standalone installations without altering old records.
+            ensureColumn("query_id","VARCHAR(32) NULL");
+            ensureColumn("timing_json","TEXT NULL");
             ready = true;
         } catch (RuntimeException failure) {
             LOG.warn("Performance monitoring unavailable: {}", failure.getClass().getSimpleName());
         }
+    }
+
+    private void ensureColumn(String name,String definition) {
+        Boolean exists=jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection -> {
+            try(var statement=connection.createStatement();
+                var result=statement.executeQuery("SELECT * FROM core_performance_event WHERE 1=0")) {
+                var metadata=result.getMetaData();
+                for(int i=1;i<=metadata.getColumnCount();i++)
+                    if(name.equalsIgnoreCase(metadata.getColumnName(i)))return true;
+                return false;
+            }
+        });
+        if(!Boolean.TRUE.equals(exists))jdbc.execute("ALTER TABLE core_performance_event ADD COLUMN "+name+" "+definition);
     }
 
     private void offer(Event event) {
@@ -94,7 +158,7 @@ public class PerformanceMonitor implements ApplicationRunner {
                     actor.userId(),actor.organizationId(),scope == null ? null : scope.report(),
                     scope == null ? null : scope.chart(),source,scope == null ? null : scope.trace(),
                     truncated ? sql.substring(0,SQL_LIMIT) : sql,truncated,
-                    Math.max(0,duration),pool,execute,read,rows,success));
+                    Math.max(0,duration),pool,execute,read,rows,success,scope==null?null:scope.queryId(),null));
         } catch (RuntimeException ignored) {
             dropped.incrementAndGet();
         }
@@ -109,13 +173,13 @@ public class PerformanceMonitor implements ApplicationRunner {
             if (!batch.isEmpty()) {
                 List<Object[]> values = batch.stream().map(e -> new Object[]{
                     e.id(),e.kind(),e.at(),e.uid(),e.oid(),e.report(),e.chart(),e.source(),e.trace(),
-                    e.sql(),e.truncated(),e.elapsed(),e.pool(),e.execute(),e.read(),e.rows(),e.success()
+                    e.sql(),e.truncated(),e.elapsed(),e.pool(),e.execute(),e.read(),e.rows(),e.success(),e.queryId(),e.timingJson()
                 }).toList();
                 jdbc.batchUpdate("""
                     INSERT INTO core_performance_event
                     (id,kind,created_at,user_id,org_id,report_id,chart_id,source_id,trace_id,sql_text,
-                     truncated,elapsed_ms,pool_ms,execute_ms,read_ms,row_count,success)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     truncated,elapsed_ms,pool_ms,execute_ms,read_ms,row_count,success,query_id,timing_json)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """, values);
             }
         } catch (RuntimeException failure) {
@@ -136,11 +200,16 @@ public class PerformanceMonitor implements ApplicationRunner {
 
     public record Search(String kind, Long from, Long to, String keyword, Boolean success,
                          Long minMs, String trace, Long reportId, Long userId, Long orgId,
-                         Integer page, Integer size) {}
+                         Integer page, Integer size, String queryId) {
+        public Search(String kind,Long from,Long to,String keyword,Boolean success,Long minMs,
+                      String trace,Long reportId,Long userId,Long orgId,Integer page,Integer size) {
+            this(kind,from,to,keyword,success,minMs,trace,reportId,userId,orgId,page,size,null);
+        }
+    }
     public record Row(String id,String kind,long createdAt,String userId,String userName,
                       String orgId,String orgName,String reportId,String reportName,String chartId,
                       String sourceId,String sourceName,String trace,String sql,boolean truncated,
-                      long elapsedMs,Long poolMs,Long executeMs,Long readMs,Long rows,boolean success) {}
+                      long elapsedMs,Long poolMs,Long executeMs,Long readMs,Long rows,boolean success,String queryId,String timingJson) {}
     public record Result(List<Row> records,long total,boolean available,long dropped,int pending) {}
 
     public Result search(Search q) {
@@ -153,7 +222,7 @@ public class PerformanceMonitor implements ApplicationRunner {
         long to = q.to() == null ? day.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() : q.to();
         if (from < 0 || to <= from || to - from > Duration.ofDays(31).toMillis()
                 || to > now + Duration.ofDays(2).toMillis()
-                || (!"REPORT".equals(q.kind()) && !"SQL".equals(q.kind()))) throw invalid();
+                || (q.kind()==null || !Set.of("REPORT","SQL","CHART_SERVER","CHART_CLIENT","FIRST_PAINT").contains(q.kind()))) throw invalid();
         int size = Math.max(1,Math.min(100,q.size()==null?20:q.size()));
         int page = Math.max(1,Math.min(10000,q.page()==null?1:q.page()));
         String joins = """
@@ -173,6 +242,10 @@ public class PerformanceMonitor implements ApplicationRunner {
             where.append(" AND e.trace_id=? AND e.report_id=? AND e.user_id=? AND e.org_id=?");
             args.addAll(List.of(q.trace(),q.reportId(),q.userId(),q.orgId()));
         }
+        if(q.queryId()!=null && !q.queryId().isBlank()) {
+            if(!validTrace(q.queryId()) || !validTrace(q.trace()))throw invalid();
+            where.append(" AND e.query_id=?");args.add(q.queryId());
+        }
         if (q.keyword()!=null && !q.keyword().isBlank()) {
             String keyword=q.keyword().strip();
             if (keyword.length()>128) throw invalid();
@@ -191,7 +264,8 @@ public class PerformanceMonitor implements ApplicationRunner {
                 rs.getString("source_id"),rs.getString("source_name"),rs.getString("trace_id"),
                 rs.getString("sql_text"),rs.getBoolean("truncated"),rs.getLong("elapsed_ms"),
                 rs.getObject("pool_ms",Long.class),rs.getObject("execute_ms",Long.class),
-                rs.getObject("read_ms",Long.class),rs.getObject("row_count",Long.class),rs.getBoolean("success")
+                rs.getObject("read_ms",Long.class),rs.getObject("row_count",Long.class),rs.getBoolean("success"),
+                rs.getString("query_id"),rs.getString("timing_json")
             ),args.toArray());
         return new Result(rows,total==null?0:total,true,dropped.get(),queue.size());
     }

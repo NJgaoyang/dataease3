@@ -43,6 +43,7 @@ public final class ChartBatchContext {
         private final ConcurrentHashMap<Long, Optional<CoreDatasetGroup>> datasets = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Long, Optional<CoreDatasource>> datasources = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Long, Integer> databaseMajorVersions = new ConcurrentHashMap<>();
+        private volatile java.util.Set<Long> readRoleIds;
 
         public MetadataReadState(QueryPolicyGuard.Snapshot owner) {
             this.owner = Objects.requireNonNull(owner);
@@ -71,6 +72,20 @@ public final class ChartBatchContext {
         var cache = current.metadata.datasources;
         if (cache.size() >= 128 && !cache.containsKey(id)) return copyDatasource(load.get());
         return copyDatasource(cache.computeIfAbsent(id, key -> Optional.ofNullable(copyDatasource(load.get()))).orElse(null));
+    }
+
+    public static java.util.Set<Long> readRoleIds(EnterpriseIdentityContext.Identity actor,
+                                                     Supplier<java.util.Set<Long>> load) {
+        var current=CURRENT.get();
+        if(current==null || actor==null || !Objects.equals(actor,current.snapshot.identity())
+                || !Objects.equals(actor,EnterpriseIdentityContext.verifiedActor()))return load.get();
+        var state=current.metadata;
+        var roles=state.readRoleIds;
+        if(roles!=null)return roles;
+        synchronized(state) {
+            if(state.readRoleIds==null)state.readRoleIds=java.util.Set.copyOf(load.get());
+            return state.readRoleIds;
+        }
     }
 
     @FunctionalInterface

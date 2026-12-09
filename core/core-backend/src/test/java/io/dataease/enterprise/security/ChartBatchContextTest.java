@@ -132,6 +132,34 @@ class ChartBatchContextTest {
         assertEquals(3, reads.get());
     }
 
+    @Test void readRoleIdsAreImmutableAndNeverSharedAcrossBatchesOrActors() {
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);
+        var other=new EnterpriseIdentityContext.Identity(1L,3L,false,false,"session",true);
+        var snapshot=new QueryPolicyGuard.Snapshot(7,actor,null);
+        var state=new ChartBatchContext.MetadataReadState(snapshot);
+        var user=new V3BaseUser(1L,2L,"u","u",true);
+        var reads=new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Supplier<java.util.Set<Long>> load=()->{
+            reads.incrementAndGet(); return new java.util.HashSet<>(java.util.Set.of(9L));
+        };
+        for(int i=1;i<=2;i++) {
+            try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",i),user,Locale.ENGLISH,state)) {
+                var roles=ChartBatchContext.readRoleIds(actor,load);
+                assertEquals(java.util.Set.of(9L),roles);
+                assertThrows(UnsupportedOperationException.class,()->roles.add(10L));
+            }
+        }
+        assertEquals(1,reads.get());
+        try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",3),user,Locale.ENGLISH,state)) {
+            assertEquals(java.util.Set.of(9L),ChartBatchContext.readRoleIds(other,load));
+        }
+        assertEquals(2,reads.get());
+        try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",4),user,Locale.ENGLISH)) {
+            ChartBatchContext.readRoleIds(actor,load);
+        }
+        assertEquals(3,reads.get());
+    }
+
     @Test void workerRechecksTokenAndGenerationWithoutSharingServletResponse() {
         new Translator().setMessageSource(new StaticMessageSource());
         var actor = new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);

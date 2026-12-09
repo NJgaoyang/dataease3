@@ -46,6 +46,12 @@ import { useChartViewportLoad } from '@/hooks/web/useChartViewportLoad'
 import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { useDelayedChartLoading } from '@/hooks/web/useDelayedChartLoading'
 import { chartClock, recordChartTiming, recordChartPaint } from '@/utils/chartPerformance'
+import { markChartRequestSnapshot } from '@/utils/chartRequestSnapshot'
+import {
+  beginChartPerformance,
+  cancelChartPerformance,
+  finishChartPerformance
+} from '@/utils/reportPerformance'
 import { useCache } from '@/hooks/web/useCache'
 
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -692,7 +698,10 @@ const jumpClick = param => {
 }
 
 let chartQueryVersion = 0
+let activeMonitor: string | undefined
 const invalidateChartQuery = () => {
+  cancelChartPerformance(activeMonitor)
+  activeMonitor = undefined
   chartQueryVersion++
   if (!view.value.isPlugin) chartComponent.value?.invalidateQuery?.()
 }
@@ -752,25 +761,42 @@ const calcData = (params, autoRefresh = false) => {
     dvMainStore.setLastViewRequestInfo(params.id, params.chartExtRequest)
   const snapshot = { ...params }
   if (!view.value.isPlugin) delete snapshot.data
-  const request = cloneDeep(snapshot)
+  const request = markChartRequestSnapshot(cloneDeep(snapshot))
   const queuedAt = chartClock()
+  const monitorQueuedAt = performance.now()
   viewportLoad.run(() => {
     if (version !== chartQueryVersion) return
     recordChartTiming('viewport-wait', params.id, queuedAt)
-    performCalcData(request, autoRefresh)
+    performCalcData(request, autoRefresh, monitorQueuedAt)
   })
 }
 
-const performCalcData = (params, autoRefresh = false) => {
+const performCalcData = (params, autoRefresh = false, queuedAt = performance.now()) => {
   const version = chartQueryVersion
   const started = chartClock()
-  const complete = () => {
+  const complete = (success = true) => {
     if (version !== chartQueryVersion || !loading.value) return
+    finishChartPerformance(activeMonitor, () => version === chartQueryVersion, success)
+    activeMonitor = undefined
     loading.value = false
     recordChartTiming('query-to-render-ready', params.id, started)
     recordChartPaint(params.id, started, () => version === chartQueryVersion)
   }
   if (chartComponent?.value) {
+    const rect = chartAreaRef.value?.getBoundingClientRect()
+    const visible =
+      !autoRefresh &&
+      !!rect &&
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.bottom > 0 &&
+      rect.right > 0 &&
+      rect.top < window.innerHeight &&
+      rect.left < window.innerWidth
+    if (!view.value.isPlugin) {
+      activeMonitor = beginChartPerformance(params.sceneId, params.id, queuedAt, visible)
+      params.monitorQueryId = activeMonitor
+    }
     isAutoRefreshing.value = autoRefresh
     loading.value = true
     if (view.value.isPlugin) {
@@ -779,7 +805,18 @@ const performCalcData = (params, autoRefresh = false) => {
         args: [params, complete]
       })
     } else {
-      chartComponent?.value?.calcData?.(params, complete, autoRefresh)
+      try {
+        const calc = chartComponent.value?.calcData
+        if (!calc) {
+          complete(false)
+          return
+        }
+        void Promise.resolve(calc.call(chartComponent.value, params, complete, autoRefresh)).catch(
+          () => complete(false)
+        )
+      } catch {
+        complete(false)
+      }
     }
   }
 }

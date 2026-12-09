@@ -299,3 +299,17 @@ test('cancelled subscribers release duplicate admission while a slow entry stays
   h.respond(h.batches[0])
   await Promise.all([owner, ...active].map(item => item.promise))
 })
+
+test('diagnostic query ids do not defeat coalescing; actual server id is preserved in both results', async () => {
+  const h = setup()
+  const trace = 'aa'.repeat(16), id = 'bb'.repeat(16)
+  const first = h.query('a', { chart: { id: 'a', monitorTraceId: trace, monitorQueryId: id } })
+  const duplicate = h.query('a', { chart: { id: 'a', monitorTraceId: trace, monitorQueryId: 'cc'.repeat(16) } })
+  h.drain()
+  assert.equal(h.batches.length, 1)
+  assert.equal(h.batches[0].items.length, 1)
+  h.respond(h.batches[0], item => ({ code: 0, data: { monitorQueryId: item.chart.monitorQueryId } }))
+  const [one, two] = await Promise.all([first.promise, duplicate.promise])
+  assert.equal(one.data.monitorQueryId, id)
+  assert.equal(two.data.monitorQueryId, id)
+})

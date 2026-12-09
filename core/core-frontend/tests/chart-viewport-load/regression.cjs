@@ -4,6 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const ts = require('typescript')
 const source = fs.readFileSync(
   path.join(__dirname, '../../src/views/chart/components/views/index.vue'),
   'utf8'
@@ -21,12 +22,19 @@ const setup = (plugin = false) => {
     chartRuntime: { publishToStore: true },
     dvMainStore: { setLastViewRequestInfo: (...args) => saved.push(args) },
     cloneDeep: value => structuredClone(value),
+    markChartRequestSnapshot: value => value,
     viewportLoad: { run: task => tasks.splice(0, tasks.length, task) },
     viewportLoadEnabled: () => true,
     view: { value: { isPlugin: plugin } },
     loadPlugin: { value: false },
     loading: { value: false },
     chartClock: () => 0,
+    performance: { now: () => 0 },
+    chartAreaRef: { value: null },
+    window: { innerHeight: 900, innerWidth: 1600 },
+    beginChartPerformance: () => undefined,
+    cancelChartPerformance: () => undefined,
+    finishChartPerformance: () => undefined,
     recordChartTiming: () => undefined,
     recordChartPaint: () => undefined,
     isAutoRefreshing: { value: false },
@@ -39,7 +47,7 @@ const setup = (plugin = false) => {
     source.indexOf('const queryDataFromSelect = ')
   )
   vm.runInNewContext(
-    invalidation + methods + ';this.calcData=calcData;this.invalidate=invalidateChartQuery',
+    ts.transpileModule(invalidation + methods + ';this.calcData=calcData;this.invalidate=invalidateChartQuery', { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText,
     context
   )
   return { ...context, calls, saved, activate: () => tasks.pop()?.() }
@@ -119,7 +127,6 @@ const templateExportMethod = templateExportSource.slice(
   templateExportSource.indexOf('export async function download2AppTemplate'),
   templateExportSource.indexOf('export function downloadCanvas(')
 )
-const ts = require('typescript')
 const templateExportJS = ts.transpileModule(templateExportMethod.replace('export async', 'async'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 }
 }).outputText

@@ -38,14 +38,22 @@ class PerformanceMonitorTest {
         }).when(access).requireSystemAdmin();
         var monitor=new PerformanceMonitor(jdbc,access);
         monitor.run(null);
+        // Upgrade a pre-existing v1 monitoring table without deleting history.
+        jdbc.execute("ALTER TABLE core_performance_event DROP COLUMN query_id");
+        jdbc.execute("ALTER TABLE core_performance_event DROP COLUMN timing_json");
+        monitor.run(null);
         try {
             EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L,10L,true,false,"test",true));
             monitor.report(100L,TRACE,1200,true);
-            try(var scope=PerformanceMonitor.open(100L,200L,TRACE)) {
+            try(var scope=PerformanceMonitor.open(100L,200L,TRACE,"ab".repeat(16))) {
+                PerformanceMonitor.stage("auth",12_000_000);
+                PerformanceMonitor.stage("compile",25_000_000);
                 monitor.sql(300L,"SELECT * FROM sales WHERE id=?",25L,2L,20L,3L,5L,true);
                 monitor.sql(300L,"SELECT "+"a".repeat(9000),30L,2L,20L,8L,null,false);
+                monitor.chartServer(100L,true);
             }
             monitor.sql(300L,"SELECT 1",5L,0L,5L,0L,1L,true);
+            monitor.client(new PerformanceMonitor.ClientEvent("CHART_CLIENT",100L,200L,TRACE,"ab".repeat(16),180L,true,java.util.Map.of("queue",20L,"render",40L)));
             assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM core_performance_event",Integer.class));
             monitor.flush();
             var report=monitor.search(search("REPORT","Sales",null,null,null,null));
@@ -58,6 +66,13 @@ class PerformanceMonitorTest {
             assertTrue(related.records().stream().anyMatch(r->"SELECT * FROM sales WHERE id=?".equals(r.sql())&&r.executeMs()==20));
             assertEquals(0,monitor.search(search("SQL",null,TRACE,100L,2L,10L)).total());
             assertEquals(3,monitor.search(search("SQL",null,null,null,null,null)).total());
+            var server=monitor.search(new PerformanceMonitor.Search("CHART_SERVER",null,null,null,null,null,TRACE,100L,1L,10L,1,20,"ab".repeat(16)));
+            assertEquals(1,server.total());
+            assertTrue(server.records().getFirst().timingJson().contains("\"compile\":25"));
+            assertEquals(1,monitor.search(search("CHART_CLIENT",null,TRACE,100L,1L,10L)).total());
+            assertEquals(0,monitor.search(new PerformanceMonitor.Search("SQL",null,null,null,null,null,TRACE,100L,1L,10L,1,20,"cd".repeat(16))).total());
+            assertFalse(PerformanceMonitor.validStages(java.util.Map.of("injected",1L)));
+            assertFalse(PerformanceMonitor.validStages(java.util.Map.of("render",-1L)));
             EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(2L,10L,false,true,"org",true));
             assertThrows(DEException.class,()->monitor.search(search("SQL",null,null,null,null,null)));
         } finally {

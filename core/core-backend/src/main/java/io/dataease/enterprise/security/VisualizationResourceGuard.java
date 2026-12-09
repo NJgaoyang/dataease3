@@ -247,7 +247,9 @@ public class VisualizationResourceGuard {
                     Long storedScene = core.isPresent() ? core.get().getSceneId() : draft.get().getSceneId();
                     Long storedTable = core.isPresent() ? core.get().getTableId() : draft.get().getTableId();
                     if (!Objects.equals(storedScene, sceneId)) throw denied();
-                    canvas(storedScene, write || core.isEmpty() || !Objects.equals(storedTable, tableId) ? AuthEnum.MANAGE : AuthEnum.READ);
+                    boolean manage = write || core.isEmpty() || !Objects.equals(storedTable, tableId);
+                    if (canvas == null || (manage && !write))
+                        canvas = canvas(storedScene, manage ? AuthEnum.MANAGE : AuthEnum.READ);
                     if (draft.isPresent() && !Objects.equals(draft.get().getSceneId(), sceneId)) throw denied();
                 } else if (sceneId != null && sceneId > 0) {
                     canvas(sceneId, AuthEnum.MANAGE);

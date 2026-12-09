@@ -168,10 +168,14 @@ public class ResourceAuthorizationService {
             return evaluateResource(actor, kind, id, wanted, result,
                     cache::resource, cache::grantsFor, () -> cache.rolesFor(actor));
         }
+        boolean readOnly = wanted.equals(EnumSet.of(AuthEnum.READ));
         return evaluateResource(actor, kind, id, wanted, result,
                 resourceId -> resources.findByResourceTypeAndResourceId(key, resourceId).orElse(null),
                 resourceId -> grants.findByResourceTypeAndResourceId(key, resourceId),
-                () -> new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId())));
+                () -> readOnly ?
+                        io.dataease.enterprise.security.ChartBatchContext.readRoleIds(actor,
+                                () -> new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId()))) :
+                        new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId())));
     }
 
     /** Shared evaluator for individual checks and request-local batch checks. */

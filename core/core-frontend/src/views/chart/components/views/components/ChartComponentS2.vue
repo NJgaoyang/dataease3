@@ -15,6 +15,7 @@ import {
   toRefs
 } from 'vue'
 import { getData } from '@/api/chart'
+import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import {
@@ -242,7 +243,7 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
     }
     if (viewInfo.tableId || viewInfo['dataFrom'] === 'template') {
       isError.value = false
-      const v = JSON.parse(JSON.stringify({ ...viewInfo, data: undefined }))
+      const v = rendererChartRequest(viewInfo)
       return getData(
         v,
         request,
@@ -269,13 +270,13 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
           }
           if (request.isCurrent()) {
             pendingQueryCallback = undefined
-            complete?.()
+            complete?.(!isError.value)
           }
         })
         .catch(() => {
           if (request.isCurrent()) {
             pendingQueryCallback = undefined
-            complete?.()
+            complete?.(false)
           }
         })
         .finally(request.finish)
@@ -389,11 +390,11 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
   }
   handleDefaultVal(viewInfo)
   // view 为引用对象 需要存库 view.data 直接赋值会导致保存不必要的数据
-  actualChart = deepCopy({
-    ...defaultsDeep(viewInfo, cloneDeep(BASE_VIEW_CONFIG)),
-    data: chartData.value,
+  actualChart = {
+    ...defaultsDeep(deepCopy({ ...viewInfo, data: undefined }), cloneDeep(BASE_VIEW_CONFIG)),
+    data: deepCopy(chartData.value),
     fontFamily: props.fontFamily
-  } as ChartObj)
+  } as ChartObj
 
   // 在样式转换前恢复，确保表格按当前下钻层级构造列
   restoreDrillState(actualChart)

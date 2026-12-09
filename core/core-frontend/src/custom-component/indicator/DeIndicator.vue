@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { getData } from '@/api/chart'
+import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { ref, reactive, shallowRef, computed, CSSProperties, toRefs, PropType } from 'vue'
@@ -407,7 +408,7 @@ const calcData = (view, callback) => {
     if (view.tableId || view['dataFrom'] === 'template') {
       state.loading = true
       isError.value = false
-      const v = JSON.parse(JSON.stringify({ ...view, data: undefined }))
+      const v = rendererChartRequest(view)
       return getData(
         v,
         request,

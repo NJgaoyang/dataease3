@@ -71,6 +71,8 @@ public class ChartDataServer implements ChartDataApi {
     @Resource
     private ChartDataManage chartDataManage;
     @Resource
+    private io.dataease.enterprise.service.PerformanceMonitor performanceMonitor;
+    @Resource
     private io.dataease.enterprise.security.VisualizationResourceGuard guard;
     @Resource
     private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
@@ -112,41 +114,50 @@ public class ChartDataServer implements ChartDataApi {
         JdbcQueryCancellation.requireNotCancelled();
         try (var policyReads = permissionManage.openQueryReadScope();
              var performance = io.dataease.enterprise.service.PerformanceMonitor.open(
-                     chartViewDTO.getSceneId(),chartViewDTO.getId(),chartViewDTO.getMonitorTraceId())) {
-            // 从模板数据获取
-            if (template) {
-                var dto = extendDataManage.getChartDataInfo(chartViewDTO.getId(), chartViewDTO);
-                long calculated = System.nanoTime();
-                JdbcQueryCancellation.requireNotCancelled();
-                queryPolicy.requireCurrent(securitySnapshot);
-                publishChartTiming(started, authorized, calculated, calculated, System.nanoTime());
-                return dto;
-            } else {
-                DatasetUtils.viewDecode(chartViewDTO);
-                ChartViewDTO dto;
-                if (Boolean.TRUE.equals(chartViewDTO.getIsExcelExport()) || Boolean.TRUE.equals(chartViewDTO.getIsPlugin())) {
-                    dto = chartDataManage.calcData(chartViewDTO);
+                     chartViewDTO.getSceneId(),chartViewDTO.getId(),chartViewDTO.getMonitorTraceId(),chartViewDTO.getMonitorQueryId())) {
+            io.dataease.enterprise.service.PerformanceMonitor.stage("auth",authorized-started);
+            try {
+                // 从模板数据获取
+                if (template) {
+                    var dto = extendDataManage.getChartDataInfo(chartViewDTO.getId(), chartViewDTO);
+                    long calculated = System.nanoTime();
+                    JdbcQueryCancellation.requireNotCancelled();
+                    queryPolicy.requireCurrent(securitySnapshot);
+                    long finished=System.nanoTime();
+                    publishChartTiming(started, authorized, calculated, calculated, finished);
+                    monitorChart(chartViewDTO,dto,started,authorized,calculated,calculated,finished);
+                    return dto;
                 } else {
-                    try (var reuse = io.dataease.enterprise.security.QueryResultReuse.open(securitySnapshot,
-                            chartViewDTO.getSceneId(), chartViewDTO.getId(), chartViewDTO.getTableId())) {
+                    DatasetUtils.viewDecode(chartViewDTO);
+                    ChartViewDTO dto;
+                    if (Boolean.TRUE.equals(chartViewDTO.getIsExcelExport()) || Boolean.TRUE.equals(chartViewDTO.getIsPlugin())) {
                         dto = chartDataManage.calcData(chartViewDTO);
+                    } else {
+                        try (var reuse = io.dataease.enterprise.security.QueryResultReuse.open(securitySnapshot,
+                                chartViewDTO.getSceneId(), chartViewDTO.getId(), chartViewDTO.getTableId())) {
+                            dto = chartDataManage.calcData(chartViewDTO);
+                        }
                     }
+                    long calculated = System.nanoTime();
+                    JdbcQueryCancellation.requireNotCancelled();
+                    DatasetUtils.viewEncode(dto);
+                    chartDataManage.encodeData(dto);
+                    long encoded = System.nanoTime();
+                    JdbcQueryCancellation.requireNotCancelled();
+                    queryPolicy.requireCurrent(securitySnapshot, chartViewDTO.getTableId());
+                    long finished = System.nanoTime();
+                    publishChartTiming(started, authorized, calculated, encoded, finished);
+                    monitorChart(chartViewDTO,dto,started,authorized,calculated,encoded,finished);
+                    LogUtil.info("Chart query id=" + chartViewDTO.getId()
+                            + " authorize_ms=" + (authorized - started) / 1_000_000
+                            + " calculate_ms=" + (calculated - authorized) / 1_000_000
+                            + " encode_ms=" + (encoded - calculated) / 1_000_000
+                            + " recheck_ms=" + (finished - encoded) / 1_000_000);
+                    return dto;
                 }
-                long calculated = System.nanoTime();
-                JdbcQueryCancellation.requireNotCancelled();
-                DatasetUtils.viewEncode(dto);
-                chartDataManage.encodeData(dto);
-                long encoded = System.nanoTime();
-                JdbcQueryCancellation.requireNotCancelled();
-                queryPolicy.requireCurrent(securitySnapshot, chartViewDTO.getTableId());
-                long finished = System.nanoTime();
-                publishChartTiming(started, authorized, calculated, encoded, finished);
-                LogUtil.info("Chart query id=" + chartViewDTO.getId()
-                        + " authorize_ms=" + (authorized - started) / 1_000_000
-                        + " calculate_ms=" + (calculated - authorized) / 1_000_000
-                        + " encode_ms=" + (encoded - calculated) / 1_000_000
-                        + " recheck_ms=" + (finished - encoded) / 1_000_000);
-                return dto;
+            } catch (Exception failure) {
+                if(performanceMonitor!=null)performanceMonitor.chartServer((System.nanoTime()-started)/1_000_000,false);
+                throw failure;
             }
         }  catch (Exception e) {
             LogUtil.error("Chart data query failed",e);
@@ -154,6 +165,19 @@ public class ChartDataServer implements ChartDataApi {
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_data_error"));
         }
         return null;
+    }
+
+    private void monitorChart(ChartViewDTO input,ChartViewDTO output,long started,long authorized,
+                              long calculated,long encoded,long finished) {
+        io.dataease.enterprise.service.PerformanceMonitor.stage("calculate",calculated-authorized);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("encode",encoded-calculated);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("recheck",finished-encoded);
+        if(performanceMonitor!=null)performanceMonitor.chartServer((finished-started)/1_000_000,true);
+        if(output!=null) {
+            boolean tracked=io.dataease.enterprise.service.PerformanceMonitor.validTrace(input.getMonitorQueryId());
+            output.setMonitorQueryId(tracked?input.getMonitorQueryId():null);
+            output.setMonitorServerMs(tracked?(finished-started)/1_000_000:null);
+        }
     }
 
     // Only durations are exposed; no query SQL, parameters, credentials or policy details.

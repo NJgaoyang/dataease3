@@ -20,6 +20,7 @@ interface Subscriber {
   current: () => boolean
   sameSession: () => boolean
   single: () => Promise<unknown>
+  dispatched?: () => void
   resolve: (result: unknown) => void
   reject: (error: unknown) => void
   release: () => void
@@ -127,6 +128,7 @@ export const createChartBatcher = (options: Options) => {
       }
       entries.forEach(entry => {
         entry.dispatched = true
+        live(entry).forEach(subscriber => subscriber.dispatched?.())
       })
       const received = new Set<string>()
       const expected = new Map(entries.map(entry => [entry.item.requestId, entry]))
@@ -257,11 +259,14 @@ export const createChartBatcher = (options: Options) => {
     route: string,
     current: () => boolean,
     sameSession: () => boolean,
-    fallback: () => Promise<unknown>
+    fallback: () => Promise<unknown>,
+    dispatched?: () => void
   ): Promise<unknown> => {
     if (!current()) return Promise.reject(obsolete())
+    const semanticChart = { ...chart }
+    delete semanticChart.monitorQueryId
     const key =
-      JSON.stringify([query.scopeId, route]) + '\n' + JSON.stringify([query.purpose, chart])
+      JSON.stringify([query.scopeId, route]) + '\n' + JSON.stringify([query.purpose, semanticChart])
     // Only callers in the exact same live request generation may join work
     // that is already dispatched. A new refresh gets a new AbortSignal, so
     // it must still obtain a fresh server authorization snapshot.
@@ -307,6 +312,7 @@ export const createChartBatcher = (options: Options) => {
         current,
         sameSession,
         single: fallback,
+        dispatched,
         resolve,
         reject,
         settled: false,
@@ -324,6 +330,7 @@ export const createChartBatcher = (options: Options) => {
         }
       }
       owned.subscribers.push(subscriber)
+      if (owned.dispatched) subscriber.dispatched?.()
       query.signal.addEventListener('abort', abort, { once: true })
       if (query.signal.aborted || !current()) abort()
       else schedule()
