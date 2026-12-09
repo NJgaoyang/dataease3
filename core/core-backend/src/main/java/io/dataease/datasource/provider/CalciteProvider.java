@@ -67,6 +67,8 @@ public class CalciteProvider extends Provider {
     private EngineConfigManage engineConfigManage;
     @Resource
     private io.dataease.enterprise.security.QueryResultReuse queryResultReuse;
+    @Resource
+    private io.dataease.enterprise.service.PerformanceMonitor performanceMonitor;
     protected ExtendedJdbcClassLoader extendedJdbcClassLoader;
 
     @Value("${dataease.jdbc.pool.max-wait-ms:10000}")
@@ -350,10 +352,21 @@ public class CalciteProvider extends Provider {
                     statement.setQueryTimeout(previewQueryTimeout(statement.getQueryTimeout(), deadline));
                 }
                 cancellation.checkCancelled();
+                long started=System.nanoTime(), executed=0;
+                boolean success=false;
                 try (var rows = statement.executeQuery()) {
+                    executed=System.nanoTime();
                     T result = reader.read(rows);
                     cancellation.checkCancelled();
+                    success=true;
                     return result;
+                } finally {
+                    if (performanceMonitor!=null) {
+                        long finished=System.nanoTime();
+                        performanceMonitor.sql(null,request.getQuery(),(finished-started)/1_000_000,null,
+                                ((executed==0?finished:executed)-started)/1_000_000,
+                                executed==0?null:(finished-executed)/1_000_000,null,success);
+                    }
                 }
             }
         }
@@ -879,7 +892,8 @@ public class CalciteProvider extends Provider {
         List<String[]> dataList = new LinkedList<>();
 
         long started = System.nanoTime();
-        long acquired = started, executed = started, read = started;
+        long acquired = started, dispatched = 0, executed = started, read = started;
+        String monitoredSql = null;
         boolean success = false;
         // Close the result and statement before returning the connection to the pool.
         try (var lease = borrowPooled(value.getId())) {
@@ -921,11 +935,15 @@ public class CalciteProvider extends Provider {
                     }
                     cancellation.checkCancelled();
                     state.markDispatched();
+                    monitoredSql = datasourceRequest.getQuery();
+                    dispatched = System.nanoTime();
                     resultSet = ((PreparedStatement) statement).executeQuery();
                 } else {
                     cancellation.checkCancelled();
                     state.markDispatched();
-                    resultSet = statement.executeQuery(datasourceRequest.getQuery());
+                    monitoredSql = datasourceRequest.getQuery();
+                    dispatched = System.nanoTime();
+                    resultSet = statement.executeQuery(monitoredSql);
                 }
                 executed = System.nanoTime();
                 try (ResultSet rows = resultSet) {
@@ -940,6 +958,14 @@ public class CalciteProvider extends Provider {
                 throw e;
             }
         } finally {
+            if (performanceMonitor != null && dispatched != 0) {
+                long finished = System.nanoTime();
+                performanceMonitor.sql(value.getId(), monitoredSql, (finished-started)/1_000_000,
+                        (acquired-started)/1_000_000,
+                        ((executed>=dispatched?executed:finished)-dispatched)/1_000_000,
+                        executed>=dispatched?((read>=executed?read:finished)-executed)/1_000_000:null,
+                        success?(long)dataList.size():null,success);
+            }
             if ("StarRocks".equalsIgnoreCase(value.getType())) {
                 LogUtil.info("StarRocks JDBC source=" + value.getId() + " success=" + success
                         + " pool_ms=" + (acquired - started) / 1_000_000

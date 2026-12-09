@@ -1,0 +1,201 @@
+package io.dataease.enterprise.service;
+
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.enterprise.security.EnterpriseAccessService;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** Best-effort bounded telemetry: never wait for metadata writes on the query thread. */
+@Service
+@Order(25)
+public class PerformanceMonitor implements ApplicationRunner {
+    private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(PerformanceMonitor.class);
+    private static final ThreadLocal<Context> CURRENT = new ThreadLocal<>();
+    private static final int SQL_LIMIT = 8192;
+    private final JdbcTemplate jdbc;
+    private final EnterpriseAccessService access;
+    private final ArrayBlockingQueue<Event> queue = new ArrayBlockingQueue<>(1024);
+    private final AtomicLong dropped = new AtomicLong();
+    private volatile boolean ready;
+    private long nextCleanup;
+
+    public PerformanceMonitor(JdbcTemplate jdbc, EnterpriseAccessService access) {
+        this.jdbc = jdbc; this.access = access;
+    }
+
+    public record Context(Long report, Long chart, String trace) {}
+    public interface Scope extends AutoCloseable { @Override void close(); }
+    public static Scope open(Long report, Long chart, String trace) {
+        Context prior = CURRENT.get();
+        CURRENT.set(new Context(report, chart, validTrace(trace) ? trace : null));
+        return () -> { if (prior == null) CURRENT.remove(); else CURRENT.set(prior); };
+    }
+    public static boolean validTrace(String trace) {
+        return trace != null && trace.matches("[0-9a-f]{32}");
+    }
+
+    record Event(String id, String kind, long at, Long uid, Long oid, Long report,
+                 Long chart, Long source, String trace, String sql, boolean truncated,
+                 long elapsed, Long pool, Long execute, Long read, Long rows, boolean success) {}
+
+    @Override public void run(ApplicationArguments args) {
+        try {
+            jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS core_performance_event (
+                  id VARCHAR(36) PRIMARY KEY, kind VARCHAR(12) NOT NULL,
+                  created_at BIGINT NOT NULL, user_id BIGINT NOT NULL, org_id BIGINT NOT NULL,
+                  report_id BIGINT NULL, chart_id BIGINT NULL, source_id BIGINT NULL,
+                  trace_id VARCHAR(32) NULL, sql_text TEXT NULL, truncated BOOLEAN NOT NULL,
+                  elapsed_ms BIGINT NOT NULL, pool_ms BIGINT NULL, execute_ms BIGINT NULL,
+                  read_ms BIGINT NULL, row_count BIGINT NULL, success BOOLEAN NOT NULL,
+                  INDEX idx_perf_time (kind,created_at), INDEX idx_perf_report (report_id,created_at),
+                  INDEX idx_perf_trace (trace_id,report_id,user_id,org_id), INDEX idx_perf_expiry (created_at)
+                )
+                """);
+            ready = true;
+        } catch (RuntimeException failure) {
+            LOG.warn("Performance monitoring unavailable: {}", failure.getClass().getSimpleName());
+        }
+    }
+
+    private void offer(Event event) {
+        if (!ready || !queue.offer(event)) dropped.incrementAndGet();
+    }
+
+    public void report(Long id, String trace, long duration, boolean success) {
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
+        offer(new Event(UUID.randomUUID().toString(),"REPORT",System.currentTimeMillis(),
+                actor.userId(),actor.organizationId(),id,null,null,trace,null,false,
+                duration,null,null,null,null,success));
+    }
+
+    public void sql(Long source, String sql, long duration, Long pool, Long execute, Long read,
+                    Long rows, boolean success) {
+        if (!ready || sql == null) return;
+        // The SQL actually submitted by the query provider; never capture bound values,
+        // JDBC URLs, connection properties, or result contents.
+        try {
+            var actor = EnterpriseIdentityContext.verifiedActor();
+            if (actor == null) return;
+            var scope = CURRENT.get();
+            boolean truncated = sql.length() > SQL_LIMIT;
+            offer(new Event(UUID.randomUUID().toString(),"SQL",System.currentTimeMillis(),
+                    actor.userId(),actor.organizationId(),scope == null ? null : scope.report(),
+                    scope == null ? null : scope.chart(),source,scope == null ? null : scope.trace(),
+                    truncated ? sql.substring(0,SQL_LIMIT) : sql,truncated,
+                    Math.max(0,duration),pool,execute,read,rows,success));
+        } catch (RuntimeException ignored) {
+            dropped.incrementAndGet();
+        }
+    }
+
+    @Scheduled(initialDelay=5000,fixedDelay=2000)
+    public void flush() {
+        if (!ready) return;
+        List<Event> batch = new ArrayList<>(128);
+        queue.drainTo(batch,128);
+        try {
+            if (!batch.isEmpty()) {
+                List<Object[]> values = batch.stream().map(e -> new Object[]{
+                    e.id(),e.kind(),e.at(),e.uid(),e.oid(),e.report(),e.chart(),e.source(),e.trace(),
+                    e.sql(),e.truncated(),e.elapsed(),e.pool(),e.execute(),e.read(),e.rows(),e.success()
+                }).toList();
+                jdbc.batchUpdate("""
+                    INSERT INTO core_performance_event
+                    (id,kind,created_at,user_id,org_id,report_id,chart_id,source_id,trace_id,sql_text,
+                     truncated,elapsed_ms,pool_ms,execute_ms,read_ms,row_count,success)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, values);
+            }
+        } catch (RuntimeException failure) {
+            dropped.addAndGet(batch.size());
+            LOG.warn("Performance monitoring batch discarded: {}",failure.getClass().getSimpleName());
+        }
+        long now = System.currentTimeMillis();
+        if (now >= nextCleanup) {
+            nextCleanup = now + 60000;
+            try {
+                jdbc.update("DELETE FROM core_performance_event WHERE created_at < ? LIMIT 1000",
+                        now - Duration.ofDays(7).toMillis());
+            } catch (RuntimeException failure) {
+                LOG.warn("Performance retention cleanup failed: {}",failure.getClass().getSimpleName());
+            }
+        }
+    }
+
+    public record Search(String kind, Long from, Long to, String keyword, Boolean success,
+                         Long minMs, String trace, Long reportId, Long userId, Long orgId,
+                         Integer page, Integer size) {}
+    public record Row(String id,String kind,long createdAt,String userId,String userName,
+                      String orgId,String orgName,String reportId,String reportName,String chartId,
+                      String sourceId,String sourceName,String trace,String sql,boolean truncated,
+                      long elapsedMs,Long poolMs,Long executeMs,Long readMs,Long rows,boolean success) {}
+    public record Result(List<Row> records,long total,boolean available,long dropped,int pending) {}
+
+    public Result search(Search q) {
+        access.requireSystemAdmin();
+        if (q==null) throw invalid();
+        if (!ready) return new Result(List.of(),0,false,dropped.get(),queue.size());
+        long now = System.currentTimeMillis();
+        var day = LocalDate.now(ZoneId.systemDefault());
+        long from = q.from() == null ? day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() : q.from();
+        long to = q.to() == null ? day.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() : q.to();
+        if (from < 0 || to <= from || to - from > Duration.ofDays(31).toMillis()
+                || to > now + Duration.ofDays(2).toMillis()
+                || (!"REPORT".equals(q.kind()) && !"SQL".equals(q.kind()))) throw invalid();
+        int size = Math.max(1,Math.min(100,q.size()==null?20:q.size()));
+        int page = Math.max(1,Math.min(10000,q.page()==null?1:q.page()));
+        String joins = """
+            FROM core_performance_event e
+            LEFT JOIN core_resource r ON r.resource_id=e.report_id AND r.resource_type IN ('panel','screen')
+            LEFT JOIN core_resource d ON d.resource_id=e.source_id AND d.resource_type='datasource'
+            LEFT JOIN core_user u ON u.id=e.user_id
+            LEFT JOIN core_org o ON o.id=e.org_id
+            WHERE e.kind=? AND e.created_at>=? AND e.created_at<?
+            """;
+        StringBuilder where = new StringBuilder(joins);
+        List<Object> args = new ArrayList<>(List.of(q.kind(),from,to));
+        if (q.success()!=null) { where.append(" AND e.success=?"); args.add(q.success()); }
+        if (q.minMs()!=null) { where.append(" AND e.elapsed_ms>=?"); args.add(Math.max(0,q.minMs())); }
+        if (q.trace()!=null && !q.trace().isBlank()) {
+            if (!validTrace(q.trace()) || q.reportId()==null || q.userId()==null || q.orgId()==null) throw invalid();
+            where.append(" AND e.trace_id=? AND e.report_id=? AND e.user_id=? AND e.org_id=?");
+            args.addAll(List.of(q.trace(),q.reportId(),q.userId(),q.orgId()));
+        }
+        if (q.keyword()!=null && !q.keyword().isBlank()) {
+            String keyword=q.keyword().strip();
+            if (keyword.length()>128) throw invalid();
+            String like="%"+keyword.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+            where.append(" AND (r.name LIKE ? ESCAPE '!' OR d.name LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!' OR e.sql_text LIKE ? ESCAPE '!' OR CAST(e.report_id AS CHAR) LIKE ? ESCAPE '!')");
+            args.addAll(Collections.nCopies(5,like));
+        }
+        Long total=jdbc.queryForObject("SELECT COUNT(*) "+where,Long.class,args.toArray());
+        args.add(size);args.add((page-1)*size);
+        List<Row> rows=jdbc.query("""
+            SELECT e.*,r.name AS report_name,d.name AS source_name,u.name AS user_name,o.name AS org_name
+            """+where+" ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?",(rs,i)->new Row(
+                rs.getString("id"),rs.getString("kind"),rs.getLong("created_at"),
+                rs.getString("user_id"),rs.getString("user_name"),rs.getString("org_id"),rs.getString("org_name"),
+                rs.getString("report_id"),rs.getString("report_name"),rs.getString("chart_id"),
+                rs.getString("source_id"),rs.getString("source_name"),rs.getString("trace_id"),
+                rs.getString("sql_text"),rs.getBoolean("truncated"),rs.getLong("elapsed_ms"),
+                rs.getObject("pool_ms",Long.class),rs.getObject("execute_ms",Long.class),
+                rs.getObject("read_ms",Long.class),rs.getObject("row_count",Long.class),rs.getBoolean("success")
+            ),args.toArray());
+        return new Result(rows,total==null?0:total,true,dropped.get(),queue.size());
+    }
+    private static DEException invalid() {
+        return DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+    }
+}

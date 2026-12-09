@@ -16,7 +16,10 @@ public class MenuPermissionService {
     public boolean canRead(Long menuId){
         if(menuId==null||io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(menuId))return false;
         EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.verifiedActor();
-        return identity!=null&&(identity.systemAdmin()||authorization.check(new BusiPerCheckDTO(menuId,BusiResourceEnum.MENU,AuthEnum.READ)));
+        if(identity==null)return false;
+        if(identity.systemAdmin())return true;
+        if(Objects.equals(menuId,io.dataease.enterprise.init.EnterpriseMenuBootstrap.PERFORMANCE))return false;
+        return authorization.check(new BusiPerCheckDTO(menuId,BusiResourceEnum.MENU,AuthEnum.READ));
     }
 
     static boolean isRetiredMenuComponent(String component) {
@@ -30,6 +33,7 @@ public class MenuPermissionService {
         EnterpriseIdentityContext.Identity identity=EnterpriseIdentityContext.verifiedActor();
         if(identity==null)return List.of();
         if(identity.systemAdmin())return menus;
+        menus=menus.stream().filter(m->!Objects.equals(m.getId(),io.dataease.enterprise.init.EnterpriseMenuBootstrap.PERFORMANCE)).toList();
         Map<Long,CoreMenu> byId=new HashMap<>();
         menus.forEach(m->byId.put(m.getId(),m));
         Set<Long> readable = authorization.currentReadableMenus(menus.stream()

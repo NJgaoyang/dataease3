@@ -302,6 +302,7 @@ public class ResourceAuthorizationService {
         Set<Long> organizationBranches = Set.of(EnterpriseMenuBootstrap.ORG,EnterpriseMenuBootstrap.MEMBER,
                 EnterpriseMenuBootstrap.AUTH);
         Set<Long> global = Set.of(EnterpriseMenuBootstrap.USER,EnterpriseMenuBootstrap.VARIABLE,
+                EnterpriseMenuBootstrap.PERFORMANCE,
                 AuthResourceEnum.SYS_PARAM.getMenuId(),AuthResourceEnum.AI_CONFIG.getMenuId(),
                 AuthResourceEnum.AI_RECORDS.getMenuId(),AuthResourceEnum.EMBEDDED.getMenuId());
         Long current = id;

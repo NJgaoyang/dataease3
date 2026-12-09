@@ -110,7 +110,9 @@ public class ChartDataServer implements ChartDataApi {
         if (chartViewDTO.getChartExtRequest() != null) chartViewDTO.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
         long authorized = System.nanoTime();
         JdbcQueryCancellation.requireNotCancelled();
-        try (var policyReads = permissionManage.openQueryReadScope()) {
+        try (var policyReads = permissionManage.openQueryReadScope();
+             var performance = io.dataease.enterprise.service.PerformanceMonitor.open(
+                     chartViewDTO.getSceneId(),chartViewDTO.getId(),chartViewDTO.getMonitorTraceId())) {
             // 从模板数据获取
             if (template) {
                 var dto = extendDataManage.getChartDataInfo(chartViewDTO.getId(), chartViewDTO);

@@ -1,4 +1,5 @@
 import { hasErrorContract } from '@/config/axios/error'
+import { beginReportPerformance } from '@/utils/reportPerformance'
 import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
@@ -622,6 +623,8 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
   const copyFlag = busiFlag != null && busiFlag.includes('-copy')
   const busiFlagCustom = copyFlag ? busiFlag.split('-')[0] : busiFlag
   const method = copyFlag ? findCopyResource : findById
+  const reportMonitor =
+    !copyFlag && params.resourceTable !== 'snapshot' ? beginReportPerformance(dvId) : undefined
   let attachInfo = { source: params.source ? params.source : 'main' }
   if (dvMainStore.canvasAttachInfo && !!dvMainStore.canvasAttachInfo.taskId) {
     attachInfo = { source: 'report', taskId: dvMainStore.canvasAttachInfo.taskId }
@@ -636,7 +639,7 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
   }
   attachInfo['resourceTable'] = params.resourceTable ? params.resourceTable : 'core'
   return method(dvId, busiFlagCustom, attachInfo, params.queryRequest)
-    .then(res => {
+    .then(async res => {
       if (params.queryRequest && !params.queryRequest.isCurrent()) return
       if (params.isCurrent && !params.isCurrent()) return
       const canvasInfo = res.data
@@ -676,13 +679,19 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
         '--de-canvas_custom_font',
         `${canvasStyleResult.fontFamily}`
       )
-      return callBack({
+      const result = await callBack({
         canvasDataResult,
         canvasStyleResult,
         dvInfo,
         canvasViewInfoPreview,
         curPreviewGap
       })
+      if (!params.queryRequest || params.queryRequest.isCurrent()) reportMonitor?.(true)
+      return result
+    })
+    .catch(error => {
+      if (!params.queryRequest || params.queryRequest.isCurrent()) reportMonitor?.(false)
+      throw error
     })
     .finally(() => params.queryRequest?.finish())
 }

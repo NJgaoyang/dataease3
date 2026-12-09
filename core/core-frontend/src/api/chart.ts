@@ -10,6 +10,7 @@ import {
 } from '@/utils/chartProgressiveTransport'
 import { policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { chartClock, recordChartTiming } from '@/utils/chartPerformance'
+import { reportTrace } from '@/utils/reportPerformance'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { useCache } from '@/hooks/web/useCache'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -148,6 +149,9 @@ export const getData = async (
   delete query.data
   // Native renderers pass a private JSON snapshot; other callers retain defensive copying.
   const copyData = prepared ? query : cloneDeep(query)
+  delete copyData.monitorTraceId
+  const trace = reportTrace(copyData.sceneId)
+  if (trace && !isLink()) copyData.monitorTraceId = trace
   // K线图查询时先按横轴降序取最新数据，渲染阶段再恢复升序
   if (copyData.type === 'stock-line' && copyData.xAxis?.length) {
     copyData.xAxis[0].sort = 'desc'

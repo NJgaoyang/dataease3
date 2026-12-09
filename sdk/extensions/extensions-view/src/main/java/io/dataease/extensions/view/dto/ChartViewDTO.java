@@ -12,6 +12,8 @@ import java.util.Map;
  */
 @Data
 public class ChartViewDTO extends ChartViewBaseDTO {
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private String monitorTraceId;
     private Map<String, Object> data;
     private String privileges;
     private Boolean isLeaf;

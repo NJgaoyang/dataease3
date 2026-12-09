@@ -1,0 +1,77 @@
+package io.dataease.enterprise.service;
+
+import io.dataease.enterprise.security.EnterpriseAccessService;
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.exception.DEException;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
+
+class PerformanceMonitorTest {
+    private static final String TRACE="1234567890abcdef1234567890abcdef";
+    private static PerformanceMonitor.Search search(String kind,String keyword,String trace,Long report,Long user,Long org) {
+        return new PerformanceMonitor.Search(kind,null,null,keyword,null,null,trace,report,user,org,1,20);
+    }
+    @Test void persistsActualSqlAndReportAndRestrictsSearchToSystemAdministrator() {
+        var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        var jdbc=new JdbcTemplate(ds);
+        jdbc.execute("CREATE TABLE core_resource(resource_id BIGINT,resource_type VARCHAR(32),name VARCHAR(255))");
+        jdbc.execute("CREATE TABLE core_user(id BIGINT,name VARCHAR(128))");
+        jdbc.execute("CREATE TABLE core_org(id BIGINT,name VARCHAR(128))");
+        jdbc.update("INSERT INTO core_resource VALUES(?,?,?)",100L,"panel","Sales report");
+        jdbc.update("INSERT INTO core_resource VALUES(?,?,?)",300L,"datasource","StarRocks");
+        jdbc.update("INSERT INTO core_user VALUES(?,?)",1L,"Admin");
+        jdbc.update("INSERT INTO core_org VALUES(?,?)",10L,"Operations");
+        var previous=(org.springframework.context.MessageSource)org.springframework.test.util.ReflectionTestUtils.getField(io.dataease.i18n.Translator.class,"messageSource");
+        new io.dataease.i18n.Translator().setMessageSource(new org.springframework.context.support.StaticMessageSource());
+        var access=mock(EnterpriseAccessService.class);
+        doAnswer(invocation -> {
+            if (!EnterpriseIdentityContext.requireVerifiedActor().systemAdmin())
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+            return null;
+        }).when(access).requireSystemAdmin();
+        var monitor=new PerformanceMonitor(jdbc,access);
+        monitor.run(null);
+        try {
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L,10L,true,false,"test",true));
+            monitor.report(100L,TRACE,1200,true);
+            try(var scope=PerformanceMonitor.open(100L,200L,TRACE)) {
+                monitor.sql(300L,"SELECT * FROM sales WHERE id=?",25L,2L,20L,3L,5L,true);
+                monitor.sql(300L,"SELECT "+"a".repeat(9000),30L,2L,20L,8L,null,false);
+            }
+            monitor.sql(300L,"SELECT 1",5L,0L,5L,0L,1L,true);
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM core_performance_event",Integer.class));
+            monitor.flush();
+            var report=monitor.search(search("REPORT","Sales",null,null,null,null));
+            assertTrue(report.available());
+            assertEquals(1,report.total());
+            assertEquals(1200,report.records().getFirst().elapsedMs());
+            var related=monitor.search(search("SQL",null,TRACE,100L,1L,10L));
+            assertEquals(2,related.total());
+            assertEquals(1,related.records().stream().filter(PerformanceMonitor.Row::truncated).count());
+            assertTrue(related.records().stream().anyMatch(r->"SELECT * FROM sales WHERE id=?".equals(r.sql())&&r.executeMs()==20));
+            assertEquals(0,monitor.search(search("SQL",null,TRACE,100L,2L,10L)).total());
+            assertEquals(3,monitor.search(search("SQL",null,null,null,null,null)).total());
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(2L,10L,false,true,"org",true));
+            assertThrows(DEException.class,()->monitor.search(search("SQL",null,null,null,null,null)));
+        } finally {
+            EnterpriseIdentityContext.clear();
+            new io.dataease.i18n.Translator().setMessageSource(previous);
+        }
+    }
+    @Test void scopeRestoresNestedContextAndRejectsInvalidTrace() {
+        assertTrue(PerformanceMonitor.validTrace(TRACE));
+        assertFalse(PerformanceMonitor.validTrace("not-a-trace"));
+        assertFalse(PerformanceMonitor.validTrace(null));
+        try(var outer=PerformanceMonitor.open(1L,2L,TRACE);
+            var inner=PerformanceMonitor.open(3L,4L,"bad")) {
+            assertNotNull(inner);
+        }
+    }
+}
