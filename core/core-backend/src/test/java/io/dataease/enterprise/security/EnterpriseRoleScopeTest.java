@@ -71,6 +71,24 @@ class EnterpriseRoleScopeTest {
         } finally {EnterpriseIdentityContext.clear();}
     }
 
+    @Test void restrictedOrPublicIdentityCannotUseAdministrativeRoleFlags() {
+        var access = new EnterpriseAccessService(mock(UserRepository.class), mock(OrganizationRepository.class),
+                mock(RoleRepository.class), mock(MembershipRepository.class), mock(OrgMemberRepository.class));
+        try {
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(7L, 10L, true, true, "pending", false));
+            assertThrows(io.dataease.exception.DEException.class, access::requireSystemAdmin);
+            assertThrows(io.dataease.exception.DEException.class, () -> access.requireOrganizationAccess(10L, false));
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(7L, 10L, true, false, "verified", true));
+            assertDoesNotThrow(access::requireSystemAdmin);
+            io.dataease.permission.util.V3UserUtil.setLink(new io.dataease.permission.model.LinkIdentity(7L, 10L, 200L, 1L));
+            assertThrows(io.dataease.exception.DEException.class, access::requireSystemAdmin);
+            assertThrows(io.dataease.exception.DEException.class, () -> access.requireOrganizationAccess(10L, true));
+        } finally {
+            EnterpriseIdentityContext.clear();
+            io.dataease.permission.util.V3UserUtil.clear();
+        }
+    }
+
     private static MembershipEntity assignment(Long role) {
         var m = new MembershipEntity();
         m.setUserId(7L);
