@@ -147,7 +147,9 @@ public class ResourceAuthorizationService {
         if(actor.systemAdmin()) {
             boolean exists = kind == BusiResourceEnum.MENU
                     ? (coreMenuRepository != null && coreMenuRepository.existsById(id))
-                    : resources.findByResourceTypeAndResourceId(type(kind),id).isPresent();
+                    : (wanted.equals(EnumSet.of(AuthEnum.READ)) && Objects.equals(actor,currentActor())
+                        ? ChartBatchContext.resourceMetadata(type(kind),id,()->resources.findByResourceTypeAndResourceId(type(kind),id))
+                        : resources.findByResourceTypeAndResourceId(type(kind),id)).isPresent();
             return exists ? EnumSet.copyOf(wanted) : result;
         }
         String key=type(kind);
@@ -170,7 +172,9 @@ public class ResourceAuthorizationService {
         }
         boolean readOnly = wanted.equals(EnumSet.of(AuthEnum.READ));
         return evaluateResource(actor, kind, id, wanted, result,
-                resourceId -> resources.findByResourceTypeAndResourceId(key, resourceId).orElse(null),
+                resourceId -> (readOnly && Objects.equals(actor,currentActor())
+                        ? ChartBatchContext.resourceMetadata(key,resourceId,()->resources.findByResourceTypeAndResourceId(key,resourceId))
+                        : resources.findByResourceTypeAndResourceId(key,resourceId)).orElse(null),
                 resourceId -> grants.findByResourceTypeAndResourceId(key, resourceId),
                 () -> readOnly ?
                         io.dataease.enterprise.security.ChartBatchContext.readRoleIds(actor,
@@ -330,7 +334,8 @@ public class ResourceAuthorizationService {
 
     public void requireReferenceOrganization(BusiResourceEnum kind,Long id,Long organizationId){
         if(kind==null||kind==BusiResourceEnum.MENU||id==null||id<=0||organizationId==null)throw forbidden();
-        var resource=resources.findByResourceTypeAndResourceId(type(kind),id).orElseThrow(this::notFound);
+        var resource=ChartBatchContext.resourceMetadata(type(kind),id,()->resources.findByResourceTypeAndResourceId(type(kind),id))
+                .orElseThrow(this::notFound);
         if(!resource.isLeaf()||!Objects.equals(resource.getOrganizationId(),organizationId))throw forbidden();
     }
 

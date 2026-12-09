@@ -414,8 +414,18 @@ public class CalciteProvider extends Provider {
     }
 
     @Override
+    public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap, boolean forSqlbot) throws DEException {
+        // Provider.rebuildSQL invokes this overload, not the two-argument overload.
+        // StarRocks uses MysqlSqlDialect.DEFAULT regardless of the database major
+        // version. Do not check out a JDBC connection merely to discard that version.
+        var source=dsMap.values().iterator().next();
+        return super.transSqlDialect(sql,dsMap,forSqlbot || "StarRocks".equals(source.getType()));
+    }
+
+    @Override
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
         DatasourceSchemaDTO value = dsMap.entrySet().iterator().next().getValue();
+        if("StarRocks".equals(value.getType())) return transSqlDialect(sql,dsMap,true);
         try {
             // Same-batch version discovery avoids a pool checkout per chart.
             // The loader closes its connection before CPU-only SQL parsing starts.

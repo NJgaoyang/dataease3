@@ -122,7 +122,11 @@ const chartBatcher = createChartBatcher({
     useAppStoreWithOut().communityCapabilities.chartQueryProgressive === true,
   progressive: createChartProgressiveTransport({
     start: async items => {
-      const response = await request.post({ url: '/chartData/getData/batch/start', data: items })
+      const response = await request.post({
+        url: '/chartData/getData/batch/start',
+        params: { waitMs: 900 },
+        data: items
+      })
       return response.data as ChartBatchHandle
     },
     poll: async batchId => {

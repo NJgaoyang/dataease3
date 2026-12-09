@@ -61,7 +61,7 @@ public class PerformanceMonitor implements ApplicationRunner {
 
     private static final Set<String> STAGES = Set.of("auth","calculate","encode","recheck","metadata",
             "policy","filter","compile","provider","result","viewport","prepare","queue","response",
-            "decode","render","paint","charts","failed","pending","server","responseOther");
+            "decode","render","paint","charts","failed","pending","server","responseOther","finalSql","fetch","postProcess");
     public static boolean validStages(Map<String,Long> stages) {
         return stages!=null && stages.size()<=STAGES.size() && stages.entrySet().stream().allMatch(e->
                 e.getKey()!=null && STAGES.contains(e.getKey()) && e.getValue()!=null && e.getValue()>=0 && e.getValue()<=600000);
@@ -73,7 +73,11 @@ public class PerformanceMonitor implements ApplicationRunner {
     }
     public static void stage(String name,long nanos) {
         var scope=CURRENT.get();
-        if(scope!=null && STAGES.contains(name)) scope.stages().put(name,Math.max(0,nanos/1_000_000));
+        if(scope!=null && STAGES.contains(name)) {
+            long ms=Math.max(0,nanos/1_000_000);
+            if(Set.of("finalSql","fetch","postProcess").contains(name))scope.stages().merge(name,ms,Long::sum);
+            else scope.stages().put(name,ms);
+        }
     }
     public void chartServer(long elapsed,boolean success) {
         var scope=CURRENT.get();

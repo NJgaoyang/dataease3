@@ -18,7 +18,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class DatasetDataServerPolicyTest {
+class DatasetDataServerPolicyTest extends io.dataease.testutil.MessageSourceTestSupport {
     private final DatasetDataServer server=new DatasetDataServer();
     private final DatasetDataManage data=mock(DatasetDataManage.class);
     private final QueryPolicyGuard policy=mock(QueryPolicyGuard.class);

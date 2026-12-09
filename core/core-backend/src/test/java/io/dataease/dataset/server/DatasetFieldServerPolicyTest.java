@@ -13,7 +13,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class DatasetFieldServerPolicyTest {
+class DatasetFieldServerPolicyTest extends io.dataease.testutil.MessageSourceTestSupport {
     @Test
     void bothEnumerationEndpointsRecheckBeforeReturningValues() throws Exception {
         for (boolean filtered : List.of(true, false)) {

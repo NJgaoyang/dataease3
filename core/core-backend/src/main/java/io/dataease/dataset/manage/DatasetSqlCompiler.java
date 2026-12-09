@@ -153,6 +153,8 @@ public class DatasetSqlCompiler {
         if (ObjectUtils.isEmpty(union)) {
             return null;
         }
+        Map<Long,String> fieldAliases = new HashMap<>();
+        for (var field : allFields) fieldAliases.put(field.getId(),field.getDataeaseName());
         validateSourceScope(dataTableInfoDTO, storedDataset);
         boolean isCross = Boolean.TRUE.equals(dataTableInfoDTO.getIsCross());
         DatasetTableDTO currentDs = union.get(0).getCurrentDs();
@@ -187,11 +189,8 @@ public class DatasetSqlCompiler {
             String[] array = fields.stream()
                     .map(f -> {
                         // 赋值dataeaseName
-                        for (DatasetTableFieldDTO a_f : allFields) {
-                            if (Objects.equals(a_f.getId(), f.getId())) {
-                                f.setDataeaseName(a_f.getDataeaseName());
-                            }
-                        }
+                        if (fieldAliases.containsKey(f.getId()))
+                            f.setDataeaseName(fieldAliases.get(f.getId()));
                         if (f.getDeType() == 1 && f.getDeExtractType() == 0 && StringUtils.equalsIgnoreCase("custom", f.getDateFormatType())) {
                             Utils.validateSqlInjectionRisk(f.getDateFormat());
                         }
@@ -229,7 +228,7 @@ public class DatasetSqlCompiler {
             checkedFields.addAll(fields);
             // 获取child的fields和union
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues, storedDataset);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, fieldAliases, tableFieldWithValues, storedDataset);
             }
         }
         // build sql
@@ -358,7 +357,7 @@ public class DatasetSqlCompiler {
                                  List<UnionDTO> childrenDs, Map<String, String[]> checkedInfo,
                                  List<UnionParamDTO> unionList, List<DatasetTableFieldDTO> checkedFields,
                                  Map<Long, DatasourceSchemaDTO> dsMap, ChartExtRequest chartExtRequest,
-                                 boolean isCross, List<DatasetTableFieldDTO> allFields,
+                                 boolean isCross, Map<Long,String> fieldAliases,
                                  List<TableFieldWithValue> tableFieldWithValues, boolean storedDataset) throws Exception {
         for (int i = 0; i < childrenDs.size(); i++) {
             int index = unionList.size() + 1;
@@ -381,11 +380,8 @@ public class DatasetSqlCompiler {
             String[] array = fields.stream()
                     .map(f -> {
                         // 赋值dataeaseName
-                        for (DatasetTableFieldDTO a_f : allFields) {
-                            if (Objects.equals(a_f.getId(), f.getId())) {
-                                f.setDataeaseName(a_f.getDataeaseName());
-                            }
-                        }
+                        if (fieldAliases.containsKey(f.getId()))
+                            f.setDataeaseName(fieldAliases.get(f.getId()));
 
                         String alias;
                         if (StringUtils.isEmpty(f.getDataeaseName())) {
@@ -423,7 +419,7 @@ public class DatasetSqlCompiler {
             unionToParent.setCurrentSQLObj(table);
             unionList.add(unionToParent);
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues, storedDataset);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, fieldAliases, tableFieldWithValues, storedDataset);
             }
         }
     }
@@ -432,7 +428,8 @@ public class DatasetSqlCompiler {
         Long datasetId = dataset.getId();
         Long org = null;
         if (datasetId != null) {
-            var registration = resourceCatalog.findByResourceTypeAndResourceId("dataset", datasetId);
+            var registration = io.dataease.enterprise.security.ChartBatchContext.resourceMetadata("dataset",datasetId,
+                    () -> resourceCatalog.findByResourceTypeAndResourceId("dataset",datasetId));
             if (registration.isPresent()) {
                 if (!registration.get().isLeaf()) {
                     logger.warn("Dataset source scope denied: dataset={} reason=DATASET_NOT_LEAF", datasetId);
@@ -453,7 +450,8 @@ public class DatasetSqlCompiler {
         }
         if (org == null) throw sourceDenied();
         for (Long sourceId : sourceIds(dataset.getUnion())) {
-            var registration = resourceCatalog.findByResourceTypeAndResourceId("datasource", sourceId);
+            var registration = io.dataease.enterprise.security.ChartBatchContext.resourceMetadata("datasource",sourceId,
+                    () -> resourceCatalog.findByResourceTypeAndResourceId("datasource",sourceId));
             if (registration.isEmpty()) {
                 logger.warn("Dataset source scope denied: dataset={} source={} reason=SOURCE_CATALOG_MISSING",
                         datasetId, sourceId);

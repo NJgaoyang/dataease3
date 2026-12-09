@@ -11,7 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class DatasetTreeMetadataAuthorizationTest {
+class DatasetTreeMetadataAuthorizationTest extends io.dataease.testutil.MessageSourceTestSupport {
     @Test void metadataCannotBeLoadedForUnauthorizedDataset() {
         var server=new DatasetTreeServer();
         var auth=mock(ResourceAuthorizationService.class);

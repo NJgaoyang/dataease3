@@ -6,7 +6,7 @@ import io.dataease.permission.util.V3UserUtil;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-class DatasetSQLBotSecurityTest {
+class DatasetSQLBotSecurityTest extends io.dataease.testutil.MessageSourceTestSupport {
     @Test void noLoginCannotReachCredentialQuery() {
         EnterpriseIdentityContext.clear();
         V3UserUtil.clear();

@@ -17,7 +17,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class ChartFieldLookupAuthorizationTest {
+class ChartFieldLookupAuthorizationTest extends io.dataease.testutil.MessageSourceTestSupport {
     private final CoreChartViewRepository charts = mock(CoreChartViewRepository.class);
     private final SnapshotCoreChartViewRepository drafts = mock(SnapshotCoreChartViewRepository.class);
     private final ResourceAuthorizationService authorization = mock(ResourceAuthorizationService.class);

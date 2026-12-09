@@ -73,6 +73,9 @@ const stageLabels: Record<string, string> = {
   filter: '过滤条件处理',
   compile: 'SQL 生成',
   provider: '图表查询处理（含 JDBC）',
+  finalSql: '最终 SQL 生成',
+  fetch: '数据提供器调用（含 JDBC）',
+  postProcess: '排序及图表结果转换',
   result: '结果计算',
   viewport: '视口等待',
   prepare: '请求准备',
@@ -125,6 +128,7 @@ const detailRows = computed(() => {
           'filter',
           'compile',
           'provider',
+          ...['finalSql', 'fetch', 'postProcess'].filter(key => key in values),
           'result',
           'encode',
           'recheck'
@@ -133,7 +137,17 @@ const detailRows = computed(() => {
   const nested =
     row.kind === 'CHART_CLIENT'
       ? ['server', 'responseOther']
-      : ['metadata', 'policy', 'filter', 'compile', 'provider', 'result']
+      : [
+          'metadata',
+          'policy',
+          'filter',
+          'compile',
+          'provider',
+          'finalSql',
+          'fetch',
+          'postProcess',
+          'result'
+        ]
   const notes: Record<string, string> = {
     response: '包含后端处理及剩余响应耗时',
     server: '包含在发送至响应解析中',
@@ -141,6 +155,9 @@ const detailRows = computed(() => {
     calculate: '包含下方计算子阶段',
     paint: '完成回调之后，不计入总耗时',
     provider: '包含最终 SQL 构造、数据提供器调用及图表查询处理，并非纯 JDBC',
+    finalSql: '图表查询处理子阶段（支持的图表）',
+    fetch: '图表查询处理子阶段，包含 JDBC',
+    postProcess: '图表查询处理子阶段',
     compile: 'SQL 前置构造阶段，不包含全部最终 SQL 生成'
   }
   if (row.kind === 'SQL') {

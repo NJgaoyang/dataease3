@@ -13,7 +13,7 @@ import org.springframework.web.method.HandlerMethod;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class SharePolicyBoundaryTest {
+class SharePolicyBoundaryTest extends io.dataease.testutil.MessageSourceTestSupport {
     @Test void gatewayAliasCannotBypassAdministrativePathRestriction(){
         var verifier=new EnterpriseLinkTokenVerifier(null,null,null,null);
         for(String path:new String[]{"/user/info","/dataset/rowPermissions/authObjs/1/user",

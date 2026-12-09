@@ -7,6 +7,11 @@ import org.springframework.web.context.request.RequestContextHolder;
 
 import io.dataease.dao.auto.entity.CoreDatasetGroup;
 import io.dataease.dao.auto.entity.CoreDatasource;
+import io.dataease.dao.auto.entity.CoreDatasetTable;
+import io.dataease.dao.auto.entity.CoreDatasetTableField;
+import io.dataease.dao.auto.entity.DataVisualizationInfo;
+import io.dataease.enterprise.domain.ResourceEntity;
+import java.util.List;
 import io.dataease.utils.BeanUtils;
 
 import java.util.Locale;
@@ -44,6 +49,11 @@ public final class ChartBatchContext {
         private final ConcurrentHashMap<Long, Optional<CoreDatasource>> datasources = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Long, Integer> databaseMajorVersions = new ConcurrentHashMap<>();
         private volatile java.util.Set<Long> readRoleIds;
+        private final ConcurrentHashMap<Long,Optional<DataVisualizationInfo>> canvases = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<ResourceKey,Optional<ResourceEntity>> catalog = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Long,List<CoreDatasetTableField>> checkedFields = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Long,List<CoreDatasetTable>> datasetTables = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Long,Optional<CoreDatasetTableField>> fieldsById = new ConcurrentHashMap<>();
 
         public MetadataReadState(QueryPolicyGuard.Snapshot owner) {
             this.owner = Objects.requireNonNull(owner);
@@ -72,6 +82,88 @@ public final class ChartBatchContext {
         var cache = current.metadata.datasources;
         if (cache.size() >= 128 && !cache.containsKey(id)) return copyDatasource(load.get());
         return copyDatasource(cache.computeIfAbsent(id, key -> Optional.ofNullable(copyDatasource(load.get()))).orElse(null));
+    }
+
+    private static DataVisualizationInfo copyCanvas(DataVisualizationInfo row) {
+        return row==null?null:BeanUtils.copyBean(new DataVisualizationInfo(),row);
+    }
+    public static DataVisualizationInfo canvasMetadata(Long id,Supplier<DataVisualizationInfo> load) {
+        var current=CURRENT.get();
+        if(current==null||id==null||id<=0)return load.get();
+        var cache=current.metadata.canvases;
+        if(cache.size()>=8&&!cache.containsKey(id))return load.get();
+        return copyCanvas(cache.computeIfAbsent(id,key->Optional.ofNullable(copyCanvas(load.get()))).orElse(null));
+    }
+
+    private record ResourceKey(String type,Long id) {}
+
+    private static ResourceEntity copyResource(ResourceEntity row) {
+        return row==null?null:BeanUtils.copyBean(new ResourceEntity(),row);
+    }
+
+    /** Share registration facts, never the result of a permission check.
+     * Every caller still checks organization, leaf, ownership and grants. */
+    public static Optional<ResourceEntity> resourceMetadata(String type,Long id,Supplier<Optional<ResourceEntity>> load) {
+        var current=CURRENT.get();
+        if(current==null||type==null||id==null||id<=0||"menu".equals(type)
+                || !Objects.equals(current.snapshot.identity(),EnterpriseIdentityContext.verifiedActor()))return load.get();
+        var cache=current.metadata.catalog;
+        var key=new ResourceKey(type,id);
+        if(cache.size()>=256&&!cache.containsKey(key))return load.get();
+        return cache.computeIfAbsent(key,k->load.get().map(ChartBatchContext::copyResource)).map(ChartBatchContext::copyResource);
+    }
+
+    private static CoreDatasetTableField copyField(CoreDatasetTableField row) {
+        return row == null ? null : BeanUtils.copyBean(new CoreDatasetTableField(),row);
+    }
+
+    private static CoreDatasetTable copyTable(CoreDatasetTable row) {
+        return BeanUtils.copyBean(new CoreDatasetTable(),row);
+    }
+
+    /** Raw checked fields (no chart-specific fields or permission decisions).
+     * A fresh scalar copy is handed to each caller before permission filtering. */
+    public static List<CoreDatasetTableField> checkedDatasetFields(Long id, Supplier<List<CoreDatasetTableField>> load) {
+        var current=CURRENT.get();
+        if(current==null || id==null || id<=0) return load.get();
+        var cache=current.metadata.checkedFields;
+        if(cache.size()>=32 && !cache.containsKey(id)) return load.get();
+        var uncached = new java.util.concurrent.atomic.AtomicReference<List<CoreDatasetTableField>>();
+        var stored=cache.computeIfAbsent(id,key->{
+            var rows=load.get();
+            // Do not retain very large schema snapshots.
+            if(rows.size()>4096){uncached.set(rows);return null;}
+            return rows.stream().map(ChartBatchContext::copyField).toList();
+        });
+        if(stored==null)return uncached.get();
+        return stored.stream().map(ChartBatchContext::copyField).collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+    }
+
+    public static List<CoreDatasetTable> datasetTables(Long id,Supplier<List<CoreDatasetTable>> load) {
+        var current=CURRENT.get();
+        if(current==null || id==null || id<=0)return load.get();
+        var cache=current.metadata.datasetTables;
+        if(cache.size()>=32 && !cache.containsKey(id))return load.get();
+        var uncached = new java.util.concurrent.atomic.AtomicReference<List<CoreDatasetTable>>();
+        var stored=cache.computeIfAbsent(id,key->{
+            var rows=load.get();
+            if(rows.size()>128){uncached.set(rows);return null;}
+            return rows.stream().map(ChartBatchContext::copyTable).toList();
+        });
+        if(stored==null)return uncached.get();
+        return stored.stream().map(ChartBatchContext::copyTable).collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+    }
+
+    public static CoreDatasetTableField fieldMetadata(Long id,Supplier<CoreDatasetTableField> load) {
+        var current=CURRENT.get();
+        if(current==null || id==null || id<=0)return load.get();
+        var cache=current.metadata.fieldsById;
+        if(cache.size()>=512 && !cache.containsKey(id))return load.get();
+        return copyField(cache.computeIfAbsent(id,key->Optional.ofNullable(copyField(load.get()))).orElse(null));
+    }
+
+    public static boolean datasetExists(Long id, java.util.function.BooleanSupplier exists, Supplier<CoreDatasetGroup> load) {
+        return CURRENT.get()==null?exists.getAsBoolean():datasetMetadata(id,load)!=null;
     }
 
     public static java.util.Set<Long> readRoleIds(EnterpriseIdentityContext.Identity actor,

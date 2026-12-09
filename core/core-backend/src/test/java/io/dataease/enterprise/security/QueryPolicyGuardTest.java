@@ -11,7 +11,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class QueryPolicyGuardTest {
+class QueryPolicyGuardTest extends io.dataease.testutil.MessageSourceTestSupport {
     @AfterEach void cleanup(){
         EnterpriseIdentityContext.clear();
         V3UserUtil.clear();

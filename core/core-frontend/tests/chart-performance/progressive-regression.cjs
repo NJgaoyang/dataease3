@@ -47,3 +47,24 @@ test('malformed changed handle rejects without retry and closes only the origina
   })([], () => {}, () => true, () => true), /Invalid chart batch handle/)
   assert.deepEqual(closed, [id])
 })
+
+test('completed start response requires no poll or close', async () => {
+  const fast = { requestId: 'fast', code: 0, data: {} }
+  const result = await make({
+    start: async () => page(true, [fast]),
+    poll: async () => assert.fail('must not poll'),
+    close: async () => assert.fail('must not close')
+  })([], () => assert.fail('terminal result returned directly'), () => true, () => true)
+  assert.equal(result.items[0], fast)
+})
+
+test('start response publishes fast chart before polling slow chart', async () => {
+  const events = []
+  const result = await make({
+    start: async () => page(false, [{ requestId: 'fast', code: 0, data: {} }]),
+    poll: async () => { events.push('poll'); return page(true, [{ requestId: 'slow', code: 0, data: {} }]) },
+    close: async () => assert.fail('must not close')
+  })([], items => { events.push(items[0].requestId) }, () => true, () => true)
+  assert.deepEqual(events, ['fast', 'poll'])
+  assert.equal(result.items[0].requestId, 'slow')
+})

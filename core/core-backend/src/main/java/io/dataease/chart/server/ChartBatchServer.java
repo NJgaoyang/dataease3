@@ -124,11 +124,28 @@ public class ChartBatchServer {
                     batch.ready.add(failure(item, ErrorCategory.UPSTREAM));
                 }
             }
-            policy.requireCurrent(snapshot);
-            if (batch.jobs.isEmpty()) return new BatchHandle(true, null, List.copyOf(batch.ready), true);
+            // Older clients still receive an immediate handle. New clients can hold
+            // the first HTTP response briefly and receive the first completed charts
+            // directly, avoiding a second authentication/HTTP round trip.
+            long waitMs = initialWaitMillis(request.getParameter("waitMs"));
+            BatchHandle first;
+            if (waitMs > 0) {
+                try {
+                    first = collect(batch, id, waitMs, "start");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal");
+                }
+            } else {
+                policy.requireCurrent(snapshot);
+                first = batch.jobs.isEmpty()
+                        ? new BatchHandle(true, null, List.copyOf(batch.ready), true)
+                        : new BatchHandle(true, id, List.of(), false);
+            }
+            if (first.done()) return first;
             progressive.put(id, batch);
             registered = true;
-            return new BatchHandle(true, id, List.of(), false);
+            return first;
         } finally {
             if (!registered) {
                 try { cancelOutstanding(batch); }
@@ -145,35 +162,9 @@ public class ChartBatchServer {
             if (progressive.get(input.batchId()) != batch) throw denied();
             try {
                 policy.requireCurrent(batch.snapshot);
-                var output = new ArrayList<>(batch.ready);
-                var datasets = new LinkedHashSet<Long>();
-                var completed = batch.completed.poll();
-                if (completed == null && output.isEmpty() && !batch.jobs.isEmpty()) {
-                    long wait = Math.max(0L, Math.min(TimeUnit.MILLISECONDS.toNanos(750),
-                            batch.deadline - System.nanoTime()));
-                    completed = batch.completed.poll(wait, TimeUnit.NANOSECONDS);
-                }
-                while (completed != null) {
-                    var job = batch.jobs.remove(completed);
-                    if (job != null) {
-                        ItemResult result;
-                        try { result = completed.get(); }
-                        catch (ExecutionException | CancellationException e) { result = failure(job.item(), ErrorCategory.INTERNAL); }
-                        output.add(result);
-                        if (result.code() == 0) datasets.add(job.datasetId());
-                    }
-                    completed = batch.completed.poll();
-                }
-                if (System.nanoTime() >= batch.deadline && !batch.jobs.isEmpty()) {
-                    for (Job job : batch.jobs.values()) output.add(failure(job.item(), ErrorCategory.UPSTREAM_TIMEOUT));
-                    cancelOutstanding(batch);
-                }
-                // Never publish a completed item against a different session or revision.
-                policy.requireCurrentScoped(batch.snapshot, datasets);
-                batch.ready.clear();
-                boolean done = batch.jobs.isEmpty();
-                if (done) closeProgressive(input.batchId(), batch);
-                return new BatchHandle(true, done ? null : input.batchId(), List.copyOf(output), done);
+                var page = collect(batch, input.batchId(), 750, "poll");
+                if (page.done()) closeProgressive(input.batchId(), batch);
+                return page;
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 closeProgressive(input.batchId(), batch);
@@ -183,6 +174,52 @@ public class ChartBatchServer {
                 throw failure;
             }
         }
+    }
+
+    static long initialWaitMillis(String value) {
+        if (value == null) return 0;
+        try { return Math.max(0, Math.min(1000, Long.parseLong(value))); }
+        catch (NumberFormatException invalid) { return 0; }
+    }
+
+    // Called only before publishing a new handle or under that handle's lock.
+    // Final revision and live-session verification remain mandatory.
+    private BatchHandle collect(ProgressiveBatch batch, String id, long waitMs, String phase)
+            throws InterruptedException {
+        long started = System.nanoTime();
+        var output = new ArrayList<>(batch.ready);
+        var datasets = new LinkedHashSet<Long>();
+        var completed = batch.completed.poll();
+        if (completed == null && output.isEmpty() && !batch.jobs.isEmpty()) {
+            long wait = Math.max(0L, Math.min(TimeUnit.MILLISECONDS.toNanos(waitMs),
+                    batch.deadline - System.nanoTime()));
+            completed = batch.completed.poll(wait, TimeUnit.NANOSECONDS);
+        }
+        while (completed != null) {
+            var job = batch.jobs.remove(completed);
+            if (job != null) {
+                ItemResult result;
+                try { result = completed.get(); }
+                catch (ExecutionException | CancellationException e) { result = failure(job.item(), ErrorCategory.INTERNAL); }
+                output.add(result);
+                if (result.code() == 0) datasets.add(job.datasetId());
+            }
+            completed = batch.completed.poll();
+        }
+        if (System.nanoTime() >= batch.deadline && !batch.jobs.isEmpty()) {
+            for (Job job : batch.jobs.values()) output.add(failure(job.item(), ErrorCategory.UPSTREAM_TIMEOUT));
+            cancelOutstanding(batch);
+        }
+        // Never publish a completed item against a different session or revision.
+        long collected = System.nanoTime();
+        policy.requireCurrentScoped(batch.snapshot, datasets);
+        long verified = System.nanoTime();
+        LogUtil.info("Chart batch delivery phase=" + phase + " items=" + output.size()
+                + " collect_ms=" + (collected-started)/1_000_000
+                + " verify_ms=" + (verified-collected)/1_000_000);
+        batch.ready.clear();
+        boolean done = batch.jobs.isEmpty();
+        return new BatchHandle(true, done ? null : id, List.copyOf(output), done);
     }
 
     @PostMapping("/chartData/getData/batch/close")

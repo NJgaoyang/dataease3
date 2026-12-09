@@ -176,6 +176,48 @@ class ChartBatchServerTest {
         } finally { slow.countDown(); }
     }
 
+    @Test void firstResponseDeliversFastChartWithoutWaitingForSlowSibling() throws Exception {
+        var snapshot=identity(10,20,false);
+        request.setParameter("waitMs","900");
+        var slow=new java.util.concurrent.CountDownLatch(1);
+        try {
+            when(charts.getData(any())).thenAnswer(invocation->{
+                ChartViewDTO chart=invocation.getArgument(0);
+                if(chart.getTableId()==100L && !slow.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                    throw new IllegalStateException("slow chart timeout");
+                return chart;
+            });
+            var first=server.start(List.of(item(1,100),item(2,200)),request);
+            assertFalse(first.done());
+            assertEquals(1,first.items().size());
+            assertEquals(item(2,200).requestId(),first.items().getFirst().requestId());
+            verify(policy).requireCurrentScoped(snapshot,Set.of(200L));
+            slow.countDown();
+            var last=server.poll(new ChartBatchServer.BatchPoll(first.batchId()),request);
+            assertTrue(last.done());
+            assertEquals(item(1,100).requestId(),last.items().getFirst().requestId());
+        } finally {slow.countDown();}
+    }
+
+    @Test void completedFirstResponseNeedsNoHandleAndRejectsStaleGeneration() throws Exception {
+        var snapshot=identity(10,20,false);
+        request.setParameter("waitMs","1000");
+        when(charts.getData(any())).thenAnswer(invocation->invocation.getArgument(0));
+        for(int i=0;i<10;i++) {
+            var first=server.start(List.of(item(1,100)),request);
+            assertTrue(first.done());
+            assertNull(first.batchId());
+            assertEquals(1,first.items().size());
+            assertEquals(0,first.items().getFirst().code());
+        }
+        doThrow(new DEException(50005,"stale").setCategory(ErrorCategory.CONFLICT))
+            .when(policy).requireCurrentScoped(eq(snapshot),anyCollection());
+        assertThrows(DEException.class,()->server.start(List.of(item(1,100)),request));
+        assertEquals(0,ChartBatchServer.initialWaitMillis("-1"));
+        assertEquals(0,ChartBatchServer.initialWaitMillis("bad"));
+        assertEquals(1000,ChartBatchServer.initialWaitMillis("999999"));
+    }
+
     @Test void progressiveHandleCannotBeUsedAcrossUsersOrOrganizations() throws Exception {
         identity(10, 20, false);
         when(charts.getData(any())).thenAnswer(invocation -> invocation.getArgument(0));

@@ -131,13 +131,20 @@ public class DefaultChartHandler extends AbstractChartPlugin {
         var xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
         var yAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
         var allFields = (List<ChartViewFieldDTO>) filterResult.getContext().get("allFields");
-        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
-        Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
+        long sqlStarted = System.nanoTime();
+        var originFields = FieldUtil.transFields(allFields);
+        var fieldParams = Utils.getParams(originFields);
+        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
         String querySql = SQLProvider.createQuerySQL(sqlMeta, true, needOrder, view);
         querySql = provider.rebuildSQL(querySql, sqlMeta, crossDs, dsMap);
         datasourceRequest.setQuery(querySql);
-        logger.debug("calcite chart sql: " + querySql);
+        logger.debug("calcite chart sql: {}", querySql);
+        long sqlBuilt = System.nanoTime();
         List<String[]> data = (List<String[]>) provider.fetchResultField(datasourceRequest).get("data");
+        long fetched = System.nanoTime();
+        io.dataease.enterprise.service.PerformanceMonitor.stage("finalSql",sqlBuilt-sqlStarted);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("fetch",fetched-sqlBuilt);
         //自定义排序
         data = ChartDataUtil.resultCustomSort(xAxis, yAxis, view.getSortPriority(), data);
         //快速计算
@@ -151,6 +158,7 @@ public class DefaultChartHandler extends AbstractChartPlugin {
         calcResult.setContext(filterResult.getContext());
         calcResult.setQuerySql(querySql);
         calcResult.setOriginData(data);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("postProcess",System.nanoTime()-fetched);
         return calcResult;
     }
 

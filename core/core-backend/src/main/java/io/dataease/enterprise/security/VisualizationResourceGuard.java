@@ -111,7 +111,14 @@ public class VisualizationResourceGuard {
 
     public DataVisualizationInfo canvas(Long id, AuthEnum permission) {
         if (id == null || id <= 0) throw denied();
-        DataVisualizationInfo resource = canvases.findById(id).filter(r -> !Boolean.TRUE.equals(r.getDeleteFlag())).orElseThrow(VisualizationResourceGuard::denied);
+        var resource = permission == AuthEnum.READ
+                ? ChartBatchContext.canvasMetadata(id, () -> canvases.findById(id).orElse(null))
+                : canvases.findById(id).orElse(null);
+        return authorizeCanvas(resource,id,permission);
+    }
+
+    private DataVisualizationInfo authorizeCanvas(DataVisualizationInfo resource,Long id,AuthEnum permission) {
+        if(resource==null || Boolean.TRUE.equals(resource.getDeleteFlag()))throw denied();
         BusiResourceEnum type = type(resource);
         var link = V3UserUtil.getLink();
         if (link != null) {
@@ -232,14 +239,17 @@ public class VisualizationResourceGuard {
         } else {
             // Switching an unsaved template chart to a real dataset still requires
             // authenticated preview ownership AND normal dataset/row/column authorization.
-            if (!write && sceneId != null && sceneId > 0 && canvases.findById(sceneId).isEmpty()) {
+            DataVisualizationInfo storedCanvas = !write && sceneId != null && sceneId > 0
+                    ? ChartBatchContext.canvasMetadata(sceneId, () -> canvases.findById(sceneId).orElse(null)) : null;
+            if (!write && sceneId != null && sceneId > 0 && storedCanvas == null) {
                 requireTemplatePreview(sceneId, id);
                 dataset(tableId, AuthEnum.READ);
                 authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, tableId,
                         EnterpriseIdentityContext.requireVerifiedActor().organizationId());
                 return;
             }
-            if (sceneId != null && sceneId > 0) canvas = canvas(sceneId, write ? AuthEnum.MANAGE : AuthEnum.READ);
+            if (sceneId != null && sceneId > 0)
+                canvas = write ? canvas(sceneId,AuthEnum.MANAGE) : authorizeCanvas(storedCanvas,sceneId,AuthEnum.READ);
             if (id != null && id > 0) {
                 var draft = drafts.findById(id);
                 var core = charts.findById(id);

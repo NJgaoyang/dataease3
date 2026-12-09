@@ -58,7 +58,8 @@ public class DatasetQueryManage {
     }
 
     public DatasetGroupInfoDTO getForCount(Long id) throws Exception {
-        CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(id).orElse(null);
+        CoreDatasetGroup coreDatasetGroup = io.dataease.enterprise.security.ChartBatchContext.datasetMetadata(id,
+                () -> coreDatasetGroupRepository.findById(id).orElse(null));
         if (coreDatasetGroup == null) {
             return null;
         }
@@ -125,7 +126,8 @@ public class DatasetQueryManage {
         TypeReference<List<SqlVariableDetails>> listTypeReference = new TypeReference<List<SqlVariableDetails>>() {
         };
         for (Long id : ids) {
-            List<CoreDatasetTable> datasetTables = datasetTableManage.selectByDatasetGroupId(id);
+            List<CoreDatasetTable> datasetTables = io.dataease.enterprise.security.ChartBatchContext.datasetTables(id,
+                    () -> datasetTableManage.selectByDatasetGroupId(id));
             for (CoreDatasetTable datasetTable : datasetTables) {
                 if (StringUtils.isNotEmpty(datasetTable.getSqlVariableDetails())) {
                     List<SqlVariableDetails> defaultsSqlVariableDetails = JsonUtil.parseList(datasetTable.getSqlVariableDetails(), listTypeReference);
@@ -160,7 +162,8 @@ public class DatasetQueryManage {
             predicates.add(cb.isNull(root.get("chartId")));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
-        return coreDatasetTableFieldRepository.findAll(spec).stream().map(ele -> {
+        return io.dataease.enterprise.security.ChartBatchContext.checkedDatasetFields(id,
+                () -> coreDatasetTableFieldRepository.findAll(spec)).stream().map(ele -> {
             DatasetTableFieldDTO dto = new DatasetTableFieldDTO();
             BeanUtils.copyBean(dto, ele);
             if (StringUtils.isNotEmpty(ele.getParams())) {
@@ -178,7 +181,8 @@ public class DatasetQueryManage {
     }
 
     public void geFullName(Long pid, List<String> fullName) {
-        CoreDatasetGroup parent = coreDatasetGroupRepository.findById(pid).orElse(null);// 查找父级folder
+        CoreDatasetGroup parent = io.dataease.enterprise.security.ChartBatchContext.datasetMetadata(pid,
+                () -> coreDatasetGroupRepository.findById(pid).orElse(null));// 查找父级folder
         if (parent == null) {
             return;
         }

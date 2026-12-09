@@ -104,6 +104,71 @@ class ChartBatchContextTest {
         assertEquals(2, datasetReads.get());
     }
 
+    @Test void fieldTableAndCanvasMetadataAreDetachedAndScopedToBatch() {
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);
+        var snapshot=new QueryPolicyGuard.Snapshot(7,actor,null);
+        var state=new ChartBatchContext.MetadataReadState(snapshot);
+        var user=new V3BaseUser(1L,2L,"u","u",true);
+        var field=new io.dataease.dao.auto.entity.CoreDatasetTableField();
+        field.setId(12L);field.setName("field");
+        var table=new io.dataease.dao.auto.entity.CoreDatasetTable();
+        table.setId(34L);table.setInfo("table");
+        var canvas=new io.dataease.dao.auto.entity.DataVisualizationInfo();
+        canvas.setId(56L);canvas.setName("canvas");
+        var reads=new java.util.concurrent.atomic.AtomicInteger();
+        for(int i=1;i<=2;i++){
+            try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",i),user,Locale.ENGLISH,state)){
+                var fields=ChartBatchContext.checkedDatasetFields(42L,()->{reads.incrementAndGet();return java.util.List.of(field);});
+                var one=ChartBatchContext.fieldMetadata(12L,()->{reads.incrementAndGet();return field;});
+                var tables=ChartBatchContext.datasetTables(42L,()->{reads.incrementAndGet();return java.util.List.of(table);});
+                var report=ChartBatchContext.canvasMetadata(56L,()->{reads.incrementAndGet();return canvas;});
+                assertEquals("field",fields.getFirst().getName());
+                assertEquals("field",one.getName());
+                assertEquals("table",tables.getFirst().getInfo());
+                assertEquals("canvas",report.getName());
+                fields.getFirst().setName("changed");fields.clear();
+                one.setName("changed");tables.getFirst().setInfo("changed");report.setName("changed");
+            }
+        }
+        assertEquals(4,reads.get());
+        try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",3),user,Locale.ENGLISH)){
+            ChartBatchContext.checkedDatasetFields(42L,()->{reads.incrementAndGet();return java.util.List.of(field);});
+            ChartBatchContext.fieldMetadata(12L,()->{reads.incrementAndGet();return field;});
+            ChartBatchContext.datasetTables(42L,()->{reads.incrementAndGet();return java.util.List.of(table);});
+            ChartBatchContext.canvasMetadata(56L,()->{reads.incrementAndGet();return canvas;});
+        }
+        assertEquals(8,reads.get());
+        assertEquals("field",field.getName());
+        assertEquals("table",table.getInfo());
+        assertEquals("canvas",canvas.getName());
+    }
+
+    @Test void catalogSnapshotsAreTypedAndDoNotExposeMutableRegistrations() {
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);
+        var snapshot=new QueryPolicyGuard.Snapshot(7,actor,null);
+        var state=new ChartBatchContext.MetadataReadState(snapshot);
+        var user=new V3BaseUser(1L,2L,"u","u",true);
+        var reads=new java.util.concurrent.atomic.AtomicInteger();
+        var resource=new io.dataease.enterprise.domain.ResourceEntity();
+        resource.setOrganizationId(2L);resource.setResourceId(42L);resource.setResourceType("dataset");
+        java.util.function.Supplier<java.util.Optional<io.dataease.enterprise.domain.ResourceEntity>> load=()->{
+            reads.incrementAndGet();return java.util.Optional.of(resource);
+        };
+        try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",1),user,Locale.ENGLISH,state)){
+            ChartBatchContext.resourceMetadata("dataset",42L,load).orElseThrow().setOrganizationId(99L);
+            assertEquals(2L,ChartBatchContext.resourceMetadata("dataset",42L,load).orElseThrow().getOrganizationId());
+            assertTrue(ChartBatchContext.resourceMetadata("datasource",42L,java.util.Optional::empty).isEmpty());
+        }
+        try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",2),user,Locale.ENGLISH,state)){
+            assertEquals(2L,ChartBatchContext.resourceMetadata("dataset",42L,load).orElseThrow().getOrganizationId());
+            assertEquals(1,reads.get());
+        }
+        try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",3),user,Locale.ENGLISH)){
+            ChartBatchContext.resourceMetadata("dataset",42L,load);
+        }
+        assertEquals(2,reads.get());
+    }
+
     @Test void databaseVersionIsScopedToBatchAndFailedDiscoveryIsNotCached() throws Exception {
         var actor = new EnterpriseIdentityContext.Identity(1L, 2L, false, false, "version-session", true);
         var snapshot = new QueryPolicyGuard.Snapshot(7, actor, null);

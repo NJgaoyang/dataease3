@@ -244,7 +244,13 @@ public class ChartDataManage {
                 .map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
         List<ChartExtFilterDTO> extFilterList = new ArrayList<>();
         //组件过滤条件
-        List<SqlVariableDetails> sqlVariables = datasetGroupManage.getSqlParams(Collections.singletonList(view.getTableId()));
+        boolean hasRequestFilters = ObjectUtils.isNotEmpty(chartExtRequest.getFilter())
+                || ObjectUtils.isNotEmpty(chartExtRequest.getLinkageFilters())
+                || ObjectUtils.isNotEmpty(chartExtRequest.getOuterParamsFilters())
+                || ObjectUtils.isNotEmpty(chartExtRequest.getWebParamsFilters());
+        List<SqlVariableDetails> sqlVariables = hasRequestFilters
+                ? datasetGroupManage.getSqlParams(Collections.singletonList(view.getTableId())) : Collections.emptyList();
+        Set<String> variableIds = sqlVariables.stream().map(SqlVariableDetails::getId).collect(Collectors.toSet());
         if (ObjectUtils.isNotEmpty(chartExtRequest.getFilter())) {
             for (ChartExtFilterDTO request : chartExtRequest.getFilter()) {
                 // 解析多个fieldId,fieldId是一个逗号分隔的字符串
@@ -260,7 +266,7 @@ public class ChartDataManage {
                     }else{
                         for (SqlVariableDetails parameter : Optional.ofNullable(request.getParameters()).orElse(new ArrayList<>())) {
                             String parameterId = StringUtils.endsWith(parameter.getId(), START_END_SEPARATOR) ? parameter.getId().split(START_END_SEPARATOR)[0] : parameter.getId();
-                            if (sqlVariables.stream().map(SqlVariableDetails::getId).collect(Collectors.toList()).contains(parameterId)) {
+                            if (variableIds.contains(parameterId)) {
                                 hasParameters = true;
                             }
                         }
