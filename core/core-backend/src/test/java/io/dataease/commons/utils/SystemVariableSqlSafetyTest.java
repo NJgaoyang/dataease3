@@ -12,6 +12,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SystemVariableSqlSafetyTest {
     @Test
+    void literalStarRocksSqlFastPathMatchesOriginalAndExcludesEveryBindingMarker() {
+        var source=new DatasourceSchemaDTO();source.setType("StarRocks");
+        var sources=Map.of(1L,source);
+        for(String sql:List.of(" SELECT `城市`,sum(amount) FROM sales GROUP BY `城市`; ",
+                "WITH s AS (SELECT * FROM sales) SELECT * FROM s", "SELECT 'hello world'")) {
+            var fast=new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(sql,"[]",false,false,List.of(),false,sources,null,null);
+            var slow=new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(sql,"[]",true,false,List.of(),false,sources,null,null);
+            assertEquals(slow.getSql(),fast.getSql());
+            assertEquals(slow.getTableFieldWithValues(),fast.getTableFieldWithValues());
+        }
+        for(String marker:List.of("$f2cde[sysParams.userId]","${name}","$DE_PARAM{a=1}","DeSysParams_1","DATAEASE_PATAMS_BI","DE_BIND_0","?"))
+            assertFalse(SqlparserUtils.plainStarRocksSql("SELECT '"+marker+"'","",false,List.of(),false,sources));
+        assertFalse(SqlparserUtils.plainStarRocksSql("SELECT 1","broken",false,List.of(),false,sources));
+        assertThrows(DEException.class,()->new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(
+                "SELECT * FROM sales WHERE owner=$f2cde[sysParams.userId]","",false,false,List.of(),false,sources,null,new UserFormVO()));
+    }
+
+    @Test
     void missingSystemVariableCannotBecomeOptionalPredicate() {
         var user = new UserFormVO();
         var source = new DatasourceSchemaDTO();

@@ -61,7 +61,10 @@ public class PerformanceMonitor implements ApplicationRunner {
 
     private static final Set<String> STAGES = Set.of("auth","calculate","encode","recheck","metadata",
             "policy","filter","compile","provider","result","viewport","prepare","queue","response",
-            "decode","render","paint","charts","failed","pending","server","responseOther","finalSql","fetch","postProcess");
+            "decode","render","paint","charts","failed","pending","server","responseOther","finalSql","fetch","postProcess",
+            "tableBuild","pageSql","pageFetch","countSql","countFetch","tablePost","tableExtras","countSkipped",
+            "dialect","metaLoad","metaWait","unionCompile","unionReuse",
+            "canvasResponse","canvasDecode","canvasAdapt","canvasInstall");
     public static boolean validStages(Map<String,Long> stages) {
         return stages!=null && stages.size()<=STAGES.size() && stages.entrySet().stream().allMatch(e->
                 e.getKey()!=null && STAGES.contains(e.getKey()) && e.getValue()!=null && e.getValue()>=0 && e.getValue()<=600000);
@@ -75,9 +78,13 @@ public class PerformanceMonitor implements ApplicationRunner {
         var scope=CURRENT.get();
         if(scope!=null && STAGES.contains(name)) {
             long ms=Math.max(0,nanos/1_000_000);
-            if(Set.of("finalSql","fetch","postProcess").contains(name))scope.stages().merge(name,ms,Long::sum);
+            if(Set.of("finalSql","fetch","postProcess","dialect","metaLoad","metaWait").contains(name))scope.stages().merge(name,ms,Long::sum);
             else scope.stages().put(name,ms);
         }
+    }
+    public static void counter(String name,long value) {
+        var scope=CURRENT.get();
+        if(scope!=null && STAGES.contains(name)) scope.stages().merge(name,value,Long::sum);
     }
     public void chartServer(long elapsed,boolean success) {
         var scope=CURRENT.get();
@@ -214,12 +221,27 @@ public class PerformanceMonitor implements ApplicationRunner {
                       String orgId,String orgName,String reportId,String reportName,String chartId,
                       String sourceId,String sourceName,String trace,String sql,boolean truncated,
                       long elapsedMs,Long poolMs,Long executeMs,Long readMs,Long rows,boolean success,String queryId,String timingJson) {}
-    public record Result(List<Row> records,long total,boolean available,long dropped,int pending) {}
+    public record PoolSnapshot(int active,int idle,int total,int waiting,int maximum) {}
+    public record Result(List<Row> records,long total,boolean available,long dropped,int pending,PoolSnapshot metadataPool) {}
+
+    private PoolSnapshot poolSnapshot() {
+        try {
+            var ds=jdbc.getDataSource();
+            if(ds==null)return null;
+            com.zaxxer.hikari.HikariDataSource pool;
+            if(ds instanceof com.zaxxer.hikari.HikariDataSource direct)pool=direct;
+            else if(ds.isWrapperFor(com.zaxxer.hikari.HikariDataSource.class))pool=ds.unwrap(com.zaxxer.hikari.HikariDataSource.class);
+            else return null;
+            var stats=pool.getHikariPoolMXBean();
+            return stats==null?null:new PoolSnapshot(stats.getActiveConnections(),stats.getIdleConnections(),
+                    stats.getTotalConnections(),stats.getThreadsAwaitingConnection(),pool.getMaximumPoolSize());
+        }catch(java.sql.SQLException|RuntimeException unavailable){return null;}
+    }
 
     public Result search(Search q) {
         access.requireSystemAdmin();
         if (q==null) throw invalid();
-        if (!ready) return new Result(List.of(),0,false,dropped.get(),queue.size());
+        if (!ready) return new Result(List.of(),0,false,dropped.get(),queue.size(),poolSnapshot());
         long now = System.currentTimeMillis();
         var day = LocalDate.now(ZoneId.systemDefault());
         long from = q.from() == null ? day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() : q.from();
@@ -271,7 +293,7 @@ public class PerformanceMonitor implements ApplicationRunner {
                 rs.getObject("read_ms",Long.class),rs.getObject("row_count",Long.class),rs.getBoolean("success"),
                 rs.getString("query_id"),rs.getString("timing_json")
             ),args.toArray());
-        return new Result(rows,total==null?0:total,true,dropped.get(),queue.size());
+        return new Result(rows,total==null?0:total,true,dropped.get(),queue.size(),poolSnapshot());
     }
     private static DEException invalid() {
         return DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");

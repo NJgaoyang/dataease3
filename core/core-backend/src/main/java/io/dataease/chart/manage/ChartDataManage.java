@@ -249,8 +249,10 @@ public class ChartDataManage {
                 || ObjectUtils.isNotEmpty(chartExtRequest.getOuterParamsFilters())
                 || ObjectUtils.isNotEmpty(chartExtRequest.getWebParamsFilters());
         List<SqlVariableDetails> sqlVariables = hasRequestFilters
-                ? datasetGroupManage.getSqlParams(Collections.singletonList(view.getTableId())) : Collections.emptyList();
-        Set<String> variableIds = sqlVariables.stream().map(SqlVariableDetails::getId).collect(Collectors.toSet());
+                ? datasetGroupManage.getChartSqlParams(view.getTableId()) : Collections.emptyList();
+        Map<String,List<SqlVariableDetails>> variableIndex=sqlVariables.stream()
+                .collect(Collectors.groupingBy(SqlVariableDetails::getId));
+        Set<String> variableIds=variableIndex.keySet();
         if (ObjectUtils.isNotEmpty(chartExtRequest.getFilter())) {
             for (ChartExtFilterDTO request : chartExtRequest.getFilter()) {
                 // 解析多个fieldId,fieldId是一个逗号分隔的字符串
@@ -367,16 +369,10 @@ public class ChartDataManage {
                 // 包含 DE 的为数据集参数
                 if (request.getFieldId().contains("DE")) {
                     // 组装sql 参数原始数据
-                    if (CollectionUtils.isNotEmpty(sqlVariables)) {
-                        for (SqlVariableDetails sourceVariables : sqlVariables) {
-                            if (sourceVariables.getId().equals(request.getFieldId())) {
-                                if (CollectionUtils.isEmpty(request.getParameters())) {
-                                    request.setParameters(new ArrayList<>());
-                                }
-                                request.getParameters().add(sourceVariables);
-                            }
-                        }
-
+                    var matching=variableIndex.get(request.getFieldId());
+                    if(CollectionUtils.isNotEmpty(matching)) {
+                        if(CollectionUtils.isEmpty(request.getParameters()))request.setParameters(new ArrayList<>());
+                        request.getParameters().addAll(matching);
                     }
                 } else {
                     DatasetTableFieldDTO datasetTableField = datasetTableFieldManage.selectById(Long.valueOf(request.getFieldId()));
@@ -483,7 +479,9 @@ public class ChartDataManage {
         fieldCustomFilter = chartFilterTreeService.charReplace(fieldCustomFilter);
         // 获取dsMap,union sql
         long compileStarted = System.nanoTime();
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForStoredDataset(table.getId(), chartExtRequest);
+        Map<String, Object> sqlMap = BooleanUtils.isTrue(view.getIsPlugin())
+                ? datasetSQLManage.getUnionSQLForStoredDataset(table.getId(),chartExtRequest)
+                : datasetSQLManage.getUnionSQLForChart(table.getId(),chartExtRequest);
         String sql = (String) sqlMap.get("sql");
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         boolean crossDs = table.getIsCross();

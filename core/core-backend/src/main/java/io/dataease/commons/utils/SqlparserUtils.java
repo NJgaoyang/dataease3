@@ -59,7 +59,29 @@ public class SqlparserUtils {
         return handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity).getSql();
     }
 
+    /** Strict exclusion of all variable and internal binding markers. Plain
+     * StarRocks identifiers already use backticks, so the original two variable
+     * rewrite passes and identifier replacement would leave this SQL unchanged. */
+    public static boolean variableFreeSql(String sql,String details) {
+        return StringUtils.isNotBlank(sql)
+                && (StringUtils.isEmpty(details)||"[]".equals(details.trim()))
+                && !sql.contains("$") && !sql.contains("?")
+                && !sql.contains(SubstitutedParams) && !sql.contains(SysParamsSubstitutedParams)
+                && !sql.contains(PREPARED_BINDING_TOKEN_PREFIX) && !sql.contains("DE-BI");
+    }
+    public static boolean plainStarRocksSql(String sql,String details,boolean isEdit,
+            List<SqlVariableDetails> parameters,boolean cross,Map<Long,DatasourceSchemaDTO> sources) {
+        return !isEdit && !cross && CollectionUtils.isEmpty(parameters)
+                && sources!=null && sources.size()==1
+                && "StarRocks".equals(sources.values().iterator().next().getType())
+                && variableFreeSql(sql,details);
+    }
+
     public SqlVariableHandleResult handleVariableDefaultValueWithPreparedParams(String sql, String sqlVariableDetails, boolean isEdit, boolean isFromDataSet, List<SqlVariableDetails> parameters, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, PluginManageApi pluginManage, UserFormVO userEntity) {
+        if(plainStarRocksSql(sql,sqlVariableDetails,isEdit,parameters,isCross,dsMap)) {
+            String trimmed=sql.trim();
+            return new SqlVariableHandleResult(trimmed.endsWith(";")?trimmed.substring(0,trimmed.length()-1):trimmed);
+        }
         if (StringUtils.isEmpty(sql)) {
             DEException.throwException(Translator.get("i18n_sql_not_empty"));
         }

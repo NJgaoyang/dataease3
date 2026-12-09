@@ -11,6 +11,8 @@ import io.dataease.dao.auto.entity.CoreDatasetTable;
 import io.dataease.dao.auto.entity.CoreDatasetTableField;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.enterprise.domain.ResourceEntity;
+import io.dataease.enterprise.domain.ResourceGrantEntity;
+import io.dataease.enterprise.service.PerformanceMonitor;
 import java.util.List;
 import io.dataease.utils.BeanUtils;
 
@@ -54,9 +56,80 @@ public final class ChartBatchContext {
         private final ConcurrentHashMap<Long,List<CoreDatasetTableField>> checkedFields = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Long,List<CoreDatasetTable>> datasetTables = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Long,Optional<CoreDatasetTableField>> fieldsById = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<ResourceKey,List<ResourceGrantEntity>> grants = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String,String> starRocksSql = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Long,ChartUnion> chartUnions = new ConcurrentHashMap<>();
 
         public MetadataReadState(QueryPolicyGuard.Snapshot owner) {
             this.owner = Objects.requireNonNull(owner);
+        }
+    }
+
+    public static boolean active() { return CURRENT.get()!=null; }
+
+    // Separate time inside a loader from time waiting on shared cache entries.
+    // The latter also includes map bookkeeping; it is not a JVM lock profiler.
+    private static <K,V> V timedLoad(ConcurrentHashMap<K,V> map,K key,java.util.function.Function<K,V> load) {
+        long started=System.nanoTime();
+        long[] loaderNanos={0};
+        try {
+            return map.computeIfAbsent(key,k->{
+                long start=System.nanoTime();
+                try{return load.apply(k);} finally{loaderNanos[0]=System.nanoTime()-start;}
+            });
+        } finally {
+            PerformanceMonitor.stage("metaLoad",loaderNanos[0]);
+            PerformanceMonitor.stage("metaWait",Math.max(0,System.nanoTime()-started-loaderNanos[0]));
+        }
+    }
+
+    /** Reuse only the exact pre-placeholder StarRocks SQL in this authorized batch.
+     * The parser still handles every distinct statement; no SQL grammar bypass. */
+    public static String starRocksDialect(String sql,Supplier<String> load) {
+        var current=CURRENT.get();
+        if(current==null || sql==null || sql.length()>32768)return load.get();
+        var cache=current.metadata.starRocksSql;
+        if(cache.size()>=64&&!cache.containsKey(sql))return load.get();
+        return cache.computeIfAbsent(sql,key->load.get());
+    }
+
+    public static List<ResourceGrantEntity> resourceGrants(String type,Long id,Supplier<List<ResourceGrantEntity>> load) {
+        var current=CURRENT.get();
+        if(current==null || id==null || type==null || "menu".equals(type)
+                || !Objects.equals(current.snapshot.identity(),EnterpriseIdentityContext.verifiedActor()))return load.get();
+        var key=new ResourceKey(type,id);
+        var cache=current.metadata.grants;
+        if(cache.size()>=256&&!cache.containsKey(key))return load.get();
+        var rows=timedLoad(cache,key,k->load.get().stream().map(ChartBatchContext::copyGrant).toList());
+        return rows.stream().map(ChartBatchContext::copyGrant).toList();
+    }
+    private static ResourceGrantEntity copyGrant(ResourceGrantEntity row) {
+        return BeanUtils.copyBean(new ResourceGrantEntity(),row);
+    }
+
+    /** Only variable-free single-source chart SQL; no query parameters or mutable join DTOs.
+     * The caller validates saved dataset/source authorization before every use. */
+    public record ChartUnion(String sql,Long sourceId) {}
+    @FunctionalInterface public interface UnionLoader { ChartUnion load() throws Exception; }
+    public static ChartUnion chartUnion(Long id,UnionLoader loader) throws Exception {
+        var current=CURRENT.get();
+        if(current==null || id==null)return loader.load();
+        var cache=current.metadata.chartUnions;
+        if(cache.size()>=16&&!cache.containsKey(id))return loader.load();
+        boolean[] loaded={false};
+        try {
+            var result=cache.computeIfAbsent(id,key->{
+                loaded[0]=true;
+                long start=System.nanoTime();
+                try { return loader.load(); }
+                catch(Exception failure){throw new CompletionException(failure);}
+                finally{PerformanceMonitor.stage("unionCompile",System.nanoTime()-start);}
+            });
+            if(result!=null&&!loaded[0])PerformanceMonitor.counter("unionReuse",1);
+            return result;
+        }catch(CompletionException failure){
+            if(failure.getCause() instanceof Exception ex)throw ex;
+            throw failure;
         }
     }
 
@@ -73,7 +146,7 @@ public final class ChartBatchContext {
         if (current == null || id == null || id <= 0) return load.get();
         var cache = current.metadata.datasets;
         if (cache.size() >= 128 && !cache.containsKey(id)) return copyDataset(load.get());
-        return copyDataset(cache.computeIfAbsent(id, key -> Optional.ofNullable(copyDataset(load.get()))).orElse(null));
+        return copyDataset(timedLoad(cache,id,key -> Optional.ofNullable(copyDataset(load.get()))).orElse(null));
     }
 
     public static CoreDatasource datasourceMetadata(Long id, Supplier<CoreDatasource> load) {
@@ -81,7 +154,7 @@ public final class ChartBatchContext {
         if (current == null || id == null || id <= 0) return copyDatasource(load.get());
         var cache = current.metadata.datasources;
         if (cache.size() >= 128 && !cache.containsKey(id)) return copyDatasource(load.get());
-        return copyDatasource(cache.computeIfAbsent(id, key -> Optional.ofNullable(copyDatasource(load.get()))).orElse(null));
+        return copyDatasource(timedLoad(cache,id,key -> Optional.ofNullable(copyDatasource(load.get()))).orElse(null));
     }
 
     private static DataVisualizationInfo copyCanvas(DataVisualizationInfo row) {
@@ -92,7 +165,7 @@ public final class ChartBatchContext {
         if(current==null||id==null||id<=0)return load.get();
         var cache=current.metadata.canvases;
         if(cache.size()>=8&&!cache.containsKey(id))return load.get();
-        return copyCanvas(cache.computeIfAbsent(id,key->Optional.ofNullable(copyCanvas(load.get()))).orElse(null));
+        return copyCanvas(timedLoad(cache,id,key->Optional.ofNullable(copyCanvas(load.get()))).orElse(null));
     }
 
     private record ResourceKey(String type,Long id) {}
@@ -110,7 +183,7 @@ public final class ChartBatchContext {
         var cache=current.metadata.catalog;
         var key=new ResourceKey(type,id);
         if(cache.size()>=256&&!cache.containsKey(key))return load.get();
-        return cache.computeIfAbsent(key,k->load.get().map(ChartBatchContext::copyResource)).map(ChartBatchContext::copyResource);
+        return timedLoad(cache,key,k->load.get().map(ChartBatchContext::copyResource)).map(ChartBatchContext::copyResource);
     }
 
     private static CoreDatasetTableField copyField(CoreDatasetTableField row) {
@@ -129,7 +202,7 @@ public final class ChartBatchContext {
         var cache=current.metadata.checkedFields;
         if(cache.size()>=32 && !cache.containsKey(id)) return load.get();
         var uncached = new java.util.concurrent.atomic.AtomicReference<List<CoreDatasetTableField>>();
-        var stored=cache.computeIfAbsent(id,key->{
+        var stored=timedLoad(cache,id,key->{
             var rows=load.get();
             // Do not retain very large schema snapshots.
             if(rows.size()>4096){uncached.set(rows);return null;}
@@ -145,7 +218,7 @@ public final class ChartBatchContext {
         var cache=current.metadata.datasetTables;
         if(cache.size()>=32 && !cache.containsKey(id))return load.get();
         var uncached = new java.util.concurrent.atomic.AtomicReference<List<CoreDatasetTable>>();
-        var stored=cache.computeIfAbsent(id,key->{
+        var stored=timedLoad(cache,id,key->{
             var rows=load.get();
             if(rows.size()>128){uncached.set(rows);return null;}
             return rows.stream().map(ChartBatchContext::copyTable).toList();
@@ -159,7 +232,7 @@ public final class ChartBatchContext {
         if(current==null || id==null || id<=0)return load.get();
         var cache=current.metadata.fieldsById;
         if(cache.size()>=512 && !cache.containsKey(id))return load.get();
-        return copyField(cache.computeIfAbsent(id,key->Optional.ofNullable(copyField(load.get()))).orElse(null));
+        return copyField(timedLoad(cache,id,key->Optional.ofNullable(copyField(load.get()))).orElse(null));
     }
 
     public static boolean datasetExists(Long id, java.util.function.BooleanSupplier exists, Supplier<CoreDatasetGroup> load) {

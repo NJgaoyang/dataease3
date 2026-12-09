@@ -419,7 +419,14 @@ public class CalciteProvider extends Provider {
         // StarRocks uses MysqlSqlDialect.DEFAULT regardless of the database major
         // version. Do not check out a JDBC connection merely to discard that version.
         var source=dsMap.values().iterator().next();
-        return super.transSqlDialect(sql,dsMap,forSqlbot || "StarRocks".equals(source.getType()));
+        if (!"StarRocks".equals(source.getType())) return super.transSqlDialect(sql,dsMap,forSqlbot);
+        long started=System.nanoTime();
+        try {
+            return io.dataease.enterprise.security.ChartBatchContext.starRocksDialect(sql,
+                    () -> super.transSqlDialect(sql,dsMap,true));
+        } finally {
+            io.dataease.enterprise.service.PerformanceMonitor.stage("dialect",System.nanoTime()-started);
+        }
     }
 
     @Override

@@ -50,7 +50,7 @@ export const beginReportPerformance = (id: unknown) => {
   const scope = { trace, current, first }
   traces.set(key, scope)
   let finished = false
-  return (success: boolean) => {
+  return (success: boolean, stages: Stages = {}) => {
     if (finished) return
     finished = true
     const elapsedMs = Math.round(performance.now() - start)
@@ -70,23 +70,16 @@ export const beginReportPerformance = (id: unknown) => {
       }
       setTimeout(seal, 350)
     }
-    void import('@/config/axios')
-      .then(({ default: request }) => {
-        if (!current() || reportTrace(id) !== trace) return
-        return request.post({
-          url: '/community/performance/report',
-          data: { reportId: key, trace, elapsedMs, success },
-          timeout: 3000,
-          handleErrorLocally: true
-        })
-      })
-      .catch(() => undefined)
+    enqueue(
+      { kind: 'REPORT', reportId: key, trace, elapsedMs, success, stages },
+      () => current() && reportTrace(id) === trace
+    )
   }
 }
 
 type Stages = Record<string, number>
 type ClientEvent = {
-  kind: 'CHART_CLIENT' | 'FIRST_PAINT'
+  kind: 'REPORT' | 'CHART_CLIENT' | 'FIRST_PAINT'
   reportId: string
   chartId?: string
   trace: string

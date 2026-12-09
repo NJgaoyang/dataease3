@@ -139,6 +139,75 @@ public class DatasetSqlCompiler {
         return compileUnion(stored, request, null, request == null, true);
     }
 
+    /** Fast chart-only path for physical tables and variable-free SQL models on one StarRocks source.
+     * Variable-dependent and cross-source queries retain the full compiler. */
+    public Map<String,Object> getUnionSQLForChart(Long id,ChartExtRequest request) throws Exception {
+        if(!io.dataease.enterprise.security.ChartBatchContext.active())
+            return getUnionSQLForStoredDataset(id,request);
+        if(id==null || !corePermissionManage.checkAuth(new BusiPerCheckDTO(id,BusiResourceEnum.DATASET,AuthEnum.READ)))
+            throw sourceDenied();
+        var stored=datasetQueryManage.getForCount(id);
+        if(stored==null || !"dataset".equalsIgnoreCase(stored.getNodeType()))throw sourceDenied();
+        if(Boolean.TRUE.equals(stored.getIsCross()) || !stableStarRocksTables(stored.getUnion()) || hasBoundParameters(request))
+            return compileUnion(stored,request,null,request==null,true);
+        validateSourceScope(stored,true);
+        var sources=sourceIds(stored.getUnion());
+        if(sources.size()!=1)return compileUnion(stored,request,null,request==null,true);
+        var source=dataSourceManage.getCoreDatasource(sources.iterator().next());
+        if(source==null || !"StarRocks".equals(source.getType()))
+            return compileUnion(stored,request,null,request==null,true);
+        var loaded=new java.util.concurrent.atomic.AtomicReference<Map<String,Object>>();
+        var compiled=io.dataease.enterprise.security.ChartBatchContext.chartUnion(id,()->{
+            var result=compileUnion(stored,request,null,request==null,true);
+            if(result==null)return null;
+            var ds=(Map<Long,DatasourceSchemaDTO>)result.get("dsMap");
+            if(ds.size()!=1 || !"StarRocks".equals(ds.values().iterator().next().getType())
+                    || !CollectionUtils.isEmpty((List<?>)result.get("tableFieldWithValues")))return null;
+            loaded.set(result);
+            return new io.dataease.enterprise.security.ChartBatchContext.ChartUnion((String)result.get("sql"),ds.keySet().iterator().next());
+        });
+        if(compiled==null)return compileUnion(stored,request,null,request==null,true);
+        if(loaded.get()!=null)return loaded.get();
+        if(!Objects.equals(compiled.sourceId(),source.getId()))
+            return compileUnion(stored,request,null,request==null,true);
+        Map<Long,DatasourceSchemaDTO> dsMap=new LinkedHashMap<>();
+        putObj2Map(dsMap,stored.getUnion().getFirst().getCurrentDs(),false,null,true);
+        Map<String,Object> result=new HashMap<>();
+        result.put("sql",compiled.sql());
+        result.put("dsMap",dsMap);
+        result.put("tableFieldWithValues",new ArrayList<>());
+        return result;
+    }
+
+    private static boolean hasBoundParameters(ChartExtRequest request) {
+        if(request==null)return false;
+        return java.util.stream.Stream.of(request.getFilter(),request.getOuterParamsFilters(),request.getWebParamsFilters())
+                .filter(Objects::nonNull).flatMap(Collection::stream)
+                .anyMatch(filter->filter!=null&&!CollectionUtils.isEmpty(filter.getParameters()));
+    }
+
+    static boolean stableStarRocksTables(List<UnionDTO> union) {
+        if(CollectionUtils.isEmpty(union))return false;
+        var queue=new ArrayDeque<UnionDTO>(union);
+        int count=0;
+        while(!queue.isEmpty()){
+            var node=queue.remove();
+            if(++count>128 || node.getCurrentDs()==null)return false;
+            var table=node.getCurrentDs();
+            if(!DatasetTableTypeConstants.DATASET_TABLE_DB.equalsIgnoreCase(table.getType())) {
+                if(!DatasetTableTypeConstants.DATASET_TABLE_SQL.equalsIgnoreCase(table.getType()))return false;
+                try {
+                    var info=JsonUtil.parseObject(table.getInfo(),DatasetTableInfoDTO.class);
+                    if(info==null || info.getSql()==null || info.getSql().length()>131072)return false;
+                    String sql=new String(Base64.getDecoder().decode(info.getSql()),java.nio.charset.StandardCharsets.UTF_8);
+                    if(!SqlparserUtils.variableFreeSql(sql,table.getSqlVariableDetails()))return false;
+                }catch(RuntimeException invalid){return false;}
+            }
+            if(!CollectionUtils.isEmpty(node.getChildrenDs()))queue.addAll(node.getChildrenDs());
+        }
+        return true;
+    }
+
     private Map<String, Object> compileUnion(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource, boolean isFromDataSet, boolean storedDataset) throws Exception {
         Map<Long, DatasourceSchemaDTO> dsMap = new LinkedHashMap<>();
         // 获取所有字段，将dataeaseName赋值给currentField中的dataeaseName
@@ -335,12 +404,10 @@ public class DatasetSqlCompiler {
         }
         logger.debug("calcite origin sql: " + sql);
         // 校验系统设置是否允许跨源，如果禁用跨源，则校验dsMap是否是同一数据源
-        String key = "basic.disableCrossDs";
-        String val = sysParameterManage.singleVal(key);
-        if (StringUtils.isEmpty(val) || StringUtils.equalsIgnoreCase(val, "true")) {
-            if (dsMap.size() > 1) {
+        if(dsMap.size()>1) {
+            String val=sysParameterManage.singleVal("basic.disableCrossDs");
+            if(StringUtils.isEmpty(val)||StringUtils.equalsIgnoreCase(val,"true"))
                 DEException.throwException(Translator.get("i18n_sys_disable_cross_ds"));
-            }
         }
         Map<String, Object> map = new HashMap<>();
         map.put("sql", sql);
@@ -562,7 +629,8 @@ public class DatasetSqlCompiler {
             // parser sql params and replace default value
             String s = new String(Base64.getDecoder().decode(infoDTO.getSql()));
             s = provider.replaceComment(s);
-            SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, currentDs.getSqlVariableDetails(), false, isFromDataSet, parameters, isCross, dsMap, pluginManage, getUserEntity());
+            boolean plain=SqlparserUtils.plainStarRocksSql(s,currentDs.getSqlVariableDetails(),false,parameters,isCross,dsMap);
+            SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, currentDs.getSqlVariableDetails(), false, isFromDataSet, parameters, isCross, dsMap, pluginManage, plain?null:getUserEntity());
             String sql = sqlResult.getSql();
             tableFieldWithValues.addAll(sqlResult.getTableFieldWithValues());
             // add table schema

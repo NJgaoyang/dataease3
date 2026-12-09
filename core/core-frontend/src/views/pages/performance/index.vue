@@ -35,6 +35,7 @@ type SearchResult = {
   available: boolean
   pending: number
   dropped: number
+  metadataPool?: { active: number; idle: number; total: number; waiting: number; maximum: number }
 }
 const today = (): [Date, Date] => [dayjs().startOf('day').toDate(), dayjs().endOf('day').toDate()]
 const dates = ref<[Date, Date]>(today())
@@ -50,6 +51,7 @@ const loading = ref(false)
 const available = ref(true)
 const dropped = ref(0)
 const pending = ref(0)
+const metadataPool = ref<SearchResult['metadataPool']>()
 const error = ref('')
 const selected = ref<MonitorRow>()
 const detailVisible = ref(false)
@@ -76,6 +78,23 @@ const stageLabels: Record<string, string> = {
   finalSql: '最终 SQL 生成',
   fetch: '数据提供器调用（含 JDBC）',
   postProcess: '排序及图表结果转换',
+  tableBuild: '汇总表维度及指标构造',
+  pageSql: '分页 SQL 生成',
+  pageFetch: '分页数据查询（含 JDBC）',
+  countSql: 'COUNT SQL 生成',
+  countFetch: 'COUNT 查询（含 JDBC）',
+  tablePost: '汇总表结果转换',
+  tableExtras: '辅助线及自定义汇总',
+  countSkipped: '省略 COUNT 次数',
+  dialect: 'StarRocks 方言转换累计',
+  metaLoad: '批次元数据加载累计',
+  metaWait: '批次缓存等待及查找累计',
+  unionCompile: '固定数据集 SQL 编译',
+  unionReuse: '关联 SQL 复用次数',
+  canvasResponse: '画布接口响应',
+  canvasDecode: '画布配置解码',
+  canvasAdapt: '历史配置适配',
+  canvasInstall: '组件状态安装',
   result: '结果计算',
   viewport: '视口等待',
   prepare: '请求准备',
@@ -128,7 +147,19 @@ const detailRows = computed(() => {
           'filter',
           'compile',
           'provider',
-          ...['finalSql', 'fetch', 'postProcess'].filter(key => key in values),
+          ...[
+            'finalSql',
+            'fetch',
+            'postProcess',
+            'tableBuild',
+            'pageSql',
+            'pageFetch',
+            'countSql',
+            'countFetch',
+            'tablePost',
+            'tableExtras',
+            'countSkipped'
+          ].filter(key => key in values),
           'result',
           'encode',
           'recheck'
@@ -146,6 +177,14 @@ const detailRows = computed(() => {
           'finalSql',
           'fetch',
           'postProcess',
+          'tableBuild',
+          'pageSql',
+          'pageFetch',
+          'countSql',
+          'countFetch',
+          'tablePost',
+          'tableExtras',
+          'countSkipped',
           'result'
         ]
   const notes: Record<string, string> = {
@@ -158,7 +197,15 @@ const detailRows = computed(() => {
     finalSql: '图表查询处理子阶段（支持的图表）',
     fetch: '图表查询处理子阶段，包含 JDBC',
     postProcess: '图表查询处理子阶段',
-    compile: 'SQL 前置构造阶段，不包含全部最终 SQL 生成'
+    compile: 'SQL 前置构造阶段，不包含全部最终 SQL 生成',
+    dialect: '跨 SQL 阶段累计，已包含在 SQL 生成耗时内，不重复累加',
+    metaLoad: '跨阶段累计，包括加载及快照复制，不重复累加',
+    metaWait: '缓存等待与查找的近似值，不等于纯锁等待',
+    unionCompile: '包含在 SQL 前置生成中',
+    unionReuse: '仅当前批次无变量的固定数据集 SQL',
+    countSkipped: '第一页无额外探测行或达到自定义上限，已知准确总数',
+    pageFetch: '图表查询处理子阶段，包含 JDBC',
+    countFetch: '图表查询处理子阶段，包含 JDBC'
   }
   if (row.kind === 'SQL') {
     return [
@@ -180,7 +227,11 @@ const detailRows = computed(() => {
     name: stageLabels[key],
     value: values[key] as number | undefined,
     nested: nested.includes(key),
-    unit: ['charts', 'failed', 'pending'].includes(key) ? '个' : 'ms',
+    unit: ['countSkipped', 'unionReuse'].includes(key)
+      ? '次'
+      : ['charts', 'failed', 'pending'].includes(key)
+      ? '个'
+      : 'ms',
     note: notes[key] || (nested.includes(key) ? '后端计算子阶段' : '')
   }))
 })
@@ -220,6 +271,7 @@ const search = async (reset = false) => {
     available.value = data.available
     dropped.value = data.dropped
     pending.value = data.pending
+    metadataPool.value = data.metadataPool
   } catch {
     if (current !== sequence || !scope()) return
     rows.value = []
@@ -262,7 +314,14 @@ const openRelatedDetail = () => {
   const row = selected.value
   if (!row) return
   detailVisible.value = false
-  showRelated(row, row.kind === 'CHART_CLIENT' ? 'CHART_SERVER' : 'SQL')
+  showRelated(
+    row,
+    row.kind === 'REPORT' || row.kind === 'FIRST_PAINT'
+      ? 'CHART_CLIENT'
+      : row.kind === 'CHART_CLIENT'
+      ? 'CHART_SERVER'
+      : 'SQL'
+  )
 }
 const clearRelated = () => {
   linked.value = undefined
@@ -340,6 +399,10 @@ onBeforeUnmount(() => {
     <div class="table-info">
       <span>共 {{ total }} 条记录</span>
       <span v-if="pending || dropped">待写入 {{ pending }} · 本次启动丢弃 {{ dropped }}</span>
+      <span v-if="metadataPool" :class="{ slow: metadataPool.waiting > 0 }">
+        元数据库连接池（实时）：使用 {{ metadataPool.active }}/{{ metadataPool.maximum }} · 空闲
+        {{ metadataPool.idle }} · 等待 {{ metadataPool.waiting }}
+      </span>
       <span v-if="kind === 'REPORT'">耗时为画布初始化至就绪，不包含所有异步图表渲染。</span>
       <span v-else-if="kind === 'SQL'"
         >仅记录实际查询；参数化 SQL 保留占位符，不保存绑定参数。</span
@@ -411,7 +474,7 @@ onBeforeUnmount(() => {
           ><span class="sql-preview">{{ row.sql }}</span></template
         >
       </el-table-column>
-      <el-table-column label="操作" width="108" fixed="right">
+      <el-table-column label="操作" :width="kind === 'REPORT' ? 190 : 108" fixed="right">
         <template #default="{ row }">
           <el-button v-if="kind === 'SQL'" text type="primary" @click="showSql(row)"
             >查看 SQL</el-button
@@ -425,6 +488,9 @@ onBeforeUnmount(() => {
             >图表明细</el-button
           >
           <el-button v-else text type="primary" @click="showSql(row)">耗时明细</el-button>
+          <el-button v-if="kind === 'REPORT'" text type="primary" @click="showSql(row)"
+            >耗时明细</el-button
+          >
         </template>
       </el-table-column>
     </el-table>

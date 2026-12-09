@@ -38,7 +38,7 @@ public class PerformanceMonitorServer {
                     || !PerformanceMonitor.validTrace(event.trace())
                     || event.elapsedMs()<0 || event.elapsedMs()>600000
                     || !PerformanceMonitor.validStages(event.stages())
-                    || !("FIRST_PAINT".equals(event.kind()) && event.chartId()==null
+                    || !(("FIRST_PAINT".equals(event.kind()) || "REPORT".equals(event.kind())) && event.chartId()==null && event.queryId()==null
                         || "CHART_CLIENT".equals(event.kind()) && event.chartId()!=null && event.chartId()>0
                            && PerformanceMonitor.validTrace(event.queryId())))
                 throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");

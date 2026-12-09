@@ -175,7 +175,9 @@ public class ResourceAuthorizationService {
                 resourceId -> (readOnly && Objects.equals(actor,currentActor())
                         ? ChartBatchContext.resourceMetadata(key,resourceId,()->resources.findByResourceTypeAndResourceId(key,resourceId))
                         : resources.findByResourceTypeAndResourceId(key,resourceId)).orElse(null),
-                resourceId -> grants.findByResourceTypeAndResourceId(key, resourceId),
+                resourceId -> readOnly && Objects.equals(actor,currentActor())
+                        ? ChartBatchContext.resourceGrants(key,resourceId,()->grants.findByResourceTypeAndResourceId(key,resourceId))
+                        : grants.findByResourceTypeAndResourceId(key,resourceId),
                 () -> readOnly ?
                         io.dataease.enterprise.security.ChartBatchContext.readRoleIds(actor,
                                 () -> new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId()))) :

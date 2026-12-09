@@ -119,6 +119,14 @@ public class DatasetQueryManage {
     }
 
     public List<SqlVariableDetails> getSqlParams(List<Long> ids) {
+        return getSqlParams(ids,true);
+    }
+
+    public List<SqlVariableDetails> getChartSqlParams(Long id) {
+        return getSqlParams(Collections.singletonList(id),false);
+    }
+
+    private List<SqlVariableDetails> getSqlParams(List<Long> ids,boolean displayPath) {
         List<SqlVariableDetails> list = new ArrayList<>();
         if (org.apache.commons.lang3.ObjectUtils.isEmpty(ids)) {
             return list;
@@ -126,20 +134,24 @@ public class DatasetQueryManage {
         TypeReference<List<SqlVariableDetails>> listTypeReference = new TypeReference<List<SqlVariableDetails>>() {
         };
         for (Long id : ids) {
+            String fullPath=null;
             List<CoreDatasetTable> datasetTables = io.dataease.enterprise.security.ChartBatchContext.datasetTables(id,
                     () -> datasetTableManage.selectByDatasetGroupId(id));
             for (CoreDatasetTable datasetTable : datasetTables) {
                 if (StringUtils.isNotEmpty(datasetTable.getSqlVariableDetails())) {
                     List<SqlVariableDetails> defaultsSqlVariableDetails = JsonUtil.parseList(datasetTable.getSqlVariableDetails(), listTypeReference);
                     if (CollectionUtils.isNotEmpty(defaultsSqlVariableDetails)) {
-                        List<String> fullName = new ArrayList<>();
-                        geFullName(id, fullName);
-                        Collections.reverse(fullName);
-                        List<String> finalFullName = fullName;
+                        if(displayPath && fullPath==null) {
+                            List<String> fullName = new ArrayList<>();
+                            geFullName(id, fullName);
+                            Collections.reverse(fullName);
+                            fullPath=String.join("/",fullName);
+                        }
+                        String finalFullName=fullPath;
                         defaultsSqlVariableDetails.forEach(sqlVariableDetails -> {
                             sqlVariableDetails.setDatasetGroupId(id);
                             sqlVariableDetails.setDatasetTableId(datasetTable.getId());
-                            sqlVariableDetails.setDatasetFullName(String.join("/", finalFullName));
+                            if(displayPath)sqlVariableDetails.setDatasetFullName(finalFullName);
                         });
                     }
 

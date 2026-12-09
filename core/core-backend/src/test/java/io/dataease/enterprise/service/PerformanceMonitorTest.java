@@ -80,6 +80,23 @@ class PerformanceMonitorTest {
             new io.dataease.i18n.Translator().setMessageSource(previous);
         }
     }
+    @Test void poolSnapshotDoesNotBorrowConnection() throws Exception {
+        var jdbc=mock(JdbcTemplate.class);
+        var pool=mock(com.zaxxer.hikari.HikariDataSource.class);
+        var stats=mock(com.zaxxer.hikari.HikariPoolMXBean.class);
+        org.mockito.Mockito.when(jdbc.getDataSource()).thenReturn(pool);
+        org.mockito.Mockito.when(pool.getHikariPoolMXBean()).thenReturn(stats);
+        org.mockito.Mockito.when(pool.getMaximumPoolSize()).thenReturn(10);
+        org.mockito.Mockito.when(stats.getActiveConnections()).thenReturn(3);
+        org.mockito.Mockito.when(stats.getIdleConnections()).thenReturn(4);
+        org.mockito.Mockito.when(stats.getTotalConnections()).thenReturn(7);
+        org.mockito.Mockito.when(stats.getThreadsAwaitingConnection()).thenReturn(2);
+        var monitor=new PerformanceMonitor(jdbc,mock(EnterpriseAccessService.class));
+        var result=monitor.search(search("REPORT",null,null,null,null,null));
+        assertEquals(new PerformanceMonitor.PoolSnapshot(3,4,7,2,10),result.metadataPool());
+        org.mockito.Mockito.verify(pool,org.mockito.Mockito.never()).getConnection();
+    }
+
     @Test void scopeRestoresNestedContextAndRejectsInvalidTrace() {
         assertTrue(PerformanceMonitor.validTrace(TRACE));
         assertFalse(PerformanceMonitor.validTrace("not-a-trace"));

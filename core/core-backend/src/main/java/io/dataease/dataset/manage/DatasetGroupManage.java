@@ -550,6 +550,10 @@ public class DatasetGroupManage {
         return list;
     }
 
+    public List<SqlVariableDetails> getChartSqlParams(Long id) {
+        return datasetQueryManage.getChartSqlParams(id);
+    }
+
     public List<SqlVariableDetails> getSqlParams(List<Long> ids) {
         return datasetQueryManage.getSqlParams(ids);
     }

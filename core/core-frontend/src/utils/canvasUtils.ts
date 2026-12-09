@@ -638,11 +638,15 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
     }
   }
   attachInfo['resourceTable'] = params.resourceTable ? params.resourceTable : 'core'
+  const canvasStarted = performance.now()
+  const canvasStages: Record<string, number> = {}
   return method(dvId, busiFlagCustom, attachInfo, params.queryRequest)
     .then(async res => {
       if (params.queryRequest && !params.queryRequest.isCurrent()) return
       if (params.isCurrent && !params.isCurrent()) return
       const canvasInfo = res.data
+      const received = performance.now()
+      canvasStages.canvasResponse = Math.round(received - canvasStarted)
       const watermarkInfo = normalizeCanvasWatermark(canvasInfo.watermarkInfo)
 
       const dvInfo = {
@@ -668,6 +672,8 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
       const canvasDataResult = JSON.parse(canvasInfo.componentData)
       const canvasStyleResult = JSON.parse(canvasInfo.canvasStyleData)
       const canvasViewInfoPreview = canvasInfo.canvasViewInfo
+      const decoded = performance.now()
+      canvasStages.canvasDecode = Math.round(decoded - received)
       historyAdaptor(canvasStyleResult, canvasDataResult, canvasInfo, attachInfo, canvasVersion)
       const curPreviewGap =
         dvInfo.type === 'dashboard' && canvasStyleResult['dashboard'].gap === 'yes'
@@ -679,6 +685,8 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
         '--de-canvas_custom_font',
         `${canvasStyleResult.fontFamily}`
       )
+      const adapted = performance.now()
+      canvasStages.canvasAdapt = Math.round(adapted - decoded)
       const result = await callBack({
         canvasDataResult,
         canvasStyleResult,
@@ -686,11 +694,14 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
         canvasViewInfoPreview,
         curPreviewGap
       })
-      if (!params.queryRequest || params.queryRequest.isCurrent()) reportMonitor?.(true)
+      canvasStages.canvasInstall = Math.round(performance.now() - adapted)
+      if (!params.queryRequest || params.queryRequest.isCurrent())
+        reportMonitor?.(true, canvasStages)
       return result
     })
     .catch(error => {
-      if (!params.queryRequest || params.queryRequest.isCurrent()) reportMonitor?.(false)
+      if (!params.queryRequest || params.queryRequest.isCurrent())
+        reportMonitor?.(false, canvasStages)
       throw error
     })
     .finally(() => params.queryRequest?.finish())

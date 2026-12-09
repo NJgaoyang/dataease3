@@ -169,6 +169,39 @@ class ChartBatchContextTest {
         assertEquals(2,reads.get());
     }
 
+    @Test void dialectUnionAndGrantFactsAreReusedOnlyWithinTheirBatch() throws Exception {
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);
+        var snapshot=new QueryPolicyGuard.Snapshot(7,actor,null);
+        var state=new ChartBatchContext.MetadataReadState(snapshot);
+        var user=new V3BaseUser(1L,2L,"u","u",true);
+        var parses=new java.util.concurrent.atomic.AtomicInteger();
+        var compiles=new java.util.concurrent.atomic.AtomicInteger();
+        var reads=new java.util.concurrent.atomic.AtomicInteger();
+        var grant=new io.dataease.enterprise.domain.ResourceGrantEntity();
+        grant.setPermissionWeight(2);grant.setOrganizationId(2L);
+        for(int i=1;i<=2;i++){
+            try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",i),user,Locale.ENGLISH,state)){
+                assertEquals("native",ChartBatchContext.starRocksDialect("SELECT 1",()->{parses.incrementAndGet();return "native";}));
+                assertEquals("other",ChartBatchContext.starRocksDialect("SELECT 2",()->{parses.incrementAndGet();return "other";}));
+                assertEquals("union",ChartBatchContext.chartUnion(4L,()->{
+                    compiles.incrementAndGet();return new ChartBatchContext.ChartUnion("union",5L);
+                }).sql());
+                var grants=ChartBatchContext.resourceGrants("dataset",4L,()->{reads.incrementAndGet();return java.util.List.of(grant);});
+                assertEquals(2,grants.getFirst().getPermissionWeight());
+                grants.getFirst().setPermissionWeight(9);
+            }
+        }
+        assertEquals(2,parses.get());assertEquals(1,compiles.get());assertEquals(1,reads.get());
+        try(var scope=ChartBatchContext.open(snapshot,"token",String.format("%032x",3),user,Locale.ENGLISH)){
+            assertEquals("new",ChartBatchContext.starRocksDialect("SELECT 1",()->"new"));
+            assertEquals("new union",ChartBatchContext.chartUnion(4L,()->new ChartBatchContext.ChartUnion("new union",5L)).sql());
+            assertTrue(ChartBatchContext.resourceGrants("dataset",4L,java.util.List::of).isEmpty());
+            assertThrows(IllegalStateException.class,()->ChartBatchContext.chartUnion(7L,()->{throw new IllegalStateException("failed");}));
+            assertEquals("retry",ChartBatchContext.chartUnion(7L,()->new ChartBatchContext.ChartUnion("retry",5L)).sql());
+        }
+        assertEquals(2,grant.getPermissionWeight());
+    }
+
     @Test void databaseVersionIsScopedToBatchAndFailedDiscoveryIsNotCached() throws Exception {
         var actor = new EnterpriseIdentityContext.Identity(1L, 2L, false, false, "version-session", true);
         var snapshot = new QueryPolicyGuard.Snapshot(7, actor, null);
