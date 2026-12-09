@@ -79,14 +79,20 @@ public class AiAccess {
         if (identity.deployment().mode() == AiDeploymentMode.Mode.COMMUNITY_RBAC) {
             var actor = deployment.communityIdentity().resolve(identity).identity();
             var scoped = communityOwner.get();
-            if (scoped != null) {
+            if (scoped != null || EnterpriseIdentityContext.get() != null
+                    || V3UserUtil.getUid() != null || V3UserUtil.getLink() != null
+                    || V3UserUtil.getProxy().isProxy()) {
                 var installed = EnterpriseIdentityContext.verifiedActor();
-                if (!identity.equals(scoped) || installed == null
+                if (installed == null || !Objects.equals(V3UserUtil.getUid(), installed.userId())
                         || !Objects.equals(installed.userId(), actor.userId())
                         || !Objects.equals(installed.organizationId(), actor.organizationId())
                         || installed.systemAdmin() != actor.systemAdmin()
                         || installed.organizationAdmin() != actor.organizationAdmin())
                     throw AiErrors.error("forbidden");
+                // A foreground request cannot borrow another live session family.
+                // Workers have no request identity until inCommunityIdentity installs one.
+                var bound = scoped == null ? deployment.communityIdentity().capture(identity.deployment()) : scoped;
+                if (!identity.equals(bound)) throw AiErrors.error("forbidden");
             }
             // Model credentials and global AI settings are system administrator operations.
             if (configuration && !actor.systemAdmin()) throw AiErrors.error("forbidden");

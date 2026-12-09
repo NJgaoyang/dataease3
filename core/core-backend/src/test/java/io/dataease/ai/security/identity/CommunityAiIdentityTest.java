@@ -90,6 +90,16 @@ class CommunityAiIdentityTest {
         assertThrows(AiErrors.Failure.class, () -> access.verify(new AiAccess.Identity(7L, 11L, null, state, "family"), false));
     }
 
+    @Test void foregroundCannotBorrowAnotherLiveSessionFamily() {
+        foreground(false, false);
+        var owner = access.capture();
+        when(sessions.countActiveFamily(eq(7L), eq(10L), eq("other-family"), anyLong())).thenReturn(1L);
+        var other = new AiAccess.Identity(7L, 10L, null, state, "other-family");
+        assertThrows(AiErrors.Failure.class, () -> access.verify(other, false));
+        access.verify(owner, false);
+        assertThrows(AiErrors.Failure.class, () -> new AiIdentityScope(access).call(null, () -> "denied"));
+    }
+
     @Test void workerUsesRbacIdentityAndClearsItEvenOnFailure() {
         foreground(false, false);
         var owner = access.capture();

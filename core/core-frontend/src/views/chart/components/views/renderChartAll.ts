@@ -144,6 +144,5 @@ export const useRenderChartAllLoading = () => {
   })
 
   onBeforeUnmount(closeLoading)
-  console.log('==test==' + renderChartAllLoading.value)
   return renderChartAllLoading
 }
