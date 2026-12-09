@@ -385,8 +385,12 @@ public class CoreVisualizationManage {
         QCoreOptRecent optRecent = QCoreOptRecent.coreOptRecent;
         QCoreStore store = QCoreStore.coreStore;
 
+        // For administrators, the registered-leaf predicate is the RBAC scope.
+        // Organization admins must still match their active organization; avoid
+        // loading its entire catalog and constructing redundant IN lists.
+        boolean explicitGrants = requiresExplicitWorkspaceGrants(actor);
         Map<BusiResourceEnum, Map<Long, PermissionValVO>> permissions = new EnumMap<>(BusiResourceEnum.class);
-        if (!actor.systemAdmin()) {
+        if (explicitGrants) {
             for (var kind : List.of(BusiResourceEnum.DATASET, BusiResourceEnum.DATASOURCE, BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN)) {
                 if (type == null || kind.name().equalsIgnoreCase(type))
                     permissions.put(kind, communityCatalog.currentCatalogPermissions(kind));
@@ -514,7 +518,7 @@ public class CoreVisualizationManage {
                 .or(visualization.type.eq("dataV")
                         .and(registeredLeaf(visualization.id, BusiResourceEnum.SCREEN, visualization.orgId, organization))));
 
-        if (!actor.systemAdmin()) {
+        if (explicitGrants) {
             datasetQuery.where(readableIds(dataset.id, permissions.get(BusiResourceEnum.DATASET)));
             datasourceQuery.where(readableIds(datasource.id, permissions.get(BusiResourceEnum.DATASOURCE)));
             visualizationQuery.where(visualization.type.eq("dashboard")
@@ -536,10 +540,14 @@ public class CoreVisualizationManage {
         var page = WorkspacePageMerge.page(sources, pageable.getOffset(), pageSize, isAsc);
         for (var row : page.rows()) {
             var kind = BusiResourceEnum.valueOf(row.getType().toUpperCase(Locale.ROOT));
-            row.setWeight(actor.systemAdmin() ? AuthEnum.AUTH.getWeight()
+            row.setWeight(!explicitGrants ? AuthEnum.AUTH.getWeight()
                     : permissions.get(kind).get(row.getResourceId()).getWeight());
         }
         return new PageImpl<>(page.rows(), pageable, page.total());
+    }
+
+    static boolean requiresExplicitWorkspaceGrants(EnterpriseIdentityContext.Identity actor) {
+        return !actor.systemAdmin() && !actor.organizationAdmin();
     }
 
     static BooleanExpression registeredLeaf(NumberExpression<Long> id, BusiResourceEnum kind,
