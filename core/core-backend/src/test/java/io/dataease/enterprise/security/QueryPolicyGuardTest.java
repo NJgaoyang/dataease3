@@ -48,6 +48,35 @@ class QueryPolicyGuardTest extends io.dataease.testutil.MessageSourceTestSupport
         assertThrows(DEException.class,()->guard.requireCurrentScoped(snapshot,java.util.Set.of(7L,8L)));
     }
 
+    @Test void scopedPublicationCombinesFinalGenerationReadAndStillChecksLiveSession() {
+        var revision=mock(DataPolicyRevision.class);
+        var jwt=mock(EnterpriseJwtService.class);
+        var access=mock(EnterpriseAccessService.class);
+        var guard=new QueryPolicyGuard(revision,jwt,access,mock(LinkTokenVerifier.class));
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);
+        EnterpriseIdentityContext.set(actor);
+        var request=new MockHttpServletRequest();
+        var response=new org.springframework.mock.web.MockHttpServletResponse();
+        request.addHeader(io.dataease.constant.AuthConstant.TOKEN_KEY,"test-token");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request,response));
+        var claims=new EnterpriseJwtService.Claims(1L,2L,"session",Long.MAX_VALUE,true);
+        when(jwt.verify("test-token")).thenReturn(claims);
+        when(access.identity(claims)).thenReturn(actor);
+        when(revision.current()).thenReturn(7L);
+        var ids=java.util.List.of(42L);
+        when(revision.versions(ids)).thenReturn(new DataPolicyRevision.Versions(7L,3L,5L,java.util.Map.of(42L,9L)));
+        var snapshot=new QueryPolicyGuard.Snapshot(7L,actor,null,5L,false);
+        guard.requireCurrentScoped(snapshot,ids);
+        verify(revision,times(1)).current();
+        verify(revision,times(1)).versions(ids);
+        verify(jwt,times(1)).verify("test-token");
+        assertEquals("3;42:9",response.getHeader("X-DE-Data-Policy-Scope"));
+        when(revision.versions(ids)).thenReturn(new DataPolicyRevision.Versions(8L,3L,5L,java.util.Map.of(42L,9L)));
+        assertThrows(DEException.class,()->guard.requireCurrentScoped(snapshot,ids));
+        when(jwt.verify("test-token")).thenThrow(new SecurityException("revoked"));
+        assertThrows(DEException.class,()->guard.requireCurrentScoped(snapshot,ids));
+    }
+
     @Test void shareCreatorLockedDuringQueryCannotReleaseResult(){
         var revision=mock(DataPolicyRevision.class);
         var access=mock(EnterpriseAccessService.class);

@@ -196,6 +196,7 @@ export const beginChartPerformance = (
 }
 const getChart = (id: unknown) => (typeof id === 'string' ? charts.get(id) : undefined)
 export const chartMonitorTrace = (id: unknown) => getChart(id)?.scope.trace
+export const chartMonitorFirst = (id: unknown) => getChart(id)?.first === true
 export const chartRequestStarted = (id: unknown) => {
   const chart = getChart(id)
   if (chart) chart.request = performance.now()

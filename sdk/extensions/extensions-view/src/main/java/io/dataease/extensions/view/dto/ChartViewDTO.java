@@ -31,6 +31,11 @@ public class ChartViewDTO extends ChartViewBaseDTO {
 
     private long totalPage;
     private long totalItems;
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private String paginationCountMode;
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean paginationCountPending;
     private int datasetMode;
     private String datasourceType;
 

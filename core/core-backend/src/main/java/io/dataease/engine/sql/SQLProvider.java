@@ -83,6 +83,10 @@ public class SQLProvider {
     }
 
     public static String createQuerySQL(SQLMeta sqlMeta, boolean isGroup, boolean needOrder, ChartViewDTO view) {
+        return createQuerySQL(sqlMeta,isGroup,needOrder,view,false);
+    }
+
+    public static String createQuerySQL(SQLMeta sqlMeta, boolean isGroup, boolean needOrder, ChartViewDTO view,boolean windowCount) {
         STGroup stg = PREVIEW;
         ST st_sql = stg.getInstanceOf("previewSql");
 
@@ -157,6 +161,7 @@ public class SQLProvider {
             }
         }
         if (ObjectUtils.isNotEmpty(orders)) st.add("orders", orders);
+        if(windowCount) st.add("windowCount",true);
 
         return sqlLimit(st.render(), view);
     }

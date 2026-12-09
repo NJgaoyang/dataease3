@@ -43,7 +43,7 @@ public class SqlTemplate {
             "<endif>\n" +
             ">>";
 
-    public static String PREVIEW_SQL = "previewSql(limitFiled, groups, aggregators, filters, orders, table, isGroup, notUseAs, useAliasForGroup, distinct)\n" +
+    public static String PREVIEW_SQL = "previewSql(limitFiled, groups, aggregators, filters, orders, table, isGroup, notUseAs, useAliasForGroup, distinct, windowCount)\n" +
             "::=<<\n" +
             "SELECT\n" +
             "<if(limitFiled)>\n" +
@@ -52,6 +52,7 @@ public class SqlTemplate {
             "<if(!groups && !aggregators)>\n" +
             "    *\n" +
             "<endif>\n" +
+            "<if(windowCount)>, COUNT(*) OVER() AS de_internal_page_total<endif>\n" +
             "<if(groups && notUseAs)>\n" +
             "    <groups:{group|<if(group)><group.fieldName> <endif>}; separator=\",\\n\">\n" +
             "<endif>\n" +

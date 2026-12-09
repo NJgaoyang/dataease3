@@ -44,6 +44,11 @@ import java.util.stream.Collectors;
 public class TableNormalHandler extends DefaultChartHandler {
     @Getter
     private final String type = "table-normal";
+    // Opt-in until the real StarRocks workload has been benchmarked.
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.starrocks.window-count:false}")
+    private boolean windowCountEnabled;
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.starrocks.async-count:false}")
+    private boolean asyncCountEnabled;
 
     @Override
     public <T extends CustomFilterResult> T customFilter(ChartViewDTO view, List<ChartExtFilterDTO> filterList, AxisFormatResult formatResult) {
@@ -142,7 +147,28 @@ public class TableNormalHandler extends DefaultChartHandler {
                 && Long.valueOf(1).equals(pageInfo.getGoPage()) && pageInfo.getPageSize()!=null
                 && pageInfo.getPageSize()>0 && pageInfo.getPageSize()<=10000;
         Long customLimit=StringUtils.equalsIgnoreCase(view.getResultMode(),"custom") ? view.getResultCount().longValue():null;
-        if(pageFirst)querySql=originSql+" LIMIT "+firstPageFetchSize(pageInfo.getPageSize(),customLimit)+" OFFSET 0";
+        var mode=view.getPaginationCountMode();
+        boolean countOnly="only".equals(mode);
+        boolean deferred=asyncCountEnabled && pageFirst && "defer".equals(mode)
+                && io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor()!=null;
+        boolean windowCount=windowCountEnabled && pageFirst && !countOnly;
+        view.setPaginationCountPending(null);
+        if(countOnly) {
+            if(!asyncCountEnabled || !pageFirst
+                    || io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor()==null)
+                throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            io.dataease.enterprise.service.PerformanceMonitor.stage("tableBuild",System.nanoTime()-buildStarted);
+            countPage(view,pageInfo,sqlMeta,crossDs,dsMap,provider,datasourceRequest);
+            view.setPaginationCountPending(false);
+            io.dataease.enterprise.service.PerformanceMonitor.counter("countOnly",1);
+            // The caller skips chart conversion and auxiliary data queries.
+            T countResult=(T)new ChartCalcDataResult();
+            countResult.setContext(new HashMap<>(Map.of("countOnly",true)));
+            return countResult;
+        }
+        if(windowCount)querySql=SQLProvider.createQuerySQL(sqlMeta,true,true,view,true)
+                +" LIMIT "+pageInfo.getPageSize()+" OFFSET 0";
+        else if(pageFirst)querySql=originSql+" LIMIT "+firstPageFetchSize(pageInfo.getPageSize(),customLimit)+" OFFSET 0";
         io.dataease.enterprise.service.PerformanceMonitor.stage("tableBuild",System.nanoTime()-buildStarted);
         if(paged && !pageFirst) countPage(view,pageInfo,sqlMeta,crossDs,dsMap,provider,datasourceRequest);
 
@@ -156,13 +182,25 @@ public class TableNormalHandler extends DefaultChartHandler {
         long pageFetched=System.nanoTime();
         io.dataease.enterprise.service.PerformanceMonitor.stage("pageSql",pageBuilt-pageStarted);
         io.dataease.enterprise.service.PerformanceMonitor.stage("pageFetch",pageFetched-pageBuilt);
-        if(pageFirst) {
+        if(windowCount) {
+            var counted=extractWindowCount(data);
+            data=counted.rows();
+            setPageTotal(view,pageInfo,counted.total());
+            io.dataease.enterprise.service.PerformanceMonitor.counter("countMerged",1);
+        } else if(pageFirst) {
             var total=exactFirstPageTotal(pageInfo.getPageSize(),data.size(),customLimit);
             if(data.size()>pageInfo.getPageSize())
                 data=new ArrayList<>(data.subList(0,Math.toIntExact(pageInfo.getPageSize())));
             if(total!=null) {
                 setPageTotal(view,pageInfo,total);
                 io.dataease.enterprise.service.PerformanceMonitor.counter("countSkipped",1);
+            } else if(deferred) {
+                // The total is unknown, not zero and not an estimate. A capable
+                // renderer must explicitly display the pending state.
+                view.setTotalItems(0L);
+                view.setTotalPage(0L);
+                view.setPaginationCountPending(true);
+                io.dataease.enterprise.service.PerformanceMonitor.counter("countDeferred",1);
             } else countPage(view,pageInfo,sqlMeta,crossDs,dsMap,provider,datasourceRequest);
         }
         long postStarted=System.nanoTime();
@@ -364,6 +402,21 @@ public class TableNormalHandler extends DefaultChartHandler {
         io.dataease.enterprise.service.PerformanceMonitor.stage("tableExtras",System.nanoTime()-assistStarted);
         return calcResult;
     }
+    record CountedPage(List<String[]> rows,long total) {}
+    static CountedPage extractWindowCount(List<String[]> rows) {
+        long total=0;
+        var output=new ArrayList<String[]>(rows.size());
+        for(var row:rows) {
+            if(row==null||row.length<2)throw new IllegalStateException("Missing page count");
+            long current=Long.parseLong(row[row.length-1]);
+            if(current<rows.size() || (!output.isEmpty()&&total!=current))
+                throw new IllegalStateException("Inconsistent page count");
+            total=current;
+            output.add(Arrays.copyOf(row,row.length-1));
+        }
+        return new CountedPage(output,total);
+    }
+
     /** Request at most one lookahead row, never beyond an explicit result cap. */
     static long firstPageFetchSize(long pageSize,Long customLimit) {
         return customLimit!=null && customLimit<=pageSize ? pageSize : pageSize+1;

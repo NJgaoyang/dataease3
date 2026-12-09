@@ -17,9 +17,10 @@ const deferred = () => {
   return { promise, resolve, reject }
 }
 const setup = (size = 4, progressive = false, limit = 8) => {
+  let now = 0
   const timers = []
   const context = {
-    exports: {}, require,
+    exports: {}, require, Date: { now: () => now },
     setTimeout: callback => { timers.push(callback); return timers.length }
   }
   vm.runInNewContext(code, context)
@@ -42,20 +43,20 @@ const setup = (size = 4, progressive = false, limit = 8) => {
     nextId: () => (++id).toString(16).padStart(32, '0'),
     batchSize: () => size
   })
-  const query = (name, { scope = 1, route = '#/dashboard', chart = { id: name }, session = () => true, controller = new AbortController(), purpose = 'chart', direct } = {}) => {
+  const query = (name, { scope = 1, route = '#/dashboard', chart = { id: name }, session = () => true, controller = new AbortController(), purpose = 'chart', direct, priority = false } = {}) => {
     let valid = true
     const current = () => valid && !controller.signal.aborted && session()
     const promise = batcher.run(chart, { scopeId: scope, signal: controller.signal, purpose }, route,
       current, session, async () => {
         singles.push(name)
         return direct ? direct() : { code: 0, data: { value: name } }
-      })
+      }, undefined, priority)
     return { promise, abort: () => controller.abort(), stale: () => { valid = false } }
   }
   const drain = () => { const callback = timers.shift(); assert.ok(callback); callback() }
   const respond = (batch, make = item => ({ code: 0, data: { value: item.chart.id } })) =>
     batch.resolve({ available: true, items: batch.items.map(item => ({ requestId: item.requestId, ...make(item) })) })
-  return { batches, cancelled, singles, query, drain, respond }
+  return { batches, cancelled, singles, query, drain, respond, advance: ms => { now += ms } }
 }
 
 test('coalesces only identical queued queries in one canvas and isolates mutable results', async () => {
@@ -312,4 +313,17 @@ test('diagnostic query ids do not defeat coalescing; actual server id is preserv
   const [one, two] = await Promise.all([first.promise, duplicate.promise])
   assert.equal(one.data.monitorQueryId, id)
   assert.equal(two.data.monitorQueryId, id)
+})
+
+test('visible first paint can pass a younger queued scope, but not aged work', async () => {
+  for (const aged of [false,true]) {
+    const h=setup(2)
+    const normal=[h.query('n1',{scope:1}),h.query('n2',{scope:1})]
+    if(aged)h.advance(300)
+    const visible=[h.query('v1',{scope:2,priority:true}),h.query('v2',{scope:2,priority:true})]
+    h.drain()
+    assert.equal(h.batches[0].items[0].chart.id,aged?'n1':'v1')
+    for(const b of h.batches)h.respond(b)
+    await Promise.all([...normal,...visible].map(q=>q.promise))
+  }
 })

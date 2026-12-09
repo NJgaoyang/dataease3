@@ -276,7 +276,23 @@ public final class ChartBatchContext {
         }
     }
 
-    static ChartBatchContext current() { return CURRENT.get(); }
+    static ChartBatchContext current() {
+        var context=CURRENT.get();
+        return context!=null && context.token!=null ? context : null;
+    }
+
+    /** Foreground reads keep the servlet token, cancellation header and final scoped
+     * response headers. Only the private metadata cache is installed. */
+    public static Scope openRequest(QueryPolicyGuard.Snapshot snapshot) {
+        if(CURRENT.get()!=null || snapshot==null || snapshot.link()!=null || snapshot.permissionsOnly()
+                || snapshot.identity()==null || snapshot.identity().sessionId()==null
+                || !Objects.equals(snapshot.identity(),EnterpriseIdentityContext.verifiedActor())
+                || !(RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes))
+            return () -> {};
+        var context=new ChartBatchContext(snapshot,null,null,new MetadataReadState(snapshot));
+        CURRENT.set(context);
+        return () -> {if(CURRENT.get()==context)CURRENT.remove();};
+    }
     QueryPolicyGuard.Snapshot snapshot() { return snapshot; }
     String token() { return token; }
     String requestId() { return requestId; }

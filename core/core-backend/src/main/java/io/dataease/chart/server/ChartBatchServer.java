@@ -38,6 +38,8 @@ public class ChartBatchServer {
     static final int MAX_WORKERS = 8;
     private final ChartDataApi charts;
     private final QueryPolicyGuard policy;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.service.PerformanceMonitor performanceMonitor;
     private final PermissionManage permissions;
     private final boolean enabled;
     @Value("${dataease.query.batch.progressive-enabled:true}")
@@ -80,6 +82,10 @@ public class ChartBatchServer {
     private static final class ProgressiveBatch {
         final QueryPolicyGuard.Snapshot snapshot;
         final long deadline;
+        int totalItems;
+        int deliveryCount;
+        Long reportId;
+        String trace;
         final Map<Future<ItemResult>, Job> jobs = new LinkedHashMap<>();
         final List<ItemResult> ready = new ArrayList<>();
         final BlockingQueue<Future<ItemResult>> completed = new LinkedBlockingQueue<>();
@@ -107,6 +113,13 @@ public class ChartBatchServer {
         }
         String id = UUID.randomUUID().toString();
         var batch = new ProgressiveBatch(snapshot, System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds));
+        batch.totalItems=items.size();
+        batch.reportId=items.getFirst().chart().getSceneId();
+        batch.trace=items.getFirst().chart().getMonitorTraceId();
+        if(items.stream().anyMatch(item->!Objects.equals(batch.reportId,item.chart().getSceneId())
+                || !Objects.equals(batch.trace,item.chart().getMonitorTraceId()))) {
+            batch.reportId=null;batch.trace=null;
+        }
         boolean registered = false;
         try {
             var original = V3UserUtil.getUser();
@@ -141,6 +154,11 @@ public class ChartBatchServer {
                 first = batch.jobs.isEmpty()
                         ? new BatchHandle(true, null, List.copyOf(batch.ready), true)
                         : new BatchHandle(true, id, List.of(), false);
+            }
+            if(waitMs==0) {
+                batch.deliveryCount++;
+                if(performanceMonitor!=null)performanceMonitor.batchDelivery(id,batch.reportId,batch.trace,batch.totalItems,
+                        first.items().size(),batch.jobs.size(),batch.deliveryCount,false,0,0);
             }
             if (first.done()) return first;
             progressive.put(id, batch);
@@ -217,6 +235,10 @@ public class ChartBatchServer {
         LogUtil.info("Chart batch delivery phase=" + phase + " items=" + output.size()
                 + " collect_ms=" + (collected-started)/1_000_000
                 + " verify_ms=" + (verified-collected)/1_000_000);
+        batch.deliveryCount++;
+        if(performanceMonitor!=null)performanceMonitor.batchDelivery(id,batch.reportId,batch.trace,batch.totalItems,
+                output.size(),batch.jobs.size(),batch.deliveryCount,"poll".equals(phase),
+                (collected-started)/1_000_000,(verified-collected)/1_000_000);
         batch.ready.clear();
         boolean done = batch.jobs.isEmpty();
         return new BatchHandle(true, done ? null : id, List.copyOf(output), done);

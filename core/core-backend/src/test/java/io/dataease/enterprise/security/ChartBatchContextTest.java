@@ -202,6 +202,39 @@ class ChartBatchContextTest {
         assertEquals(2,grant.getPermissionWeight());
     }
 
+    @Test void foregroundMetadataScopeKeepsServletIdentityAndDoesNotBecomeAWorker() {
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);
+        var snapshot=new QueryPolicyGuard.Snapshot(7,actor,null);
+        var request=new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader(io.dataease.constant.AuthConstant.TOKEN_KEY,"foreground");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        EnterpriseIdentityContext.set(actor);
+        var reads=new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            try(var scope=ChartBatchContext.openRequest(snapshot)) {
+                assertTrue(ChartBatchContext.active());
+                assertNull(ChartBatchContext.current());
+                assertSame(actor,EnterpriseIdentityContext.get());
+                for(int i=0;i<2;i++)ChartBatchContext.datasetMetadata(42L,()->{
+                    reads.incrementAndGet();return new io.dataease.dao.auto.entity.CoreDatasetGroup();
+                });
+                assertEquals(1,reads.get());
+                try(var nested=ChartBatchContext.openRequest(snapshot)){assertTrue(ChartBatchContext.active());}
+                assertTrue(ChartBatchContext.active());
+            }
+            assertFalse(ChartBatchContext.active());
+            assertSame(actor,EnterpriseIdentityContext.get());
+            try(var scope=ChartBatchContext.openRequest(snapshot)){
+                ChartBatchContext.datasetMetadata(42L,()->{reads.incrementAndGet();return null;});
+                assertEquals(2,reads.get());
+            }
+        }finally{
+            EnterpriseIdentityContext.clear();
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     @Test void databaseVersionIsScopedToBatchAndFailedDiscoveryIsNotCached() throws Exception {
         var actor = new EnterpriseIdentityContext.Identity(1L, 2L, false, false, "version-session", true);
         var snapshot = new QueryPolicyGuard.Snapshot(7, actor, null);

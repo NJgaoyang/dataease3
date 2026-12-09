@@ -32,6 +32,8 @@ interface Entry {
   subscribers: Subscriber[]
   dispatched: boolean
   done: boolean
+  priority: boolean
+  queuedAt: number
 }
 interface Options {
   send: (items: ChartBatchItem[]) => Promise<ChartBatchResponse>
@@ -215,7 +217,13 @@ export const createChartBatcher = (options: Options) => {
   const drain = () => {
     timer = undefined
     while (pending.length && canDispatch()) {
-      const first = pending.shift()
+      // Visible first-paint work may pass ordinary queued work, never
+      // indefinitely: after 250ms FIFO wins again.
+      const preferred =
+        Date.now() - pending[0].queuedAt < 250
+          ? pending.findIndex(entry => entry.priority && live(entry).length > 0)
+          : -1
+      const first = preferred > 0 ? pending.splice(preferred, 1)[0] : pending.shift()
       if (!first) break
       settleObsolete(first)
       if (!live(first).length) {
@@ -260,7 +268,8 @@ export const createChartBatcher = (options: Options) => {
     current: () => boolean,
     sameSession: () => boolean,
     fallback: () => Promise<unknown>,
-    dispatched?: () => void
+    dispatched?: () => void,
+    priority = false
   ): Promise<unknown> => {
     if (!current()) return Promise.reject(obsolete())
     const semanticChart = { ...chart }
@@ -294,11 +303,14 @@ export const createChartBatcher = (options: Options) => {
         key,
         subscribers: [],
         dispatched: false,
-        done: false
+        done: false,
+        priority,
+        queuedAt: Date.now()
       }
       pending.push(entry)
       byKey.set(key, entry)
     }
+    if (priority) entry.priority = true
     // Reclaim obsolete subscribers before applying the bound, even if one
     // slow live subscriber keeps this entry active across many refreshes.
     settleObsolete(entry)

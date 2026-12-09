@@ -66,6 +66,14 @@ class PerformanceMonitorTest {
             assertTrue(related.records().stream().anyMatch(r->"SELECT * FROM sales WHERE id=?".equals(r.sql())&&r.executeMs()==20));
             assertEquals(0,monitor.search(search("SQL",null,TRACE,100L,2L,10L)).total());
             assertEquals(3,monitor.search(search("SQL",null,null,null,null,null)).total());
+            monitor.batchDelivery("ab".repeat(16),100L,TRACE,2,1,1,1,false,20L,5L);
+            monitor.batchDelivery("ab".repeat(16),100L,TRACE,2,1,0,2,true,10L,3L);
+            monitor.canvasServer(100L,TRACE,70L,java.util.Map.of("canvasAuth",20L,"canvasCharts",40L));
+            monitor.flush();
+            var batch=monitor.search(search("BATCH",null,TRACE,100L,1L,10L));
+            assertEquals(2,batch.total());
+            assertTrue(batch.records().stream().anyMatch(r->r.timingJson().contains("\"httpCount\":2")));
+            assertEquals(1,monitor.search(search("CANVAS",null,TRACE,100L,1L,10L)).total());
             var server=monitor.search(new PerformanceMonitor.Search("CHART_SERVER",null,null,null,null,null,TRACE,100L,1L,10L,1,20,"ab".repeat(16)));
             assertEquals(1,server.total());
             assertTrue(server.records().getFirst().timingJson().contains("\"compile\":25"));

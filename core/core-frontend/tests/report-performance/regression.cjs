@@ -190,3 +190,21 @@ test('detail list preserves timing hierarchy and separates paint from total', ()
   context.selected.value = { kind: 'SQL', executeMs: 65, rows: 24 }
   assert.equal(context.list.value.find(r => r.key === 'rows').unit, '行')
 })
+
+test('deferred pagination is explicit and count errors preserve the visible page', () => {
+  const source=fs.readFileSync('src/views/chart/components/views/components/ChartComponentS2.vue','utf8')
+  assert.match(source,/paginationCountPending === true/)
+  assert.match(source,/paginationCountPending !== false/)
+  assert.match(source,/request\.fork\('chart-page-count'\)/)
+  assert.match(source,/if \(!request\.isCurrent\(\)\) return/)
+  assert.match(source,/if \(request\.isCurrent\(\)\) state\.countFailed = true/)
+  assert.match(source,/正在统计总记录数/)
+  assert.match(source,/v-if="!state\.countPending/)
+  const {parse,compileScript,compileTemplate}=require('@vue/compiler-sfc')
+  const filename='src/views/chart/components/views/components/ChartComponentS2.vue'
+  const {descriptor,errors}=parse(source,{filename})
+  assert.deepEqual(errors,[])
+  const script=compileScript(descriptor,{id:filename})
+  const template=compileTemplate({source:descriptor.template.content,filename,id:filename,compilerOptions:{bindingMetadata:script.bindings,expressionPlugins:['typescript']}})
+  assert.deepEqual(template.errors,[])
+})

@@ -533,7 +533,12 @@ public class ChartDataManage {
         long compileFinished = System.nanoTime();
         ChartCalcDataResult calcResult = chartHandler.calcChartResult(view, formatResult, filterResult, sqlMap, sqlMeta, provider);
         long queryFinished = System.nanoTime();
-        ChartViewDTO result = chartHandler.buildChart(view, calcResult, formatResult, filterResult);
+        ChartViewDTO result;
+        if("only".equals(view.getPaginationCountMode()) && "table-normal".equals(view.getType())
+                && calcResult.getContext()!=null && Boolean.TRUE.equals(calcResult.getContext().get("countOnly"))) {
+            view.setData(null);
+            result=view;
+        } else result=chartHandler.buildChart(view, calcResult, formatResult, filterResult);
         io.dataease.enterprise.service.PerformanceMonitor.stage("metadata",metadataFinished-metadataStarted);
         io.dataease.enterprise.service.PerformanceMonitor.stage("policy",policyFinished-metadataFinished);
         io.dataease.enterprise.service.PerformanceMonitor.stage("filter",compileStarted-policyFinished);

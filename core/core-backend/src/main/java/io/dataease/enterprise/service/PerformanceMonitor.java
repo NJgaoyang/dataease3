@@ -29,6 +29,7 @@ public class PerformanceMonitor implements ApplicationRunner {
     private final AtomicLong dropped = new AtomicLong();
     private volatile boolean ready;
     private long nextCleanup;
+    private long nextPoolSample;
 
     public PerformanceMonitor(JdbcTemplate jdbc, EnterpriseAccessService access) {
         this.jdbc = jdbc; this.access = access;
@@ -64,7 +65,9 @@ public class PerformanceMonitor implements ApplicationRunner {
             "decode","render","paint","charts","failed","pending","server","responseOther","finalSql","fetch","postProcess",
             "tableBuild","pageSql","pageFetch","countSql","countFetch","tablePost","tableExtras","countSkipped",
             "dialect","metaLoad","metaWait","unionCompile","unionReuse",
-            "canvasResponse","canvasDecode","canvasAdapt","canvasInstall");
+            "canvasResponse","canvasDecode","canvasAdapt","canvasInstall","countMerged","sqlCount","poolActive","poolIdle","poolTotal","poolWaiting","poolMaximum",
+            "httpCount","batchItems","batchDelivered","batchRemaining","collect","verify","poll",
+            "canvasAuth","canvasRead","canvasCharts","canvasDecorate","canvasRecheck","countOnly","countDeferred");
     public static boolean validStages(Map<String,Long> stages) {
         return stages!=null && stages.size()<=STAGES.size() && stages.entrySet().stream().allMatch(e->
                 e.getKey()!=null && STAGES.contains(e.getKey()) && e.getValue()!=null && e.getValue()>=0 && e.getValue()<=600000);
@@ -164,6 +167,7 @@ public class PerformanceMonitor implements ApplicationRunner {
             var actor = EnterpriseIdentityContext.verifiedActor();
             if (actor == null) return;
             var scope = CURRENT.get();
+            counter("sqlCount",1);
             boolean truncated = sql.length() > SQL_LIMIT;
             offer(new Event(UUID.randomUUID().toString(),"SQL",System.currentTimeMillis(),
                     actor.userId(),actor.organizationId(),scope == null ? null : scope.report(),
@@ -175,9 +179,45 @@ public class PerformanceMonitor implements ApplicationRunner {
         }
     }
 
+    public void batchDelivery(String id,Long report,String trace,int items,int delivered,int remaining,
+                              int httpCount,boolean poll,long collectMs,long verifyMs) {
+        var actor=EnterpriseIdentityContext.verifiedActor();
+        if(actor==null||!ready)return;
+        try {
+            offer(new Event(UUID.randomUUID().toString(),"BATCH",System.currentTimeMillis(),
+                    actor.userId(),actor.organizationId(),report,null,null,validTrace(trace)?trace:null,
+                    null,false,collectMs+verifyMs,null,null,null,null,true,id.replace("-",""),
+                    timingJson(Map.of("httpCount",(long)httpCount,"batchItems",(long)items,
+                            "batchDelivered",(long)delivered,"batchRemaining",(long)remaining,
+                            "poll",poll?1L:0L,"collect",collectMs,"verify",verifyMs))));
+        }catch(RuntimeException failure){dropped.incrementAndGet();}
+    }
+
+    public void canvasServer(Long report,String trace,long elapsed,Map<String,Long> stages) {
+        var actor=EnterpriseIdentityContext.verifiedActor();
+        if(actor==null||!ready)return;
+        try {
+            offer(new Event(UUID.randomUUID().toString(),"CANVAS",System.currentTimeMillis(),actor.userId(),
+                    actor.organizationId(),report,null,null,validTrace(trace)?trace:null,null,false,
+                    elapsed,null,null,null,null,true,null,timingJson(stages)));
+        }catch(RuntimeException failure){dropped.incrementAndGet();}
+    }
+
+    void samplePool(long now) {
+        if(now<nextPoolSample)return;
+        nextPoolSample=now+15000;
+        var sample=poolSnapshot();
+        if(sample==null)return;
+        offer(new Event(UUID.randomUUID().toString(),"POOL",now,0L,0L,null,null,null,null,
+                null,false,0,null,null,null,null,true,null,timingJson(Map.of(
+                "poolActive",(long)sample.active(),"poolIdle",(long)sample.idle(),"poolTotal",(long)sample.total(),
+                "poolWaiting",(long)sample.waiting(),"poolMaximum",(long)sample.maximum()))));
+    }
+
     @Scheduled(initialDelay=5000,fixedDelay=2000)
     public void flush() {
         if (!ready) return;
+        samplePool(System.currentTimeMillis());
         List<Event> batch = new ArrayList<>(128);
         queue.drainTo(batch,128);
         try {
@@ -248,7 +288,7 @@ public class PerformanceMonitor implements ApplicationRunner {
         long to = q.to() == null ? day.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() : q.to();
         if (from < 0 || to <= from || to - from > Duration.ofDays(31).toMillis()
                 || to > now + Duration.ofDays(2).toMillis()
-                || (q.kind()==null || !Set.of("REPORT","SQL","CHART_SERVER","CHART_CLIENT","FIRST_PAINT").contains(q.kind()))) throw invalid();
+                || (q.kind()==null || !Set.of("REPORT","SQL","CHART_SERVER","CHART_CLIENT","FIRST_PAINT","BATCH","CANVAS","POOL").contains(q.kind()))) throw invalid();
         int size = Math.max(1,Math.min(100,q.size()==null?20:q.size()));
         int page = Math.max(1,Math.min(10000,q.page()==null?1:q.page()));
         String joins = """

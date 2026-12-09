@@ -17,7 +17,8 @@ import {
   chartRequestDispatched,
   chartResponseReceived,
   chartResponseDecoded,
-  chartMonitorTrace
+  chartMonitorTrace,
+  chartMonitorFirst
 } from '@/utils/reportPerformance'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { useCache } from '@/hooks/web/useCache'
@@ -290,8 +291,15 @@ export const getData = async (
       !copyData.isExcelExport &&
       String(copyData.dataFrom).toLowerCase() !== 'template'
     const response = batchable
-      ? await chartBatcher.run(copyData, queryRequest, route, current, sameSession, single, () =>
-          chartRequestDispatched(monitorId)
+      ? await chartBatcher.run(
+          copyData,
+          queryRequest,
+          route,
+          current,
+          sameSession,
+          single,
+          () => chartRequestDispatched(monitorId),
+          chartMonitorFirst(monitorId)
         )
       : await single()
     if (!current()) throw new CanceledError('Obsolete chart response')

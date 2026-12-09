@@ -6,7 +6,15 @@ import dayjs from 'dayjs'
 
 type MonitorRow = {
   id: string
-  kind: 'REPORT' | 'SQL' | 'CHART_CLIENT' | 'CHART_SERVER' | 'FIRST_PAINT'
+  kind:
+    | 'REPORT'
+    | 'SQL'
+    | 'CHART_CLIENT'
+    | 'CHART_SERVER'
+    | 'FIRST_PAINT'
+    | 'CANVAS'
+    | 'BATCH'
+    | 'POOL'
   createdAt: number
   userId: string
   userName?: string
@@ -39,7 +47,9 @@ type SearchResult = {
 }
 const today = (): [Date, Date] => [dayjs().startOf('day').toDate(), dayjs().endOf('day').toDate()]
 const dates = ref<[Date, Date]>(today())
-const kind = ref<'REPORT' | 'SQL' | 'CHART_CLIENT' | 'CHART_SERVER' | 'FIRST_PAINT'>('REPORT')
+const kind = ref<
+  'REPORT' | 'SQL' | 'CHART_CLIENT' | 'CHART_SERVER' | 'FIRST_PAINT' | 'CANVAS' | 'BATCH' | 'POOL'
+>('REPORT')
 const keyword = ref('')
 const success = ref('')
 const minMs = ref<number>()
@@ -62,7 +72,10 @@ const labels = {
   SQL: '查询总耗时',
   CHART_CLIENT: '前端图表耗时',
   CHART_SERVER: '后端图表耗时',
-  FIRST_PAINT: '首屏就绪采样耗时'
+  FIRST_PAINT: '首屏就绪采样耗时',
+  CANVAS: '画布后端耗时',
+  BATCH: '交付处理耗时',
+  POOL: '等待线程'
 }
 const label = computed(() => labels[kind.value])
 const stageLabels: Record<string, string> = {
@@ -86,6 +99,27 @@ const stageLabels: Record<string, string> = {
   tablePost: '汇总表结果转换',
   tableExtras: '辅助线及自定义汇总',
   countSkipped: '省略 COUNT 次数',
+  countMerged: '合并 COUNT 次数',
+  countOnly: '独立 COUNT 次数',
+  countDeferred: '延后 COUNT 次数',
+  sqlCount: '实际 SQL 次数',
+  poolActive: '使用中连接',
+  poolIdle: '空闲连接',
+  poolTotal: '当前连接总数',
+  poolWaiting: '等待线程',
+  poolMaximum: '最大连接数',
+  httpCount: '累计 HTTP 交付次数',
+  batchItems: '批次图表数',
+  batchDelivered: '本次交付图表数',
+  batchRemaining: '剩余图表数',
+  poll: '轮询响应标记',
+  collect: '结果收集',
+  verify: '交付权限复核',
+  canvasAuth: '画布权限校验',
+  canvasRead: '画布内容读取',
+  canvasCharts: '图表配置读取',
+  canvasDecorate: '水印及权限信息',
+  canvasRecheck: '最终权限复核',
   dialect: 'StarRocks 方言转换累计',
   metaLoad: '批次元数据加载累计',
   metaWait: '批次缓存等待及查找累计',
@@ -227,9 +261,30 @@ const detailRows = computed(() => {
     name: stageLabels[key],
     value: values[key] as number | undefined,
     nested: nested.includes(key),
-    unit: ['countSkipped', 'unionReuse'].includes(key)
+    unit: [
+      'countSkipped',
+      'countMerged',
+      'countOnly',
+      'countDeferred',
+      'sqlCount',
+      'unionReuse',
+      'httpCount'
+    ].includes(key)
       ? '次'
-      : ['charts', 'failed', 'pending'].includes(key)
+      : [
+          'charts',
+          'failed',
+          'pending',
+          'poolActive',
+          'poolIdle',
+          'poolTotal',
+          'poolWaiting',
+          'poolMaximum',
+          'batchItems',
+          'batchDelivered',
+          'batchRemaining',
+          'poll'
+        ].includes(key)
       ? '个'
       : 'ms',
     note: notes[key] || (nested.includes(key) ? '后端计算子阶段' : '')
@@ -347,6 +402,9 @@ onBeforeUnmount(() => {
       <el-tab-pane label="前端图表" name="CHART_CLIENT" />
       <el-tab-pane label="后端图表" name="CHART_SERVER" />
       <el-tab-pane label="SQL 查询记录" name="SQL" />
+      <el-tab-pane label="画布后端" name="CANVAS" />
+      <el-tab-pane label="批次交付" name="BATCH" />
+      <el-tab-pane label="连接池历史" name="POOL" />
     </el-tabs>
     <div class="filters">
       <el-date-picker
@@ -413,19 +471,28 @@ onBeforeUnmount(() => {
       <span v-else-if="kind === 'CHART_CLIENT'"
         >响应耗时包含后端和传输，渲染耗时至组件完成回调；绘制帧单独记录。</span
       >
+      <span v-else-if="kind === 'POOL'"
+        >每约 15 秒采样，可能漏掉短时等待；不代表单次 SQL 等待耗时。</span
+      >
+      <span v-else-if="kind === 'BATCH'">每条记录为一次成功的渐进式批次交付，不含取消请求。</span>
       <span v-else>计算含元数据、权限、SQL 和结果处理子阶段，不重复累加。</span>
     </div>
     <el-table v-loading="loading" :data="rows" row-key="id" height="100%" style="width: 100%">
       <el-table-column label="记录时间" min-width="176">
         <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="报表名称" min-width="160" show-overflow-tooltip>
+      <el-table-column
+        v-if="kind !== 'POOL'"
+        label="报表名称"
+        min-width="160"
+        show-overflow-tooltip
+      >
         <template #default="{ row }">{{ row.reportName || row.reportId || '—' }}</template>
       </el-table-column>
-      <el-table-column label="用户" min-width="100" show-overflow-tooltip>
+      <el-table-column v-if="kind !== 'POOL'" label="用户" min-width="100" show-overflow-tooltip>
         <template #default="{ row }">{{ row.userName || row.userId }}</template>
       </el-table-column>
-      <el-table-column label="组织" min-width="100" show-overflow-tooltip>
+      <el-table-column v-if="kind !== 'POOL'" label="组织" min-width="100" show-overflow-tooltip>
         <template #default="{ row }">{{ row.orgName || row.orgId }}</template>
       </el-table-column>
       <el-table-column v-if="kind === 'SQL'" label="数据源" min-width="130" show-overflow-tooltip>
@@ -433,7 +500,35 @@ onBeforeUnmount(() => {
           row.sourceName || row.sourceId || '跨源/未标识'
         }}</template>
       </el-table-column>
-      <el-table-column :label="label" min-width="136">
+      <el-table-column v-if="kind === 'POOL'" label="使用中" min-width="110">
+        <template #default="{ row }">{{ stage(row, 'poolActive') ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column v-if="kind === 'POOL'" label="空闲" min-width="110">
+        <template #default="{ row }">{{ stage(row, 'poolIdle') ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column v-if="kind === 'POOL'" label="最大连接数" min-width="110">
+        <template #default="{ row }">{{ stage(row, 'poolMaximum') ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column v-if="kind === 'POOL'" label="等待线程" min-width="110">
+        <template #default="{ row }"
+          ><span :class="{ slow: Number(stage(row, 'poolWaiting')) > 0 }">{{
+            stage(row, 'poolWaiting') ?? '—'
+          }}</span></template
+        >
+      </el-table-column>
+      <el-table-column v-if="kind === 'BATCH'" label="HTTP 次数（累计）" min-width="140">
+        <template #default="{ row }">{{ stage(row, 'httpCount') ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column v-if="kind === 'BATCH'" label="本次返回/总图表数" min-width="150">
+        <template #default="{ row }"
+          >{{ stage(row, 'batchDelivered') ?? '—' }} /
+          {{ stage(row, 'batchItems') ?? '—' }}</template
+        >
+      </el-table-column>
+      <el-table-column v-if="kind === 'CHART_SERVER'" label="SQL 次数" min-width="90">
+        <template #default="{ row }">{{ stage(row, 'sqlCount') ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column v-if="kind !== 'POOL'" :label="label" min-width="136">
         <template #default="{ row }"
           ><span :class="{ slow: row.elapsedMs >= 1000 }">{{
             formatMs(row.elapsedMs)
@@ -462,7 +557,7 @@ onBeforeUnmount(() => {
       <el-table-column v-if="kind === 'FIRST_PAINT'" label="图表数" min-width="90">
         <template #default="{ row }">{{ stage(row, 'charts') ?? '—' }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="90">
+      <el-table-column v-if="kind !== 'POOL'" label="状态" width="90">
         <template #default="{ row }"
           ><el-tag :type="row.success ? 'success' : 'danger'">{{
             row.success ? '成功' : '失败'
@@ -512,8 +607,16 @@ onBeforeUnmount(() => {
       <template v-if="selected">
         <div class="detail-summary">
           <div>
-            <div class="detail-caption">总耗时</div>
-            <div class="detail-total">{{ formatMs(selected.elapsedMs) }}</div>
+            <div class="detail-caption">
+              {{ selected.kind === 'POOL' ? '采样等待线程' : '总耗时' }}
+            </div>
+            <div class="detail-total">
+              {{
+                selected.kind === 'POOL'
+                  ? stage(selected, 'poolWaiting')
+                  : formatMs(selected.elapsedMs)
+              }}
+            </div>
           </div>
           <el-tag :type="selected.success ? 'success' : 'danger'">{{
             selected.success ? '成功' : '失败'
@@ -552,7 +655,7 @@ onBeforeUnmount(() => {
           <div v-if="selected.chartId" class="detail-id">图表 ID：{{ selected.chartId }}</div>
           <div v-if="selected.queryId" class="detail-id">查询编号：{{ selected.queryId }}</div>
           <el-button
-            v-if="selected.kind !== 'SQL' && selected.trace"
+            v-if="!['SQL', 'POOL', 'BATCH', 'CANVAS'].includes(selected.kind) && selected.trace"
             text
             type="primary"
             @click="openRelatedDetail"

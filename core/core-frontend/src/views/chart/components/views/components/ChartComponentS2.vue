@@ -143,6 +143,8 @@ const state = reactive({
     currentPage: 1
   },
   totalItems: 0,
+  countPending: false,
+  countFailed: false,
   showPage: false,
   pageStyle: 'simple',
   currentPageSize: 0,
@@ -216,8 +218,12 @@ const viewTrack = ref(null)
 const dataQuery = useLatestQuery('chart-data')
 let chartRenderVersion = 0
 let pendingQueryCallback: (() => void) | undefined
+let retryCount: (() => void) | undefined
 const invalidateQuery = () => {
   dataQuery.invalidate()
+  state.countPending = false
+  state.countFailed = false
+  retryCount = undefined
   mobileTable.value = null
   pendingQueryCallback = undefined
   chartRenderVersion++
@@ -244,8 +250,10 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
     if (viewInfo.tableId || viewInfo['dataFrom'] === 'template') {
       isError.value = false
       const v = rendererChartRequest(viewInfo)
+      const deferred =
+        v.type === 'table-normal' && showPosition.value === 'preview' && !inMobile.value
       return getData(
-        v,
+        deferred ? { ...v, paginationCountMode: 'defer' } : v,
         request,
         ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
         true
@@ -257,6 +265,8 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
             errMsg.value = res.msg
           } else {
             chartData.value = normalizeChartData(res?.data as Partial<Chart['data']> | null)
+            state.countPending = res?.paginationCountPending === true
+            state.countFailed = false
             state.totalItems = res?.totalItems
             chartRuntime.setDetails(res)
             if (chartRuntime.publishToStore) dvMainStore.setViewDataDetails(viewInfo.id, res)
@@ -267,6 +277,46 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
             }
             emit('onDrillFilters', res?.drillFilters)
             await renderChart(res as unknown as Chart, resetPageInfo, true)
+            if (request.isCurrent() && state.countPending) {
+              const resolveTotal = async () => {
+                if (!request.isCurrent() || !state.countPending) return
+                state.countFailed = false
+                const countRequest = request.fork('chart-page-count')
+                try {
+                  const count = await getData(
+                    { ...v, monitorQueryId: undefined, paginationCountMode: 'only' },
+                    countRequest,
+                    true,
+                    true
+                  )
+                  if (!request.isCurrent()) return
+                  if (
+                    (count.code && count.code !== 0) ||
+                    count.paginationCountPending !== false ||
+                    !Number.isSafeInteger(count.totalItems) ||
+                    count.totalItems < 0
+                  )
+                    throw new Error('Invalid page total')
+                  state.totalItems = count.totalItems
+                  state.countPending = false
+                  retryCount = undefined
+                  res.totalItems = count.totalItems
+                  res.totalPage = count.totalPage
+                  delete res.paginationCountPending
+                  chartRuntime.setDetails(res)
+                  if (chartRuntime.publishToStore) dvMainStore.setViewDataDetails(viewInfo.id, res)
+                  if (!res.drill && chartRuntime.publishToStore)
+                    dvMainStore.setPureCanvasViewDataInfo(viewInfo.id, res)
+                  if (actualChart) setupPage(actualChart, false)
+                } catch {
+                  if (request.isCurrent()) state.countFailed = true
+                } finally {
+                  countRequest.finish()
+                }
+              }
+              retryCount = () => void resolveTotal()
+              void resolveTotal()
+            }
           }
           if (request.isCurrent()) {
             pendingQueryCallback = undefined
@@ -602,7 +652,11 @@ const setupPage = (chart: ChartObj, resetPageInfo?: boolean) => {
   if (state.pageStyle !== 'general') {
     pageInfo.pageSize = customAttr.basicStyle.tablePageSize ?? 20
   }
-  if (state.totalItems > state.pageInfo.pageSize || state.pageStyle === 'general') {
+  if (
+    state.countPending ||
+    state.totalItems > state.pageInfo.pageSize ||
+    state.pageStyle === 'general'
+  ) {
     pageInfo.total = state.totalItems
     state.showPage = true
   } else {
@@ -715,6 +769,7 @@ const showPage = computed(() => {
 })
 
 const handleCurrentChange = pageNum => {
+  if (state.countPending) return
   let extReq = { goPage: pageNum }
   if (chartExtRequest.value) {
     extReq = { ...extReq, ...chartExtRequest.value }
@@ -724,6 +779,7 @@ const handleCurrentChange = pageNum => {
 }
 
 const handlePageSizeChange = pageSize => {
+  if (state.countPending) return
   if (state.pageStyle === 'general') {
     state.currentPageSize = pageSize
     emitter.emit('set-page-size', pageSize)
@@ -1275,9 +1331,15 @@ const tablePageClass = computed(() => {
         @keydown.stop
         @keyup.stop
       >
-        <div style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
+        <div v-if="state.countPending" style="white-space: nowrap">
+          {{ state.countFailed ? '总记录数获取失败' : '正在统计总记录数…' }}
+          <el-button v-if="state.countFailed" text type="primary" @click="retryCount?.()"
+            >重试</el-button
+          >
+        </div>
+        <div v-else style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
         <el-pagination
-          v-if="state.pageStyle !== 'general'"
+          v-if="!state.countPending && state.pageStyle !== 'general'"
           class="table-page-content"
           layout="prev, pager, next"
           v-model:page-size="state.pageInfo.pageSize"
@@ -1287,7 +1349,7 @@ const tablePageClass = computed(() => {
           @update:current-page="handleCurrentChange"
         />
         <el-pagination
-          v-else
+          v-else-if="!state.countPending"
           class="table-page-content"
           layout="prev, pager, next, sizes, jumper"
           v-model:page-size="state.pageInfo.pageSize"
