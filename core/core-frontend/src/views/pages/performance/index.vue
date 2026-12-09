@@ -72,7 +72,7 @@ const stageLabels: Record<string, string> = {
   policy: '行列权限',
   filter: '过滤条件处理',
   compile: 'SQL 生成',
-  provider: '数据提供器（含 SQL）',
+  provider: '图表查询处理（含 JDBC）',
   result: '结果计算',
   viewport: '视口等待',
   prepare: '请求准备',
@@ -99,6 +99,74 @@ const stages = (row: MonitorRow) => {
 }
 const stage = (row: MonitorRow, key: string) =>
   stages(row).find(([name]) => name === key)?.[1] as number | undefined
+const detailRows = computed(() => {
+  const row = selected.value
+  if (!row) return []
+  const values = Object.fromEntries(stages(row))
+  const order =
+    row.kind === 'CHART_CLIENT'
+      ? [
+          'viewport',
+          'prepare',
+          'queue',
+          'response',
+          'server',
+          'responseOther',
+          'decode',
+          'render',
+          'paint'
+        ]
+      : row.kind === 'CHART_SERVER'
+      ? [
+          'auth',
+          'calculate',
+          'metadata',
+          'policy',
+          'filter',
+          'compile',
+          'provider',
+          'result',
+          'encode',
+          'recheck'
+        ]
+      : Object.keys(values)
+  const nested =
+    row.kind === 'CHART_CLIENT'
+      ? ['server', 'responseOther']
+      : ['metadata', 'policy', 'filter', 'compile', 'provider', 'result']
+  const notes: Record<string, string> = {
+    response: '包含后端处理及剩余响应耗时',
+    server: '包含在发送至响应解析中',
+    responseOther: '包含批次调度、网络、序列化和响应解析；不等于纯网络耗时',
+    calculate: '包含下方计算子阶段',
+    paint: '完成回调之后，不计入总耗时',
+    provider: '包含最终 SQL 构造、数据提供器调用及图表查询处理，并非纯 JDBC',
+    compile: 'SQL 前置构造阶段，不包含全部最终 SQL 生成'
+  }
+  if (row.kind === 'SQL') {
+    return [
+      { key: 'pool', name: '连接获取', value: row.poolMs, nested: false, unit: 'ms', note: '' },
+      {
+        key: 'execute',
+        name: 'SQL 执行',
+        value: row.executeMs,
+        nested: false,
+        unit: 'ms',
+        note: ''
+      },
+      { key: 'read', name: '结果读取', value: row.readMs, nested: false, unit: 'ms', note: '' },
+      { key: 'rows', name: '返回行数', value: row.rows, nested: false, unit: '行', note: '' }
+    ]
+  }
+  return [...new Set([...order, ...Object.keys(values)])].map(key => ({
+    key,
+    name: stageLabels[key],
+    value: values[key] as number | undefined,
+    nested: nested.includes(key),
+    unit: ['charts', 'failed', 'pending'].includes(key) ? '个' : 'ms',
+    note: notes[key] || (nested.includes(key) ? '后端计算子阶段' : '')
+  }))
+})
 const formatTime = (value: number) => dayjs(value).format('YYYY-MM-DD HH:mm:ss')
 const formatMs = (value?: number) => (value == null ? '—' : value + ' ms')
 const search = async (reset = false) => {
@@ -359,22 +427,54 @@ onBeforeUnmount(() => {
       destroy-on-close
     >
       <template v-if="selected">
-        <div v-if="selected.kind !== 'SQL'" class="detail-info">
-          <span>总耗时：{{ formatMs(selected.elapsedMs) }}</span>
-          <span v-for="[name, value] in stages(selected)" :key="name"
-            >{{ stageLabels[name] }}：{{ value
-            }}{{ ['charts', 'failed', 'pending'].includes(name) ? '' : ' ms' }}</span
-          >
-          <span v-if="selected.queryId">查询编号：{{ selected.queryId }}</span>
-          <el-button text type="primary" @click="openRelatedDetail">关联记录</el-button>
+        <div class="detail-summary">
+          <div>
+            <div class="detail-caption">总耗时</div>
+            <div class="detail-total">{{ formatMs(selected.elapsedMs) }}</div>
+          </div>
+          <el-tag :type="selected.success ? 'success' : 'danger'">{{
+            selected.success ? '成功' : '失败'
+          }}</el-tag>
         </div>
-        <div v-else class="detail-info">
-          <span>总耗时：{{ formatMs(selected.elapsedMs) }}</span>
-          <span>连接获取：{{ formatMs(selected.poolMs) }}</span>
-          <span>执行：{{ formatMs(selected.executeMs) }}</span>
-          <span>读取：{{ formatMs(selected.readMs) }}</span>
-          <span>返回行数：{{ selected.rows ?? '—' }}</span>
-          <span>图表 ID：{{ selected.chartId || '—' }}</span>
+        <div class="detail-table-wrap">
+          <table class="detail-table">
+            <thead>
+              <tr>
+                <th>处理阶段</th>
+                <th>耗时 / 数量</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="item in detailRows"
+                :key="item.key"
+                :class="{ 'nested-stage': item.nested }"
+              >
+                <td>
+                  <span :class="{ 'nested-label': item.nested }">{{ item.name }}</span>
+                </td>
+                <td
+                  class="duration-value"
+                  :class="{ 'slow-stage': item.unit === 'ms' && Number(item.value) >= 300 }"
+                >
+                  {{ item.value == null ? '—' : item.value + ' ' + item.unit }}
+                </td>
+                <td class="detail-note">{{ item.note || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="detail-footer">
+          <div v-if="selected.chartId" class="detail-id">图表 ID：{{ selected.chartId }}</div>
+          <div v-if="selected.queryId" class="detail-id">查询编号：{{ selected.queryId }}</div>
+          <el-button
+            v-if="selected.kind !== 'SQL' && selected.trace"
+            text
+            type="primary"
+            @click="openRelatedDetail"
+            >关联记录</el-button
+          >
         </div>
         <el-alert
           v-if="selected.truncated"
@@ -407,7 +507,6 @@ onBeforeUnmount(() => {
     font-size: 13px;
   }
   .filters,
-  .detail-info,
   .table-info {
     display: flex;
     flex-wrap: wrap;
@@ -427,6 +526,81 @@ onBeforeUnmount(() => {
   .slow {
     color: #d46b08;
     font-weight: 600;
+  }
+  .detail-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0 16px;
+  }
+  .detail-caption,
+  .detail-note {
+    color: #646a73;
+    font-size: 13px;
+  }
+  .detail-total {
+    margin-top: 4px;
+    font-size: 24px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .detail-table-wrap {
+    max-height: 52vh;
+    overflow: auto;
+  }
+  .detail-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    table-layout: fixed;
+    font-size: 14px;
+    th,
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid #e5e6eb;
+      overflow-wrap: anywhere;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      background: #f5f6f7;
+      font-weight: 500;
+    }
+    th:first-child {
+      width: 35%;
+    }
+    th:nth-child(2) {
+      width: 22%;
+    }
+    .duration-value {
+      font-variant-numeric: tabular-nums;
+      font-weight: 500;
+    }
+    .slow-stage {
+      color: #d46b08;
+      font-weight: 600;
+    }
+    .nested-stage {
+      background: #fafafb;
+    }
+    .nested-label {
+      display: inline-block;
+      padding-left: 14px;
+      border-left: 2px solid #d9dce3;
+    }
+  }
+  .detail-footer {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding-top: 16px;
+    .detail-id {
+      overflow-wrap: anywhere;
+      user-select: text;
+      font-size: 13px;
+      color: #646a73;
+    }
   }
   .sql-preview,
   .sql-detail {

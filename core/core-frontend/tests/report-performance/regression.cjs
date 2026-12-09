@@ -167,3 +167,18 @@ test('performance monitoring page compiles as a Vue single-file component', () =
   })
   assert.deepEqual(template.errors, [])
 })
+
+test('detail list preserves timing hierarchy and separates paint from total', () => {
+  const source = fs.readFileSync('src/views/pages/performance/index.vue', 'utf8')
+  const code = source.slice(source.indexOf('const stageLabels:'), source.indexOf('const formatTime ='))
+  const context = { computed: fn => ({ get value() { return fn() } }), selected: { value: { kind: 'CHART_CLIENT', elapsedMs: 1581, timingJson: JSON.stringify({ response: 1469, server: 776, responseOther: 693, render: 72, paint: 19 }) } } }
+  vm.runInNewContext(ts.transpileModule(code + '\nthis.list = detailRows', { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context)
+  const rows = context.list.value
+  assert.equal(rows.find(r => r.key === 'response').nested, false)
+  assert.equal(rows.find(r => r.key === 'server').nested, true)
+  assert.equal(rows.find(r => r.key === 'responseOther').nested, true)
+  assert.match(rows.find(r => r.key === 'paint').note, /不计入总耗时/)
+  assert.equal(rows.find(r => r.key === 'queue').value, undefined)
+  context.selected.value = { kind: 'SQL', executeMs: 65, rows: 24 }
+  assert.equal(context.list.value.find(r => r.key === 'rows').unit, '行')
+})
