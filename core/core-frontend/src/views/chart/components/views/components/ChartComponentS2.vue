@@ -518,10 +518,18 @@ const debounceRender = debounce(() => {
       if (!current()) return
       lastRenderedChart = undefined
       lastRenderedPageInfo = undefined
-      myChart?.facet?.timer?.stop()
-      myChart?.facet?.cancelScrollFrame()
-      myChart?.destroy()
-      myChart?.getCanvasElement()?.remove()
+      const previousSheet = myChart
+      chartRuntime.instance = undefined
+      if (
+        previousSheet &&
+        chartRuntime.publishToStore &&
+        toRaw(dvMainStore.getViewInstanceInfo(actualChart.id)) === toRaw(previousSheet)
+      )
+        dvMainStore.setViewInstanceInfo(actualChart.id, undefined)
+      previousSheet?.facet?.timer?.stop()
+      previousSheet?.facet?.cancelScrollFrame()
+      previousSheet?.destroy()
+      previousSheet?.getCanvasElement()?.remove()
       myChart = null
       const chartView = chartViewManager.getChartView(
         actualChart.render,
@@ -559,12 +567,12 @@ const debounceRender = debounce(() => {
       const sheet = myChart
       const renderedChart = actualChart
       const renderedPage = cloneDeep(state.pageInfo)
-      chartRuntime.instance = sheet
-      if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)
       sheetRenderPending = true
       try {
         await sheet?.render()
         if (current() && sheet && sheet === myChart) {
+          chartRuntime.instance = sheet
+          if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(renderedChart.id, sheet)
           lastRenderedChart = renderedChart
           lastRenderedPageInfo = renderedPage
           if (!cardMode.value) initScroll()
@@ -1101,11 +1109,26 @@ onBeforeUnmount(() => {
     scrollTimer && clearTimeout(scrollTimer)
     debounceRender.cancel()
     resolveRenderChart()
-    myChart?.facet?.timer?.stop()
-    myChart?.facet?.cancelScrollFrame()
-    myChart?.destroy()
+    const sheet = myChart
     myChart = null
+    chartRuntime.instance = undefined
+    if (
+      sheet &&
+      actualChart &&
+      chartRuntime.publishToStore &&
+      toRaw(dvMainStore.getViewInstanceInfo(actualChart.id)) === toRaw(sheet)
+    )
+      dvMainStore.setViewInstanceInfo(actualChart.id, undefined)
     resizeObserver?.disconnect()
+    // Do not destroy the sheet while its asynchronous render or resize is in
+    // progress. Detach it immediately, then serialize physical cleanup.
+    void sheetRenderQueue
+      .run(async () => {
+        sheet?.facet?.timer?.stop()
+        sheet?.facet?.cancelScrollFrame()
+        sheet?.destroy()
+      })
+      .catch(error => console.warn('S2 unmount cleanup failed', error))
   } catch (e) {
     console.warn(e)
   }

@@ -67,6 +67,15 @@ test('S2 waits for render completion and does not publish stale renders or build
   assert.match(source, /resolvers\.forEach\(resolve => resolve\(\)\)/)
 })
 
+test('S2 only publishes a new sheet after a current successful render and serializes unmount', () => {
+  const source = read('src/views/chart/components/views/components/ChartComponentS2.vue')
+  const creation = source.slice(source.indexOf('const renderedChart = actualChart'), source.indexOf('const setupPage ='))
+  assert.match(creation, /await sheet\?\.render\(\)[\s\S]*?if \(current\(\) && sheet && sheet === myChart\)[\s\S]*?chartRuntime\.instance = sheet/)
+  const unmount = source.slice(source.indexOf('onBeforeUnmount(() => {'), source.indexOf('const autoStyle ='))
+  assert.match(unmount, /myChart = null[\s\S]*?chartRuntime\.instance = undefined[\s\S]*?sheetRenderQueue[\s\S]*?sheet\?\.destroy\(\)/)
+  assert.match(unmount, /getViewInstanceInfo\(actualChart\.id\)/)
+})
+
 test('first native mobile chart paint can skip mark animation without changing edit mode', () => {
   const plot = read('src/views/chart/components/views/components/ChartComponentG2Plot.vue')
   assert.match(plot, /firstInstance &&[\s\S]{0,250}dataReady &&[\s\S]{0,250}isMobileReportPreview\(\)/)
