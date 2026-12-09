@@ -511,13 +511,14 @@ public class CalciteProvider extends Provider {
     public List<TableField> enrichSqlFieldNames(DatasourceRequest request, String originalSql, List<TableField> originalFields) {
         // Query-result metadata can be reused by other requests; never change its cached objects.
         if (originalFields == null || originalFields.isEmpty()) return originalFields;
-        if (request.getDsList() == null || request.getDsList().size() != 1) return originalFields;
+        if (request == null || request.getDsList() == null || request.getDsList().size() != 1) return originalFields;
+        var source = request.getDsList().values().iterator().next();
+        if (source == null || StringUtils.isBlank(source.getType())) return originalFields;
         var fields = originalFields.stream().map(original -> {
             var copy = new TableField();
             BeanUtils.copyBean(copy, original);
             return copy;
         }).toList();
-        var source = request.getDsList().values().iterator().next();
         String type = source.getType().toLowerCase(Locale.ROOT);
         boolean mysqlFamily = Set.of("mysql", "mariadb", "tidb", "starrocks", "doris").contains(type);
         if (!mysqlFamily && !Set.of("pg", "oracle", "sqlserver", "db2", "kingbase", "gaussdb", "redshift", "h2").contains(type))

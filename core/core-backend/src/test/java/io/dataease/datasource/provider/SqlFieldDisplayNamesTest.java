@@ -46,6 +46,15 @@ class SqlFieldDisplayNamesTest {
         check("select id as id, amount AS total, note from orders", List.of("id", "total", "note"), "id", "total", "note");
         check("select id AS \"编码\", amount from orders", List.of("编码", "订单金额"), "编码", "amount");
     }
+    @Test void jdbcPhysicalNamesDoNotSuppressOtherCommentsWhenAnAliasIsPresent() throws Exception {
+        var fields = result("id", "amount");
+        fields.getFirst().setName("order_id");
+        SqlFieldDisplayNames.apply("select id as order_id, amount from orders", fields,
+                SqlFieldDisplayNamesTest::columns);
+        assertEquals(List.of("order_id", "订单金额"), fields.stream().map(TableField::getName).toList());
+        assertEquals(List.of("id", "amount"), fields.stream().map(TableField::getOriginName).toList());
+    }
+
     @Test void qualifiedJoinUsesCorrectSource() throws Exception {
         check("select a.id, b.id, b.name, amount from orders a join users b on a.id=b.id",
                 List.of("订单编号", "用户编号", "客户名称", "订单金额"), "id", "id", "name", "amount");
