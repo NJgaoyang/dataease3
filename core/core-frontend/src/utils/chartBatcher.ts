@@ -82,6 +82,18 @@ export const createChartBatcher = (options: Options) => {
     for (const subscriber of entry.subscribers)
       if (!subscriber.settled && !subscriber.current()) finish(subscriber, obsolete())
   }
+  const reclaimPending = () => {
+    // A route/session may become obsolete without an AbortSignal notification.
+    // Reclaim dead queued entries before rejecting a new live query.
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const entry = pending[i]
+      settleObsolete(entry)
+      entry.subscribers = live(entry)
+      if (entry.subscribers.length) continue
+      pending.splice(i, 1)
+      remove(entry)
+    }
+  }
   const single = async (entry: Entry) => {
     remove(entry)
     settleObsolete(entry)
@@ -266,8 +278,10 @@ export const createChartBatcher = (options: Options) => {
         ))
     )
       entry = undefined
-    if (!entry && pending.length >= maxPending)
-      return Promise.reject(new Error('Chart query queue is full'))
+    if (!entry && pending.length >= maxPending) {
+      reclaimPending()
+      if (pending.length >= maxPending) return Promise.reject(new Error('Chart query queue is full'))
+    }
     if (!entry) {
       entry = {
         item: { requestId: options.nextId(), chart },

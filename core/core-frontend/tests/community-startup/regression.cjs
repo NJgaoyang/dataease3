@@ -72,9 +72,16 @@ test('cold permission bootstrap hydrates the complete profile without a second p
   data = { broad: '7', menus: [], user: { id: '1', oid: '10', systemAdmin: false, orgAdmin: true } }
   await api.preparePermissionBootstrap(() => true, hydrate)
   assert.equal(profiles[1], undefined)
+  const before = calls
   assert.equal(await api.preparePermissionBootstrap(() => false, hydrate), undefined)
+  assert.equal(calls, before)
   assert.equal(profiles.length, 2)
   assert.equal(await api.preparePermissionBootstrap(() => true, async () => false), undefined)
+  let current = true
+  assert.equal(await api.preparePermissionBootstrap(() => current, async () => {
+    current = false
+    return true
+  }), undefined)
 })
 
 test('permission bootstrap rejects malformed or missing role identity', async () => {
@@ -92,10 +99,11 @@ test('retired route components cannot be restored by stale menu records', () => 
   const { isRetiredMenuComponent } = load('src/utils/retiredMenuComponent.ts', {})
   for (const component of [
     'menu/system/report', '/menu/system/report/index',
-    'menu/system/sync', 'menu/setting/plugin/index', '/menu/data/data-filling'
+    'menu/system/sync', 'menu/setting/plugin/index', '/menu/data/data-filling',
+    'menu/spreadsheet', '/menu/spreadsheet/index', 'menu/data/spreadsheet/index'
   ]) assert.equal(isRetiredMenuComponent(component), true)
   for (const component of [null, 'Layout', 'menu/system/sysuser', 'visualized/data/dataset',
-    'menu/system/reporting', 'menu/setting/plugin-settings'
+    'menu/system/reporting', 'menu/setting/plugin-settings', 'menu/spreadsheet-preview'
   ]) assert.equal(isRetiredMenuComponent(component), false)
   assert.match(fs.readFileSync('src/router/establish.ts', 'utf8'),
     /if \(isRetiredMenuComponent\(router\.component\)\) continue/)

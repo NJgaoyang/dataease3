@@ -215,6 +215,19 @@ test('full pending queue rejects excess work without bypassing the bounded sched
   await Promise.all(settled)
 })
 
+test('obsolete entries without abort notifications release full queue admission', async () => {
+  const h = setup(4, true)
+  const old = Array.from({ length: 128 }, (_, i) => h.query('old-' + i))
+  const settled = old.map(item => assert.rejects(item.promise, CanceledError))
+  old.forEach(item => item.stale())
+  const fresh = h.query('fresh')
+  await Promise.all(settled)
+  h.drain()
+  assert.equal((await fresh.promise).data.value, 'fresh')
+  assert.deepEqual(h.singles, ['fresh'])
+  assert.equal(h.batches.length, 0)
+})
+
 test('dispatched work is reused only within the same live request generation', async () => {
   const h = setup()
   const generation = new AbortController()

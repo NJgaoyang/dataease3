@@ -65,8 +65,10 @@ export const preparePermissionBootstrap = async (
   isCurrent: () => boolean,
   hydrate: (user?: BootstrapUser) => Promise<boolean>
 ): Promise<PermissionBootstrap | undefined> => {
+  if (!isCurrent()) return
   const bootstrap = await readPermissionBootstrap()
   if (!isCurrent()) return
   if (!(await hydrate(hasBootstrapProfile(bootstrap.user) ? bootstrap.user : undefined))) return
+  if (!isCurrent()) return
   return bootstrap
 }
