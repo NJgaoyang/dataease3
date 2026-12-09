@@ -53,6 +53,9 @@ for path in "${retired_paths[@]}"; do
     exit 1
   fi
 done
+# Imports into deleted report modules used to survive lint because legacy
+# component/menu directories are excluded. Reject them before the Vite build.
+assert_absent "Removed scheduled report module is still referenced by frontend source" -n -E "['\"][^'\"]*menu/system/report/[^'\"]+['\"]" -- 'core/core-frontend/src'
 # Field-level lineage was retired; preserve SQL authorization and resource-level lineage.
 assert_absent "Removed field lineage implementation is still referenced" -n -E 'ChartFieldLineage|ExcelFormulaLineageService|ExcelFormulaReferences|ExcelWorkbookLineage|PhysicalLineageService|SqlFieldLineageService|SqlProjectionIndex|SqlProjectionLineage|LineageProjectionIndexEntity|StarRocksColumnCatalog|core_lineage_projection_index' -- '*.java' '*.ts' '*.vue' '*.sql' 'scripts/test-standalone-lineage.sh'
 # Reject fixed legacy roots in production sources and runtime configuration.

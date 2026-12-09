@@ -116,3 +116,17 @@ test('scheduled report management source and route are physically removed', () =
     assert.equal(fs.existsSync(path), false, path)
   }
 })
+
+test('legacy threshold forms have no deleted report API or disabled remote notification dependencies', () => {
+  const { parse, compileTemplate } = require('@vue/compiler-sfc')
+  for (const name of ['ThresholdWarnForm', 'BatchReciDialog']) {
+    const filename = 'src/views/component/threshold-warning/form/' + name + '.vue'
+    const source = fs.readFileSync(filename, 'utf8')
+    assert.doesNotMatch(source, /menu\/system\/report\/api|queryCategoryStatusApi|larkGroupOptionApi|larksuiteGroupOptionApi|webhookOptionsApi/)
+    const { descriptor, errors } = parse(source, { filename })
+    assert.deepEqual(errors, [])
+    assert.deepEqual(compileTemplate({
+      source: descriptor.template.content, filename, id: filename
+    }).errors, [])
+  }
+})

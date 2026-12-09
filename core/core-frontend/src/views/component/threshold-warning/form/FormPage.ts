@@ -79,9 +79,5 @@ export interface PlatformCategory {
 
 export const platformOptions = [
   { value: 1, name: t('threshold.email'), flag: 'email' },
-  { value: 2, name: t('threshold.wecom'), flag: 'wecom' },
-  { value: 3, name: t('threshold.dingtalk'), flag: 'dingtalk' },
-  { value: 4, name: t('threshold.lark'), flag: 'lark' },
-  { value: 5, name: t('user.international_feishu'), flag: 'larksuite' },
 ]
 export { renderQuotaTemplate, renderContentTemplate } from './messageTemplate'
