@@ -1,0 +1,97 @@
+package io.dataease.ai.scene.report;
+
+import io.dataease.api.ai.conversation.AiReportPlan;
+import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.view.dto.ChartViewDTO;
+import java.util.*;
+
+/** Native VQuery bindings, modeled on the built-in drag-to-query component defaults. */
+final class AiReportQueryComponent {
+    private AiReportQueryComponent(){}
+    record Built(Map<String,Object> component,ChartViewDTO view){}
+    static Built build(Long id,Long dataset,List<AiReportPlan.Selector> selectors,
+                       Map<String,DatasetTableFieldDTO> fields,Set<Long> chartIds) {
+        var ids=chartIds.stream().map(String::valueOf).toList();
+        var conditions=new ArrayList<Map<String,Object>>();
+        for(var selector:selectors){
+            var field=Objects.requireNonNull(fields.get(selector.fieldId()));
+            var checked=new LinkedHashMap<String,String>();
+            ids.forEach(chart->checked.put(chart,selector.fieldId()));
+            var condition=new LinkedHashMap<String,Object>();
+            condition.put("id",UUID.randomUUID().toString().replace("-",""));
+            condition.put("name",Objects.toString(field.getName(),"筛选"));
+            condition.put("showError",true);
+            condition.put("field",Map.of("id",selector.fieldId(),"name",Objects.toString(field.getName(),""),
+                    "deType",field.getDeType(),"type",Objects.toString(field.getType(),"")));
+            condition.put("dataset",Map.of("id",dataset.toString(),"name","","fields",List.of()));
+            condition.put("displayId",selector.fieldId());
+            condition.put("sortId","");
+            condition.put("sort","asc");
+            condition.put("displayType","date".equals(selector.kind())?"7":String.valueOf(field.getDeType()==3?2:field.getDeType()));
+            condition.put("timeGranularity","date");
+            condition.put("timeGranularityMultiple","daterange");
+            condition.put("timeType","fixed");
+            condition.put("relativeToCurrent","custom");
+            condition.put("relativeToCurrentType","date");
+            condition.put("around","f");
+            condition.put("timeNum",0);
+            condition.put("required",false);
+            condition.put("visible",true);
+            condition.put("auto",false);
+            condition.put("multiple",false);
+            condition.put("optionValueSource",1);
+            condition.put("defaultValueCheck",false);
+            condition.put("defaultValueFirstItem",false);
+            condition.put("defaultMapValue",List.of());
+            condition.put("mapValue",List.of());
+            condition.put("valueSource",List.of());
+            condition.put("parameters",List.of());
+            condition.put("parametersList",List.of());
+            condition.put("parametersCheck",false);
+            condition.put("checkedFields",ids);
+            condition.put("checkedFieldsMap",checked);
+            condition.put("checkedFieldsMapArr",Map.of());
+            condition.put("checkedFieldsMapStart",Map.of());
+            condition.put("checkedFieldsMapEnd",Map.of());
+            condition.put("conditionType",0);
+            condition.put("conditionValueOperatorF","eq");
+            condition.put("conditionValueF","");
+            condition.put("conditionValueOperatorS","like");
+            condition.put("conditionValueS","");
+            condition.put("timeRange",Map.of("intervalType","none","dynamicWindow",false,"maximumSingleQuery",0));
+            condition.put("setTimeRange",false);
+            condition.put("placeholder","请选择");
+            condition.put("resultMode",0);
+            condition.put("showEmpty",false);
+            condition.put("defaultConditionValueOperatorF","eq");
+            condition.put("defaultConditionValueF","");
+            condition.put("defaultConditionValueOperatorS","like");
+            condition.put("defaultConditionValueS","");
+            conditions.add(condition);
+        }
+        var c=new LinkedHashMap<String,Object>();
+        c.put("id",id.toString());
+        c.put("component","VQuery");c.put("innerType","VQuery");c.put("name","查询条件");c.put("label","查询条件");
+        c.put("icon","icon_search");c.put("canvasId","canvas-main");c.put("isShow",true);c.put("isLock",false);
+        c.put("isHang",false);c.put("freeze",false);c.put("editing",false);c.put("canvasActive",false);
+        c.put("x",1);c.put("y",1);c.put("sizeX",72);c.put("sizeY",6);
+        c.put("matrixStyle",Map.of());c.put("groupStyle",Map.of());c.put("animations",List.of());
+        c.put("commonBackground",AiReportDraftService.background());
+        c.put("style",Map.of("adaptation","adaptation","width",1200,"height",132,"left",0,"top",0));
+        c.put("propValue",conditions);
+        var style=new LinkedHashMap<String,Object>();
+        style.put("show",true);style.put("titleShow",false);style.put("title","");style.put("titleLayout","left");
+        style.put("labelShow",true);style.put("labelColor","#1f2329");style.put("layout","horizontal");
+        style.put("btnList",List.of("sure","clear"));style.put("fontSize","14");style.put("fontSizeBtn","14");
+        style.put("queryConditionWidth",227);style.put("queryConditionHeight",32);style.put("queryConditionSpacing",16);
+        style.put("placeholderShow",true);style.put("placeholderSize",14);style.put("nameboxSpacing",8);
+        style.put("btnColor","#3370ff");style.put("labelColorBtn","#ffffff");
+        var view=new ChartViewDTO();
+        view.setId(id);view.setTitle("查询条件");view.setType("VQuery");view.setRender("antv");view.setChartType("private");view.setIsPlugin(false);
+        view.setXAxis(List.of());view.setYAxis(List.of());view.setXAxisExt(List.of());view.setYAxisExt(List.of());
+        view.setDrillFields(List.of());view.setExtStack(List.of());view.setExtBubble(List.of());view.setExtLabel(List.of());
+        view.setExtTooltip(List.of());view.setExtColor(List.of());view.setViewFields(List.of());
+        view.setCustomStyle(Map.of("component",style));view.setCustomAttr(Map.of());view.setSenior(Map.of());
+        return new Built(c,view);
+    }
+}

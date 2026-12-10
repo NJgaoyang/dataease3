@@ -64,9 +64,63 @@ public final class AiReportValidator {
                 for(var filter:filters) validateFilter(filter,fields);
                 filters=List.copyOf(filters);
             }
-            charts.add(new AiReportPlan.Chart(chart.type(), chart.title().strip(), List.copyOf(dims), List.copyOf(metrics),grain,sort,filters));
+            List<String> drill=chart.drillFields();
+            if (drill!=null) {
+                if (!drill.isEmpty() && (!Set.of("bar","line","pie").contains(chart.type()) || dims.size()!=1
+                        || drill.size()>4 || new HashSet<>(drill).size()!=drill.size())) throw invalid();
+                for(String id:drill) {
+                    if(id==null || dims.contains(id) || metrics.stream().anyMatch(m->id.equals(m.fieldId()))) throw invalid();
+                    var f=fields.get(id);
+                    if(f==null || f.deType()==null || !Set.of(0,1,2,3,5).contains(f.deType())) throw invalid();
+                }
+                drill=List.copyOf(drill);
+            }
+            charts.add(new AiReportPlan.Chart(chart.type(), chart.title().strip(), List.copyOf(dims), List.copyOf(metrics),grain,sort,filters,drill));
         }
-        return new AiReportPlan(plan.name().strip(), List.copyOf(charts));
+        Integer columns=plan.columns();
+        if(columns!=null && (columns<1||columns>3))throw invalid();
+        List<AiReportPlan.Selector> selectors=plan.selectors();
+        if(selectors!=null) {
+            if(selectors.size()>4)throw invalid();
+            var seen=new HashSet<String>();
+            for(var selector:selectors) {
+                if(selector==null||selector.fieldId()==null||selector.kind()==null||!seen.add(selector.fieldId()))throw invalid();
+                var field=fields.get(selector.fieldId());
+                if(field==null||field.deType()==null)throw invalid();
+                if(!("select".equals(selector.kind())&&Set.of(0,2,3,5).contains(field.deType())
+                        ||"date".equals(selector.kind())&&field.deType()==1))throw invalid();
+            }
+            selectors=List.copyOf(selectors);
+        }
+        List<AiReportPlan.Linkage> linkages=plan.linkages();
+        if(linkages!=null){
+            if(linkages.size()>16)throw invalid();
+            var pairs=new HashSet<String>();
+            var edges=new ArrayList<Set<Integer>>();
+            for(int i=0;i<charts.size();i++)edges.add(new HashSet<>());
+            for(var linkage:linkages){
+                if(linkage==null||linkage.sourceChart()<0||linkage.targetChart()<0||
+                        linkage.sourceChart()>=charts.size()||linkage.targetChart()>=charts.size()||
+                        linkage.sourceChart()==linkage.targetChart()||linkage.fieldId()==null)throw invalid();
+                var source=charts.get(linkage.sourceChart());
+                if(!Set.of("bar","line","pie").contains(source.type())||!source.dimensions().contains(linkage.fieldId())||
+                        !fields.containsKey(linkage.fieldId())||!pairs.add(linkage.sourceChart()+":"+linkage.targetChart()))throw invalid();
+                edges.get(linkage.sourceChart()).add(linkage.targetChart());
+            }
+            // Do not introduce automatic cycles in generated relations.
+            var visiting=new HashSet<Integer>();
+            var visited=new HashSet<Integer>();
+            for(int i=0;i<charts.size();i++)checkAcyclic(i,edges,visiting,visited);
+            linkages=List.copyOf(linkages);
+        }
+        return new AiReportPlan(plan.name().strip(), List.copyOf(charts),columns,selectors,linkages);
+    }
+    private static void checkAcyclic(int chart,List<Set<Integer>> edges,Set<Integer> visiting,Set<Integer> visited){
+        if(visited.contains(chart))return;
+        if(!visiting.add(chart))throw invalid();
+        for(int target:edges.get(chart))checkAcyclic(target,edges,visiting,visited);
+        visiting.remove(chart);
+        visited.add(chart);
     }
     private static void validateFilter(AiReportPlan.Filter filter,Map<String,Field> fields) {
         if(filter==null || filter.fieldId()==null || filter.operator()==null || filter.value()==null

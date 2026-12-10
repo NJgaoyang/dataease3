@@ -162,6 +162,9 @@ export interface AiSqlTableEvidence {
 }
 export interface AiReportPlan {
   name: string
+  columns?: 1 | 2 | 3
+  linkages?: { sourceChart: number; targetChart: number; fieldId: string }[]
+  selectors?: { fieldId: string; kind: 'select' | 'date' }[]
   charts: {
     type: 'indicator' | 'bar' | 'line' | 'pie' | 'table-info'
     title: string
@@ -170,6 +173,7 @@ export interface AiReportPlan {
     dateGranularity?: 'year' | 'month' | 'day'
     sort?: 'dimension-asc' | 'dimension-desc' | 'metric-asc' | 'metric-desc'
     filters?: { fieldId: string; operator: string; value: string }[]
+    drillFields?: string[]
   }[]
 }
 export const getAiReportAvailability = () =>
@@ -217,15 +221,27 @@ export const previewAiReport = (
 export interface AiReportEditorPatch {
   componentData: string
   canvasViewInfo: Record<string, any>
+  replaceId?: string | null
 }
-export const prepareAiReportEditorPatch = (proposal: AiReportDraftRequest, targetId: string) =>
+export const prepareAiReportEditorPatch = (
+  proposal: AiReportDraftRequest,
+  targetId: string,
+  replaceId?: string
+) =>
   data<AiReportEditorPatch>(
     request.post({
       url: '/ai/report/editor-patch',
-      data: { proposal, targetId },
+      data: { proposal, targetId, replaceId },
       handleErrorLocally: true
     })
   )
+
+export const checkAiReportEditorChart = (targetId: string, chartId: string) =>
+  request.post({
+    url: '/ai/report/editor-chart/check',
+    data: { targetId, chartId },
+    handleErrorLocally: true
+  })
 
 export const openAiReportAnalysis = (
   proposal: AiReportDraftRequest,

@@ -9,6 +9,7 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiConversationDtos.Application;
 import io.dataease.api.ai.conversation.AiReportPlan;
 import io.dataease.api.visualization.DataVisualizationApi;
+import io.dataease.api.visualization.VisualizationLinkageApi;
 import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
@@ -64,37 +65,79 @@ public class AiReportDraftService {
     private final ResourceAuthorizationService authorization;
     private final RootFolderCreatePermissionManage destinations;
     private final DataVisualizationApi visualization;
+    private final VisualizationLinkageApi linkages;
 
     public AiReportDraftService(AiConversationManage conversations,AiAccess access,AiRuntimeManage runtime,
                                DatasetTableFieldManage fields,VisualizationResourceGuard guard,
                                ResourceAuthorizationService authorization,RootFolderCreatePermissionManage destinations,
-                               DataVisualizationApi visualization) {
+                               DataVisualizationApi visualization,VisualizationLinkageApi linkages) {
         this.conversations=conversations;this.access=access;this.runtime=runtime;this.fields=fields;
-        this.guard=guard;this.authorization=authorization;this.destinations=destinations;this.visualization=visualization;
+        this.guard=guard;this.authorization=authorization;this.destinations=destinations;this.visualization=visualization;this.linkages=linkages;
     }
 
     @Transactional(rollbackFor=Exception.class)
     public String create(Create input) throws Exception {
         authorization.lockBusinessMutation();
-        return visualization.saveCanvas(prepare(input, true));
+        var result=verify(input);
+        var request=prepare(input,true);
+        var edges=result.reportPlan().linkages();
+        // Build before writing, then persist all native relations in this same transaction.
+        var relations=AiReportLinkageAssembler.build(edges,request.getCanvasViewInfo());
+        String saved=visualization.saveCanvas(request);
+        Long canvas=parseId(saved,false);
+        String content=request.getContentId();
+        for(var relation:relations){
+            String next=UUID.randomUUID().toString();
+            relation.setDvId(canvas);
+            relation.setRevision(new io.dataease.api.visualization.request.VisualizationDraftRevision(true,content,next));
+            linkages.saveLinkage(relation);
+            content=next;
+        }
+        return saved;
     }
 
-    public record EditorPatch(String componentData,Map<Long,ChartViewDTO> canvasViewInfo) {}
-
-    /** Append into the browser's current draft only; ordinary editor save/CAS stays authoritative. */
-    public EditorPatch prepareEditorPatch(Create input, String targetId) {
-        Long target=parseId(targetId,false);
+    public record EditorPatch(String componentData,Map<Long,ChartViewDTO> canvasViewInfo,String replaceId) {}
+    private void requireEditorCanvas(Long target) {
         var canvas=guard.canvas(target,AuthEnum.MANAGE);
-        if (!"dashboard".equals(canvas.getType())
+        if (!"dashboard".equals(canvas.getType()) || !"leaf".equals(canvas.getNodeType())
                 || !Objects.equals(canvas.getOrgId(),EnterpriseIdentityContext.requireVerifiedActor().organizationId()))
             throw AiErrors.error("forbidden");
+    }
+
+    public void checkEditorChart(String targetId,String chartId) {
+        runtime.verifyUsage(access.capture());
+        Long target=parseId(targetId,false);
+        Long chart=parseId(chartId,false);
+        requireEditorCanvas(target);
+        var identity=guard.editableChart(chart);
+        if(!Objects.equals(identity.sceneId(),target)||identity.tableId()==null)throw AiErrors.error("forbidden");
+    }
+
+    /** Apply into the browser's current draft only; ordinary editor save/CAS stays authoritative. */
+    public EditorPatch prepareEditorPatch(Create input, String targetId,String replaceId) {
+        Long target=parseId(targetId,false);
+        requireEditorCanvas(target);
+        var result=verify(input);
+        // Native relation writes are revisioned separately. Only a new report can be
+        // created atomically with generated linkages; do not silently discard them.
+        if(result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty())throw AiErrors.error("unsupported");
+        if(replaceId!=null) {
+            checkEditorChart(targetId,replaceId);
+            var identity=guard.editableChart(parseId(replaceId,false));
+            if(!Objects.equals(identity.tableId(),parseId(result.resourceId(),false))
+                    || result.reportPlan().charts().size()!=1
+                    || result.reportPlan().selectors()!=null&&!result.reportPlan().selectors().isEmpty())
+                throw AiErrors.error("invalid");
+        }
         var prepared=prepare(input,false);
         for(var view:prepared.getCanvasViewInfo().values()) {
-            authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,view.getTableId(),canvas.getOrgId());
+            if(!"VQuery".equals(view.getType()))authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,view.getTableId(),
+                    EnterpriseIdentityContext.requireVerifiedActor().organizationId());
             view.setSceneId(target);
         }
-        guard.canvas(target,AuthEnum.MANAGE);
-        return new EditorPatch(prepared.getComponentData(),prepared.getCanvasViewInfo());
+        requireEditorCanvas(target);
+        if(replaceId!=null)checkEditorChart(targetId,replaceId);
+        return new EditorPatch(prepared.getComponentData(),prepared.getCanvasViewInfo(),replaceId);
     }
 
     /** No write: used by authenticated preview and by the native editor. */
@@ -152,6 +195,10 @@ public class AiReportDraftService {
                 throw new IllegalArgumentException("appearance too large");
             var components=new ArrayList<Map<String,Object>>();
             var views=new LinkedHashMap<Long,ChartViewDTO>();
+            int columns=plan.columns()==null?2:plan.columns();
+            int width=72/columns;
+            boolean selectors=plan.selectors()!=null&&!plan.selectors().isEmpty();
+            int header=selectors?6:0;
             for (int i=0;i<plan.charts().size();i++) {
                 var spec=plan.charts().get(i);
                 var style=input.appearances().get(i);
@@ -195,7 +242,16 @@ public class AiReportDraftService {
                 view.setExtLabel(List.of());
                 view.setExtTooltip(List.of());
                 view.setExtColor(List.of());
-                view.setDrillFields(List.of());
+                var drill=new ArrayList<ChartViewFieldDTO>();
+                if(spec.drillFields()!=null&&!spec.drillFields().isEmpty()){
+                    // Native drill list starts with the currently plotted dimension.
+                    var first=axis(canonical.get(spec.dimensions().getFirst()),"none","d");
+                    first.setDateStyle(view.getXAxis().getFirst().getDateStyle());
+                    first.setDatePattern(view.getXAxis().getFirst().getDatePattern());
+                    drill.add(first);
+                    spec.drillFields().forEach(field->drill.add(axis(canonical.get(field),"none","d")));
+                }
+                view.setDrillFields(drill);
                 view.setViewFields(List.of());
                 view.setSortPriority(List.of());
                 view.setFlowMapStartName(List.of());
@@ -227,9 +283,9 @@ public class AiReportDraftService {
                 component.put("name",spec.title());
                 component.put("label",spec.title());
                 component.put("icon",spec.type());
-                component.put("x",1+i%2*36);
-                component.put("y",1+i/2*14);
-                component.put("sizeX",36);
+                component.put("x",1+i%columns*width);
+                component.put("y",1+header+i/columns*14);
+                component.put("sizeX",width);
                 component.put("sizeY",14);
                 component.put("canvasId","canvas-main");
                 component.put("isShow",true);
@@ -243,10 +299,17 @@ public class AiReportDraftService {
                 component.put("matrixStyle",Map.of());
                 component.put("commonBackground",background());
                 component.put("actionSelection",Map.of("linkageActive","custom"));
-                component.put("style",Map.of("adaptation","adaptation","width",600,"height",300,
-                        "left",i%2*600,"top",i/2*300));
+                component.put("style",Map.of("adaptation","adaptation","width",1200/columns,"height",300,
+                        "left",i%columns*(1200/columns),"top",header*22+i/columns*300));
                 component.put("propValue",Map.of("textValue","","urlList",List.of()));
                 components.add(component);
+            }
+            if(selectors) {
+                Long queryId=ids.get();
+                if(queryId==null||queryId<=0||views.containsKey(queryId))throw new IllegalStateException("query id unavailable");
+                var query=AiReportQueryComponent.build(queryId,dataset,plan.selectors(),canonical,views.keySet());
+                components.addFirst(query.component());
+                views.put(queryId,query.view());
             }
             var request=new DataVisualizationBaseRequest();
             request.setName(plan.name());
@@ -279,7 +342,7 @@ public class AiReportDraftService {
         }
         return result;
     }
-    private static Map<String,Object> background() {
+    static Map<String,Object> background() {
         var background=new LinkedHashMap<String,Object>();
         background.put("backgroundColorSelect",true);
         background.put("backgroundColor","rgba(255,255,255,1)");

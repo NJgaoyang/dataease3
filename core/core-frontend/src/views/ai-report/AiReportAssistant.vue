@@ -12,6 +12,7 @@ import {
   type AiReportArchive,
   previewAiReport,
   prepareAiReportEditorPatch,
+  checkAiReportEditorChart,
   type AiReportPreview,
   type AiReportDraftRequest,
   type AiReportEditorPatch,
@@ -32,16 +33,25 @@ import { queryTreeApi } from '@/api/visualization/dataVisualization'
 import { reportAppearance } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 
-const props = defineProps<{ modelValue: boolean; targetId?: string }>()
+const props = defineProps<{
+  modelValue: boolean
+  targetId?: string
+  targetCharts?: { id: string; title: string; type: string; datasetId: string }[]
+}>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'append', patch: AiReportEditorPatch): void
+  (e: 'remove', chartId: string): void
 }>()
 const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
 })
 const dataset = ref('')
+const replaceId = ref('')
+const replaceTarget = computed(() =>
+  props.targetCharts?.find(chart => chart.id === replaceId.value)
+)
 const datasets = ref<AiConversationResource[]>([])
 const folders = ref<{ id: string; name: string }[]>([])
 const destination = ref('0')
@@ -112,6 +122,7 @@ const reset = () => {
   error.value = ''
 }
 const load = async () => {
+  replaceId.value = ''
   dataset.value = ''
   reset()
   authCurrent = captureAuthScope()
@@ -151,6 +162,17 @@ watch(
 )
 watch(dataset, () => reset(), { flush: 'sync' })
 watch(
+  replaceId,
+  () => {
+    reset()
+    const target = replaceTarget.value
+    if (target && datasets.value.some(item => item.id === target.datasetId))
+      dataset.value = target.datasetId
+    else if (target) dataset.value = ''
+  },
+  { flush: 'sync' }
+)
+watch(
   () => interactiveStoreWithOut().generation,
   () => {
     if (visible.value) visible.value = false
@@ -171,7 +193,15 @@ const send = async () => {
     return
   const epoch = generation
   const question = input.value.trim()
-  if (question.length > 4000) return
+  if (question.length > 3500) {
+    error.value = '请将问题限制在3500字以内。'
+    return
+  }
+  const replacement = replaceTarget.value
+  if (replaceId.value && (!replacement || replacement.datasetId !== dataset.value)) {
+    error.value = '请选择该图表所属的已授权数据集。'
+    return
+  }
   error.value = ''
   suggestion.value = undefined
   previews.value = {}
@@ -190,7 +220,7 @@ const send = async () => {
         scene: 'report-create',
         resourceId: dataset.value,
         editorId: editor,
-        sql: '',
+        sql: replacement ? 'chart:' + replacement.id : '',
         openKey: editorId()
       })
       if (!current(epoch) || signal.aborted) {
@@ -203,8 +233,13 @@ const send = async () => {
     const run = await startConversationExecution(
       owned.sessionId,
       owned.contextVersion,
-      askMode.value
+      replacement
+        ? '修改用户选中的现有图表，只生成同数据集的一个替换图表，不生成交互筛选组件。需求：' +
+            question
+        : askMode.value
         ? '请为以下问数需求生成最少的查询图表方案，不要编造数值：' + question
+        : props.targetId
+        ? '向现有仪表板追加图表，不生成新图表联动配置。需求：' + question
         : question,
       editorId()
     )
@@ -524,6 +559,42 @@ const reask = () => {
   reset()
   input.value = question
 }
+const removeSelected = async () => {
+  const target = replaceTarget.value
+  if (
+    !props.targetId ||
+    !target ||
+    busy.value ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value ||
+    historyLoading.value
+  )
+    return
+  const epoch = generation
+  saving.value = true
+  error.value = ''
+  try {
+    try {
+      await ElMessageBox.confirm(
+        '删除选中的图表“' +
+          target.title +
+          '”？仅修改当前未保存的仪表板，确认后可通过原生撤销恢复。',
+        '删除图表',
+        { type: 'warning' }
+      )
+    } catch {
+      return
+    }
+    if (!current(epoch) || replaceId.value !== target.id) return
+    await checkAiReportEditorChart(props.targetId, target.id)
+    if (current(epoch) && replaceId.value === target.id) emit('remove', target.id)
+  } catch {
+    if (current(epoch)) error.value = '图表权限或归属已变化，不能删除。'
+  } finally {
+    if (current(epoch)) saving.value = false
+  }
+}
 const apply = async () => {
   if (
     !session ||
@@ -547,7 +618,35 @@ const apply = async () => {
     if (!result?.reportPlan || result.resourceId !== dataset.value) throw new Error('scope changed')
     const request = draftRequest()
     if (props.targetId) {
-      const patch = await prepareAiReportEditorPatch(request, props.targetId)
+      if (result.reportPlan.linkages?.length) {
+        error.value = '自动联动目前仅支持新建仪表板，请重新生成不包含联动的追加方案。'
+        return
+      }
+      const selected = replaceTarget.value
+      if (replaceId.value) {
+        if (
+          !selected ||
+          selected.datasetId !== dataset.value ||
+          result.reportPlan.charts.length !== 1 ||
+          result.reportPlan.selectors?.length
+        ) {
+          error.value = '替换只能生成一个同数据集图表，不能附带筛选组件。请重新提问。'
+          return
+        }
+        try {
+          await ElMessageBox.confirm(
+            '用新方案替换“' +
+              selected.title +
+              '”？原图表的筛选、钻取和样式等配置将按新方案替换，不保证继承；保留原位置，保存后生效。',
+            '确认替换图表',
+            { type: 'warning' }
+          )
+        } catch {
+          return
+        }
+        if (!current(epoch) || replaceId.value !== selected.id) return
+      }
+      const patch = await prepareAiReportEditorPatch(request, props.targetId, selected?.id)
       if (current(epoch)) emit('append', patch)
       return
     }
@@ -582,12 +681,38 @@ const apply = async () => {
     :close-on-click-modal="false"
   >
     <div class="report-assistant">
+      <div v-if="targetId" class="report-controls">
+        <el-select
+          v-model="replaceId"
+          placeholder="追加新图表"
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
+        >
+          <el-option label="追加新图表" value="" />
+          <el-option
+            v-for="chart in targetCharts"
+            :key="chart.id"
+            :label="'修改：' + chart.title"
+            :value="chart.id"
+          />
+        </el-select>
+        <el-button
+          v-if="replaceId"
+          type="danger"
+          plain
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
+          @click="removeSelected"
+          >删除选中图表</el-button
+        >
+      </div>
+      <p v-if="replaceId" class="muted">
+        替换仅支持已保存且无其他组件依赖的顶层图表。原位置保留，保存前可撤销。
+      </p>
       <div class="report-controls">
         <el-select
           v-model="dataset"
           filterable
           placeholder="请选择授权数据集"
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
+          :disabled="!!replaceId || busy || saving || previewing || analyzing || historyLoading"
         >
           <el-option v-for="item in datasets" :key="item.id" :label="item.name" :value="item.id" />
         </el-select>
@@ -671,6 +796,15 @@ const apply = async () => {
         </div>
         <div v-if="suggestion?.reportPlan" class="proposal">
           <strong>{{ suggestion.reportPlan.name }}</strong>
+          <p class="muted">
+            自动布局：{{ suggestion.reportPlan.columns ?? 2 }} 列；交互筛选：{{
+              suggestion.reportPlan.selectors?.length ?? 0
+            }}
+            项
+          </p>
+          <p v-if="suggestion.reportPlan.linkages?.length" class="muted">
+            新报表联动：{{ suggestion.reportPlan.linkages.length }} 组（保存新草稿时生效）
+          </p>
           <div
             v-for="(chart, index) in suggestion.reportPlan.charts"
             :key="index"
@@ -680,6 +814,9 @@ const apply = async () => {
             <div v-if="chart.dateGranularity || chart.sort" class="muted">
               {{ chart.dateGranularity ? '日期粒度：' + chart.dateGranularity : '' }}
               {{ chart.sort ? '排序：' + chart.sort : '' }}
+            </div>
+            <div v-if="chart.drillFields?.length" class="muted">
+              下钻层级：{{ chart.drillFields.length }}
             </div>
             <div v-for="(filter, fi) in chart.filters" :key="fi" class="muted">
               筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
@@ -750,7 +887,13 @@ const apply = async () => {
             :disabled="busy || saving || previewing || analyzing || historyLoading"
             @click="apply"
           >
-            {{ targetId ? '追加到当前仪表板（未保存）' : '创建未发布草稿' }}
+            {{
+              targetId
+                ? replaceId
+                  ? '替换选中图表（未保存）'
+                  : '追加到当前仪表板（未保存）'
+                : '创建未发布草稿'
+            }}
           </el-button>
         </div>
         <div v-if="saved" class="proposal">

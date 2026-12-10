@@ -65,12 +65,21 @@ public class AiReportServer {
     }
 
     public record EditorRequest(@Valid @jakarta.validation.constraints.NotNull AiReportDraftService.Create proposal,
-                                @jakarta.validation.constraints.NotBlank String targetId) {}
+                                @jakarta.validation.constraints.NotBlank String targetId, String replaceId) {}
 
     @PostMapping("/editor-patch")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public AiReportDraftService.EditorPatch editorPatch(@Valid @RequestBody EditorRequest request) {
-        return drafts.prepareEditorPatch(request.proposal(),request.targetId());
+        return drafts.prepareEditorPatch(request.proposal(),request.targetId(),request.replaceId());
+    }
+
+    public record EditorChartRequest(@jakarta.validation.constraints.NotBlank String targetId,
+                                     @jakarta.validation.constraints.NotBlank String chartId) {}
+    @PostMapping("/editor-chart/check")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public void checkEditorChart(@Valid @RequestBody EditorChartRequest request) {
+        scene.requireUsage();
+        drafts.checkEditorChart(request.targetId(),request.chartId());
     }
 
     public record ArchiveRequest(@jakarta.validation.constraints.NotBlank

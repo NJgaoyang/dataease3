@@ -31,7 +31,7 @@ public class AiReportPreviewService {
     public Preview preview(Request request) throws Exception {
         var snapshot=policy.capture();
         var prepared=drafts.prepare(request.proposal(),false);
-        var views=new ArrayList<>(prepared.getCanvasViewInfo().values());
+        var views=prepared.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType())).toList();
         if (request.chartIndex()<0 || request.chartIndex()>=views.size()) throw AiErrors.error("invalid");
         var view=views.get(request.chartIndex());
         // Exactly one bounded query per action; no Excel export flag, raw SQL or client chart metadata.

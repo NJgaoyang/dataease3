@@ -1,40 +1,136 @@
 import type { AiReportEditorPatch } from '@/api/aiConversation'
 
-// No destructive edits: retain existing components, chart definitions and nested IDs.
+const idPattern = /^[1-9][0-9]{0,18}$/
+const containsId = (value: any, id: string): boolean => {
+  if (value == null) return false
+  if (typeof value === 'string' || typeof value === 'number')
+    return String(value).split('#')[0] === id
+  if (Array.isArray(value)) return value.some(item => containsId(item, id))
+  if (typeof value !== 'object') return false
+  return Object.entries(value).some(
+    ([key, item]) => key.split('#')[0] === id || containsId(item, id)
+  )
+}
+
+// Conservatively limit destructive edits to top-level independent charts. Native save still performs CAS.
+export function independentChart(
+  components: any[],
+  views: Record<string, any>,
+  id: string,
+  dependencies: unknown[]
+) {
+  const target = components.find(component => String(component.id) === id)
+  if (
+    !idPattern.test(id) ||
+    !target ||
+    target.component !== 'UserView' ||
+    target.isLock ||
+    !views[id] ||
+    target.linkageFilters?.length ||
+    components.some(component => component !== target && containsId(component, id)) ||
+    Object.entries(views).some(([key, view]) => key !== id && containsId(view, id)) ||
+    dependencies.some(value => containsId(value, id))
+  ) {
+    throw new Error('chart has dependencies or is not an editable top-level chart')
+  }
+  return target
+}
+
+// Validate the entire patch before modifying any editor state.
 export function appendReportPatch(
   components: any[],
   views: Record<string, any>,
-  patch: AiReportEditorPatch
+  patch: AiReportEditorPatch,
+  dependencies: unknown[] = []
 ) {
   const additions = JSON.parse(patch.componentData)
-  if (!Array.isArray(additions) || additions.length < 1 || additions.length > 12)
+  if (!Array.isArray(additions) || additions.length < 1 || additions.length > 13)
     throw new Error('invalid patch')
   const ids = new Set(Object.keys(views))
   for (const component of components) ids.add(String(component.id))
   const nextViews = { ...views }
+  const replacing = patch.replaceId
+    ? independentChart(components, views, patch.replaceId, dependencies)
+    : undefined
+  if (replacing && (additions.length !== 1 || additions[0].component !== 'UserView'))
+    throw new Error('invalid replacement')
   let bottom = 1
   for (const component of components) {
     const end = Number(component.y) + Number(component.sizeY)
     if (!Number.isFinite(end) || end < 1) throw new Error('invalid grid')
     bottom = Math.max(bottom, end)
   }
+  let queries = 0
+  const added = new Set<string>()
   const appended = additions.map(component => {
     const id = String(component.id)
+    const view = patch.canvasViewInfo[id]
     if (
-      !/^[1-9][0-9]{0,18}$/.test(id) ||
+      !idPattern.test(id) ||
       ids.has(id) ||
-      component.component !== 'UserView' ||
-      !patch.canvasViewInfo[id] ||
-      String(patch.canvasViewInfo[id].id) !== id
+      !['UserView', 'VQuery'].includes(component.component) ||
+      !view ||
+      String(view.id) !== id ||
+      (component.component === 'VQuery') !== (view.type === 'VQuery')
     )
       throw new Error('invalid chart')
+    if (component.component === 'VQuery' && ++queries > 1) throw new Error('invalid query')
+    const { x, y, sizeX, sizeY } = component
+    if (
+      ![x, y, sizeX, sizeY].every(value => Number.isInteger(value) && value > 0) ||
+      x + sizeX > 73
+    )
+      throw new Error('invalid grid')
     ids.add(id)
-    nextViews[id] = patch.canvasViewInfo[id]
+    added.add(id)
+    nextViews[id] = view
+    if (replacing) {
+      return {
+        ...component,
+        x: replacing.x,
+        y: replacing.y,
+        sizeX: replacing.sizeX,
+        sizeY: replacing.sizeY,
+        style: {
+          ...component.style,
+          left: replacing.style.left,
+          top: replacing.style.top,
+          width: replacing.style.width,
+          height: replacing.style.height
+        }
+      }
+    }
     return {
       ...component,
-      y: bottom + Number(component.y) - 1,
+      y: bottom + y - 1,
       style: { ...component.style, top: (bottom - 1) * 22 + Number(component.style.top || 0) }
     }
   })
+  if (Object.keys(patch.canvasViewInfo).length !== added.size) throw new Error('invalid inventory')
+  for (const item of additions.filter(component => component.component === 'VQuery')) {
+    if (!Array.isArray(item.propValue) || !item.propValue.length || item.propValue.length > 4)
+      throw new Error('invalid query')
+    for (const condition of item.propValue) {
+      if (
+        !Array.isArray(condition.checkedFields) ||
+        !condition.checkedFields.length ||
+        condition.checkedFields.some(
+          id =>
+            !added.has(String(id)) ||
+            patch.canvasViewInfo[id]?.type === 'VQuery' ||
+            String(patch.canvasViewInfo[id]?.tableId) !== String(condition.dataset?.id) ||
+            String(condition.checkedFieldsMap?.[id]) !== String(condition.field?.id)
+        )
+      )
+        throw new Error('invalid query binding')
+    }
+  }
+  if (replacing) {
+    delete nextViews[patch.replaceId]
+    return {
+      components: components.map(item => (item === replacing ? appended[0] : item)),
+      views: nextViews
+    }
+  }
   return { components: [...components, ...appended], views: nextViews }
 }

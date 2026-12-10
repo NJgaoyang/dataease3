@@ -71,7 +71,7 @@ const append = () => {
 test('append retains existing content and lays out the new chart below it', () => {
   const existing = [{ id: '100', y: 4, sizeY: 6, component: 'UserView' }]
   const views = { '100': { id: '100', name: 'original' } }
-  const patch = { componentData: JSON.stringify([{id:'101',component:'UserView',y:1,sizeY:4,style:{top:0}}]), canvasViewInfo: {'101':{id:'101'}} }
+  const patch = { componentData: JSON.stringify([{id:'101',component:'UserView',x:1,y:1,sizeX:36,sizeY:4,style:{top:0}}]), canvasViewInfo: {'101':{id:'101'}} }
   const result = append()(existing, views, patch)
   assert.equal(result.components[0], existing[0])
   assert.equal(result.components[1].y, 10)
@@ -81,7 +81,35 @@ test('append retains existing content and lays out the new chart below it', () =
 })
 test('append rejects duplicate or mismatched chart identities before changing the canvas', () => {
   const views = {'100':{id:'100'}}
-  const patch = id => ({componentData:JSON.stringify([{id,component:'UserView',y:1,sizeY:4}]),canvasViewInfo:{[id]:{id:'100'}}})
+  const patch = id => ({componentData:JSON.stringify([{id,component:'UserView',x:1,y:1,sizeX:36,sizeY:4}]),canvasViewInfo:{[id]:{id:'100'}}})
   assert.throws(() => append()([],views,patch('100')),/invalid chart/)
   assert.throws(() => append()([],views,patch('101')),/invalid chart/)
+})
+
+test('replacement retains native grid and rejects referenced charts before mutation', () => {
+  const components = [{id:'100',component:'UserView',x:13,y:5,sizeX:24,sizeY:10,style:{left:200,top:100,width:400,height:200}}]
+  const views = {'100':{id:'100',tableId:'19',type:'bar'}}
+  const patch = {replaceId:'100',componentData:JSON.stringify([{id:'101',component:'UserView',x:1,y:1,sizeX:36,sizeY:14,style:{}}]),canvasViewInfo:{'101':{id:'101',tableId:'19',type:'line'}}}
+  const next=append()(components,views,patch)
+  assert.equal(next.components[0].id,'101')
+  assert.equal(next.components[0].x,13)
+  assert.equal(next.components[0].y,5)
+  assert.equal(next.components[0].sizeX,24)
+  assert.equal(next.components[0].style.top,100)
+  assert.equal(next.views['100'],undefined)
+  assert.equal(components[0].id,'100')
+  assert.throws(()=>append()(components,views,patch,[{'100#field':['other']}]),/dependencies/)
+  assert.throws(()=>append()([...components,{id:'200',component:'VQuery',propValue:[{checkedFields:['100']}]}],views,patch),/dependencies/)
+})
+test('native filter patch binds only freshly generated charts of the same dataset', () => {
+  const chart={id:'101',component:'UserView',x:1,y:7,sizeX:36,sizeY:14,style:{}}
+  const selector={id:'102',component:'VQuery',x:1,y:1,sizeX:72,sizeY:6,style:{},
+    propValue:[{checkedFields:['101'],checkedFieldsMap:{'101':'9'},dataset:{id:'19'},field:{id:'9'}}]}
+  const patch={componentData:JSON.stringify([selector,chart]),canvasViewInfo:{'101':{id:'101',type:'bar',tableId:'19'},'102':{id:'102',type:'VQuery'}}}
+  const next=append()([],{},patch)
+  assert.equal(next.components.length,2)
+  assert.equal(next.views['102'].type,'VQuery')
+  selector.propValue[0].checkedFields=['999']
+  patch.componentData=JSON.stringify([selector,chart])
+  assert.throws(()=>append()([],{},patch),/invalid query binding/)
 })

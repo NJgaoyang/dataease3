@@ -111,4 +111,77 @@ class AiReportPlanTest {
         assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,
                 List.of(field(SALES,3,false,DATASET),field(REGION,0,true,DATASET),field("20",1,false,DATASET)),seq::incrementAndGet));
     }
+    @Test void nativeSelectorsAndDrillUseOnlyAuthorizedFieldsAndGeneratedChartIds() throws Exception {
+        var fields=List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET),
+                field("20",1,false,DATASET),field("21",0,false,DATASET));
+        var charts=List.of(
+                new AiReportPlan.Chart("bar","销售",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")),
+                        null,null,null,List.of("21")),
+                new AiReportPlan.Chart("indicator","合计",List.of(),List.of(new AiReportPlan.Metric(SALES,"sum"))));
+        var plan=new AiReportPlan("销售",charts,3,List.of(new AiReportPlan.Selector(REGION,"select"),new AiReportPlan.Selector("20","date")));
+        var sequence=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(2),plan,DATASET,0L,fields,sequence::incrementAndGet);
+        assertEquals(3,request.getCanvasViewInfo().size());
+        var nodes=new ObjectMapper().readTree(request.getComponentData());
+        assertEquals("VQuery",nodes.get(0).path("component").asText());
+        assertEquals("1003",nodes.get(0).path("id").asText());
+        assertEquals(7,nodes.get(1).path("y").asInt());
+        assertEquals(24,nodes.get(1).path("sizeX").asInt());
+        assertEquals(25,nodes.get(2).path("x").asInt());
+        assertEquals(List.of(Long.valueOf(REGION),21L),request.getCanvasViewInfo().get(1001L).getDrillFields().stream().map(f->f.getId()).toList());
+        var selector=nodes.get(0).path("propValue").get(0);
+        assertEquals(REGION,selector.path("checkedFieldsMap").path("1001").asText());
+        assertEquals(REGION,selector.path("checkedFieldsMap").path("1002").asText());
+        assertFalse(selector.path("checkedFieldsMap").has("1003"));
+        assertEquals("7",nodes.get(0).path("propValue").get(1).path("displayType").asText());
+        assertEquals("daterange",nodes.get(0).path("propValue").get(1).path("timeGranularityMultiple").asText());
+        assertEquals(Set.of(1001L,1002L),io.dataease.visualization.utils.VisualizationUtils.activeChartIds(request.getComponentData()));
+        assertEquals(Set.of(1001L,1002L,1003L),io.dataease.visualization.utils.VisualizationUtils.canvasViewIds(request.getComponentData()));
+        assertNull(request.getCanvasViewInfo().get(1003L).getTableId());
+        var remapped=new ObjectMapper().readTree(io.dataease.visualization.utils.VisualizationUtils.remapCanvasViewIds(
+                request.getComponentData(),Map.of(1001L,2001L,1002L,2002L,1003L,2003L)));
+        assertEquals(REGION,remapped.get(0).path("propValue").get(0).path("checkedFieldsMap").path("2001").asText());
+    }
+    @Test void rejectsUnauthorizedSelectorDrillAndInvalidLayout() {
+        var chart=new AiReportPlan.Chart("bar","销售",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
+        for(var selectors:List.of(
+                List.of(new AiReportPlan.Selector("999","select")),
+                List.of(new AiReportPlan.Selector(REGION,"date")),
+                List.of(new AiReportPlan.Selector(REGION,"select"),new AiReportPlan.Selector(REGION,"select"))))
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("销售",List.of(chart),2,selectors),FIELDS));
+        assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("销售",List.of(chart),4,null),FIELDS));
+        for(var drill:List.of(List.of(REGION),List.of(SALES),List.of("999")))
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("销售",List.of(
+                    new AiReportPlan.Chart("bar","销售",chart.dimensions(),chart.metrics(),null,null,null,drill))),FIELDS));
+    }
+    @Test void editorMetadataDoesNotExposeHiddenAxesOrUnsupportedExpressions() {
+        var visible=new io.dataease.extensions.view.dto.ChartViewFieldDTO();visible.setId(Long.valueOf(SALES));visible.setSummary("sum");
+        visible.setOriginName("do-not-send-physical-expression");
+        var hidden=new io.dataease.extensions.view.dto.ChartViewFieldDTO();hidden.setId(999L);hidden.setSummary("sum");
+        var unsupported=new io.dataease.extensions.view.dto.ChartViewFieldDTO();unsupported.setId(Long.valueOf(REGION));unsupported.setSummary("custom");
+        var axes=AiReportCreateScene.visibleAxes(List.of(visible,hidden,unsupported),FIELDS,true);
+        assertEquals(List.of(Map.of("fieldId",SALES,"aggregation","sum")),axes);
+        assertFalse(axes.toString().contains("physical"));
+    }
+    @Test void nativeLinkageUsesPlanLocalIndicesAndCanonicalDimension() {
+        var bar=new AiReportPlan.Chart("bar","区域",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
+        var line=new AiReportPlan.Chart("line","趋势",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
+        var edge=new AiReportPlan.Linkage(0,1,REGION);
+        var plan=new AiReportPlan("联动",List.of(bar,line),2,null,List.of(edge));
+        assertEquals(plan,AiReportValidator.validate(plan,FIELDS));
+        var seq=new AtomicLong(1000);
+        var draft=AiReportDraftService.assemble(input(2),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),seq::incrementAndGet);
+        var linkages=AiReportLinkageAssembler.build(plan.linkages(),draft.getCanvasViewInfo());
+        assertEquals(1,linkages.size());
+        var linkage=linkages.getFirst();
+        assertEquals(1001L,linkage.getSourceViewId());
+        assertEquals(1002L,linkage.getLinkageInfo().getFirst().getTargetViewId());
+        var field=linkage.getLinkageInfo().getFirst().getLinkageFields().getFirst();
+        assertEquals(Long.valueOf(REGION),field.getSourceField());
+        assertEquals(field.getSourceField(),field.getTargetField());
+        for(var edges:List.of(List.of(edge,new AiReportPlan.Linkage(1,0,REGION)),List.of(edge,edge),
+                List.of(new AiReportPlan.Linkage(0,2,REGION)),List.of(new AiReportPlan.Linkage(0,1,SALES))))
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("联动",List.of(bar,line),2,null,edges),FIELDS));
+    }
 }
