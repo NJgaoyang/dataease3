@@ -4,7 +4,7 @@ import msgNotice from '@/assets/svg/icon_notification_outlined.svg'
 // import dvAi from '@/assets/svg/dv-ai.svg'
 import dvPreviewDownload from '@/assets/svg/icon_download_outlined.svg'
 import logo_sqlbot from '@/assets/svg/logo_sqlbot.svg'
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { usePermissionStore } from '@/store/modules/permission'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { isExternal } from '@/utils/validate'
@@ -19,6 +19,12 @@ import { isDesktop } from '@/utils/ModelUtil'
 // import { XpackComponent } from '@/components/plugin'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import AiComponent from '@/layout/components/AiComponent.vue'
+import { getAiAvailability } from '@/api/aiConversation'
+import { ElMessage } from 'element-plus-secondary'
+import { captureAuthScope } from '@/utils/authSessionScope'
+const AiReportAssistant = defineAsyncComponent(
+  () => import('@/views/ai-report/AiReportAssistant.vue')
+)
 import { findBaseParams } from '@/api/aiComponent'
 import AiTips from '@/layout/components/AiTips.vue'
 import DesktopSetting from './DesktopSetting.vue'
@@ -33,6 +39,23 @@ import { msgCountApi } from '@/api/msg'
 const { wsCache } = useCache('localStorage')
 const aiBaseUrl = ref('https://maxkb.fit2cloud.com/ui/chat/2ddd8b594ce09dbb?mode=embed') as any
 const sqlbotEnabled = ref(false)
+const reportAiVisible = ref(false)
+const reportAiChecking = ref(false)
+const openReportAi = async () => {
+  if (reportAiChecking.value) return
+  const current = captureAuthScope()
+  reportAiChecking.value = true
+  try {
+    const availability = await getAiAvailability()
+    if (!current()) return
+    if (availability.available) reportAiVisible.value = true
+    else ElMessage.warning('AI 服务未启用或当前账号没有使用权限，请联系管理员检查 AI 服务配置。')
+  } catch {
+    if (current()) ElMessage.warning('暂时无法访问 AI 服务，请稍后重试。')
+  } finally {
+    reportAiChecking.value = false
+  }
+}
 const handleIconClick = () => {
   if (route.path === '/workbranch/index') return
   push('/workbranch/index')
@@ -157,6 +180,10 @@ onMounted(() => {
       </template>
     </el-menu>
     <div class="operate-setting" v-if="!desktop">
+      <el-button text class="ai-report-entry" :loading="reportAiChecking" @click="openReportAi">
+        ✦ AI 报表助手
+      </el-button>
+      <AiReportAssistant v-if="reportAiVisible" v-model="reportAiVisible" />
       <el-tooltip offset="6" effect="dark" content="SQLBot" placement="bottom">
         <el-icon style="margin: 0 10px" class="ai-icon copilot-icon" v-if="sqlbotEnabled">
           <Icon name="copilot"><logo_sqlbot @click="handleSqlbotClick" class="svg-icon" /></Icon>

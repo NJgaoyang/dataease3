@@ -1,0 +1,237 @@
+package io.dataease.ai.scene.report;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.ai.engine.conversation.AiConversationManage;
+import io.dataease.ai.engine.runtime.AiRuntimeManage;
+import io.dataease.ai.security.identity.AiAccess;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiConversationDtos.Application;
+import io.dataease.api.ai.conversation.AiReportPlan;
+import io.dataease.api.visualization.DataVisualizationApi;
+import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
+import io.dataease.constant.AuthEnum;
+import io.dataease.constant.BusiResourceEnum;
+import io.dataease.dataset.manage.DatasetTableFieldManage;
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.enterprise.security.VisualizationResourceGuard;
+import io.dataease.enterprise.service.ResourceAuthorizationService;
+import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.extensions.view.dto.ChartViewFieldDTO;
+import io.dataease.extensions.view.filter.FilterTreeObj;
+import io.dataease.resource.RootFolderCreatePermissionManage;
+import io.dataease.utils.IDUtils;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import org.springframework.beans.BeanUtils;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+import java.util.function.Supplier;
+
+/**
+ * User-confirmed application boundary. The model can only propose; this service
+ * rechecks the owned completed execution and constructs fresh resource objects.
+ * Appearance defaults come from the ordinary DataEase UI, not the model.
+ */
+@Service
+public class AiReportDraftService {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    public record Appearance(@NotNull Map<String,Object> customAttr,
+                             @NotNull Map<String,Object> customStyle,
+                             @NotNull Map<String,Object> senior) {}
+    public record Create(@NotBlank @Size(max=100) String sessionId,
+                         @NotBlank @Size(max=100) String executionId,
+                         @NotBlank @Size(max=100) String contextVersion,
+                         @NotBlank @Size(max=100) String draftVersion,
+                         @NotBlank @Pattern(regexp="0|[1-9][0-9]{0,18}") String pid,
+                         @NotBlank @Size(max=100000) String canvasStyleData,
+                         @NotNull @Size(min=1,max=12) List<@Valid Appearance> appearances) {}
+
+    private final AiConversationManage conversations;
+    private final AiAccess access;
+    private final AiRuntimeManage runtime;
+    private final DatasetTableFieldManage fields;
+    private final VisualizationResourceGuard guard;
+    private final ResourceAuthorizationService authorization;
+    private final RootFolderCreatePermissionManage destinations;
+    private final DataVisualizationApi visualization;
+
+    public AiReportDraftService(AiConversationManage conversations,AiAccess access,AiRuntimeManage runtime,
+                               DatasetTableFieldManage fields,VisualizationResourceGuard guard,
+                               ResourceAuthorizationService authorization,RootFolderCreatePermissionManage destinations,
+                               DataVisualizationApi visualization) {
+        this.conversations=conversations;this.access=access;this.runtime=runtime;this.fields=fields;
+        this.guard=guard;this.authorization=authorization;this.destinations=destinations;this.visualization=visualization;
+    }
+
+    @Transactional(rollbackFor=Exception.class)
+    public String create(Create input) throws Exception {
+        var owner=access.capture();
+        runtime.verifyUsage(owner);
+        // Serialize with authorization and dataset mutations using the same business lock as manual saves.
+        authorization.lockBusinessMutation();
+        var result=conversations.checkApplication(input.sessionId(),input.executionId(),
+                new Application(input.contextVersion(),input.draftVersion()));
+        if (!"REPORT_SUGGESTION".equals(result.type()) || result.reportPlan()==null) throw AiErrors.error("invalid");
+        Long dataset=parseId(result.resourceId(),false);
+        Long pid=parseId(input.pid(),true);
+        guard.dataset(dataset,AuthEnum.READ);
+        guard.dataset(dataset,AuthEnum.USER);
+        authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,dataset,
+                EnterpriseIdentityContext.requireVerifiedActor().organizationId());
+        destinations.check(pid,BusiResourceEnum.PANEL);
+        var request=assemble(input,result.reportPlan(),dataset,pid,fields.listFieldsWithPermissions(dataset),IDUtils::snowID);
+        // Use the standard save implementation (unpublished snapshot, catalog and chart reference guards).
+        return visualization.saveCanvas(request);
+    }
+
+    static Long parseId(String value,boolean root) {
+        try {
+            if (value==null || !value.matches(root?"0|[1-9][0-9]{0,18}":"[1-9][0-9]{0,18}")) throw new IllegalArgumentException();
+            return Long.parseLong(value);
+        } catch (RuntimeException malformed) { throw AiErrors.error("invalid"); }
+    }
+
+    static DataVisualizationBaseRequest assemble(Create input,AiReportPlan plan,Long dataset,Long pid,
+                                                   List<DatasetTableFieldDTO> fresh,Supplier<Long> ids) {
+        var canonical=new LinkedHashMap<String,DatasetTableFieldDTO>();
+        var projection=new LinkedHashMap<String,AiReportValidator.Field>();
+        for (var f:fresh) {
+            if (f==null || f.getId()==null || !Boolean.TRUE.equals(f.getChecked()) || Boolean.TRUE.equals(f.getDesensitized())
+                    || !Objects.equals(f.getExtField(),0) || !Objects.equals(f.getDatasetGroupId(),dataset)) continue;
+            String id=f.getId().toString();
+            canonical.put(id,f);
+            projection.put(id,new AiReportValidator.Field(id,f.getName(),f.getDeType(),f.getGroupType(),""));
+        }
+        plan=AiReportValidator.validate(plan,projection);
+        if (input.appearances()==null || input.appearances().size()!=plan.charts().size())
+            throw new IllegalArgumentException("invalid appearance count");
+        try {
+            JsonNode canvas=JSON.readTree(input.canvasStyleData());
+            if (canvas==null || !canvas.isObject() || !"dashboard".equals(canvas.path("dvType").asText()))
+                throw new IllegalArgumentException("invalid canvas style");
+            // Validate bounded JSON before copying native UI appearance defaults.
+            if (JSON.writeValueAsString(input.appearances()).length()>600000)
+                throw new IllegalArgumentException("appearance too large");
+            var components=new ArrayList<Map<String,Object>>();
+            var views=new LinkedHashMap<Long,ChartViewDTO>();
+            for (int i=0;i<plan.charts().size();i++) {
+                var spec=plan.charts().get(i);
+                var style=input.appearances().get(i);
+                if (style==null || style.customAttr()==null || style.customStyle()==null || style.senior()==null)
+                    throw new IllegalArgumentException("invalid appearance");
+                Long id=ids.get();
+                if (id==null || id<=0 || views.containsKey(id)) throw new IllegalStateException("chart id unavailable");
+                String render="indicator".equals(spec.type())?"custom":"antv";
+                var view=new ChartViewDTO();
+                view.setId(id);
+                view.setTableId(dataset);
+                view.setType(spec.type());
+                view.setTitle(spec.title());
+                view.setRender(render);
+                view.setDataFrom("dataset");
+                view.setChartType("private");
+                view.setIsPlugin(false);
+                view.setResultMode("custom");
+                view.setResultCount(1000);
+                view.setRefreshViewEnable(false);
+                view.setRefreshTime(5);
+                view.setRefreshUnit("minute");
+                view.setLinkageActive(true);
+                view.setJumpActive(false);
+                view.setStylePriority("view");
+                view.setXAxis(spec.dimensions().stream().map(field->axis(canonical.get(field),"none","d")).toList());
+                view.setYAxis(spec.metrics().stream().map(metric->axis(canonical.get(metric.fieldId()),metric.aggregation(),"q")).toList());
+                view.setXAxisExt(List.of());
+                view.setYAxisExt(List.of());
+                view.setExtStack(List.of());
+                view.setExtBubble(List.of());
+                view.setExtLabel(List.of());
+                view.setExtTooltip(List.of());
+                view.setExtColor(List.of());
+                view.setDrillFields(List.of());
+                view.setViewFields(List.of());
+                view.setSortPriority(List.of());
+                view.setFlowMapStartName(List.of());
+                view.setFlowMapEndName(List.of());
+                view.setCustomFilter(new FilterTreeObj());
+                view.setCustomAttr(style.customAttr());
+                view.setCustomStyle(style.customStyle());
+                view.setSenior(style.senior());
+                views.put(id,view);
+
+                var component=new LinkedHashMap<String,Object>();
+                component.put("id",id.toString());
+                component.put("component","UserView");
+                component.put("innerType",spec.type());
+                component.put("render",render);
+                component.put("name",spec.title());
+                component.put("label",spec.title());
+                component.put("icon",spec.type());
+                component.put("x",1+i%2*36);
+                component.put("y",1+i/2*14);
+                component.put("sizeX",36);
+                component.put("sizeY",14);
+                component.put("canvasId","canvas-main");
+                component.put("isShow",true);
+                component.put("isLock",false);
+                component.put("isPlugin",false);
+                component.put("editing",false);
+                component.put("canvasActive",false);
+                component.put("category","base");
+                component.put("animations",List.of());
+                component.put("groupStyle",Map.of());
+                component.put("matrixStyle",Map.of());
+                component.put("commonBackground",background());
+                component.put("actionSelection",Map.of("linkageActive","custom"));
+                component.put("style",Map.of("adaptation","adaptation","width",600,"height",300,
+                        "left",i%2*600,"top",i/2*300));
+                component.put("propValue",Map.of("textValue","","urlList",List.of()));
+                components.add(component);
+            }
+            var request=new DataVisualizationBaseRequest();
+            request.setName(plan.name());
+            request.setPid(pid);
+            request.setType("dashboard");
+            request.setNodeType("leaf");
+            request.setCanvasStyleData(JSON.writeValueAsString(canvas));
+            request.setComponentData(JSON.writeValueAsString(components));
+            request.setCanvasViewInfo(views);
+            request.setContentId(UUID.randomUUID().toString().replace("-",""));
+            request.setCheckHistory(true);
+            request.setMobileLayout(false);
+            return request;
+        } catch (java.io.IOException malformed) {
+            throw new IllegalArgumentException("invalid appearance");
+        }
+    }
+    private static ChartViewFieldDTO axis(DatasetTableFieldDTO field,String summary,String group) {
+        var result=new ChartViewFieldDTO();
+        BeanUtils.copyProperties(field,result);
+        result.setSummary(summary);
+        result.setGroupType(group);
+        result.setSort("asc");
+        return result;
+    }
+    private static Map<String,Object> background() {
+        var background=new LinkedHashMap<String,Object>();
+        background.put("backgroundColorSelect",true);
+        background.put("backgroundColor","rgba(255,255,255,1)");
+        background.put("backdropFilterEnable",false);
+        background.put("backdropFilter",4);
+        background.put("backgroundImageEnable",false);
+        background.put("backgroundType","innerImage");
+        background.put("innerImage","board/board_1.svg");
+        background.put("innerImageColor","rgba(16,148,229,1)");
+        background.put("outerImage",null);
+        background.put("innerPadding",Map.of("mode","uniform","top",12));
+        background.put("borderRadius",Map.of("mode","uniform","topLeft",0));
+        return background;
+    }
+}

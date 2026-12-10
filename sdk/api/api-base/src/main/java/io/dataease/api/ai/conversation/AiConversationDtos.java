@@ -18,7 +18,7 @@ public final class AiConversationDtos {
         public CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset, Boolean preserveType) { this(fieldId, dataset, preserveType, null); }
         public CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset) { this(fieldId, dataset, null); }
     }
-    public record Open(@NotBlank @Pattern(regexp = "sql|dataset-sql|dataset-calc-field") String scene,
+    public record Open(@NotBlank @Pattern(regexp = "sql|dataset-sql|dataset-calc-field|report-create") String scene,
                        @Pattern(regexp = "[0-9]{1,20}|") String resourceId,
                        @NotBlank @Size(max = 100) String editorId,
                        @Size(max = 30000) String sql, @Size(max = 100) String openKey,
@@ -115,7 +115,12 @@ public final class AiConversationDtos {
         }
     }
     public record Result(String type, String text, String sql, String resourceId, String resourceName,
-                         String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
+                         String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField,
+                         AiReportPlan reportPlan) {
+        public Result(String type, String text, String sql, String resourceId, String resourceName,
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, null);
+        }
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence) {
             this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, null);

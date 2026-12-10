@@ -71,7 +71,7 @@ export const getAiAvailability = (signal?: AbortSignal) =>
 export const getConversationResources = () =>
   data<AiConversationResource[]>(request.get({ url: '/ai/conversations/resources' }))
 export const openConversation = (value: {
-  scene: 'sql' | 'dataset-sql' | 'dataset-calc-field'
+  scene: 'sql' | 'dataset-sql' | 'dataset-calc-field' | 'report-create'
   calcField?: AiCalcFieldDraft
   resourceId: string
   editorId: string
@@ -160,10 +160,36 @@ export interface AiSqlTableEvidence {
     values: { value: string; meaning: string }[]
   }[]
 }
+export interface AiReportPlan {
+  name: string
+  charts: {
+    type: 'indicator' | 'bar' | 'line' | 'pie' | 'table-info'
+    title: string
+    dimensions: string[]
+    metrics: { fieldId: string; aggregation: 'sum' | 'avg' | 'min' | 'max' | 'count' }[]
+  }[]
+}
+export const getAiReportDatasets = () =>
+  data<AiConversationResource[]>(
+    request.get({ url: '/ai/report/datasets', handleErrorLocally: true })
+  )
+
+export const createAiReportDraft = (value: {
+  sessionId: string
+  executionId: string
+  contextVersion: string
+  draftVersion: string
+  pid: string
+  canvasStyleData: string
+  appearances: { customAttr: unknown; customStyle: unknown; senior: unknown }[]
+}) =>
+  data<string>(request.post({ url: '/ai/report/drafts', data: value, handleErrorLocally: true }))
+
 export interface AiAssistanceResult {
+  reportPlan?: AiReportPlan | null
   evidence?: AiSqlTableEvidence[] | null
   calcField?: AiCalcFieldSuggestion
-  type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION'
+  type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION' | 'REPORT_SUGGESTION'
   text: string
   sql: string | null
   resourceId: string
