@@ -64,6 +64,17 @@ class HarnessTest(unittest.TestCase):
         self.assertIn('tableCell',view['customAttr'])
         self.assertIn('functionCfg',view['senior'])
 
+    def test_monitor_numeric_samples_and_percentiles(self):
+        import permission_monitor as mon
+        fields="Timestamp EU OU OC MU YGC YGCT FGC FGCT GCT"
+        values="5 20 30 40 50 6 0.3 0 0 0.4"
+        self.assertEqual(mon.jstat_values(fields+"\n"+values)['OU'],30)
+        self.assertEqual(mon.percentile([3,1,2,5],.95),5)
+        self.assertEqual(mon.percentile([], .5),None)
+        self.assertEqual(mon.numeric_pool(dict(active=1,idle=2,total=3,waiting=0,maximum=5))['waiting'],0)
+        with self.assertRaises(ValueError):mon.numeric_pool({'active':1})
+        with self.assertRaises(ValueError):mon.jstat_values('bad')
+
     def test_actual_xlsx_shared_and_inline_cells(self):
         xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
         out=io.BytesIO()

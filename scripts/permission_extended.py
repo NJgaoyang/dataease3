@@ -748,17 +748,32 @@ class Suite:
         if not self.args.soak_seconds:
             self.a.skip('extended 16','set --soak-seconds to enable sustained workload')
             return
-        deadline=time.monotonic()+self.args.soak_seconds
-        rounds=0;total=0;max_ms=0;ok=True
-        while time.monotonic()<deadline:
-            good,times=self.concurrent_round(2*self.args.workers,self.args.workers)
-            rounds+=1;total+=len(times);max_ms=max(max_ms,max(times))
-            if not good:
-                ok=False;break
-            if rounds%10==0:print('SOAK progress rounds',rounds,'requests',total,'max_ms',max_ms,flush=True)
-            time.sleep(min(1,max(0,deadline-time.monotonic())))
-        self.a.record('soak every request retained correct identity and data',
-                      ok and rounds>0,'rounds='+str(rounds)+' requests='+str(total)+' max_ms='+str(max_ms))
+        monitor=None
+        timings=[]
+        if self.args.monitor_pid:
+            from permission_monitor import Monitor
+            monitor=Monitor(self.args.monitor_pid,self.a,self.admin,self.canvas)
+            monitor.start()
+        try:
+            deadline=time.monotonic()+self.args.soak_seconds
+            rounds=0;total=0;max_ms=0;ok=True
+            while time.monotonic()<deadline:
+                good,times=self.concurrent_round(2*self.args.workers,self.args.workers)
+                rounds+=1;total+=len(times);max_ms=max(max_ms,max(times))
+                if monitor:timings.extend(times)
+                if not good:
+                    ok=False;break
+                if rounds%10==0:print('SOAK progress rounds',rounds,'requests',total,'max_ms',max_ms,flush=True)
+                time.sleep(min(1,max(0,deadline-time.monotonic())))
+            self.a.record('soak every request retained correct identity and data',
+                          ok and rounds>0,'rounds='+str(rounds)+' requests='+str(total)+' max_ms='+str(max_ms))
+        finally:
+            if monitor:
+                if not monitor.finish(timings):
+                    self.a.skip('resource monitoring','incomplete samples; inspect MONITOR SUMMARY')
+                else:
+                    self.a.record('resource monitoring sample collection',True,
+                                  'collection only; review trends and queue/pool limits separately')
 
     def run(self):
         try:

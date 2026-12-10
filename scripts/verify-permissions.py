@@ -386,7 +386,11 @@ def main():
     parser.add_argument('--browser',action='store_true',help='Opt in to browser checks (Playwright Chromium required)')
     parser.add_argument('--workers',type=int,default=4,help='Concurrent chart requests, 2..16')
     parser.add_argument('--soak-seconds',type=int,default=0,help='Optional sustained test duration, 0..86400 seconds')
+    parser.add_argument('--monitor-pid',type=int,default=0,
+                        help='Read-only JVM and metadata pool sampling during a soak of at most 300 seconds')
     args=parser.parse_args()
+    if args.monitor_pid and (args.monitor_pid<1 or not 15<=args.soak_seconds<=300):
+        parser.error('--monitor-pid requires a valid local Java PID and a 15..300 second soak')
     if not 2<=args.workers<=16 or not 0<=args.soak_seconds<=86400:parser.error('invalid workload limits')
     if (args.sso or args.browser or args.soak_seconds) and not args.extended:parser.error('requires --extended')
     print('RUN',PREFIX,flush=True)
