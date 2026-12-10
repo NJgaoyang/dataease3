@@ -20,16 +20,24 @@ let loginStatus = 0
 let loginCode = null
 let treeHTTP=0, canvasHTTP=0, canvasCode=null, loadError=0, routePanel=0, nodeVisible=0
 let page
+let expectedId, routeTarget=0, nodeDisabled=0, nodeSelected=0, canvasRequests=0, canvasAnyHTTP=0, canvasRequestFailed=0
+let treeNode
 try {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'))
+  expectedId=String(input.id)
+  if (!['direct','click'].includes(input.mode)) throw Error('invalid test mode')
   context = await browser.newContext({ baseURL: input.base, locale: 'zh-CN' })
   page = await context.newPage()
   page.on('pageerror', () => pageErrors++)
+  const isCanvasRequest=request=>new URL(request.url()).pathname.endsWith('/dataVisualization/findById')
+  page.on('request', request=>{if(isCanvasRequest(request))canvasRequests++})
+  page.on('requestfailed', request=>{if(isCanvasRequest(request))canvasRequestFailed++})
   page.on('response', async response => {
     try {
       const path=new URL(response.url()).pathname
       if (path.endsWith('/dataVisualization/tree')) treeHTTP=response.status()
       if (path.endsWith('/dataVisualization/findById')) {
+        canvasAnyHTTP=response.status()
         const body=response.request().postDataJSON()
         if (String(body?.id)===String(input.id)) {
           canvasHTTP=response.status()
@@ -66,12 +74,21 @@ try {
   if (await system.count() && await system.first().isVisible()) throw Error('system menu visible')
   stage = 'open-report'
   // The role has panel menu READ, but no system-management menu permission.
-  await page.goto('/#/panel/index?dvId=' + encodeURIComponent(input.id), { waitUntil: 'domcontentloaded' })
+  if(input.mode==='direct') {
+    await page.goto('/#/panel/index?dvId=' + encodeURIComponent(input.id), { waitUntil: 'domcontentloaded' })
+  } else {
+    // Exercise the user-visible menu, then the exact permitted report in its tree.
+    await page.locator('.header-flex').getByText(/^(仪表板|Dashboard|Dashboards)$/i).first().click()
+  }
   stage = 'report-tree'
-  const treeNode=page.locator('.resource-area .label-tooltip').filter({hasText:input.name})
+  treeNode=page.locator('.resource-area .label-tooltip').filter({hasText:input.name})
   await treeNode.waitFor({state:'visible',timeout:30000})
   nodeVisible=1
-  // Require the permitted resource in the real tree and the original deep-link selection.
+  if(input.mode==='click') {
+    stage='report-click'
+    await treeNode.click()
+  }
+  // Do not allow a successful click to conceal a failed direct URL test.
   stage = 'report-header'
   const head = page.locator('.preview-head')
   const title=head.locator('.canvas-name').filter({hasText:input.name})
@@ -109,10 +126,24 @@ try {
   const safeCode = typeof loginCode === 'number' ? loginCode : 'none'
   if (page) {
     try {loadError=Number(await page.locator('.canvas-load-error').isVisible())} catch {}
-    try {routePanel=Number(new URL(page.url()).hash.startsWith('#/panel/index'))} catch {}
+    try {
+      const hash=new URL(page.url()).hash
+      routePanel=Number(hash.startsWith('#/panel/index'))
+      routeTarget=Number(new URLSearchParams(hash.split('?')[1]||'').get('dvId')===expectedId)
+    } catch {}
+    try {
+      if(treeNode && await treeNode.count()===1) {
+        const state=await treeNode.evaluate(el=>({
+          disabled:!!el.closest('.node-disabled-custom')||el.closest('[role=treeitem]')?.getAttribute('aria-disabled')==='true',
+          selected:!!el.closest('.is-current')
+        }))
+        nodeDisabled=Number(state.disabled)
+        nodeSelected=Number(state.selected)
+      }
+    } catch {}
   }
   const safeCanvasCode=typeof canvasCode==='number'?canvasCode:'none'
-  process.stdout.write('BROWSER FAIL stage='+stage+' kind='+kind+' loginHTTP='+loginStatus+' loginCode='+safeCode+' pageErrors='+pageErrors+' treeHTTP='+treeHTTP+' canvasHTTP='+canvasHTTP+' canvasCode='+safeCanvasCode+' loadError='+loadError+' routePanel='+routePanel+' nodeVisible='+nodeVisible+'\n')
+  process.stdout.write('BROWSER FAIL stage='+stage+' kind='+kind+' loginHTTP='+loginStatus+' loginCode='+safeCode+' pageErrors='+pageErrors+' treeHTTP='+treeHTTP+' canvasHTTP='+canvasHTTP+' canvasCode='+safeCanvasCode+' loadError='+loadError+' routePanel='+routePanel+' nodeVisible='+nodeVisible+' routeTarget='+routeTarget+' nodeDisabled='+nodeDisabled+' nodeSelected='+nodeSelected+' canvasRequests='+canvasRequests+' canvasAnyHTTP='+canvasAnyHTTP+' canvasRequestFailed='+canvasRequestFailed+'\n')
   process.exitCode=1
 } finally {
   if (context) await context.close()

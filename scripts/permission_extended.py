@@ -728,16 +728,18 @@ class Suite:
                 self.a.check('browser fixture readable weight '+str(weight),'dataVisualization/findById',
                              {'id':self.canvas,'busiFlag':'dashboard','resourceTable':'core','source':'main'},
                              self.custom)
-                run=subprocess.run(['node',str(helper)],input=json.dumps(payload).encode(),
-                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=190)
-                if run.returncode==2:
-                    self.a.skip('extended 15','browser dependency unavailable')
-                    break
-                # Allow only the fixed diagnostic protocol, never arbitrary browser output.
-                diagnostics=[line for line in run.stdout.decode(errors='replace').splitlines()
-                             if re.fullmatch(r'BROWSER (?:PASS stage=complete pageErrors=\d+|FAIL stage=[a-z-]+ kind=(?:timeout|assertion-or-runtime) loginHTTP=\d+ loginCode=(?:\d+|none) pageErrors=\d+(?: treeHTTP=\d+ canvasHTTP=\d+ canvasCode=(?:\d+|none) loadError=[01] routePanel=[01] nodeVisible=[01])?)',line)]
-                self.a.record('real browser menu and buttons weight '+str(weight),run.returncode==0,
-                              'browser exit='+str(run.returncode)+' '+(' '.join(diagnostics) or 'no safe diagnostic'))
+                for mode in ('direct','click'):
+                    payload['mode']=mode
+                    run=subprocess.run(['node',str(helper)],input=json.dumps(payload).encode(),
+                                       stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=190)
+                    if run.returncode==2:
+                        self.a.skip('extended 15','browser dependency unavailable')
+                        return
+                    # Only fixed diagnostic fields; no browser exception texts.
+                    diagnostics=[line for line in run.stdout.decode(errors='replace').splitlines()
+                                 if re.fullmatch(r'BROWSER (?:PASS stage=complete pageErrors=\d+|FAIL stage=[a-z-]+ kind=(?:timeout|assertion-or-runtime) loginHTTP=\d+ loginCode=(?:\d+|none) pageErrors=\d+ treeHTTP=\d+ canvasHTTP=\d+ canvasCode=(?:\d+|none) loadError=[01] routePanel=[01] nodeVisible=[01] routeTarget=[01] nodeDisabled=[01] nodeSelected=[01] canvasRequests=\d+ canvasAnyHTTP=\d+ canvasRequestFailed=\d+)',line)]
+                    self.a.record('real browser '+mode+' menu and buttons weight '+str(weight),run.returncode==0,
+                                  'browser exit='+str(run.returncode)+' '+(' '.join(diagnostics) or 'no safe diagnostic'))
         except (OSError,subprocess.TimeoutExpired):
             self.a.skip('extended 15','browser runtime unavailable or timed out')
         finally:self.grant('PANEL',self.canvas,2)
