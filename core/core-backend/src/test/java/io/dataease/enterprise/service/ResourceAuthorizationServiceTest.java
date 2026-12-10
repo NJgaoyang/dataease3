@@ -14,7 +14,7 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
-class ResourceAuthorizationServiceTest {
+class ResourceAuthorizationServiceTest extends io.dataease.testutil.MessageSourceTestSupport {
     private ResourceRepository resources;
     private UserRepository users;
     private ResourceGrantRepository grants;

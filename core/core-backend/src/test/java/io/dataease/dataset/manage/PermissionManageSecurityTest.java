@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-class PermissionManageSecurityTest {
+class PermissionManageSecurityTest extends io.dataease.testutil.MessageSourceTestSupport {
     private DatasetTableFieldDTO field(long id,int kind,String origin){
         var field=new DatasetTableFieldDTO();
         field.setId(id);field.setDatasetGroupId(10L);field.setExtField(kind);

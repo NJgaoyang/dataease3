@@ -8,7 +8,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class EnterpriseRoleScopeTest {
+class EnterpriseRoleScopeTest extends io.dataease.testutil.MessageSourceTestSupport {
     @Test void wrongOrganizationAndFakeSystemRoleCannotGrantAdministrator() {
         var assignments = mock(MembershipRepository.class);
         var roles = mock(RoleRepository.class);

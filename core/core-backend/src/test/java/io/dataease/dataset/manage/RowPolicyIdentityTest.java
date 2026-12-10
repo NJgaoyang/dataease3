@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class RowPolicyIdentityTest {
+class RowPolicyIdentityTest extends io.dataease.testutil.MessageSourceTestSupport {
     private final PermissionManage permissions = new PermissionManage();
     @org.junit.jupiter.api.BeforeEach void initCatalog() {
         var repository = org.mockito.Mockito.mock(io.dataease.enterprise.repository.ResourceRepository.class);

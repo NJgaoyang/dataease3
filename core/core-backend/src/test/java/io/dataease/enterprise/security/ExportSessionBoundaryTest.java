@@ -10,7 +10,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class ExportSessionBoundaryTest {
+class ExportSessionBoundaryTest extends io.dataease.testutil.MessageSourceTestSupport {
     @Test void taskOwnerAndOrganizationCannotBeSubstituted() {
         var access = mock(EnterpriseAccessService.class);
         when(access.forbidden()).thenReturn(io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden"));

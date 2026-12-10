@@ -8,7 +8,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class FreshActorTest {
+class FreshActorTest extends io.dataease.testutil.MessageSourceTestSupport {
     @Test void removedMemberCannotRegisterOrTransferResourceUsingOldIdentity(){
         var users=mock(UserRepository.class);
         var orgs=mock(OrganizationRepository.class);
