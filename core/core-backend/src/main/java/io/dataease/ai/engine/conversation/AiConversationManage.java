@@ -743,6 +743,23 @@ public class AiConversationManage implements AiToolConversationFeature {
             return run.result;
         }
     }
+    /** Bind editor application to the exact chart selected when the server resolved the session.
+     * A planning-only or multi-dataset session cannot be repurposed to replace an existing chart. */
+    public void requireReportEditorBinding(String sessionId,String replaceId){
+        State state=owned(sessionId);
+        synchronized(state){
+            authorized(state,()->{check(state);return null;});
+            if(!"report-create".equals(state.view.scene()))throw AiErrors.error("invalid");
+            requireReportEditorReference(state.opening.sql(),replaceId);
+        }
+    }
+    static void requireReportEditorReference(String reference,String replaceId){
+        String expected=Objects.toString(reference,"");
+        if(expected.startsWith("chart:")){
+            if(replaceId==null||!replaceId.matches("[1-9][0-9]{0,18}")||!expected.equals("chart:"+replaceId))
+                throw AiErrors.error("scope_changed");
+        }else if(replaceId!=null)throw AiErrors.error("scope_changed");
+    }
     /** Parsing only fills a bounded private buffer; event delivery/history commit always verify current authority. */
     private void progress(Run run) {
         if (run.state.closed || !"RUNNING".equals(run.status)) throw AiErrors.error("cancelled");
@@ -929,6 +946,13 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!state.selectedSuggestion.isEmpty() && (basis == null || basis.kind() != BasisKind.NONE))
                 envelope.put("selectedSuggestion", state.selectedSuggestion);
             if (dialogue.omitted() > 0) envelope.put("earlierDialogue", dialogue.notes());
+            if("report-create".equals(scene.code())&&state.latestReportProposal!=null){
+                var previous=state.latestReportProposal;
+                if(!Objects.equals(previous.resourceId(),state.context.resourceId())||
+                        !Objects.equals(previous.resourceVersion(),state.context.revision())||previous.reportPlan()==null)
+                    throw AiErrors.error("scope_changed");
+                envelope.put("previousValidatedProposal",previous.reportPlan());
+            }
             if (!envelope.isEmpty()) {
                 envelope.put("currentTarget", targetData(state.context));
                 envelope.put("userMessage", question);

@@ -28,4 +28,13 @@ class AiReportFollowUpBoundaryTest extends MessageSourceTestSupport {
         var invalid=new Result("EXPLANATION","old answer",null,"19","Sales","v1","editor","draft");
         assertThrows(AiErrors.Failure.class,()->AiConversationManage.reportFollowUpQuestion("继续",context,invalid,Map.of()));
     }
+    @Test void replacementMustMatchTheFrozenChartReferenceExactly(){
+        assertDoesNotThrow(()->AiConversationManage.requireReportEditorReference("chart:101","101"));
+        assertDoesNotThrow(()->AiConversationManage.requireReportEditorReference("datasets:20",null));
+        assertDoesNotThrow(()->AiConversationManage.requireReportEditorReference("",null));
+        assertThrows(AiErrors.Failure.class,()->AiConversationManage.requireReportEditorReference("chart:101","102"));
+        assertThrows(AiErrors.Failure.class,()->AiConversationManage.requireReportEditorReference("chart:101",null));
+        assertThrows(AiErrors.Failure.class,()->AiConversationManage.requireReportEditorReference("","101"));
+        assertThrows(AiErrors.Failure.class,()->AiConversationManage.requireReportEditorReference("datasets:20","101"));
+    }
 }

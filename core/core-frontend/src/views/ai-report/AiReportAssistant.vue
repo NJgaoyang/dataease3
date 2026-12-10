@@ -1018,7 +1018,7 @@ const apply = async () => {
           await ElMessageBox.confirm(
             '用新方案替换“' +
               selected.title +
-              '”？原图表的筛选、钻取和样式等配置将按新方案替换，不保证继承；保留原位置，保存后生效。',
+              '”？原图表的筛选、钻取和样式等配置将按新方案替换，不保证继承；保留原图表 ID 和位置，保存后生效。',
             '确认替换图表',
             { type: 'warning' }
           )

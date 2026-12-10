@@ -103,6 +103,7 @@ public class AiReportDraftService {
         var result=verify(input);
         if(scopedMappings(result.reportPlan())&&!Boolean.TRUE.equals(input.confirmMappings()))
             throw AiErrors.error("invalid");
+        conversations.requireReportEditorBinding(input.sessionId(),null);
         var request=prepare(input,true);
         var edges=result.reportPlan().linkages();
         // Build before writing, then persist all native relations in this same transaction.
@@ -192,6 +193,7 @@ public class AiReportDraftService {
         requireEditorCanvas(target);
         if(!"dashboard".equals(input.type()))throw AiErrors.error("invalid");
         var result=verify(input);
+        conversations.requireReportEditorBinding(input.sessionId(),replaceId);
         // Native relation writes are revisioned separately. Only a new report can be
         // created atomically with generated linkages; do not silently discard them.
         if(scopedMappings(result.reportPlan())||result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty())throw AiErrors.error("unsupported");
@@ -204,6 +206,7 @@ public class AiReportDraftService {
                 throw AiErrors.error("invalid");
         }
         var prepared=prepare(input,false);
+        if(replaceId!=null)retainChartIdentity(prepared,parseId(replaceId,false));
         var generated=generatedFields(prepared);
         if(!generated.isEmpty()){
             try(var permit=admission.acquire(access.capture())){
@@ -218,8 +221,34 @@ public class AiReportDraftService {
             view.setSceneId(target);
         }
         requireEditorCanvas(target);
+        conversations.requireReportEditorBinding(input.sessionId(),replaceId);
         if(replaceId!=null)checkEditorChart(targetId,replaceId);
         return new EditorPatch(prepared.getComponentData(),prepared.getCanvasViewInfo(),replaceId);
+    }
+
+    /** A single validated independent replacement may retain its native chart identity.
+     * Rewrite only the newly assembled chart and its own generated formula ownership,
+     * never a shared dataset field or a client-supplied resource reference. */
+    static void retainChartIdentity(DataVisualizationBaseRequest request,Long target){
+        if(target==null||target<=0||request.getCanvasViewInfo().size()!=1)throw AiErrors.error("invalid");
+        try{
+            var entry=request.getCanvasViewInfo().entrySet().iterator().next();
+            var old=entry.getKey();var view=entry.getValue();
+            var nodes=JSON.readTree(request.getComponentData());
+            if(!nodes.isArray()||nodes.size()!=1||!"UserView".equals(nodes.get(0).path("component").asText())||
+                    !Objects.equals(old,view.getId())||!old.toString().equals(nodes.get(0).path("id").asText())||
+                    "VQuery".equals(view.getType()))throw AiErrors.error("invalid");
+            for(var f:view.getYAxis()){
+                if(Objects.equals(f.getChartId(),old)&&Objects.equals(f.getExtField(),2)){
+                    if(Objects.equals(f.getId(),target))throw AiErrors.error("invalid");
+                    f.setChartId(target);
+                }
+            }
+            view.setId(target);
+            ((com.fasterxml.jackson.databind.node.ObjectNode)nodes.get(0)).put("id",target.toString());
+            request.setCanvasViewInfo(new LinkedHashMap<>(Map.of(target,view)));
+            request.setComponentData(JSON.writeValueAsString(nodes));
+        }catch(java.io.IOException malformed){throw AiErrors.error("invalid");}
     }
 
     /** No write: used by authenticated preview and by the native editor. */

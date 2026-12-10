@@ -352,4 +352,23 @@ class AiReportPlanTest {
         assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,
                 List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET),field(cost,3,true,DATASET)),seq::incrementAndGet));
     }
+    @Test void inPlaceReplacementRetainsChartIdAndRebindsOnlyNewChartOwnedFormula() throws Exception{
+        var metrics=List.of(new AiReportPlan.Metric(SALES,"sum"),new AiReportPlan.Metric(null,"formula",
+                new AiReportPlan.Calculation("Double Sales","SUM(["+SALES+"])*2")));
+        var plan=new AiReportPlan("Replacement",List.of(new AiReportPlan.Chart("bar","Replacement",List.of(REGION),metrics)));
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),seq::incrementAndGet);
+        var before=request.getCanvasViewInfo().values().iterator().next();
+        Long original=before.getId(),formula=before.getYAxis().getLast().getId();
+        AiReportDraftService.retainChartIdentity(request,990L);
+        assertFalse(request.getCanvasViewInfo().containsKey(original));
+        var view=request.getCanvasViewInfo().get(990L);
+        assertEquals(990L,view.getId());
+        assertEquals(SALES,view.getYAxis().getFirst().getId().toString());
+        assertEquals(formula,view.getYAxis().getLast().getId());
+        assertEquals(990L,view.getYAxis().getLast().getChartId());
+        assertEquals(1,AiReportDraftService.generatedFields(request).size());
+        assertEquals("990",new com.fasterxml.jackson.databind.ObjectMapper().readTree(request.getComponentData()).get(0).path("id").asText());
+    }
 }

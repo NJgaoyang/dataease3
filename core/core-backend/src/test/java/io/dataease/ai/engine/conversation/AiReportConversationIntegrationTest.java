@@ -1,0 +1,194 @@
+package io.dataease.ai.engine.conversation;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import io.dataease.ai.configuration.AiConfigurationManage;
+import io.dataease.ai.dao.entity.*;
+import io.dataease.ai.dao.repository.*;
+import io.dataease.ai.engine.runtime.*;
+import io.dataease.ai.scene.report.AiReportCreateScene;
+import io.dataease.ai.security.credential.AiSecrets;
+import io.dataease.ai.security.identity.*;
+import io.dataease.ai.server.AiConversationServer;
+import io.dataease.api.ai.runtime.AiFeature;
+import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
+import io.dataease.chart.manage.ChartViewManege;
+import io.dataease.constant.AuthEnum;
+import io.dataease.dao.auto.entity.CoreDatasetGroup;
+import io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository;
+import io.dataease.dataset.manage.*;
+import io.dataease.enterprise.domain.*;
+import io.dataease.enterprise.repository.*;
+import io.dataease.enterprise.security.*;
+import io.dataease.enterprise.service.ResourceAuthorizationService;
+import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.permission.model.V3BaseUser;
+import io.dataease.permission.util.V3UserUtil;
+import io.dataease.testutil.MessageSourceTestSupport;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.context.support.StaticApplicationContext;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+
+class AiReportConversationIntegrationTest extends MessageSourceTestSupport {
+    private static final ObjectMapper JSON=new ObjectMapper();
+    private static final String PLAN="""
+        {"name":"Sales","charts":[{"type":"indicator","title":"Sales","dimensions":[],"metrics":[{"fieldId":"101","aggregation":"sum"}]}]}
+        """;
+    private static void actor(long user,String session){
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(user,10L,false,false,session,true));
+        V3UserUtil.clear();V3UserUtil.setUid(user);
+        V3UserUtil.setUser(new V3BaseUser(user,10L,"fixture","Fixture",true));
+        V3UserUtil.setSystemAdmin(false);
+    }
+    private static void session(UserSessionRepository sessions,long id,String sid,String family){
+        var row=new UserSessionEntity();row.setId(sid);row.setSessionFamily(family);
+        when(sessions.findById(sid)).thenReturn(Optional.of(row));
+        when(sessions.countActiveFamily(eq(id),eq(10L),eq(family),anyLong())).thenReturn(1L);
+    }
+    private static JsonNode postJson(MockMvc mvc,String path,Object body) throws Exception{
+        var response=mvc.perform(post(path).contentType("application/json").content(JSON.writeValueAsBytes(body)))
+                .andReturn().getResponse();
+        assertEquals(200,response.getStatus(),()->"Unexpected HTTP status "+response.getStatus());
+        var node=JSON.readTree(response.getContentAsByteArray());
+        return node.has("data")?node.get("data"):node;
+    }
+    private static JsonNode poll(MockMvc mvc,String path) throws Exception{
+        long until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+        while(System.nanoTime()<until){
+            var response=mvc.perform(get(path)).andReturn().getResponse();
+            assertEquals(200,response.getStatus());
+            var result=JSON.readTree(response.getContentAsByteArray());
+            if(result.has("data"))result=result.get("data");
+            if(!"RUNNING".equals(result.path("status").asText()))return result;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Synthetic provider did not finish");
+    }
+    private static String frame(Map<String,Object> delta,String finish) throws Exception{
+        return "data: "+JSON.writeValueAsString(Map.of("choices",List.of(Map.of("index",0,"delta",delta,"finish_reason",finish))))+"\n\n";
+    }
+    @Test void actualConversationHttpAndLoopbackToolTransportRespectRbacIdempotencyAndRevocation() throws Exception{
+        var enterprise=mock(EnterpriseAccessService.class);
+        var sessions=mock(UserSessionRepository.class);
+        var security=mock(UserSecurityRepository.class);
+        session(sessions,7L,"sid7","family7");session(sessions,8L,"sid8","family8");
+        when(enterprise.authenticate(any(EnterpriseJwtService.Claims.class))).thenAnswer(call->{
+            var claim=call.<EnterpriseJwtService.Claims>getArgument(0);
+            var user=new UserEntity();user.setId(claim.userId());user.setAccount("fixture");user.setName("Fixture");
+            return new EnterpriseAccessService.AuthenticatedActor(new EnterpriseIdentityContext.Identity(
+                    claim.userId(),claim.organizationId(),false,false,claim.sessionId(),true),user);
+        });
+        var beans=new StaticApplicationContext();
+        beans.getBeanFactory().registerSingleton("communityAiIdentity",new CommunityAiIdentity(enterprise,sessions,security));
+        beans.refresh();
+        var registry=new StaticListableBeanFactory();
+        var access=new AiAccess(registry.getBeanProvider(InteractiveAuthApi.class),new AiDeploymentMode(beans));
+        var datasets=mock(CoreDatasetGroupRepository.class);
+        var ds=new CoreDatasetGroup();ds.setId(19L);ds.setNodeType("dataset");ds.setName("Sales");
+        when(datasets.findById(19L)).thenReturn(Optional.of(ds));
+        var fields=mock(DatasetTableFieldManage.class);
+        var metric=new DatasetTableFieldDTO();metric.setId(101L);metric.setDatasetGroupId(19L);metric.setName("Sales");
+        metric.setOriginName("sales");metric.setDataeaseName("sales");metric.setDeType(3);metric.setGroupType("q");
+        metric.setExtField(0);metric.setChecked(true);metric.setDesensitized(false);
+        when(fields.listFieldsWithPermissions(19L)).thenReturn(List.of(metric));
+        var revisions=mock(DataPolicyRevision.class);
+        when(revisions.versions(List.of(19L))).thenReturn(new DataPolicyRevision.Versions(1,1,1,Map.of(19L,0L)));
+        var guard=mock(VisualizationResourceGuard.class);
+        var scene=new AiReportCreateScene(datasets,mock(DatasetGroupManage.class),fields,guard,
+                mock(ResourceAuthorizationService.class),revisions,mock(ChartViewManege.class));
+        registry.addBean("scene",scene);
+        var conversations=new AiConversationManage(registry.getBeanProvider(AiConversationScene.class),
+                registry.getBeanProvider(AiRuntimeManage.class),access);
+        registry.addBean("conversation",conversations);
+        var modelServer=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var requests=new CopyOnWriteArrayList<JsonNode>();var sent=new AtomicInteger();
+        modelServer.createContext("/v1/chat/completions",exchange->{
+            try{
+                var input=JSON.readTree(exchange.getRequestBody().readAllBytes());requests.add(input);
+                int number=sent.incrementAndGet();
+                var messages=input.path("messages");String role=messages.get(messages.size()-1).path("role").asText();
+                String output;
+                if("tool".equals(role))output=frame(Map.of("content","Validated report proposal"),"stop");
+                else output=frame(Map.of("tool_calls",List.of(Map.of("index",0,"id","fixture-call-"+number,"type","function",
+                        "function",Map.of("name","propose_dashboard","arguments",JSON.writeValueAsString(Map.of("plan",PLAN)))))),"tool_calls");
+                byte[] body=(output+"data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type","text/event-stream");exchange.sendResponseHeaders(200,body.length);
+                exchange.getResponseBody().write(body);
+            }catch(Exception error){exchange.close();throw new java.io.IOException(error);}
+            finally{exchange.close();}
+        });modelServer.start();
+        var setting=new CoreAiSetting();setting.setEnabled(true);setting.setDefaultModelId(1L);setting.setRequestTimeoutSeconds(20);
+        var model=new CoreAiModel();model.setId(1L);model.setName("Synthetic");model.setModelIdentifier("fixture");
+        model.setBaseUrl("http://127.0.0.1:"+modelServer.getAddress().getPort()+"/v1");
+        var key=new byte[32];new java.security.SecureRandom().nextBytes(key);
+        var secrets=new AiSecrets("test:"+Base64.getEncoder().encodeToString(key),"test",JSON);
+        model.setKeyEnvelope(secrets.encrypt("synthetic-fixture-only",1L));
+        var config=mock(AiConfigurationManage.class);when(config.setting()).thenReturn(setting);when(config.available(1L)).thenReturn(model);
+        var policies=mock(CoreAiOrgPolicyRepository.class);when(policies.findById(10L)).thenReturn(Optional.empty());
+        var settingRepo=mock(CoreAiSettingRepository.class);when(settingRepo.admissionPolicy()).thenReturn(Optional.of(setting));
+        when(settingRepo.findById(1L)).thenReturn(Optional.empty());
+        var manager=new DataSourceTransactionManager(new DriverManagerDataSource("jdbc:h2:mem:ai_report_fixture_"+UUID.randomUUID(),"sa",""));
+        var admission=new AiAdmission("ehcache","standalone",settingRepo,manager);
+        var transport=new AiTransport(new AiOutboundPolicy(),admission,JSON);
+        try{
+            registry.addBean("runtime",new AiRuntimeManage(registry.getBeanProvider(AiFeature.class),config,policies,secrets,transport,JSON,access));
+            var mvc=MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations))
+                    .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler()).build();
+            actor(7L,"sid7");
+            var opening=Map.of("scene","report-create","resourceId","19","editorId","fixture-editor","sql","","openKey","open-key");
+            var session=postJson(mvc,"/ai/conversations",opening);
+            String id=session.path("sessionId").asText(),context=session.path("contextVersion").asText();
+            assertFalse(id.isBlank());assertEquals(id,postJson(mvc,"/ai/conversations",opening).path("sessionId").asText());
+            String start="/ai/conversations/"+id+"/executions";
+            var question=Map.of("contextVersion",context,"text","Create a sales KPI","submissionKey","task-key");
+            var execution=postJson(mvc,start,question);String run=execution.path("executionId").asText();
+            assertEquals(run,postJson(mvc,start,question).path("executionId").asText());
+            var blocked=poll(mvc,start+"/"+run+"/events?after=0");
+            assertEquals("FAILED",blocked.path("status").asText());
+            assertTrue(blocked.path("retryEligible").asBoolean());
+            assertEquals("policy_blocked",blocked.path("events").get(0).path("error").asText());
+            assertEquals(0,sent.get());
+            // Restore the fixture's current admission row; retry the same immutable task.
+            when(settingRepo.findById(1L)).thenReturn(Optional.of(setting));
+            String retryPath=start+"/"+run+"/retry";
+            var retry=Map.of("expectedAttemptId",blocked.path("attemptId").asText(),"retryKey","retry-key");
+            var restarted=postJson(mvc,retryPath,retry);
+            String retriedRun=restarted.path("executionId").asText();
+            assertNotEquals(run,retriedRun);
+            assertEquals(retriedRun,postJson(mvc,retryPath,retry).path("executionId").asText());
+            var result=poll(mvc,start+"/"+retriedRun+"/events?after=0");
+            assertEquals("COMPLETED",result.path("status").asText(),()->"Synthetic execution failed (sends="+sent.get()+"): "+result);
+            assertEquals("REPORT_SUGGESTION",result.path("result").path("type").asText());
+            assertEquals("101",result.path("result").path("reportPlan").path("charts").get(0).path("metrics").get(0).path("fieldId").asText());
+            assertEquals(2,sent.get());
+            var second=postJson(mvc,start,Map.of("contextVersion",context,"text","Retain the KPI","submissionKey","task-key2"));
+            var secondRun=second.path("executionId").asText();
+            assertEquals("COMPLETED",poll(mvc,start+"/"+secondRun+"/events?after=0").path("status").asText());
+            assertEquals(4,sent.get());
+            var nextPrompt=requests.get(2).path("messages");
+            assertTrue(nextPrompt.get(nextPrompt.size()-1).path("content").asText().contains("previousValidatedProposal"));
+            actor(8L,"sid8");
+            assertEquals(403,mvc.perform(get(start+"/"+secondRun+"/events")).andReturn().getResponse().getStatus());
+            actor(7L,"sid7");
+            doThrow(io.dataease.ai.support.AiErrors.error("forbidden")).when(guard).dataset(19L,AuthEnum.USER);
+            assertEquals(403,mvc.perform(get(start+"/"+secondRun+"/events")).andReturn().getResponse().getStatus());
+            assertEquals(4,sent.get());
+        }finally{
+            conversations.destroy();transport.close();modelServer.stop(0);
+            EnterpriseIdentityContext.clear();V3UserUtil.clear();beans.close();
+        }
+    }
+}

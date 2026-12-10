@@ -262,3 +262,19 @@ test('AI recovery repeats only a frozen idempotent transport request and stops o
   assert.equal(exports.uncertainReportResponse({response:{status:503}}),true)
   assert.equal(exports.uncertainReportResponse({response:{status:503},messageKey:'i18n_ai_forbidden'}),false)
 })
+
+test('in-place replacement retains original native identity and rejects a changed dataset or dependencies', () => {
+  const components=[{id:'100',component:'UserView',x:13,y:5,sizeX:24,sizeY:10,style:{left:200,top:100,width:400,height:200}}]
+  const views={'100':{id:'100',tableId:'19',type:'bar'}}
+  const patch={replaceId:'100',componentData:JSON.stringify([{id:'100',component:'UserView',x:1,y:1,sizeX:36,sizeY:14,style:{}}]),
+    canvasViewInfo:{'100':{id:'100',tableId:'19',type:'line',yAxis:[{id:'200',chartId:'100',aiFormulaTicket:'fixture'}]}}}
+  const result=append()(components,views,patch)
+  assert.equal(result.components[0].id,'100')
+  assert.equal(result.components[0].x,13)
+  assert.equal(result.views['100'].type,'line')
+  assert.equal(result.views['100'].yAxis[0].chartId,'100')
+  assert.equal(views['100'].type,'bar')
+  assert.throws(()=>append()(components,views,{...patch,replaceId:undefined}),/invalid chart/)
+  assert.throws(()=>append()(components,views,{...patch,canvasViewInfo:{'100':{...patch.canvasViewInfo['100'],tableId:'20'}}}),/dataset changed/)
+  assert.throws(()=>append()(components,views,patch,[{'100#field':['other']}]),/dependencies/)
+})

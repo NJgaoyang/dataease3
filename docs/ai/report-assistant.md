@@ -161,3 +161,11 @@ npx playwright test --config playwright.ai-report-live.config.mjs
 - 不宣称实现任意跨数据集明细 SQL JOIN、同一图表 ID 原地修改或跨 SQL/计算字段/报表场景共享模型会话。仍需真实模型、StarRocks、浏览器及独立发行部署验收。
 
 分组真实环境验收可在既有 playwright.ai-report-live.config.mjs 命令追加环境变量 AI_REPORT_COMPARE_CURRENT_DATASET、AI_REPORT_COMPARE_BASELINE_DATASET、AI_REPORT_COMPARE_CURRENT_FIELD、AI_REPORT_COMPARE_BASELINE_FIELD、AI_REPORT_COMPARE_CURRENT_KEY、AI_REPORT_COMPARE_BASELINE_KEY、AI_REPORT_COMPARE_EXPECTED_KEY、AI_REPORT_COMPARE_EXPECTED_DIFFERENCE。建议使用专门的少量合成 StarRocks 测试数据，确认用户具有相应数据集使用权及行列权限。浏览器执行后核对确切期望差值；未配置该组夹具时测试显式跳过，不标记为通过。
+
+
+## 第十六阶段：独立部署集成回归及原图表 ID
+
+- 独立部署回归入口改为 `python3 -B tests/ai-service/run.py --conversation` 或 `--all-backend`，在构建锁内使用当前 SDK/后端及本地 Maven 仓库，不再依赖旧 CoreApplication.jar、私有扩展或生产包。历史上游许可夹具仍需逐项迁移，旧参数明确不再支持。
+- 新增社区 RBAC 真实 MVC / SSE 合成模型集成测试：H2 独立准入事务、真实当前模型运行时、随机回环端口的测试模型，覆盖准入拒绝不发送请求、同任务显式重试及重试幂等、重复提交、连续规划、其他用户读取拒绝及撤权。数据库仓库和业务授权使用合成夹具，不代替真实环境验收。
+- 修复长对话压缩时缺少上一轮已验证方案的上下文问题。图表编辑应用严格绑定会话开启时指定的 chart ID：不可把同数据集其他图表当目标，普通规划会话不可冒用为图表替换；图表专用会话不能创建新报表或追加其他图表。
+- 独立图表替换保留原图表 ID、原位置、移动端位置，新生成的图表级公式按原图表 ID 暂存及随原生保存事务提交。替换仍需显式确认旧筛选、钻取、样式等可能重置；不支持含联动/跳转/筛选依赖、锁定或嵌套的复杂图表原地自动编辑。原生保存/发布、浏览器重新渲染及缓存行为仍需运行验收。

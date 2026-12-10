@@ -73,7 +73,7 @@ export function appendReportPatch(
     const view = patch.canvasViewInfo[id]
     if (
       !idPattern.test(id) ||
-      ids.has(id) ||
+      (ids.has(id) && !(replacing && id === patch.replaceId)) ||
       !['UserView', 'VQuery'].includes(component.component) ||
       !view ||
       String(view.id) !== id ||
@@ -91,6 +91,8 @@ export function appendReportPatch(
     added.add(id)
     nextViews[id] = view
     if (replacing) {
+      if (String(view.tableId) !== String(views[patch.replaceId!]?.tableId))
+        throw new Error('replacement dataset changed')
       return {
         ...component,
         x: replacing.x,
@@ -149,7 +151,7 @@ export function appendReportPatch(
     }
   }
   if (replacing) {
-    delete nextViews[patch.replaceId]
+    if (String(appended[0].id) !== patch.replaceId) delete nextViews[patch.replaceId]
     return {
       components: components.map(item => (item === replacing ? appended[0] : item)),
       views: nextViews

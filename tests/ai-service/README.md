@@ -1,6 +1,21 @@
-> 独立部署分支说明：以下原社区文档中的 Redis/distributed 准入描述及历史结果仅作为上游背景，不属于当前发行范围。当前回归入口不接受 --redis-server，使用本地 AiAdmission 构造器；原非 Redis 测试保留。当前分支测试结果必须重新验证。
+# 独立部署 AI 回归入口（当前分支）
 
-# AI 服务配置与原生 Spring AI 接入
+当前独立部署使用社区 RBAC、会话族和本地准入，不依赖商业许可扩展或 Redis。旧上游夹具（含旧 CoreApplication.jar、商业许可模式、跨 JVM 分布式测试）尚未逐一迁移，不能作为本分支的验收结果。旧运行入口保留在 Git 历史 07cb39db4dc993c6471c54b48ae9f8afe989bbc6；以下历史文档中的命令和 PASS 数量不得当作当前支持范围或已通过记录。
+
+在项目根目录执行：
+
+```bash
+python3 -B tests/ai-service/run.py --conversation
+python3 -B tests/ai-service/run.py --identity-scope
+python3 -B tests/ai-service/run.py --report
+python3 -B tests/ai-service/run.py --all-backend
+```
+
+默认或 --runtime 运行当前 AI 报表、身份与指标卡权限回归。--conversation 使用真实 AiConversationServer / AiConversationManage / AiRuntimeManage / AiTransport、当前 CommunityAiIdentity，MVC 请求夹具、独立 H2 准入事务及仅绑定 127.0.0.1 随机端口的合成 SSE 模型；验证真实协议、幂等键、失败重试、多轮方案、用户隔离和撤权。资源仓库及授权服务由合成夹具提供，不等同于真实生产认证、StarRocks 数据权限或真实供应商模型测试。
+
+入口通过 scripts/with-build-lock.sh 在本地 Maven 仓库离线安装 SDK 和运行当前后端测试，适配 Python 3.6+，不需要旧发行包，不启动 DataEase、不访问业务数据库、不调用配置的模型、不触发 CI、不生成或覆盖发行包。依赖未安装时真实失败退出。旧许可、任务集群、浏览器、审计迁移等参数不再接受；其历史夹具仍保留，待针对独立部署逐项重建。
+
+# AI 服务配置与原生 Spring AI 接入（以下为历史上游说明）
 
 本文维护模型管理、使用设置、同步 SDK 和对话助手的验证入口。基础配置与同步 SDK 的原始交付不包含工具执行和流式调用；后续对话能力见 [对话助手回归](#对话助手回归)，其契约与生命周期见 [开发说明](../../docs/ai/conversation.md)。社区版可以使用；调用记录仍仅提供菜单和说明占位页。
 

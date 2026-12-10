@@ -165,7 +165,10 @@ const appendAiReport = (patch: AiReportEditorPatch) => {
       patch,
       aiChartDependencies()
     )
-    if (patch.replaceId) {
+    if (
+      patch.replaceId &&
+      !Object.prototype.hasOwnProperty.call(patch.canvasViewInfo, patch.replaceId)
+    ) {
       const target = independentChart(
         componentData.value,
         canvasViewInfo.value,
@@ -187,7 +190,7 @@ const appendAiReport = (patch: AiReportEditorPatch) => {
       pendingFormula
         ? 'AI 计算指标已暂存，保存仪表板后才能取数。'
         : patch.replaceId
-        ? 'AI 图表已替换，保存后生效。'
+        ? 'AI 图表已原地替换，保存后生效。'
         : 'AI 图表已追加，保存后生效。'
     )
   } catch {
