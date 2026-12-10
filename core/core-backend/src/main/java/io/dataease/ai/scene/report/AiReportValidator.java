@@ -76,7 +76,7 @@ public final class AiReportValidator {
             for (var metric : metrics) {
                 if(metric==null||metric.aggregation()==null)throw invalid();
                 if(metric.calculation()!=null){
-                    if(metric.fieldId()!=null||!"formula".equals(metric.aggregation()))throw invalid();
+                    if(metric.fieldId()!=null||metric.comparison()!=null||!"formula".equals(metric.aggregation()))throw invalid();
                     validatedMetrics.add(new AiReportPlan.Metric(null,"formula",AiReportFormula.validate(metric.calculation(),fields)));
                     continue;
                 }
@@ -91,6 +91,21 @@ public final class AiReportValidator {
             if (grain!=null && (!Set.of("year","month","day").contains(grain) || dims.size()!=1
                     || !"line".equals(chart.type()) && !"bar".equals(chart.type()) && !"pie".equals(chart.type())
                     || !Objects.equals(fields.get(dims.getFirst()).deType(),1))) throw invalid();
+            for(var metric:validatedMetrics){
+                var comparison=metric.comparison();
+                if(comparison==null)continue;
+                if(!Set.of("bar","line").contains(chart.type())||grain==null||dims.size()!=1||
+                        !Objects.equals(fields.get(dims.getFirst()).deType(),1)||
+                        comparison.type()==null||comparison.result()==null||
+                        !Set.of("pre","sub","percent").contains(comparison.result())||
+                        chart.drillFields()!=null&&!chart.drillFields().isEmpty())throw invalid();
+                var types=switch(grain){
+                    case "year" -> Set.of("year_mom");
+                    case "month" -> Set.of("month_mom","year_yoy");
+                    default -> Set.of("day_mom","month_yoy","year_yoy");
+                };
+                if(!types.contains(comparison.type()))throw invalid();
+            }
             String sort=chart.sort();
             if (sort!=null && (!Set.of("dimension-asc","dimension-desc","metric-asc","metric-desc").contains(sort)
                     || dims.size()!=1 || metrics.size()!=1)) throw invalid();

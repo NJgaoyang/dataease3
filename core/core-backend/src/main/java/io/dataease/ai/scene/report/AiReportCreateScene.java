@@ -30,7 +30,7 @@ public class AiReportCreateScene implements AiConversationScene {
     static final String PROPOSE = "propose_dashboard";
     private static final AiToolProtocol.Definition TOOL = new AiToolProtocol.Definition(PROPOSE,
             "Propose a dashboard using only the authorized field IDs in the context. No execution or saving.",
-            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],datasetId?,metrics:[{fieldId,aggregation,calculation?}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind}],linkages?:[{sourceChart,targetChart,fieldId}]}. Max 12 charts. Aggregations lowercase."),
+            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],datasetId?,metrics:[{fieldId,aggregation,calculation?,comparison?:{type,result}}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind}],linkages?:[{sourceChart,targetChart,fieldId}]}. Max 12 charts. Aggregations lowercase."),
             AiToolProtocol.RetrySafety.READ_ONLY);
     private record Scope(Long dataset, DataPolicyRevision.Versions version,
                          Map<String,AiReportValidator.Field> fields, Long existingChart, Long existingScene, Map<String,Map<String,AiReportValidator.Field>> scopes) implements SceneState {}
@@ -128,7 +128,7 @@ public class AiReportCreateScene implements AiConversationScene {
             if (id==null||!id.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException();
             dataset=Long.valueOf(id);
         } catch (RuntimeException malformed) { throw AiErrors.error("invalid"); }
-        var ids=selectedDatasets(dataset,input);
+        var ids=selectedDatasets(dataset,input).stream().sorted().toList();
         boolean multi=ids.size()>1;
         var before=revisions.versions(ids);
         requireDataset(dataset);
@@ -200,6 +200,11 @@ public class AiReportCreateScene implements AiConversationScene {
                 Report plans are not saved until the user explicitly confirms.
                 Optional dateGranularity: year/month/day for a single date dimension in bar/line/pie. Optional sort:
                 dimension-asc, dimension-desc, metric-asc, metric-desc for one-dimension one-metric charts.
+                Optional comparison on a normal metric in a bar/line chart with one authorized date dimension and explicit dateGranularity:
+                year: year_mom; month: month_mom or year_yoy; day: day_mom, month_yoy or year_yoy.
+                result pre (prior value), sub (difference), percent (fractional growth using absolute prior value).
+                No drill fields or generated formula with comparison. Do not guess comparison periods; missing prior periods yield null.
+                Native chart time filters may extend the comparison window; include sufficient prior history.
                 Optional filters (max 6, AND): fieldId, operator eq/not_eq/lt/le/gt/ge, literal string value.
                 Text fields allow eq/not_eq only. Date literals must be YYYY, YYYY-MM or YYYY-MM-DD; numeric values are decimal.
                 Use the business server calendar date %s when interpreting relative dates.
@@ -250,6 +255,16 @@ public class AiReportCreateScene implements AiConversationScene {
             if(result.size()>=12)break;
         }
         return List.copyOf(result);
+    }
+    @Override public List<String> reportArchiveDatasets(Context context){
+        return ((Scope)context.sceneState()).scopes().keySet().stream()
+                .sorted(Comparator.comparingLong(Long::parseLong)).toList();
+    }
+    /** A per-chart analysis handoff is bound to the actually queried dataset, not the primary one. */
+    public String evidenceRevision(String id){
+        Long dataset=AiReportDraftService.parseId(id,false);
+        requireDataset(dataset);
+        return revisions.versions(List.of(dataset)).toString();
     }
     @Override public void authorize(Context context) {
         var scope=(Scope)context.sceneState();

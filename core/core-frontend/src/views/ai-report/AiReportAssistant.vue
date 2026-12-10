@@ -376,7 +376,7 @@ const send = async () => {
         : props.targetId
         ? '向现有仪表板追加图表，不生成新图表联动配置。需求：' + question
         : canvasType.value === 'dataV'
-        ? '生成1920×1080数据大屏方案，不生成交互筛选组件，最多12张图表：' + question
+        ? '生成1920×1080数据大屏方案，最多12张图表，可生成顶部筛选组件：' + question
         : question,
       editorId()
     )
@@ -510,7 +510,6 @@ const previewChart = async (index: number) => {
   }
 }
 const analyze = async (index: number) => {
-  if (multi.value) return
   if (busy.value || saving.value || previewing.value || analyzing.value) return
   const epoch = generation
   const consentExecution = execution
@@ -544,7 +543,8 @@ const analyze = async (index: number) => {
   try {
     const reference = await openAiReportAnalysis(draftRequest(), index, signal)
     if (!current(epoch) || signal.aborted) return
-    if (reference.datasetId !== dataset.value) throw new Error('scope changed')
+    const expectedDataset = consentPlan?.reportPlan?.charts[index]?.datasetId ?? dataset.value
+    if (reference.datasetId !== expectedDataset) throw new Error('scope changed')
     owned = await openConversation({
       scene: 'report-analysis',
       resourceId: reference.datasetId,
@@ -635,7 +635,6 @@ const reloadHistory = async () => {
   }
 }
 const archiveConversation = async () => {
-  if (multi.value) return
   if (
     !session ||
     busy.value ||
@@ -707,9 +706,18 @@ const removeArchive = async (id: string) => {
 const reask = () => {
   const record = archive.value
   if (!record || !datasets.value.some(item => item.id === record.datasetId)) return
+  const scope = record.datasetIds ?? [record.datasetId]
+  if (
+    scope.length > 4 ||
+    !scope.includes(record.datasetId) ||
+    scope.some(id => !datasets.value.some(item => item.id === id))
+  ) {
+    error.value = '历史数据集权限已变化，请重新选择。'
+    return
+  }
   const question = record.turns.at(-1)?.question ?? ''
-  additionalDatasets.value = []
   dataset.value = record.datasetId
+  additionalDatasets.value = scope.filter(id => id !== record.datasetId)
   reset()
   input.value = question
 }
@@ -801,10 +809,6 @@ const apply = async () => {
   try {
     const result = suggestion.value
     if (!result?.reportPlan || result.resourceId !== dataset.value) throw new Error('scope changed')
-    if (canvasType.value === 'dataV' && result.reportPlan.selectors?.length) {
-      error.value = '大屏暂不支持自动生成交互筛选组件，请重新生成大屏方案。'
-      return
-    }
     const request = draftRequest()
     if (props.targetId) {
       if (
@@ -1023,7 +1027,7 @@ const apply = async () => {
         <el-button
           size="small"
           :disabled="
-            multi || !messages.length || busy || saving || previewing || analyzing || historyLoading
+            !messages.length || busy || saving || previewing || analyzing || historyLoading
           "
           @click="archiveConversation"
           >保存对话</el-button
@@ -1099,6 +1103,16 @@ const apply = async () => {
               筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
             </div>
             <div v-for="(metric, mi) in chart.metrics" :key="'metric-' + mi">
+              <div v-if="metric.comparison" class="muted">
+                期间比较：{{ metric.comparison.type }} ·
+                {{
+                  metric.comparison.result === 'pre'
+                    ? '上期值'
+                    : metric.comparison.result === 'sub'
+                    ? '差值'
+                    : '增长率'
+                }}（缺失基准期显示空值）
+              </div>
               <div v-if="metric.calculation" class="muted">
                 新计算指标：{{ metric.calculation.name }}
                 <code class="formula">{{ metric.calculation.expression }}</code>
@@ -1118,7 +1132,7 @@ const apply = async () => {
               }}</el-button
             >
             <el-button
-              v-if="!multi && previews[index] && chart.metrics.length"
+              v-if="previews[index] && chart.metrics.length"
               text
               size="small"
               :disabled="busy || saving || previewing || analyzing || historyLoading"

@@ -669,7 +669,12 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering);
     }
     public record ReportArchiveTurn(String question,String answer,Metering metering) {}
-    public record ReportArchive(String datasetId,String datasetName,String revision,List<ReportArchiveTurn> turns) {}
+    public record ReportArchive(String datasetId,String datasetName,String revision,List<ReportArchiveTurn> turns,
+                                List<String> datasetIds) {
+        public ReportArchive(String datasetId,String datasetName,String revision,List<ReportArchiveTurn> turns){
+            this(datasetId,datasetName,revision,turns,null);
+        }
+    }
 
     /** Only server-owned completed turns; no user-supplied result, preview rows or session credentials. */
     public ReportArchive reportArchive(String id) {
@@ -678,6 +683,14 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!"report-create".equals(state.view.scene())) throw AiErrors.error("forbidden");
             check(state);
             if (state.active!=null && "RUNNING".equals(state.active.status)) throw AiErrors.error("conflict");
+            var reportScene=scene(state.view.scene());
+            var ids=reportScene.reportArchiveDatasets(state.context);
+            // A continued session must not archive answers influenced by an older/different scope.
+            for(var target:state.historyTargets){
+                if(!Objects.equals(state.context.revision(),target.context().revision())||
+                        !ids.equals(reportScene.reportArchiveDatasets(target.context())))
+                    throw AiErrors.error("scope_changed");
+            }
             var completed=new LinkedHashMap<String,ReportArchiveTurn>();
             for (Run run:state.runs.values()) {
                 if (!"COMPLETED".equals(run.status)||run.result==null) continue;
@@ -688,7 +701,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (completed.isEmpty()) throw AiErrors.error("invalid");
             var turns=new ArrayList<>(completed.values());
             return new ReportArchive(state.context.resourceId(),state.context.resourceName(),state.context.revision(),
-                    List.copyOf(turns.subList(Math.max(0,turns.size()-20),turns.size())));
+                    List.copyOf(turns.subList(Math.max(0,turns.size()-20),turns.size())),List.copyOf(ids));
         }
     }
     private static String archiveText(String value,int limit) {

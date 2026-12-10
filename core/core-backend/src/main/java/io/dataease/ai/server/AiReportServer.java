@@ -144,15 +144,17 @@ public class AiReportServer {
         if(!request.consent())throw AiErrors.error("invalid");
         var owner=access.capture();
         var proposal=drafts.verify(request.query().proposal());
-        // Analysis evidence registry currently binds a single dataset revision.
-        if(proposal.reportPlan().charts().stream().anyMatch(c->c.datasetId()!=null))
-            throw AiErrors.error("unsupported");
         int index=request.query().chartIndex();
         if(index<0||index>=proposal.reportPlan().charts().size()||proposal.reportPlan().charts().get(index).metrics().isEmpty())
             throw AiErrors.error("invalid");
+        var chart=proposal.reportPlan().charts().get(index);
+        String dataset=chart.datasetId()==null?proposal.resourceId():chart.datasetId();
+        String revision=scene.evidenceRevision(dataset);
         // Execute fresh, bounded native query in this HTTP request. Never trust rows supplied by a client.
         var evidence=previews.preview(request.query());
         drafts.verify(request.query().proposal());
-        return new AnalysisReference(analysis.register(owner,proposal.resourceId(),proposal.resourceVersion(),evidence),proposal.resourceId());
+        if(!revision.equals(scene.evidenceRevision(dataset))||!owner.equals(access.capture()))
+            throw AiErrors.error("scope_changed");
+        return new AnalysisReference(analysis.register(owner,dataset,revision,evidence),dataset);
     }
 }

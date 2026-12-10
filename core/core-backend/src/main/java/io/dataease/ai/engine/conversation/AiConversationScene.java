@@ -13,6 +13,8 @@ public interface AiConversationScene {
     /** Trusted scene declaration after current business authorization and canonical metadata resolution. */
     record ResourceClaim(String datasourceId, String table, String operation) { }
     default List<ResourceClaim> resourceClaims(Context context) { return List.of(); }
+    /** Complete server-owned dataset scope for report archive authorization. */
+    default List<String> reportArchiveDatasets(Context context){return List.of(context.resourceId());}
     record ResourceRevision(String id, String revision, boolean isCross) {}
     interface SceneState { }
     record Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables, boolean isCross, ResourceRevision editorResource, SceneState sceneState) {

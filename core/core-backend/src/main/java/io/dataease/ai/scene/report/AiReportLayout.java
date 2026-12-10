@@ -7,11 +7,17 @@ import java.util.*;
 final class AiReportLayout {
     private AiReportLayout(){}
     static Map<String,Object> screenRect(int index,int count,int columns){
-        if(count<1||count>12||index<0||index>=count||columns<1||columns>3)throw new IllegalArgumentException("invalid layout");
+        return screenRect(index,count,columns,0);
+    }
+    static Map<String,Object> screenSelectorRect(){
+        return Map.of("adaptation","adaptation","left",16,"top",16,"width",1888,"height",112,"rotate",0,"opacity",1);
+    }
+    static Map<String,Object> screenRect(int index,int count,int columns,int header){
+        if((header!=0&&header!=144)||count<1||count>12||index<0||index>=count||columns<1||columns>3)throw new IllegalArgumentException("invalid layout");
         int cols=Math.min(columns,count), rows=(count+cols-1)/cols, gap=16;
-        int w=(1920-gap*(cols+1))/cols,h=(1080-gap*(rows+1))/rows;
+        int w=(1920-gap*(cols+1))/cols,h=(1080-header-gap*(rows+1))/rows;
         return Map.of("adaptation","adaptation","left",gap+(index%cols)*(w+gap),
-                "top",gap+(index/cols)*(h+gap),"width",w,"height",h,"rotate",0,"opacity",1);
+                "top",header+gap+(index/cols)*(h+gap),"width",w,"height",h,"rotate",0,"opacity",1);
     }
     static void mobile(List<Map<String,Object>> components,Map<Long,ChartViewDTO> views){
         int y=1,indicator=0;

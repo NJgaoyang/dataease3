@@ -80,9 +80,13 @@ public class AiReportHistoryService {
         jdbc.update("DELETE FROM core_ai_report_history WHERE id=? AND owner_id=? AND org_id=?",id,owner.actor(),owner.organization());
     }
     private void requireCurrent(AiConversationManage.ReportArchive archive) {
-        Long dataset=AiReportDraftService.parseId(archive.datasetId(),false);
-        scene.requireDataset(dataset);
-        if(!revisions.versions(List.of(dataset)).toString().equals(archive.revision()))throw AiErrors.error("scope_changed");
+        Long primary=AiReportDraftService.parseId(archive.datasetId(),false);
+        var ids=archive.datasetIds()==null?List.of(primary):archive.datasetIds().stream()
+                .map(id->AiReportDraftService.parseId(id,false)).sorted().toList();
+        if(ids.isEmpty()||ids.size()>4||!ids.contains(primary)||new HashSet<>(ids).size()!=ids.size())
+            throw AiErrors.error("scope_changed");
+        ids.forEach(scene::requireDataset);
+        if(!revisions.versions(ids).toString().equals(archive.revision()))throw AiErrors.error("scope_changed");
     }
     static String checkedId(String id) {
         try {

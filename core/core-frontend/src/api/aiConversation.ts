@@ -173,6 +173,10 @@ export interface AiReportPlan {
     metrics: {
       fieldId: string | null
       aggregation: 'sum' | 'avg' | 'min' | 'max' | 'count' | 'formula'
+      comparison?: {
+        type: 'year_mom' | 'month_mom' | 'day_mom' | 'month_yoy' | 'year_yoy'
+        result: 'pre' | 'sub' | 'percent'
+      }
       calculation?: { name: string; expression: string } | null
     }[]
     dateGranularity?: 'year' | 'month' | 'day'
@@ -364,6 +368,7 @@ export interface AiReportHistorySummary {
   expiresAt: number
 }
 export interface AiReportArchive {
+  datasetIds?: string[] | null
   datasetId: string
   datasetName: string
   revision: string

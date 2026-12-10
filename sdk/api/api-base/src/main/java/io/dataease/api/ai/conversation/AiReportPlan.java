@@ -13,8 +13,10 @@ public record AiReportPlan(String name, List<Chart> charts, Integer columns, Lis
     /** Zero-based indices within this proposal, never existing chart IDs. */
     public record Linkage(int sourceChart, int targetChart, String fieldId) {}
     public record Calculation(String name,String expression) {}
-    public record Metric(String fieldId, String aggregation, Calculation calculation) {
-        public Metric(String fieldId,String aggregation){this(fieldId,aggregation,null);}
+    public record Comparison(String type,String result) {}
+    public record Metric(String fieldId, String aggregation, Calculation calculation, Comparison comparison) {
+        public Metric(String fieldId,String aggregation){this(fieldId,aggregation,null,null);}
+        public Metric(String fieldId,String aggregation,Calculation calculation){this(fieldId,aggregation,calculation,null);}
     }
     public record Filter(String fieldId, String operator, String value) {}
     public record Selector(String fieldId, String kind) {}

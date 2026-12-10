@@ -85,7 +85,12 @@ public class AiReportPreviewService {
                     || actual.getDataeaseName()==null || keys.contains(actual.getDataeaseName()))
                 throw AiErrors.error("scope_changed");
             keys.add(actual.getDataeaseName());
-            columns.add(new Column(f.getId().toString(),f.getName(),Objects.toString(f.getSummary(),""),"q".equals(f.getGroupType())));
+            String aggregation=Objects.toString(f.getSummary(),"");
+            var comparison=f.getCompareCalc();
+            if(comparison!=null&&!"none".equals(comparison.getType())&&comparison.getType()!=null)
+                aggregation+=" / "+comparison.getType()+" / "+comparison.getResultData()
+                        +("percent".equals(comparison.getResultData())?" (fraction)":"");
+            columns.add(new Column(f.getId().toString(),f.getName(),aggregation,"q".equals(f.getGroupType())));
         }
         var projected=new ArrayList<List<String>>();
         for(var row:rows) {

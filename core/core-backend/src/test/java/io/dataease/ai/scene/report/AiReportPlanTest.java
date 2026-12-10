@@ -230,4 +230,63 @@ class AiReportPlanTest {
         sale.setDesensitized(true);
         assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,List.of(sale,region,calc,nested),seq::incrementAndGet));
     }
+    @Test void nativePeriodComparisonBindsOnlyTheAuthorizedDateAxisAndMetric() {
+        String date="20";
+        var fields=Map.of(SALES,FIELDS.get(SALES),date,new AiReportValidator.Field(date,"日期",1,"d",""));
+        var metric=new AiReportPlan.Metric(SALES,"sum",null,new AiReportPlan.Comparison("year_yoy","percent"));
+        var chart=new AiReportPlan.Chart("line","月度同比",List.of(date),List.of(metric),"month","dimension-asc",null);
+        var plan=new AiReportPlan("同比",List.of(chart));
+        assertEquals(plan,AiReportValidator.validate(plan,fields));
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(date,1,false,DATASET)),seq::incrementAndGet);
+        var view=request.getCanvasViewInfo().values().iterator().next();
+        assertEquals("y_M",view.getXAxis().getFirst().getDateStyle());
+        var axis=view.getYAxis().getFirst();
+        assertEquals(20L,axis.getCompareCalc().getField());
+        assertEquals("year_yoy",axis.getCompareCalc().getType());
+        assertEquals("percent",axis.getCompareCalc().getResultData());
+        assertEquals("percent",axis.getFormatterCfg().getType());
+        assertEquals(2,axis.getFormatterCfg().getDecimalCount());
+        for(var bad:List.of(
+                new AiReportPlan.Chart("line","错误",List.of(date),List.of(metric),"year",null,null),
+                new AiReportPlan.Chart("line","错误",List.of(date),List.of(metric),null,null,null),
+                new AiReportPlan.Chart("pie","错误",List.of(date),List.of(metric),"month",null,null),
+                new AiReportPlan.Chart("indicator","错误",List.of(),List.of(metric)),
+                new AiReportPlan.Chart("line","错误",List.of(date),List.of(new AiReportPlan.Metric(SALES,"sum",null,
+                        new AiReportPlan.Comparison("day_mom","percent"))),"month",null,null)))
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("错误",List.of(bad)),fields));
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(date,1,true,DATASET)),seq::incrementAndGet));
+    }
+    @Test void screenSelectorsReserveNativeTopAreaAndStayWithinActualPixels() throws Exception {
+        var base=input(3);
+        var screen=new AiReportDraftService.Create(base.sessionId(),base.executionId(),base.contextVersion(),base.draftVersion(),
+                base.pid(),"{\"dvType\":\"dataV\"}",base.appearances(),"dataV");
+        var plan=new AiReportPlan("大屏",plan().charts(),3,List.of(new AiReportPlan.Selector(REGION,"select"),
+                new AiReportPlan.Selector("20","date")));
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(screen,plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET),field("20",1,false,DATASET)),seq::incrementAndGet);
+        assertEquals("dataV",request.getType());assertFalse(request.getMobileLayout());
+        var nodes=new ObjectMapper().readTree(request.getComponentData());
+        assertEquals(4,nodes.size());
+        var query=nodes.get(0);
+        assertEquals("VQuery",query.path("component").asText());
+        int end=query.path("style").path("top").asInt()+query.path("style").path("height").asInt();
+        for(int i=1;i<nodes.size();i++){
+            var rect=nodes.get(i).path("style");
+            assertTrue(rect.path("top").asInt()>end);
+            assertTrue(rect.path("top").asInt()+rect.path("height").asInt()<=1080);
+            assertTrue(rect.path("left").asInt()+rect.path("width").asInt()<=1920);
+            assertEquals(REGION,query.path("propValue").get(0).path("checkedFieldsMap").path(nodes.get(i).path("id").asText()).asText());
+        }
+        assertFalse(query.has("inMobile"));
+        for(int count=1;count<=12;count++)for(int columns=1;columns<=3;columns++)for(int index=0;index<count;index++){
+            var rect=AiReportLayout.screenRect(index,count,columns,144);
+            assertTrue((Integer)rect.get("top")>end);
+            assertTrue((Integer)rect.get("top")+(Integer)rect.get("height")<=1080);
+            assertTrue((Integer)rect.get("left")+(Integer)rect.get("width")<=1920);
+        }
+    }
 }

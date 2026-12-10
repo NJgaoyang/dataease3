@@ -280,8 +280,6 @@ public class AiReportDraftService {
             var components=new ArrayList<Map<String,Object>>();
             var views=new LinkedHashMap<Long,ChartViewDTO>();
             boolean screen="dataV".equals(input.type());
-            if(screen && plan.selectors()!=null&&!plan.selectors().isEmpty())
-                throw new IllegalArgumentException("screen selectors not supported");
             int columns=plan.columns()==null?2:plan.columns();
             int width=72/columns;
             boolean selectors=plan.selectors()!=null&&!plan.selectors().isEmpty();
@@ -325,7 +323,19 @@ public class AiReportDraftService {
                 view.setXAxis(spec.dimensions().stream().map(field->axis(canonical.get(field),"none","d")).toList());
                 var metrics=new ArrayList<ChartViewFieldDTO>();
                 for(var metric:spec.metrics()){
-                    if(metric.calculation()==null)metrics.add(axis(canonical.get(metric.fieldId()),metric.aggregation(),"q"));
+                    if(metric.calculation()==null){
+                        var axis=axis(canonical.get(metric.fieldId()),metric.aggregation(),"q");
+                        if(metric.comparison()!=null){
+                            var compare=new ChartFieldCompareDTO();
+                            compare.setField(Long.valueOf(spec.dimensions().getFirst()));
+                            compare.setType(metric.comparison().type());
+                            compare.setResultData(metric.comparison().result());
+                            axis.setCompareCalc(compare);
+                            if("percent".equals(compare.getResultData()))
+                                axis.getFormatterCfg().setType("percent").setDecimalCount(2);
+                        }
+                        metrics.add(axis);
+                    }
                     else{
                         Long fieldId=ids.get();
                         if(fieldId==null||fieldId<=0||!allocated.add(fieldId)||canonical.containsKey(fieldId.toString()))
@@ -411,7 +421,7 @@ public class AiReportDraftService {
                         "left",i%columns*(1200/columns),"top",header*22+i/columns*300));
                 component.put("propValue",Map.of("textValue","","urlList",List.of()));
                 if(screen){
-                    var rect=AiReportLayout.screenRect(i,plan.charts().size(),columns);
+                    var rect=AiReportLayout.screenRect(i,plan.charts().size(),columns,selectors?144:0);
                     component.put("style",rect);
                     var dark=background();
                     dark.put("backgroundColor","rgba(17,29,48,1)");
@@ -423,6 +433,15 @@ public class AiReportDraftService {
                 Long queryId=ids.get();
                 if(queryId==null||queryId<=0||!allocated.add(queryId))throw new IllegalStateException("query id unavailable");
                 var query=AiReportQueryComponent.build(queryId,primary,plan.selectors(),canonicalScopes.get(primary.toString()),views.keySet());
+                if(screen){
+                    query.component().put("style",AiReportLayout.screenSelectorRect());
+                    var dark=background();
+                    dark.put("backgroundColor","rgba(17,29,48,1)");
+                    query.component().put("commonBackground",dark);
+                    @SuppressWarnings("unchecked")
+                    var queryStyle=(Map<String,Object>)query.view().getCustomStyle().get("component");
+                    queryStyle.put("labelColor","#ffffff");
+                }
                 components.addFirst(query.component());
                 views.put(queryId,query.view());
             }

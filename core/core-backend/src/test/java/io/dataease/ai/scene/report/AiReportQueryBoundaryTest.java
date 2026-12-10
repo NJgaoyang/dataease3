@@ -68,4 +68,14 @@ class AiReportQueryBoundaryTest extends MessageSourceTestSupport {
                 List.of(new AiReportPreviewService.Column("10","Sales","",false)),List.of(List.of("4")),false);
         assertThrows(AiErrors.Failure.class,()->AiReportAnalysisRegistry.aggregate(preview));
     }
+    @Test void periodEvidenceLabelsGrowthAsFractionInsteadOfRawAggregate(){
+        var date=field(10,"month",false);var metric=field(11,"sales",true);
+        var compare=new io.dataease.extensions.view.dto.ChartFieldCompareDTO();
+        compare.setField(10L);compare.setType("year_yoy");compare.setResultData("percent");
+        metric.setCompareCalc(compare);
+        var preview=AiReportPreviewService.project("同比","line",List.of(date,metric),
+                response(List.of(date,metric),List.of(Map.of("month","2026-01","sales","0.125"))));
+        assertEquals("sum / year_yoy / percent (fraction)",preview.columns().get(1).aggregation());
+        assertEquals("0.125",preview.rows().getFirst().getLast());
+    }
 }
