@@ -41,25 +41,33 @@ public class IndicatorHandler extends YoyChartHandler {
         return new AxisFormatResult(axisMap, context);
     }
 
-    private void setIndicatorHandlerXAxis(AxisFormatResult formatResult, CustomFilterResult filterResult) {
+    public static void requireComparisonDate(List<ChartViewFieldDTO> metrics,List<ChartViewFieldDTO> fields,Set<Long> permitted){
+        if(metrics==null||metrics.isEmpty())return;
+        var compare=metrics.getFirst().getCompareCalc();
+        if(compare==null||compare.getType()==null||"none".equalsIgnoreCase(compare.getType())||compare.getType().isBlank())return;
+        if(compare.getField()==null||permitted==null||!permitted.contains(compare.getField())||fields==null||
+                fields.stream().noneMatch(f->Objects.equals(f.getId(),compare.getField())&&Objects.equals(f.getDeType(),1)))
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
+    }
+
+    @SuppressWarnings("unchecked")
+    void setIndicatorHandlerXAxis(AxisFormatResult formatResult, CustomFilterResult filterResult) {
         var xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
         var yAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
         var allFields = (List<ChartViewFieldDTO>) filterResult.getContext().get("allFields");
-        ChartViewFieldDTO yAxisChartViewFieldDTO = yAxis.get(0);
-        ChartFieldCompareDTO compareCalc = yAxisChartViewFieldDTO.getCompareCalc();
-        boolean isYoy = org.apache.commons.lang3.StringUtils.isNotEmpty(compareCalc.getType())
-                && !org.apache.commons.lang3.StringUtils.equalsIgnoreCase(compareCalc.getType(), "none");
-        if (isYoy) {
-            xAxis.clear();
-            // 设置维度字段，从同环比中获取用户选择的字段
-            xAxis.addAll(allFields.stream().filter(i -> org.springframework.util.StringUtils.endsWithIgnoreCase(i.getId().toString(), compareCalc.getField().toString())).toList());
-            xAxis.get(0).setSort("desc");
-            if(Objects.isNull(compareCalc.getCustom())){
-                xAxis.get(0).setDateStyle("y_M_d");
-            }else{
-                xAxis.get(0).setDateStyle(compareCalc.getCustom().getTimeType());
-            }
-        }
-        formatResult.getAxisMap().put(ChartAxis.xAxis, xAxis);
+        if(yAxis==null||yAxis.isEmpty())return;
+        var compare=yAxis.getFirst().getCompareCalc();
+        if(compare==null||compare.getType()==null||compare.getType().isBlank()||"none".equalsIgnoreCase(compare.getType()))return;
+        var permitted=(Set<Long>)filterResult.getContext().get("filterableFieldIds");
+        requireComparisonDate(yAxis,allFields,permitted);
+        var date=allFields.stream().filter(f->Objects.equals(f.getId(),compare.getField())).findFirst().orElseThrow();
+        var axis=new ChartViewFieldDTO();
+        org.springframework.beans.BeanUtils.copyProperties(date,axis);
+        axis.setGroupType("d");
+        axis.setSummary("none");
+        axis.setSort("desc");
+        axis.setDateStyle(compare.getCustom()==null?"y_M_d":compare.getCustom().getTimeType());
+        xAxis.clear();
+        xAxis.add(axis);
     }
 }

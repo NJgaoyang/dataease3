@@ -253,6 +253,9 @@ public class ChartDataManage {
         Set<Long> filterable=columnPermissionFields.stream()
                 .filter(f->!desensitizationList.containsKey(f.getDataeaseName()))
                 .map(DatasetTableFieldDTO::getId).collect(Collectors.toSet());
+        if("indicator".equals(view.getType()))
+            io.dataease.chart.charts.impl.numeric.IndicatorHandler.requireComparisonDate(yAxis,allFields,filterable);
+        formatResult.getContext().put("filterableFieldIds",filterable);
         List<ChartExtFilterDTO> extFilterList = new ArrayList<>();
         //组件过滤条件
         boolean hasRequestFilters = ObjectUtils.isNotEmpty(chartExtRequest.getFilter())

@@ -78,4 +78,31 @@ class AiReportQueryBoundaryTest extends MessageSourceTestSupport {
         assertEquals("sum / year_yoy / percent (fraction)",preview.columns().get(1).aggregation());
         assertEquals("0.125",preview.rows().getFirst().getLast());
     }
+    @Test void indicatorPeriodProjectionAcceptsOnlyTheExpectedAuthorizedDateAndSingleRow() throws Exception {
+        var chartApi=org.mockito.Mockito.mock(io.dataease.api.chart.ChartDataApi.class);
+        var service=new AiReportPreviewService(null,chartApi,null,null,null);
+        var view=new ChartViewDTO();view.setType("indicator");view.setTitle("同比");view.setTableId(19L);
+        var date=field(10,"month",false);date.setDeType(1);date.setDatasetGroupId(19L);date.setExtField(0);
+        var metric=field(11,"sales",true);metric.setExtField(0);
+        var compare=new io.dataease.extensions.view.dto.ChartFieldCompareDTO();
+        compare.setField(10L);compare.setType("year_yoy");compare.setResultData("percent");
+        metric.setCompareCalc(compare);view.setXAxis(List.of());view.setYAxis(List.of(metric));
+        var missing=new HashMap<String,Object>();missing.put("month","2026-02");missing.put("sales",null);
+        org.mockito.Mockito.when(chartApi.getData(org.mockito.ArgumentMatchers.any())).thenReturn(
+                response(List.of(date,metric),List.of(missing)));
+        var preview=service.query(view);
+        assertEquals("2026-02",preview.rows().getFirst().getFirst());
+        assertNull(preview.rows().getFirst().getLast());
+        assertEquals("sum / year_yoy / percent (fraction)",preview.columns().getLast().aggregation());
+        date.setId(110L);
+        assertThrows(AiErrors.Failure.class,()->service.query(view));
+        date.setId(10L);date.setDesensitized(true);
+        assertThrows(AiErrors.Failure.class,()->service.query(view));
+        date.setDesensitized(false);date.setDatasetGroupId(20L);
+        assertThrows(AiErrors.Failure.class,()->service.query(view));
+        date.setDatasetGroupId(19L);
+        org.mockito.Mockito.when(chartApi.getData(org.mockito.ArgumentMatchers.any())).thenReturn(
+                response(List.of(date,metric),List.of(missing,Map.of("month","2026-03","sales","0.2"))));
+        assertThrows(AiErrors.Failure.class,()->service.query(view));
+    }
 }

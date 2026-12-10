@@ -147,17 +147,35 @@ public final class AiReportValidator {
                 validatedMetrics.add(metric);
             }
             String grain=chart.dateGranularity();
-            if (grain!=null && (!Set.of("year","month","day").contains(grain) || dims.size()!=1
-                    || !"line".equals(chart.type()) && !"bar".equals(chart.type()) && !"pie".equals(chart.type())
-                    || !Objects.equals(fields.get(dims.getFirst()).deType(),1))) throw invalid();
+            boolean indicator="indicator".equals(chart.type());
+            boolean indicatorCompare=indicator&&validatedMetrics.getFirst().comparison()!=null;
+            if(grain!=null&&!Set.of("year","month","day").contains(grain))throw invalid();
+            if(grain!=null&&!indicatorCompare&&(dims.size()!=1||!Set.of("line","bar","pie").contains(chart.type())
+                    ||!Objects.equals(fields.get(dims.getFirst()).deType(),1)))throw invalid();
             for(var metric:validatedMetrics){
                 var comparison=metric.comparison();
                 if(comparison==null)continue;
-                if(!Set.of("bar","line").contains(chart.type())||grain==null||dims.size()!=1||
-                        !Objects.equals(fields.get(dims.getFirst()).deType(),1)||
-                        comparison.type()==null||comparison.result()==null||
+                if(grain==null||comparison.type()==null||comparison.result()==null||
                         !Set.of("pre","sub","percent").contains(comparison.result())||
                         chart.drillFields()!=null&&!chart.drillFields().isEmpty())throw invalid();
+                if(indicator){
+                    var date=comparison.dateFieldId()==null?null:fields.get(comparison.dateFieldId());
+                    if(comparison.dateFieldId()==null||date==null||date.calculated()||
+                            !Objects.equals(date.deType(),1))throw invalid();
+                    // A KPI must refer to exactly one explicit calendar period, never silently
+                    // choose the first row of an arbitrary date range.
+                    var period=chart.filters()==null?List.<AiReportPlan.Filter>of():chart.filters().stream()
+                            .filter(f->f!=null&&comparison.dateFieldId().equals(f.fieldId())).toList();
+                    if(period.size()!=1||!"eq".equals(period.getFirst().operator())||period.getFirst().value()==null||
+                            !period.getFirst().value().matches(switch(grain){
+                                case "year" -> "[0-9]{4}";
+                                case "month" -> "[0-9]{4}-[0-9]{2}";
+                                default -> "[0-9]{4}-[0-9]{2}-[0-9]{2}";
+                            }))throw invalid();
+                    validateFilter(period.getFirst(),fields);
+                }else if(!Set.of("bar","line").contains(chart.type())||dims.size()!=1||
+                        !Objects.equals(fields.get(dims.getFirst()).deType(),1)||comparison.dateFieldId()!=null)
+                    throw invalid();
                 var types=switch(grain){
                     case "year" -> Set.of("year_mom");
                     case "month" -> Set.of("month_mom","year_yoy");

@@ -25,6 +25,7 @@ import io.dataease.enterprise.service.ResourceAuthorizationService;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.extensions.view.dto.ChartFieldCompareDTO;
+import io.dataease.extensions.view.dto.ChartFieldCompareCustomDTO;
 import io.dataease.extensions.view.dto.FormatterCfgDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.extensions.view.filter.FilterTreeObj;
@@ -342,7 +343,13 @@ public class AiReportDraftService {
                         var axis=axis(canonical.get(metric.fieldId()),metric.aggregation(),"q");
                         if(metric.comparison()!=null){
                             var compare=new ChartFieldCompareDTO();
-                            compare.setField(Long.valueOf(spec.dimensions().getFirst()));
+                            if("indicator".equals(spec.type())){
+                                compare.setField(Long.valueOf(metric.comparison().dateFieldId()));
+                                var custom=new ChartFieldCompareCustomDTO();
+                                custom.setTimeType(dateStyle(spec.dateGranularity()));
+                                compare.setCustom(custom);
+                                axis.setSort("none");
+                            }else compare.setField(Long.valueOf(spec.dimensions().getFirst()));
                             compare.setType(metric.comparison().type());
                             compare.setResultData(metric.comparison().result());
                             axis.setCompareCalc(compare);
@@ -359,9 +366,8 @@ public class AiReportDraftService {
                     }
                 }
                 view.setYAxis(metrics);
-                if(spec.dateGranularity()!=null) view.getXAxis().getFirst().setDateStyle(switch(spec.dateGranularity()){
-                    case "year" -> "y"; case "month" -> "y_M"; default -> "y_M_d";
-                });
+                if(spec.dateGranularity()!=null&&!view.getXAxis().isEmpty())
+                    view.getXAxis().getFirst().setDateStyle(dateStyle(spec.dateGranularity()));
                 if(spec.sort()!=null) {
                     boolean metric=spec.sort().startsWith("metric-");
                     view.getXAxis().forEach(f->f.setSort("none"));
@@ -488,6 +494,9 @@ public class AiReportDraftService {
         var metric=axis(field,"","q");
         metric.setAgg(true);
         return metric;
+    }
+    private static String dateStyle(String grain){
+        return switch(grain){case "year" -> "y";case "month" -> "y_M";default -> "y_M_d";};
     }
     private static ChartViewFieldDTO axis(DatasetTableFieldDTO field,String summary,String group) {
         var result=new ChartViewFieldDTO();

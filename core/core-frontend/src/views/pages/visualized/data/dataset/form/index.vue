@@ -49,6 +49,7 @@ import EmptyBackground from '@/components/empty-background/src/EmptyBackground.v
 import { Icon } from '@/components/icon-custom'
 import { useWindowSize } from '@vueuse/core'
 import DatasetEditorAssistant from '@/views/visualized/data/dataset/form/DatasetEditorAssistant.vue'
+import { aiEditorMode, sqlEditorNodes, type AiEditorMode } from '@/views/ai-report/workbenchHandoff'
 import type { AiCalcFieldDraft } from '@/api/aiConversation'
 import CalcFieldEdit from '@/views/visualized/data/dataset/form/CalcFieldEdit.vue'
 import { useRoute, useRouter } from 'vue-router_2'
@@ -160,6 +161,39 @@ const toggleExpandedPanel = (panel: 'canvas' | 'details') => {
 }
 const nodeDetails = ref<InstanceType<typeof DatasetNodeDetails>>()
 const canvasNodes = computed<DatasetNode[]>(() => datasetDrag.value?.getNodeList() || [])
+const aiLaunchMode = ref<AiEditorMode | ''>('')
+provide('aiWorkbenchLaunchMode', aiLaunchMode)
+const aiHandoffMode = computed(() =>
+  !loading.value && isEdit.value && canvasNodes.value.length
+    ? aiEditorMode(
+        route.query.aiMode,
+        route.query.id,
+        nodeInfo.id,
+        appStore.getIsDataEaseBi || appStore.getIsIframe
+      )
+    : ''
+)
+const aiSqlNodes = computed(() => sqlEditorNodes(canvasNodes.value))
+const aiSqlNodeId = ref('')
+const openAiSqlNode = async () => {
+  if (aiHandoffMode.value !== 'sql') return
+  const id = aiSqlNodeId.value || (aiSqlNodes.value.length === 1 ? aiSqlNodes.value[0].id : '')
+  const node = aiSqlNodes.value.find(item => item.id === id)
+  if (!node) {
+    ElMessage.warning('请选择当前数据集的 SQL 节点。')
+    return
+  }
+  if (editorStep.value !== 'relation') await changeEditorStep('relation')
+  if (aiHandoffMode.value !== 'sql' || editorStep.value !== 'relation') return
+  aiLaunchMode.value = 'sql'
+  handleNodeCommand(node, 'editorSql')
+}
+const openAiCalcField = () => {
+  if (aiHandoffMode.value !== 'calc' || !supportsCalcAssistant.value || !allfields.value.length)
+    return
+  aiLaunchMode.value = 'calc'
+  addCalcField('q')
+}
 const applyNodeFields = (node: DatasetNode, fields: DatasetField[]) =>
   datasetDrag.value.applyNodeFields(node, fields)
 const selectCanvasNode = (id: string) => nodeDetails.value?.selectNode(id)
@@ -2109,6 +2143,43 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         >
       </span>
     </div>
+    <div v-if="aiHandoffMode" class="ai-workbench-handoff">
+      <template v-if="aiHandoffMode === 'sql'">
+        <span>AI SQL 助手 · 请选择需要编辑的 SQL 节点</span>
+        <el-select
+          v-if="aiSqlNodes.length > 1"
+          v-model="aiSqlNodeId"
+          placeholder="选择 SQL 节点"
+          style="width: 200px"
+        >
+          <el-option
+            v-for="node in aiSqlNodes"
+            :key="node.id"
+            :label="node.tableName"
+            :value="node.id"
+          />
+        </el-select>
+        <el-button
+          v-if="aiSqlNodes.length"
+          :disabled="aiSqlNodes.length > 1 && !aiSqlNodeId"
+          @click="openAiSqlNode"
+          >打开 SQL 助手</el-button
+        >
+        <span v-else>此数据集暂无 SQL 节点；可在关系编辑页通过原生流程添加 SQL。</span>
+      </template>
+      <template v-else>
+        <span>AI 数据集计算字段助手</span>
+        <el-button
+          v-if="supportsCalcAssistant"
+          :disabled="!allfields.length"
+          @click="openAiCalcField"
+          >新建计算指标并打开 AI</el-button
+        >
+        <span v-else
+          >当前数据集不支持原生 AI 计算字段场景；可使用报表助手创建图表级聚合计算指标。</span
+        >
+      </template>
+    </div>
     <dataset-table-details ref="tableDetails" />
     <div class="container dataset-db" @mouseup="mouseupDrag">
       <p
@@ -3131,6 +3202,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         :draft-revision="calcEdit.formulaRevision"
         :read-draft="calcEdit.readFormula"
         :calc-field-draft="readCalcDraft"
+        :auto-open="aiLaunchMode === 'calc'"
         @apply-formula="calcEdit.applyFormula"
       />
       <el-button secondary @click="closeEditCalc()">{{ t('dataset.cancel') }} </el-button>
@@ -3432,6 +3504,14 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   --ed-table-header-bg-color: #f5f6f7;
 }
 
+.ai-workbench-handoff {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  flex-shrink: 0;
+}
 .de-dataset-form {
   color: #1f2329;
 

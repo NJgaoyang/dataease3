@@ -30,7 +30,7 @@ public class AiReportCreateScene implements AiConversationScene {
     static final String PROPOSE = "propose_dashboard";
     private static final AiToolProtocol.Definition TOOL = new AiToolProtocol.Definition(PROPOSE,
             "Propose a dashboard using only the authorized field IDs in the context. No execution or saving.",
-            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],datasetId?,metrics:[{fieldId,aggregation,calculation?,comparison?:{type,result}}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind,sourceChart?,bindings?:[{chart,fieldId}]}],linkages?:[{sourceChart,targetChart,fieldId,targetFieldId?}]}. Max 12 charts. Aggregations lowercase."),
+            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],datasetId?,metrics:[{fieldId,aggregation,calculation?,comparison?:{type,result,dateFieldId?}}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind,sourceChart?,bindings?:[{chart,fieldId}]}],linkages?:[{sourceChart,targetChart,fieldId,targetFieldId?}]}. Max 12 charts. Aggregations lowercase."),
             AiToolProtocol.RetrySafety.READ_ONLY);
     private record Scope(Long dataset, DataPolicyRevision.Versions version,
                          Map<String,AiReportValidator.Field> fields, Long existingChart, Long existingScene, Map<String,Map<String,AiReportValidator.Field>> scopes) implements SceneState {}
@@ -203,7 +203,10 @@ public class AiReportCreateScene implements AiConversationScene {
                 Optional comparison on a normal metric in a bar/line chart with one authorized date dimension and explicit dateGranularity:
                 year: year_mom; month: month_mom or year_yoy; day: day_mom, month_yoy or year_yoy.
                 result pre (prior value), sub (difference), percent (fractional growth using absolute prior value).
-                No drill fields or generated formula with comparison. Do not guess comparison periods; missing prior periods yield null.
+                For indicator comparison only, dimensions MUST be empty; set comparison.dateFieldId to an authorized physical date field
+                and dateGranularity, and include exactly one eq filter on that date field for an explicit year YYYY, month YYYY-MM or day YYYY-MM-DD.
+                Do not use arbitrary date ranges for indicators. No drill fields or generated formula with comparison.
+                Do not guess comparison periods; missing prior periods yield null.
                 Native chart time filters may extend the comparison window; include sufficient prior history.
                 Optional filters (max 6, AND): fieldId, operator eq/not_eq/lt/le/gt/ge, literal string value.
                 Text fields allow eq/not_eq only. Date literals must be YYYY, YYYY-MM or YYYY-MM-DD; numeric values are decimal.

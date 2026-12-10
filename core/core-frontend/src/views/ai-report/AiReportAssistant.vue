@@ -39,6 +39,7 @@ import { queryTreeApi } from '@/api/visualization/dataVisualization'
 import { reportAppearance } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 import AiReportComparison from './AiReportComparison.vue'
+import { aiEditorHref } from './workbenchHandoff'
 
 const props = defineProps<{
   modelValue: boolean
@@ -1067,13 +1068,17 @@ const apply = async () => {
           :disabled="busy || saving || previewing || analyzing || historyLoading"
         />
       </div>
-      <p v-if="dataset" class="muted">
-        需要新建计算字段或调整 SQL？
-        <a :href="'#/dataset-form?id=' + encodeURIComponent(dataset)" target="_blank" rel="noopener"
-          >打开数据集 AI 编辑器</a
-        >
-        （需要数据集编辑权限；保存后重新开启报表对话）
-      </p>
+      <div v-if="dataset" class="report-controls ai-editor-handoff">
+        <a :href="aiEditorHref(dataset, 'sql')" target="_blank" rel="noopener noreferrer">
+          SQL 助手
+        </a>
+        <a :href="aiEditorHref(dataset, 'calc')" target="_blank" rel="noopener noreferrer">
+          数据集计算字段助手
+        </a>
+        <p class="muted">
+          在原生数据集编辑器中继续，需要编辑权限。SQL、计算字段和报表各自使用独立授权会话；保存数据集后请重新开启报表对话。
+        </p>
+      </div>
       <p class="muted">
         先由 AI
         生成查询方案，再以当前账号查询真实数据。查询结果仅在本页面显示，不自动发送给模型。每次预览最多50行。

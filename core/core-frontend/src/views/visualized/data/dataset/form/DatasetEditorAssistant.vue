@@ -34,6 +34,7 @@ import {
 
 const props = defineProps<{
   host: HTMLElement
+  autoOpen?: boolean
   isCross: boolean
   systemVariableNames: string[]
   resourceId: string
@@ -98,6 +99,7 @@ interface Turn {
 }
 const available = ref(false)
 const expanded = ref(false)
+let initialAutoOpen = !!props.autoOpen
 const input = ref('')
 const composing = ref(false)
 const failure = ref('')
@@ -218,6 +220,10 @@ const refresh = async () => {
     if (availabilityRead !== read) return
     if (!status.available && available.value) reset()
     available.value = status.available
+    if (status.available && initialAutoOpen) {
+      initialAutoOpen = false
+      expanded.value = true
+    }
   } catch (error) {
     if (
       availabilityRead === read &&
@@ -243,6 +249,7 @@ const cancelAvailability = () => {
 watch(
   () => [user.uid, user.oid, user.proxyInfo?.proxy, user.proxyInfo?.proxyOid],
   () => {
+    initialAutoOpen = false
     cancelAvailability()
     reset()
     available.value = false

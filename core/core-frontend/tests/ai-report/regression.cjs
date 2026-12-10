@@ -194,3 +194,21 @@ test('native canvas save encodes staged formula exactly once and leaves editor u
   assert.equal(field.aiFormulaTicket,'ticket')
   assert.equal(original.canvasViewInfo['1001'].yAxis[0].originName,'SUM([101])')
 })
+
+test('AI workbench handoff is limited to the explicitly loaded dataset and native editor mode', () => {
+  const exports={}
+  const source=fs.readFileSync(path.resolve(__dirname,'../../src/views/ai-report/workbenchHandoff.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports})
+  assert.equal(exports.aiEditorHref('123','sql'),'#/dataset-form?id=123&aiMode=sql')
+  assert.equal(exports.aiEditorHref('123','calc'),'#/dataset-form?id=123&aiMode=calc')
+  assert.throws(()=>exports.aiEditorHref('123&token=x','sql'))
+  assert.throws(()=>exports.aiEditorHref('123','other'))
+  assert.equal(exports.aiEditorMode('sql','123','123',false),'sql')
+  assert.equal(exports.aiEditorMode('calc','123','123',false),'calc')
+  for(const args of [['sql','123','124',false],['sql',['123'],'123',false],['sql','123','123',true],
+    ['other','123','123',false],['sql','x','x',false]]) assert.equal(exports.aiEditorMode(...args),'')
+  const child={id:'2',type:'sql',tableName:'SQL'}
+  const root={id:'1',type:'db',tableName:'Root',children:[child,{id:'3',type:'sql',isShadow:true}]}
+  child.children=[root]
+  assert.deepEqual(Array.from(exports.sqlEditorNodes([root]),node=>node.id),['2'])
+})

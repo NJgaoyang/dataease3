@@ -187,6 +187,7 @@ export interface AiReportPlan {
       comparison?: {
         type: 'year_mom' | 'month_mom' | 'day_mom' | 'month_yoy' | 'year_yoy'
         result: 'pre' | 'sub' | 'percent'
+        dateFieldId?: string | null
       }
       calculation?: { name: string; expression: string } | null
     }[]

@@ -289,4 +289,35 @@ class AiReportPlanTest {
             assertTrue((Integer)rect.get("left")+(Integer)rect.get("width")<=1920);
         }
     }
+    @Test void indicatorPeriodComparisonRequiresOneExplicitAuthorizedCalendarPeriod(){
+        String date="20";
+        var allowed=Map.of(SALES,FIELDS.get(SALES),date,new AiReportValidator.Field(date,"日期",1,"d",""));
+        var metric=new AiReportPlan.Metric(SALES,"sum",null,new AiReportPlan.Comparison("year_yoy","percent",date));
+        var eq=new AiReportPlan.Filter(date,"eq","2026-02");
+        var chart=new AiReportPlan.Chart("indicator","月同比",List.of(),List.of(metric),"month",null,List.of(eq));
+        var plan=new AiReportPlan("指标同比",List.of(chart));
+        assertEquals(plan,AiReportValidator.validate(plan,allowed));
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(date,1,false,DATASET)),seq::incrementAndGet);
+        var view=request.getCanvasViewInfo().values().iterator().next();
+        assertTrue(view.getXAxis().isEmpty());
+        var axis=view.getYAxis().getFirst();
+        assertEquals(20L,axis.getCompareCalc().getField());
+        assertEquals("y_M",axis.getCompareCalc().getCustom().getTimeType());
+        assertEquals("year_yoy",axis.getCompareCalc().getType());
+        assertEquals("percent",axis.getFormatterCfg().getType());
+        assertEquals("none",axis.getSort());
+        for(var filters:List.of(List.<AiReportPlan.Filter>of(),List.of(new AiReportPlan.Filter(date,"ge","2026-02")),
+                List.of(new AiReportPlan.Filter(date,"eq","2026")),List.of(new AiReportPlan.Filter(date,"eq","2026-13")),
+                List.of(eq,new AiReportPlan.Filter(date,"lt","2026-03")))){
+            var bad=new AiReportPlan.Chart("indicator","错误",List.of(),List.of(metric),"month",null,filters);
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("错误",List.of(bad)),allowed));
+        }
+        var missing=new AiReportPlan.Chart("indicator","错误",List.of(),List.of(
+                new AiReportPlan.Metric(SALES,"sum",null,new AiReportPlan.Comparison("year_yoy","percent"))),"month",null,List.of(eq));
+        assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("错误",List.of(missing)),allowed));
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(date,1,true,DATASET)),seq::incrementAndGet));
+    }
 }

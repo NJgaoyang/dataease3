@@ -15,7 +15,9 @@ public record AiReportPlan(String name, List<Chart> charts, Integer columns, Lis
         public Linkage(int sourceChart,int targetChart,String fieldId){this(sourceChart,targetChart,fieldId,null);}
     }
     public record Calculation(String name,String expression) {}
-    public record Comparison(String type,String result) {}
+    public record Comparison(String type,String result,String dateFieldId) {
+        public Comparison(String type,String result){this(type,result,null);}
+    }
     public record Metric(String fieldId, String aggregation, Calculation calculation, Comparison comparison) {
         public Metric(String fieldId,String aggregation){this(fieldId,aggregation,null,null);}
         public Metric(String fieldId,String aggregation,Calculation calculation){this(fieldId,aggregation,calculation,null);}

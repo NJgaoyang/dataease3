@@ -71,6 +71,21 @@ public class AiReportPreviewService {
         JdbcQueryCancellation.requireNotCancelled();
         var result=charts.getData(view);
         JdbcQueryCancellation.requireNotCancelled();
+        if("indicator".equals(view.getType())&&expected.size()==1){
+            var comparison=expected.getFirst().getCompareCalc();
+            if(comparison!=null&&comparison.getField()!=null&&comparison.getType()!=null&&!"none".equals(comparison.getType())){
+                if(result==null||result.getData()==null||
+                        !(result.getData().get("fields") instanceof List<?> metadata)||metadata.size()!=2||
+                        !(metadata.getFirst() instanceof ChartViewFieldDTO date)||
+                        !Objects.equals(date.getId(),comparison.getField())||!Objects.equals(date.getDeType(),1)||
+                        !Objects.equals(date.getDatasetGroupId(),view.getTableId())||Boolean.TRUE.equals(date.getDesensitized()))
+                    throw AiErrors.error("scope_changed");
+                expected.addFirst(date);
+                var preview=project(view.getTitle(),view.getType(),expected,result);
+                if(preview.rows().size()>1)throw AiErrors.error("response_invalid");
+                return preview;
+            }
+        }
         return project(view.getTitle(),view.getType(),expected,result);
     }
 
