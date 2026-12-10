@@ -292,7 +292,7 @@ public class ResourceAuthorizationService {
         if (id == null || EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(id)) return false;
         if (id == EnterpriseMenuBootstrap.ROOT) return permission == AuthEnum.READ;
         if (Set.of(EnterpriseMenuBootstrap.ORG, EnterpriseMenuBootstrap.MEMBER,
-                EnterpriseMenuBootstrap.AUTH, EnterpriseMenuBootstrap.LINEAGE).contains(id)) return true;
+                EnterpriseMenuBootstrap.AUTH, EnterpriseMenuBootstrap.LINEAGE, EnterpriseMenuBootstrap.AI_REPORT).contains(id)) return true;
         Set<Long> roots = Set.of(AuthResourceEnum.PANEL.getMenuId(), AuthResourceEnum.SCREEN.getMenuId(),
                 AuthResourceEnum.DATASET.getMenuId(), AuthResourceEnum.DATASOURCE.getMenuId());
         Long current = id;

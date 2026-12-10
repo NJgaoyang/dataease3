@@ -47,13 +47,53 @@ public final class AiReportValidator {
             for (var metric : metrics) {
                 if (metric == null || metric.fieldId() == null || metric.aggregation() == null) throw invalid();
                 Field f = fields.get(metric.fieldId());
-                if (f == null || f.deType() == null || !Set.of("sum","avg","min","max","count").contains(metric.aggregation()))
+                if (dims.contains(metric.fieldId()) || f == null || f.deType() == null || !Set.of("sum","avg","min","max","count").contains(metric.aggregation()))
                     throw invalid();
                 if (!"count".equals(metric.aggregation()) && !Set.of(2,3).contains(f.deType())) throw invalid();
             }
-            charts.add(new AiReportPlan.Chart(chart.type(), chart.title().strip(), List.copyOf(dims), List.copyOf(metrics)));
+            String grain=chart.dateGranularity();
+            if (grain!=null && (!Set.of("year","month","day").contains(grain) || dims.size()!=1
+                    || !"line".equals(chart.type()) && !"bar".equals(chart.type()) && !"pie".equals(chart.type())
+                    || !Objects.equals(fields.get(dims.getFirst()).deType(),1))) throw invalid();
+            String sort=chart.sort();
+            if (sort!=null && (!Set.of("dimension-asc","dimension-desc","metric-asc","metric-desc").contains(sort)
+                    || dims.size()!=1 || metrics.size()!=1)) throw invalid();
+            List<AiReportPlan.Filter> filters=chart.filters();
+            if (filters!=null) {
+                if (filters.size()>6) throw invalid();
+                for(var filter:filters) validateFilter(filter,fields);
+                filters=List.copyOf(filters);
+            }
+            charts.add(new AiReportPlan.Chart(chart.type(), chart.title().strip(), List.copyOf(dims), List.copyOf(metrics),grain,sort,filters));
         }
         return new AiReportPlan(plan.name().strip(), List.copyOf(charts));
+    }
+    private static void validateFilter(AiReportPlan.Filter filter,Map<String,Field> fields) {
+        if(filter==null || filter.fieldId()==null || filter.operator()==null || filter.value()==null
+                || !Set.of("eq","not_eq","lt","le","gt","ge").contains(filter.operator())) throw invalid();
+        var field=fields.get(filter.fieldId());
+        String value=filter.value();
+        if(field==null || field.deType()==null || value.isBlank() || value.length()>100) throw invalid();
+        switch(field.deType()) {
+            case 0,5 -> {
+                if(!Set.of("eq","not_eq").contains(filter.operator()) ||
+                        !value.matches("[\\p{L}\\p{N} _.,+()/\\-]+")) throw invalid();
+            }
+            case 2,3 -> {
+                if(!value.matches("-?[0-9]{1,18}(\\.[0-9]{1,8})?")) throw invalid();
+            }
+            case 1 -> {
+                // Use exact, validated calendar values in the existing date-filter compiler.
+                try {
+                    if(value.matches("[0-9]{4}")) java.time.Year.parse(value);
+                    else if(value.matches("[0-9]{4}-[0-9]{2}")) java.time.YearMonth.parse(value);
+                    else if(value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) java.time.LocalDate.parse(value);
+                    else throw invalid();
+                    if(Integer.parseInt(value.substring(0,4))<1900 || Integer.parseInt(value.substring(0,4))>2100) throw invalid();
+                } catch(java.time.DateTimeException malformed) { throw invalid(); }
+            }
+            default -> throw invalid();
+        }
     }
     private static boolean label(String s, int max) {
         return s != null && !s.isBlank() && s.length() <= max

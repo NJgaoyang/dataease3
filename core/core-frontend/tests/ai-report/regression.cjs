@@ -59,3 +59,29 @@ test('rejects empty, oversized and unregistered chart plans', () => {
   assert.throws(() => appearance({ charts: Array(13).fill({type:'bar'}) }), /invalid plan/)
   assert.throws(() => appearance({ charts: [{type:'bad'}] }), /chart unavailable/)
 })
+
+const append = () => {
+  const exports = {}
+  const source = fs.readFileSync(path.resolve(__dirname, '../../src/views/ai-report/appendReport.ts'), 'utf8')
+  vm.runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText, { exports })
+  return exports.appendReportPatch
+}
+test('append retains existing content and lays out the new chart below it', () => {
+  const existing = [{ id: '100', y: 4, sizeY: 6, component: 'UserView' }]
+  const views = { '100': { id: '100', name: 'original' } }
+  const patch = { componentData: JSON.stringify([{id:'101',component:'UserView',y:1,sizeY:4,style:{top:0}}]), canvasViewInfo: {'101':{id:'101'}} }
+  const result = append()(existing, views, patch)
+  assert.equal(result.components[0], existing[0])
+  assert.equal(result.components[1].y, 10)
+  assert.equal(result.views['100'], views['100'])
+  assert.equal(existing.length,1)
+  assert.equal(Object.keys(views).length,1)
+})
+test('append rejects duplicate or mismatched chart identities before changing the canvas', () => {
+  const views = {'100':{id:'100'}}
+  const patch = id => ({componentData:JSON.stringify([{id,component:'UserView',y:1,sizeY:4}]),canvasViewInfo:{[id]:{id:'100'}}})
+  assert.throws(() => append()([],views,patch('100')),/invalid chart/)
+  assert.throws(() => append()([],views,patch('101')),/invalid chart/)
+})

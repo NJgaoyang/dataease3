@@ -18,7 +18,7 @@ public final class AiConversationDtos {
         public CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset, Boolean preserveType) { this(fieldId, dataset, preserveType, null); }
         public CalcFieldDraft(Long fieldId, DatasetGroupInfoDTO dataset) { this(fieldId, dataset, null); }
     }
-    public record Open(@NotBlank @Pattern(regexp = "sql|dataset-sql|dataset-calc-field|report-create") String scene,
+    public record Open(@NotBlank @Pattern(regexp = "sql|dataset-sql|dataset-calc-field|report-create|report-analysis") String scene,
                        @Pattern(regexp = "[0-9]{1,20}|") String resourceId,
                        @NotBlank @Size(max = 100) String editorId,
                        @Size(max = 30000) String sql, @Size(max = 100) String openKey,

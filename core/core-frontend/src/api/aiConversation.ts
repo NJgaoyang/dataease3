@@ -71,7 +71,7 @@ export const getAiAvailability = (signal?: AbortSignal) =>
 export const getConversationResources = () =>
   data<AiConversationResource[]>(request.get({ url: '/ai/conversations/resources' }))
 export const openConversation = (value: {
-  scene: 'sql' | 'dataset-sql' | 'dataset-calc-field' | 'report-create'
+  scene: 'sql' | 'dataset-sql' | 'dataset-calc-field' | 'report-create' | 'report-analysis'
   calcField?: AiCalcFieldDraft
   resourceId: string
   editorId: string
@@ -167,14 +167,22 @@ export interface AiReportPlan {
     title: string
     dimensions: string[]
     metrics: { fieldId: string; aggregation: 'sum' | 'avg' | 'min' | 'max' | 'count' }[]
+    dateGranularity?: 'year' | 'month' | 'day'
+    sort?: 'dimension-asc' | 'dimension-desc' | 'metric-asc' | 'metric-desc'
+    filters?: { fieldId: string; operator: string; value: string }[]
   }[]
 }
+export const getAiReportAvailability = () =>
+  data<{ available: boolean }>(
+    request.get({ url: '/ai/report/availability', handleErrorLocally: true })
+  )
+
 export const getAiReportDatasets = () =>
   data<AiConversationResource[]>(
     request.get({ url: '/ai/report/datasets', handleErrorLocally: true })
   )
 
-export const createAiReportDraft = (value: {
+export interface AiReportDraftRequest {
   sessionId: string
   executionId: string
   contextVersion: string
@@ -182,8 +190,81 @@ export const createAiReportDraft = (value: {
   pid: string
   canvasStyleData: string
   appearances: { customAttr: unknown; customStyle: unknown; senior: unknown }[]
-}) =>
+}
+export const createAiReportDraft = (value: AiReportDraftRequest) =>
   data<string>(request.post({ url: '/ai/report/drafts', data: value, handleErrorLocally: true }))
+
+export interface AiReportPreview {
+  title: string
+  type: string
+  columns: { id: string; name: string; aggregation: string; metric: boolean }[]
+  rows: (string | null)[][]
+  limitReached: boolean
+}
+export const previewAiReport = (
+  proposal: AiReportDraftRequest,
+  chartIndex: number,
+  signal?: AbortSignal
+) =>
+  data<AiReportPreview>(
+    request.post({
+      url: '/ai/report/preview',
+      data: { proposal, chartIndex },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+export interface AiReportEditorPatch {
+  componentData: string
+  canvasViewInfo: Record<string, any>
+}
+export const prepareAiReportEditorPatch = (proposal: AiReportDraftRequest, targetId: string) =>
+  data<AiReportEditorPatch>(
+    request.post({
+      url: '/ai/report/editor-patch',
+      data: { proposal, targetId },
+      handleErrorLocally: true
+    })
+  )
+
+export const openAiReportAnalysis = (
+  proposal: AiReportDraftRequest,
+  chartIndex: number,
+  signal?: AbortSignal
+) =>
+  data<{ key: string; datasetId: string }>(
+    request.post({
+      url: '/ai/report/analysis',
+      data: { query: { proposal, chartIndex }, consent: true },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+export interface AiReportHistorySummary {
+  id: string
+  createdAt: number
+  expiresAt: number
+}
+export interface AiReportArchive {
+  datasetId: string
+  datasetName: string
+  revision: string
+  turns: { question: string; answer: string; metering?: AiAnswerMetering }[]
+}
+export const saveAiReportHistory = (sessionId: string) =>
+  data<string>(
+    request.post({ url: '/ai/report/history', data: { sessionId }, handleErrorLocally: true })
+  )
+export const listAiReportHistory = () =>
+  data<AiReportHistorySummary[]>(
+    request.get({ url: '/ai/report/history', handleErrorLocally: true })
+  )
+export const readAiReportHistory = (id: string) =>
+  data<AiReportArchive>(
+    request.get({ url: '/ai/report/history/' + encodeURIComponent(id), handleErrorLocally: true })
+  )
+export const deleteAiReportHistory = (id: string) =>
+  request.delete({ url: '/ai/report/history/' + encodeURIComponent(id), handleErrorLocally: true })
 
 export interface AiAssistanceResult {
   reportPlan?: AiReportPlan | null

@@ -19,7 +19,7 @@ import { isDesktop } from '@/utils/ModelUtil'
 // import { XpackComponent } from '@/components/plugin'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import AiComponent from '@/layout/components/AiComponent.vue'
-import { getAiAvailability } from '@/api/aiConversation'
+import { getAiReportAvailability } from '@/api/aiConversation'
 import { ElMessage } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
 const AiReportAssistant = defineAsyncComponent(
@@ -46,7 +46,7 @@ const openReportAi = async () => {
   const current = captureAuthScope()
   reportAiChecking.value = true
   try {
-    const availability = await getAiAvailability()
+    const availability = await getAiReportAvailability()
     if (!current()) return
     if (availability.available) reportAiVisible.value = true
     else ElMessage.warning('AI 服务未启用或当前账号没有使用权限，请联系管理员检查 AI 服务配置。')
@@ -80,6 +80,10 @@ const downloadClick = params => {
   useEmitt().emitter.emit('data-export-center', params)
 }
 const routers: any[] = formatRoute(permissionStore.getRoutersNotHidden as AppCustomRouteRecordRaw[])
+const reportMenuPath = (path: string) => path === '/ai-report' || path.startsWith('/ai-report/')
+const reportMenuAvailable = computed(() =>
+  permissionStore.getRoutersNotHidden.some(menu => reportMenuPath(menu.path))
+)
 // The organization center uses its own sidebar; expose one top-level entry.
 const organizationLanding = computed(() => {
   if (!userStore.oid && !userStore.proxyInfo?.proxyOid) return undefined
@@ -176,11 +180,20 @@ onMounted(() => {
         <el-menu-item v-if="menu.path === '/system' && organizationLanding" index="/system">
           {{ menu.meta?.title }}
         </el-menu-item>
-        <HeaderMenuItem v-else-if="menu.path !== '/system'" :menu="menu"></HeaderMenuItem>
+        <HeaderMenuItem
+          v-else-if="menu.path !== '/system' && !reportMenuPath(menu.path)"
+          :menu="menu"
+        ></HeaderMenuItem>
       </template>
     </el-menu>
     <div class="operate-setting" v-if="!desktop">
-      <el-button text class="ai-report-entry" :loading="reportAiChecking" @click="openReportAi">
+      <el-button
+        v-if="reportMenuAvailable"
+        text
+        class="ai-report-entry"
+        :loading="reportAiChecking"
+        @click="openReportAi"
+      >
         ✦ AI 报表助手
       </el-button>
       <AiReportAssistant v-if="reportAiVisible" v-model="reportAiVisible" />

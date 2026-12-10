@@ -86,4 +86,29 @@ class AiReportPlanTest {
         assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan(),DATASET,0L,fields,()->1L));
         assertThrows(IllegalStateException.class,()->AiReportDraftService.assemble(input(3),plan(),DATASET,0L,fields,()->1L));
     }
+    @Test void validatesFiltersDateGranularityAndSort() throws Exception {
+        var fields=new HashMap<>(FIELDS);
+        fields.put("20",new AiReportValidator.Field("20","日期",1,"d",""));
+        var chart=new AiReportPlan.Chart("line","月度销售",List.of("20"),List.of(new AiReportPlan.Metric(SALES,"sum")),
+                "month","metric-desc",List.of(new AiReportPlan.Filter(REGION,"eq","华东"),
+                new AiReportPlan.Filter("20","ge","2026-01-01")));
+        var plan=new AiReportPlan("销售",List.of(chart));
+        assertEquals(plan,AiReportValidator.validate(plan,fields));
+        var seq=new AtomicLong(1000);
+        var draft=AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET),field("20",1,false,DATASET)),seq::incrementAndGet);
+        var view=draft.getCanvasViewInfo().values().iterator().next();
+        assertEquals("y_M",view.getXAxis().getFirst().getDateStyle());
+        assertEquals("desc",view.getYAxis().getFirst().getSort());
+        assertNotNull(view.getYAxis().getFirst().getCompareCalc());
+        assertEquals(2,view.getCustomFilter().getItems().size());
+        for(var filter:List.of(new AiReportPlan.Filter(REGION,"eq","bad'quote"),
+                new AiReportPlan.Filter("20","eq","2026-02-30"),
+                new AiReportPlan.Filter("999","eq","1"))) {
+            var invalid=new AiReportPlan.Chart("line","月度销售",List.of("20"),chart.metrics(),"month",null,List.of(filter));
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("销售",List.of(invalid)),fields));
+        }
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,true,DATASET),field("20",1,false,DATASET)),seq::incrementAndGet));
+    }
 }

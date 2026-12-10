@@ -4,6 +4,11 @@ import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.scene.report.AiReportCreateScene;
 import io.dataease.ai.scene.report.AiReportDraftService;
+import io.dataease.ai.scene.report.AiReportPreviewService;
+import io.dataease.ai.scene.report.AiReportHistoryService;
+import io.dataease.ai.scene.report.AiReportAnalysisRegistry;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.enterprise.security.EnterpriseEndpointAccess;
 import jakarta.validation.Valid;
 import io.dataease.ai.security.identity.AiAccess;
@@ -19,9 +24,25 @@ public class AiReportServer {
     private final AiRuntimeManage runtime;
     private final AiReportCreateScene scene;
     private final AiReportDraftService drafts;
-    public AiReportServer(AiAccess access,AiRuntimeManage runtime,AiReportCreateScene scene,AiReportDraftService drafts) {
-        this.access=access;this.runtime=runtime;this.scene=scene;this.drafts=drafts;
+    private final AiReportPreviewService previews;
+    private final AiReportHistoryService history;
+    private final AiReportAnalysisRegistry analysis;
+    public AiReportServer(AiAccess access,AiRuntimeManage runtime,AiReportCreateScene scene,AiReportDraftService drafts,AiReportPreviewService previews,AiReportHistoryService history,AiReportAnalysisRegistry analysis) {
+        this.access=access;this.runtime=runtime;this.scene=scene;this.drafts=drafts;this.previews=previews;this.history=history;this.analysis=analysis;
     }
+    @GetMapping("/availability")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public java.util.Map<String,Boolean> availability() {
+        try {
+            var owner=access.capture();
+            runtime.usageRevision(owner);
+            scene.requireUsage();
+            return java.util.Map.of("available",true);
+        } catch (io.dataease.exception.DEException denied) {
+            return java.util.Map.of("available",false);
+        }
+    }
+
     @GetMapping("/datasets")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public List<AiConversationScene.Resource> datasets() {
@@ -35,5 +56,53 @@ public class AiReportServer {
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public String createDraft(@Valid @RequestBody AiReportDraftService.Create input) throws Exception {
         return drafts.create(input);
+    }
+
+    @PostMapping("/preview")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiReportPreviewService.Preview preview(@Valid @RequestBody AiReportPreviewService.Request request) throws Exception {
+        return previews.preview(request);
+    }
+
+    public record EditorRequest(@Valid @jakarta.validation.constraints.NotNull AiReportDraftService.Create proposal,
+                                @jakarta.validation.constraints.NotBlank String targetId) {}
+
+    @PostMapping("/editor-patch")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiReportDraftService.EditorPatch editorPatch(@Valid @RequestBody EditorRequest request) {
+        return drafts.prepareEditorPatch(request.proposal(),request.targetId());
+    }
+
+    public record ArchiveRequest(@jakarta.validation.constraints.NotBlank
+                                 @jakarta.validation.constraints.Size(max=100) String sessionId) {}
+    @PostMapping("/history")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public String saveHistory(@Valid @RequestBody ArchiveRequest request){return history.save(request.sessionId());}
+    @GetMapping("/history")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public List<AiReportHistoryService.Summary> history(){return history.list();}
+    @GetMapping("/history/{id}")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiConversationManage.ReportArchive readHistory(@PathVariable String id){return history.read(id);}
+    @DeleteMapping("/history/{id}")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public void deleteHistory(@PathVariable String id){history.delete(id);}
+
+    public record AnalysisRequest(@Valid @jakarta.validation.constraints.NotNull AiReportPreviewService.Request query,
+                                  boolean consent) {}
+    public record AnalysisReference(String key,String datasetId) {}
+    @PostMapping("/analysis")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AnalysisReference analysis(@Valid @RequestBody AnalysisRequest request) throws Exception {
+        if(!request.consent())throw AiErrors.error("invalid");
+        var owner=access.capture();
+        var proposal=drafts.verify(request.query().proposal());
+        int index=request.query().chartIndex();
+        if(index<0||index>=proposal.reportPlan().charts().size()||proposal.reportPlan().charts().get(index).metrics().isEmpty())
+            throw AiErrors.error("invalid");
+        // Execute fresh, bounded native query in this HTTP request. Never trust rows supplied by a client.
+        var evidence=previews.preview(request.query());
+        drafts.verify(request.query().proposal());
+        return new AnalysisReference(analysis.register(owner,proposal.resourceId(),proposal.resourceVersion(),evidence),proposal.resourceId());
     }
 }

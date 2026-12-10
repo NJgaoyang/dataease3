@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { getAiReportAvailability, type AiReportEditorPatch } from '@/api/aiConversation'
+import { appendReportPatch } from '@/views/ai-report/appendReport'
 import { CopyDocument, Delete, EditPen } from '@element-plus/icons-vue'
 import dvBatch from '@/assets/svg/dv-batch.svg'
 import dvDashboard from '@/assets/svg/dv-dashboard.svg'
@@ -86,6 +89,57 @@ const {
 } = storeToRefs(dvMainStore)
 const dvModel = 'dashboard'
 const MultiplexingCanvasShow = ref(false)
+const AiReportAssistant = defineAsyncComponent(
+  () => import('@/views/ai-report/AiReportAssistant.vue')
+)
+const aiReportVisible = ref(false)
+const aiReportTarget = ref('')
+let aiReportScope: ReturnType<typeof captureCanvasSave>
+const openAiReport = async () => {
+  const scope = captureCanvasSave(dvMainStore, () => dvInfo.value)
+  const identity = captureAuthScope()
+  if (!scope || !dvInfo.value.id) {
+    ElMessage.warning('请先保存仪表板，再使用 AI 追加图表。')
+    return
+  }
+  try {
+    if (!(await getAiReportAvailability()).available) {
+      ElMessage.warning('AI 服务未启用或不可用。')
+      return
+    }
+    if (!identity() || !scope.isCurrent() || editMode.value !== 'edit') return
+    aiReportScope = scope
+    aiReportTarget.value = String(dvInfo.value.id)
+    aiReportVisible.value = true
+  } catch {
+    ElMessage.warning('暂时无法访问 AI 服务。')
+  }
+}
+const appendAiReport = (patch: AiReportEditorPatch) => {
+  if (
+    !aiReportScope?.isCurrent() ||
+    editMode.value !== 'edit' ||
+    String(dvInfo.value.id) !== aiReportTarget.value ||
+    linkageSettingStatus.value ||
+    batchOptStatus.value
+  ) {
+    ElMessage.warning('仪表板已切换或处于其他编辑模式，未应用 AI 图表。')
+    return
+  }
+  try {
+    const next = appendReportPatch(componentData.value, canvasViewInfo.value, patch)
+    dvMainStore.setComponentData(next.components)
+    dvMainStore.setCanvasViewInfo(next.views)
+    dvMainStore.setCurComponent({ component: null, index: null })
+    snapshotStore.recordSnapshotCache('renderChart')
+    eventBus.emit('matrix-canvasInit', false)
+    aiReportVisible.value = false
+    ElMessage.success('AI 图表已追加，保存后生效。')
+  } catch {
+    ElMessage.error('AI 图表应用失败，未覆盖已有图表。')
+  }
+}
+
 import MultiplexingCanvas from '@/views/common/MultiplexingCanvas.vue'
 
 import OuterParamsSet from '@/components/visualization/OuterParamsSet.vue'
@@ -673,6 +727,16 @@ const userGroupShow = ref(false)
       </template>
 
       <div class="right-area" v-if="!batchOptStatus && !linkageSettingStatus">
+        <el-button v-if="editMode === 'edit' && !desktop && !isIframe" text @click="openAiReport"
+          >✦ AI 助手</el-button
+        >
+        <AiReportAssistant
+          v-if="aiReportVisible"
+          v-model="aiReportVisible"
+          :target-id="aiReportTarget"
+          @append="appendAiReport"
+        />
+
         <template v-if="editMode !== 'preview'">
           <el-tooltip
             effect="dark"

@@ -18,8 +18,11 @@ import io.dataease.enterprise.security.VisualizationResourceGuard;
 import io.dataease.enterprise.service.ResourceAuthorizationService;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.extensions.view.dto.ChartFieldCompareDTO;
+import io.dataease.extensions.view.dto.FormatterCfgDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.extensions.view.filter.FilterTreeObj;
+import io.dataease.extensions.view.filter.FilterTreeItem;
 import io.dataease.resource.RootFolderCreatePermissionManage;
 import io.dataease.utils.IDUtils;
 import jakarta.validation.Valid;
@@ -72,23 +75,51 @@ public class AiReportDraftService {
 
     @Transactional(rollbackFor=Exception.class)
     public String create(Create input) throws Exception {
+        authorization.lockBusinessMutation();
+        return visualization.saveCanvas(prepare(input, true));
+    }
+
+    public record EditorPatch(String componentData,Map<Long,ChartViewDTO> canvasViewInfo) {}
+
+    /** Append into the browser's current draft only; ordinary editor save/CAS stays authoritative. */
+    public EditorPatch prepareEditorPatch(Create input, String targetId) {
+        Long target=parseId(targetId,false);
+        var canvas=guard.canvas(target,AuthEnum.MANAGE);
+        if (!"dashboard".equals(canvas.getType())
+                || !Objects.equals(canvas.getOrgId(),EnterpriseIdentityContext.requireVerifiedActor().organizationId()))
+            throw AiErrors.error("forbidden");
+        var prepared=prepare(input,false);
+        for(var view:prepared.getCanvasViewInfo().values()) {
+            authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,view.getTableId(),canvas.getOrgId());
+            view.setSceneId(target);
+        }
+        guard.canvas(target,AuthEnum.MANAGE);
+        return new EditorPatch(prepared.getComponentData(),prepared.getCanvasViewInfo());
+    }
+
+    /** No write: used by authenticated preview and by the native editor. */
+    public io.dataease.api.ai.conversation.AiConversationDtos.Result verify(Create input) {
         var owner=access.capture();
         runtime.verifyUsage(owner);
-        // Serialize with authorization and dataset mutations using the same business lock as manual saves.
-        authorization.lockBusinessMutation();
         var result=conversations.checkApplication(input.sessionId(),input.executionId(),
                 new Application(input.contextVersion(),input.draftVersion()));
         if (!"REPORT_SUGGESTION".equals(result.type()) || result.reportPlan()==null) throw AiErrors.error("invalid");
+        return result;
+    }
+
+    public DataVisualizationBaseRequest prepare(Create input, boolean checkDestination) {
+        var result=verify(input);
         Long dataset=parseId(result.resourceId(),false);
         Long pid=parseId(input.pid(),true);
         guard.dataset(dataset,AuthEnum.READ);
         guard.dataset(dataset,AuthEnum.USER);
         authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,dataset,
                 EnterpriseIdentityContext.requireVerifiedActor().organizationId());
-        destinations.check(pid,BusiResourceEnum.PANEL);
+        if (checkDestination) destinations.check(pid,BusiResourceEnum.PANEL);
         var request=assemble(input,result.reportPlan(),dataset,pid,fields.listFieldsWithPermissions(dataset),IDUtils::snowID);
-        // Use the standard save implementation (unpublished snapshot, catalog and chart reference guards).
-        return visualization.saveCanvas(request);
+        conversations.checkApplication(input.sessionId(),input.executionId(),
+                new Application(input.contextVersion(),input.draftVersion()));
+        return request;
     }
 
     static Long parseId(String value,boolean root) {
@@ -148,6 +179,15 @@ public class AiReportDraftService {
                 view.setStylePriority("view");
                 view.setXAxis(spec.dimensions().stream().map(field->axis(canonical.get(field),"none","d")).toList());
                 view.setYAxis(spec.metrics().stream().map(metric->axis(canonical.get(metric.fieldId()),metric.aggregation(),"q")).toList());
+                if(spec.dateGranularity()!=null) view.getXAxis().getFirst().setDateStyle(switch(spec.dateGranularity()){
+                    case "year" -> "y"; case "month" -> "y_M"; default -> "y_M_d";
+                });
+                if(spec.sort()!=null) {
+                    boolean metric=spec.sort().startsWith("metric-");
+                    view.getXAxis().forEach(f->f.setSort("none"));
+                    view.getYAxis().forEach(f->f.setSort("none"));
+                    (metric?view.getYAxis():view.getXAxis()).getFirst().setSort(spec.sort().endsWith("-desc")?"desc":"asc");
+                }
                 view.setXAxisExt(List.of());
                 view.setYAxisExt(List.of());
                 view.setExtStack(List.of());
@@ -160,7 +200,20 @@ public class AiReportDraftService {
                 view.setSortPriority(List.of());
                 view.setFlowMapStartName(List.of());
                 view.setFlowMapEndName(List.of());
-                view.setCustomFilter(new FilterTreeObj());
+                var filterTree=new FilterTreeObj();
+                filterTree.setLogic("and");
+                if(spec.filters()!=null) filterTree.setItems(spec.filters().stream().map(filter->{
+                    var item=new FilterTreeItem();
+                    item.setType("item");
+                    item.setFieldId(Long.valueOf(filter.fieldId()));
+                    item.setField(canonical.get(filter.fieldId()));
+                    item.setFilterType("logic");
+                    item.setTerm(filter.operator());
+                    item.setValue(filter.value());
+                    if(Objects.equals(canonical.get(filter.fieldId()).getDeType(),1)) item.setFilterTypeTime("dateValue");
+                    return item;
+                }).toList());
+                view.setCustomFilter(filterTree);
                 view.setCustomAttr(style.customAttr());
                 view.setCustomStyle(style.customStyle());
                 view.setSenior(style.senior());
@@ -217,6 +270,13 @@ public class AiReportDraftService {
         result.setSummary(summary);
         result.setGroupType(group);
         result.setSort("asc");
+        result.setDateStyle("y_M_d");
+        result.setDatePattern("date_sub");
+        result.setFilter(new ArrayList<>());
+        if ("q".equals(group)) {
+            result.setCompareCalc(new ChartFieldCompareDTO());
+            result.setFormatterCfg(new FormatterCfgDTO().setDecimalCount(2).setThousandSeparator(true));
+        }
         return result;
     }
     private static Map<String,Object> background() {

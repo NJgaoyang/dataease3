@@ -1,7 +1,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus-secondary'
 import {
   createAiReportDraft,
+  openAiReportAnalysis,
+  saveAiReportHistory,
+  listAiReportHistory,
+  readAiReportHistory,
+  deleteAiReportHistory,
+  type AiReportHistorySummary,
+  type AiReportArchive,
+  previewAiReport,
+  prepareAiReportEditorPatch,
+  type AiReportPreview,
+  type AiReportDraftRequest,
+  type AiReportEditorPatch,
+  type AiAnswerMetering,
   closeConversation,
   getAiReportDatasets,
   openConversation,
@@ -16,9 +30,13 @@ import { captureAuthScope } from '@/utils/authSessionScope'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { queryTreeApi } from '@/api/visualization/dataVisualization'
 import { reportAppearance } from './reportDraft'
+import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 
-const props = defineProps<{ modelValue: boolean }>()
-const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
+const props = defineProps<{ modelValue: boolean; targetId?: string }>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: boolean): void
+  (e: 'append', patch: AiReportEditorPatch): void
+}>()
 const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
@@ -30,9 +48,24 @@ const destination = ref('0')
 const input = ref('')
 const busy = ref(false)
 const saving = ref(false)
+const previewing = ref(false)
+const previews = ref<Record<number, AiReportPreview>>({})
+const askMode = ref(false)
+const analyzing = ref(false)
+const analysisText = ref('')
+const analysisIndex = ref(-1)
+const historyVisible = ref(false)
+const historyLoading = ref(false)
+const historyRecords = ref<AiReportHistorySummary[]>([])
+const archive = ref<AiReportArchive>()
+let analysisReader: AbortController | undefined
+let analysisSession: AiConversationSession | undefined
+let previewReader: AbortController | undefined
 const error = ref('')
 const recovering = ref(false)
-const messages = ref<{ role: 'user' | 'assistant'; text: string }[]>([])
+const messages = ref<{ role: 'user' | 'assistant'; text: string; metering?: AiAnswerMetering }[]>(
+  []
+)
 const suggestion = ref<AiAssistanceResult>()
 const saved = ref('')
 let session: AiConversationSession | undefined
@@ -50,6 +83,21 @@ const reset = () => {
   generation++
   reader?.abort()
   reader = undefined
+  previewReader?.abort()
+  previewReader = undefined
+  previews.value = {}
+  previewing.value = false
+  analysisReader?.abort()
+  analysisReader = undefined
+  if (analysisSession) void closeConversation(analysisSession.sessionId).catch(() => undefined)
+  analysisSession = undefined
+  analyzing.value = false
+  analysisText.value = ''
+  analysisIndex.value = -1
+  historyVisible.value = false
+  historyRecords.value = []
+  archive.value = undefined
+  historyLoading.value = false
   const previous = session
   session = undefined
   execution = ''
@@ -111,12 +159,24 @@ watch(
 onBeforeUnmount(reset)
 
 const send = async () => {
-  if (busy.value || saving.value || !dataset.value || !input.value.trim()) return
+  if (
+    busy.value ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value ||
+    historyLoading.value ||
+    !dataset.value ||
+    !input.value.trim()
+  )
+    return
   const epoch = generation
   const question = input.value.trim()
   if (question.length > 4000) return
   error.value = ''
   suggestion.value = undefined
+  previews.value = {}
+  analysisText.value = ''
+  analysisIndex.value = -1
   saved.value = ''
   busy.value = true
   input.value = ''
@@ -143,7 +203,9 @@ const send = async () => {
     const run = await startConversationExecution(
       owned.sessionId,
       owned.contextVersion,
-      question,
+      askMode.value
+        ? '请为以下问数需求生成最少的查询图表方案，不要编造数值：' + question
+        : question,
       editorId()
     )
     if (!current(epoch) || signal.aborted) {
@@ -178,6 +240,7 @@ const send = async () => {
         }
         cursor = Math.max(cursor, page.cursor)
         if (page.status === 'COMPLETED') {
+          if (page.metering) answer.metering = page.metering
           if (page.result?.text) answer.text = page.result.text
           if (page.result?.type === 'REPORT_SUGGESTION' && page.result.reportPlan)
             suggestion.value = page.result
@@ -186,6 +249,10 @@ const send = async () => {
       }
     })
     if (!completed && current(epoch)) error.value = '连接中断，生成状态未确认，请新建对话。'
+    if (completed && current(epoch) && askMode.value && suggestion.value?.reportPlan) {
+      busy.value = false
+      await previewChart(0)
+    }
   } catch {
     if (current(epoch) && !signal.aborted)
       error.value = 'AI 生成失败或资源权限已变化，请新建对话后重试。'
@@ -218,6 +285,245 @@ const stop = async () => {
     }
   }
 }
+const draftRequest = (): AiReportDraftRequest => {
+  if (
+    !session ||
+    !execution ||
+    !suggestion.value?.reportPlan ||
+    suggestion.value.resourceId !== dataset.value
+  )
+    throw new Error('scope changed')
+  return {
+    sessionId: session.sessionId,
+    executionId: execution,
+    contextVersion: session.contextVersion,
+    draftVersion: session.draftVersion,
+    pid: destination.value,
+    ...reportAppearance(suggestion.value.reportPlan)
+  }
+}
+const previewChart = async (index: number) => {
+  if (busy.value || saving.value || previewing.value || analyzing.value) return
+  const epoch = generation
+  previewReader = new AbortController()
+  const signal = previewReader.signal
+  previewing.value = true
+  error.value = ''
+  // Never display a previous result after a failed or stale refresh.
+  previews.value = {}
+  analysisText.value = ''
+  analysisIndex.value = -1
+  try {
+    const result = await previewAiReport(draftRequest(), index, signal)
+    if (current(epoch) && !signal.aborted) previews.value = { [index]: result }
+  } catch {
+    if (current(epoch) && !signal.aborted)
+      error.value = '查询失败或权限已变化，请重新生成方案后重试。'
+  } finally {
+    if (current(epoch)) previewing.value = false
+  }
+}
+const analyze = async (index: number) => {
+  if (busy.value || saving.value || previewing.value || analyzing.value) return
+  const epoch = generation
+  const consentExecution = execution
+  const consentPlan = suggestion.value
+  try {
+    await ElMessageBox.confirm(
+      '系统将重新查询当前授权数据，并把最多20行汇总结果（包含分组名称）发送给已配置的大模型。不会发送明细表、SQL或数据库凭据；模型服务及现有AI审计可能保留输入输出。是否继续？',
+      '确认 AI 数据解读',
+      { type: 'warning', confirmButtonText: '确认发送', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  if (
+    !current(epoch) ||
+    execution !== consentExecution ||
+    suggestion.value !== consentPlan ||
+    busy.value ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value
+  )
+    return
+  analyzing.value = true
+  analysisText.value = ''
+  analysisIndex.value = index
+  error.value = ''
+  analysisReader = new AbortController()
+  const signal = analysisReader.signal
+  let owned: AiConversationSession | undefined
+  try {
+    const reference = await openAiReportAnalysis(draftRequest(), index, signal)
+    if (!current(epoch) || signal.aborted) return
+    if (reference.datasetId !== dataset.value) throw new Error('scope changed')
+    owned = await openConversation({
+      scene: 'report-analysis',
+      resourceId: reference.datasetId,
+      editorId: editorId(),
+      sql: reference.key,
+      openKey: editorId()
+    })
+    if (!current(epoch) || signal.aborted) return
+    analysisSession = owned
+    const run = await startConversationExecution(
+      owned.sessionId,
+      owned.contextVersion,
+      '请解读已提供的真实汇总结果，指出主要发现和数据范围，不要编造原因或未提供的数值。',
+      editorId()
+    )
+    if (!current(epoch) || signal.aborted) {
+      void stopConversationExecution(owned.sessionId, run.executionId).catch(() => undefined)
+      return
+    }
+    const active = owned
+    let cursor = 0
+    const completed = await followConversation({
+      session: active,
+      executionId: run.executionId,
+      cursor: () => cursor,
+      signal,
+      modelDeadline: run.deadline,
+      readFirst: false,
+      recovering: () => undefined,
+      terminalReadError: failure => [401, 403, 409].includes((failure as any)?.response?.status),
+      update: page => {
+        if (!current(epoch) || signal.aborted) return
+        if (
+          page.sessionId !== active.sessionId ||
+          page.executionId !== run.executionId ||
+          page.contextVersion !== active.contextVersion
+        )
+          throw new Error('scope changed')
+        for (const event of page.events) {
+          if (event.sequence <= cursor) continue
+          if (event.type === 'TEXT') analysisText.value += event.text ?? ''
+          cursor = event.sequence
+        }
+        cursor = Math.max(cursor, page.cursor)
+        if (page.status === 'COMPLETED' && page.result?.text) analysisText.value = page.result.text
+        if (page.status === 'FAILED' || page.status === 'CANCELLED') {
+          analysisText.value = ''
+          error.value = '数据解读未完成。'
+        }
+      }
+    })
+    if (!completed && current(epoch)) {
+      analysisText.value = ''
+      error.value = '数据解读连接中断，请重新发起。'
+    }
+  } catch {
+    if (current(epoch) && !signal.aborted) {
+      analysisText.value = ''
+      error.value = '数据解读失败或授权已变化。'
+    }
+  } finally {
+    if (owned) void closeConversation(owned.sessionId).catch(() => undefined)
+    if (analysisSession === owned) analysisSession = undefined
+    if (current(epoch)) analyzing.value = false
+  }
+}
+const stopAnalysis = () => {
+  analysisReader?.abort()
+  if (analysisSession) void closeConversation(analysisSession.sessionId).catch(() => undefined)
+  analysisText.value = ''
+  // Keep the busy guard until the in-flight operation has unwound.
+}
+const reloadHistory = async () => {
+  if (historyLoading.value) return
+  const epoch = generation
+  historyLoading.value = true
+  archive.value = undefined
+  try {
+    const records = await listAiReportHistory()
+    if (current(epoch)) {
+      historyRecords.value = records
+      historyVisible.value = true
+    }
+  } catch {
+    if (current(epoch)) error.value = '无法读取历史记录。'
+  } finally {
+    if (current(epoch)) historyLoading.value = false
+  }
+}
+const archiveConversation = async () => {
+  if (
+    !session ||
+    busy.value ||
+    saving.value ||
+    analyzing.value ||
+    previewing.value ||
+    historyLoading.value
+  )
+    return
+  const epoch = generation
+  const owned = session
+  try {
+    await ElMessageBox.confirm(
+      '保存本次已完成的报表规划对话，保留30天。不会保存查询预览的数据行或解读会话。',
+      '保存对话',
+      { type: 'info' }
+    )
+  } catch {
+    return
+  }
+  if (!current(epoch) || session !== owned) return
+  historyLoading.value = true
+  try {
+    await saveAiReportHistory(owned.sessionId)
+  } catch {
+    if (current(epoch)) error.value = '保存历史失败或权限已变化。'
+    return
+  } finally {
+    if (current(epoch)) historyLoading.value = false
+  }
+  if (current(epoch)) await reloadHistory()
+}
+const openArchive = async (id: string) => {
+  if (historyLoading.value) return
+  const epoch = generation
+  historyLoading.value = true
+  archive.value = undefined
+  try {
+    const result = await readAiReportHistory(id)
+    if (current(epoch)) archive.value = result
+  } catch {
+    if (current(epoch)) error.value = '历史记录已过期或资源权限/版本已变化，不能读取旧内容。'
+  } finally {
+    if (current(epoch)) historyLoading.value = false
+  }
+}
+const removeArchive = async (id: string) => {
+  if (historyLoading.value) return
+  const epoch = generation
+  try {
+    await ElMessageBox.confirm('删除这条历史记录？', '删除历史记录', { type: 'warning' })
+  } catch {
+    return
+  }
+  if (!current(epoch)) return
+  historyLoading.value = true
+  try {
+    await deleteAiReportHistory(id)
+    if (current(epoch)) {
+      historyRecords.value = historyRecords.value.filter(item => item.id !== id)
+      archive.value = undefined
+    }
+  } catch {
+    if (current(epoch)) error.value = '删除历史失败。'
+  } finally {
+    if (current(epoch)) historyLoading.value = false
+  }
+}
+const reask = () => {
+  const record = archive.value
+  if (!record || !datasets.value.some(item => item.id === record.datasetId)) return
+  const question = record.turns.at(-1)?.question ?? ''
+  dataset.value = record.datasetId
+  reset()
+  input.value = question
+}
 const apply = async () => {
   if (
     !session ||
@@ -225,6 +531,9 @@ const apply = async () => {
     !suggestion.value?.reportPlan ||
     busy.value ||
     saving.value ||
+    previewing.value ||
+    analyzing.value ||
+    historyLoading.value ||
     saved.value
   )
     return
@@ -236,14 +545,13 @@ const apply = async () => {
   try {
     const result = suggestion.value
     if (!result?.reportPlan || result.resourceId !== dataset.value) throw new Error('scope changed')
-    const created = await createAiReportDraft({
-      sessionId: owned.sessionId,
-      executionId: id,
-      contextVersion: owned.contextVersion,
-      draftVersion: owned.draftVersion,
-      pid: destination.value,
-      ...reportAppearance(result.reportPlan)
-    })
+    const request = draftRequest()
+    if (props.targetId) {
+      const patch = await prepareAiReportEditorPatch(request, props.targetId)
+      if (current(epoch)) emit('append', patch)
+      return
+    }
+    const created = await createAiReportDraft(request)
     if (!current(epoch)) return
     const savedId = String(created)
     if (!/^[1-9][0-9]{0,18}$/.test(savedId)) throw new Error('invalid resource')
@@ -279,15 +587,74 @@ const apply = async () => {
           v-model="dataset"
           filterable
           placeholder="请选择授权数据集"
-          :disabled="busy || saving"
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
         >
           <el-option v-for="item in datasets" :key="item.id" :label="item.name" :value="item.id" />
         </el-select>
-        <el-button :disabled="busy || saving" @click="reset">新建对话</el-button>
+        <el-button
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
+          @click="reset"
+          >新建对话</el-button
+        >
+      </div>
+      <div class="report-controls">
+        <el-switch
+          v-model="askMode"
+          active-text="智能问数"
+          inactive-text="制作报表"
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
+        />
       </div>
       <p class="muted">
-        根据已授权数据集制作报表，不直接运行 SQL。生成后可在仪表板编辑器中预览真实数据、调整并发布。
+        先由 AI
+        生成查询方案，再以当前账号查询真实数据。查询结果仅在本页面显示，不自动发送给模型。每次预览最多50行。
       </p>
+      <div class="report-controls">
+        <el-button
+          size="small"
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
+          @click="reloadHistory"
+          >历史记录</el-button
+        >
+        <el-button
+          size="small"
+          :disabled="
+            !messages.length || busy || saving || previewing || analyzing || historyLoading
+          "
+          @click="archiveConversation"
+          >保存对话</el-button
+        >
+        <el-button
+          v-if="historyVisible"
+          text
+          size="small"
+          @click="
+            historyVisible = false
+            archive = undefined
+          "
+          >返回对话</el-button
+        >
+      </div>
+      <div v-if="historyVisible" class="history-panel">
+        <p class="muted">历史记录只读，重新提问将重新检查权限并生成方案。</p>
+        <p v-if="!historyRecords.length">暂无已保存记录</p>
+        <div v-for="record in historyRecords" :key="record.id" class="history-item">
+          <el-button text :disabled="historyLoading" @click="openArchive(record.id)">{{
+            new Date(record.createdAt).toLocaleString()
+          }}</el-button>
+          <el-button size="small" :disabled="historyLoading" @click="removeArchive(record.id)"
+            >删除</el-button
+          >
+        </div>
+        <div v-if="archive" class="proposal">
+          <strong>{{ archive.datasetName }}</strong>
+          <div v-for="(turn, index) in archive.turns" :key="index" class="message">
+            <div><strong>你：</strong>{{ turn.question }}</div>
+            <div><strong>AI：</strong>{{ turn.answer }}</div>
+          </div>
+          <el-button @click="reask">使用最后一个问题重新提问</el-button>
+        </div>
+      </div>
       <div class="report-messages" role="log" aria-live="polite">
         <div v-if="!messages.length" class="empty">
           <strong>想制作什么报表？</strong>
@@ -296,6 +663,11 @@ const apply = async () => {
         <div v-for="(message, index) in messages" :key="index" :class="['message', message.role]">
           <span class="muted">{{ message.role === 'user' ? '你' : 'AI 报表助手' }}</span>
           <div>{{ message.text || (busy ? '正在生成…' : '未生成回答') }}</div>
+          <small v-if="message.metering" class="muted">
+            {{ (message.metering.elapsedMillis / 1000).toFixed(1) }}s · 输入
+            {{ message.metering.inputTokens ?? '未报告' }} / 输出
+            {{ message.metering.outputTokens ?? '未报告' }} tokens
+          </small>
         </div>
         <div v-if="suggestion?.reportPlan" class="proposal">
           <strong>{{ suggestion.reportPlan.name }}</strong>
@@ -305,8 +677,65 @@ const apply = async () => {
             class="chart-plan"
           >
             {{ index + 1 }}. {{ chart.title }} · {{ chart.type }}
+            <div v-if="chart.dateGranularity || chart.sort" class="muted">
+              {{ chart.dateGranularity ? '日期粒度：' + chart.dateGranularity : '' }}
+              {{ chart.sort ? '排序：' + chart.sort : '' }}
+            </div>
+            <div v-for="(filter, fi) in chart.filters" :key="fi" class="muted">
+              筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
+            </div>
+            <el-button
+              size="small"
+              text
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+              @click="previewChart(index)"
+              >查询预览</el-button
+            >
+            <el-button
+              v-if="previews[index] && chart.metrics.length"
+              text
+              size="small"
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+              @click="analyze(index)"
+              >AI 解读汇总结果</el-button
+            >
+            <div v-if="analysisIndex === index && (analyzing || analysisText)" class="message">
+              <strong>AI 数据解读</strong>
+              <div>{{ analysisText || '正在生成解读…' }}</div>
+              <el-button v-if="analyzing" size="small" @click="stopAnalysis">停止解读</el-button>
+            </div>
+            <div v-if="previews[index]" class="result-table">
+              <AiReportPreviewVisual :preview="previews[index]" />
+              <div v-if="previews[index].rows.length === 0" class="muted">没有匹配的授权数据</div>
+              <table v-else>
+                <thead>
+                  <tr>
+                    <th v-for="col in previews[index].columns" :key="col.id">
+                      {{ col.name }} {{ col.metric ? '(' + col.aggregation + ')' : '' }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, ri) in previews[index].rows" :key="ri">
+                    <td v-for="(cell, ci) in row" :key="ci">{{ cell ?? '—' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="muted">
+                {{
+                  previews[index].limitReached
+                    ? '已达到50行预览上限，不能视作全部结果。'
+                    : '本次返回 ' + previews[index].rows.length + ' 行'
+                }}
+              </p>
+            </div>
           </div>
-          <el-select v-model="destination" placeholder="保存目录" :disabled="saving">
+          <el-select
+            v-if="!targetId"
+            v-model="destination"
+            placeholder="保存目录"
+            :disabled="saving || previewing || analyzing || historyLoading"
+          >
             <el-option label="根目录" value="0" />
             <el-option
               v-for="folder in folders"
@@ -315,8 +744,13 @@ const apply = async () => {
               :value="folder.id"
             />
           </el-select>
-          <el-button type="primary" :loading="saving" :disabled="busy || saving" @click="apply">
-            创建未发布草稿
+          <el-button
+            type="primary"
+            :loading="saving"
+            :disabled="busy || saving || previewing || analyzing || historyLoading"
+            @click="apply"
+          >
+            {{ targetId ? '追加到当前仪表板（未保存）' : '创建未发布草稿' }}
           </el-button>
         </div>
         <div v-if="saved" class="proposal">
@@ -329,6 +763,7 @@ const apply = async () => {
           >
         </div>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
+        <p v-if="previewing" class="muted">正在查询授权数据…</p>
         <p v-if="recovering" class="muted">正在恢复连接…</p>
       </div>
       <el-input
@@ -337,7 +772,7 @@ const apply = async () => {
         :rows="3"
         maxlength="4000"
         placeholder="描述报表需求，或继续调整生成方案…"
-        :disabled="busy || saving"
+        :disabled="busy || saving || previewing || analyzing || historyLoading"
         @keydown.ctrl.enter.prevent="send"
       />
       <div class="report-actions">
@@ -345,7 +780,9 @@ const apply = async () => {
         <el-button
           v-else
           type="primary"
-          :disabled="!dataset || !input.trim() || saving"
+          :disabled="
+            !dataset || !input.trim() || saving || previewing || analyzing || historyLoading
+          "
           @click="send"
           >发送</el-button
         >
@@ -407,6 +844,33 @@ const apply = async () => {
 .chart-plan {
   padding: 6px 0;
   border-bottom: 1px solid #eff0f1;
+}
+.history-panel {
+  max-height: 40%;
+  overflow-y: auto;
+  border: 1px solid #dee0e3;
+  border-radius: 6px;
+  padding: 8px;
+}
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.result-table {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.result-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+.result-table th,
+.result-table td {
+  border: 1px solid #dee0e3;
+  padding: 6px 8px;
+  text-align: left;
 }
 .report-actions {
   display: flex;

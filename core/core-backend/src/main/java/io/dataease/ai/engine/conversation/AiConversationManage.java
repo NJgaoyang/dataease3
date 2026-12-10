@@ -668,6 +668,34 @@ public class AiConversationManage implements AiToolConversationFeature {
         return new Events(session.sessionId(), run.stream.executionId(), session.contextVersion(), run.status, run.sequence,
                 run.events.stream().filter(event -> event.sequence() > after).toList(), run.result, run.task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId, retryEligible(run), recoveryProgress(run), run.metering);
     }
+    public record ReportArchiveTurn(String question,String answer,Metering metering) {}
+    public record ReportArchive(String datasetId,String datasetName,String revision,List<ReportArchiveTurn> turns) {}
+
+    /** Only server-owned completed turns; no user-supplied result, preview rows or session credentials. */
+    public ReportArchive reportArchive(String id) {
+        State state=owned(id);
+        synchronized (state) {
+            if (!"report-create".equals(state.view.scene())) throw AiErrors.error("forbidden");
+            check(state);
+            if (state.active!=null && "RUNNING".equals(state.active.status)) throw AiErrors.error("conflict");
+            var completed=new LinkedHashMap<String,ReportArchiveTurn>();
+            for (Run run:state.runs.values()) {
+                if (!"COMPLETED".equals(run.status)||run.result==null) continue;
+                run.stream.verifyDelivery();
+                completed.put(run.task.id,new ReportArchiveTurn(
+                        archiveText(run.task.request.text(),4000),archiveText(run.result.text(),8000),run.metering));
+            }
+            if (completed.isEmpty()) throw AiErrors.error("invalid");
+            var turns=new ArrayList<>(completed.values());
+            return new ReportArchive(state.context.resourceId(),state.context.resourceName(),state.context.revision(),
+                    List.copyOf(turns.subList(Math.max(0,turns.size()-20),turns.size())));
+        }
+    }
+    private static String archiveText(String value,int limit) {
+        if(value==null)return "";
+        return value.length()<=limit?value:value.substring(0,limit)+"…";
+    }
+
     /** Checks authority and the immutable source revision; the editor still performs its own draft CAS. */
     public Result checkApplication(String id, String execution, Application request) {
         State state = owned(id);
