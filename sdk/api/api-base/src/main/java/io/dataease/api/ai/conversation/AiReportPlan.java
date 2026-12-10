@@ -19,7 +19,11 @@ public record AiReportPlan(String name, List<Chart> charts, Integer columns, Lis
     public record Filter(String fieldId, String operator, String value) {}
     public record Selector(String fieldId, String kind) {}
     public record Chart(String type, String title, List<String> dimensions, List<Metric> metrics,
-                        String dateGranularity, String sort, List<Filter> filters, List<String> drillFields) {
+                        String dateGranularity, String sort, List<Filter> filters, List<String> drillFields, String datasetId) {
+        public Chart(String type, String title, List<String> dimensions, List<Metric> metrics,
+                     String dateGranularity, String sort, List<Filter> filters,List<String> drillFields) {
+            this(type,title,dimensions,metrics,dateGranularity,sort,filters,drillFields,null);
+        }
         public Chart(String type, String title, List<String> dimensions, List<Metric> metrics) {
             this(type,title,dimensions,metrics,null,null,null,null);
         }

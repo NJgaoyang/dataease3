@@ -14,6 +14,7 @@ import {
   validateAiReportCalculation,
   prepareAiReportEditorPatch,
   checkAiReportEditorChart,
+  checkAiReportEditorLayout,
   type AiReportPreview,
   type AiReportDraftRequest,
   type AiReportEditorPatch,
@@ -46,12 +47,16 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'append', patch: AiReportEditorPatch): void
   (e: 'remove', chartId: string): void
+  (e: 'relayout', columns: number): void
 }>()
 const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
 })
 const dataset = ref('')
+const additionalDatasets = ref<string[]>([])
+const layoutColumns = ref(2)
+const multi = computed(() => additionalDatasets.value.length > 0)
 const canvasType = ref<'dashboard' | 'dataV'>('dashboard')
 const savedType = ref<'dashboard' | 'dataV'>('dashboard')
 const recommendations = ref<AiReportDatasetMatch[]>([])
@@ -178,6 +183,7 @@ const closeHistory = () => {
   archive.value = undefined
 }
 const load = async () => {
+  additionalDatasets.value = []
   replaceId.value = ''
   canvasType.value = 'dashboard'
   dataset.value = ''
@@ -257,7 +263,15 @@ watch(input, () => {
   recommendations.value = []
   datasetHint.value = ''
 })
-watch(dataset, () => reset(), { flush: 'sync' })
+watch(
+  dataset,
+  () => {
+    additionalDatasets.value = []
+    reset()
+  },
+  { flush: 'sync' }
+)
+watch(additionalDatasets, () => reset(), { flush: 'sync' })
 watch(
   replaceId,
   () => {
@@ -288,6 +302,18 @@ const send = async () => {
     !input.value.trim()
   )
     return
+  if (
+    multi.value &&
+    (props.targetId ||
+      additionalDatasets.value.length > 3 ||
+      new Set(additionalDatasets.value).size !== additionalDatasets.value.length ||
+      additionalDatasets.value.some(
+        id => id === dataset.value || !datasets.value.some(item => item.id === id)
+      ))
+  ) {
+    error.value = '请选择最多三个其他授权数据集。'
+    return
+  }
   if (!dataset.value) {
     await recommend()
     return
@@ -322,7 +348,11 @@ const send = async () => {
         scene: 'report-create',
         resourceId: dataset.value,
         editorId: editor,
-        sql: replacement ? 'chart:' + replacement.id : '',
+        sql: replacement
+          ? 'chart:' + replacement.id
+          : multi.value
+          ? 'datasets:' + additionalDatasets.value.join(',')
+          : '',
         openKey: editorId()
       })
       if (!current(epoch) || signal.aborted) {
@@ -338,6 +368,9 @@ const send = async () => {
       replacement
         ? '修改用户选中的现有图表，只生成同数据集的一个替换图表，不生成交互筛选组件。需求：' +
             question
+        : multi.value
+        ? '生成多数据集联合报表，每张图表指定数据集 ID，各自独立取数，不生成交互筛选及联动。需求：' +
+          question
         : askMode.value
         ? '请为以下问数需求生成最少的查询图表方案，不要编造数值：' + question
         : props.targetId
@@ -388,7 +421,13 @@ const send = async () => {
       }
     })
     if (!completed && current(epoch)) error.value = '连接中断，生成状态未确认，请新建对话。'
-    if (completed && current(epoch) && askMode.value && suggestion.value?.reportPlan) {
+    if (
+      completed &&
+      current(epoch) &&
+      !multi.value &&
+      askMode.value &&
+      suggestion.value?.reportPlan
+    ) {
       busy.value = false
       await previewChart(0)
     }
@@ -471,6 +510,7 @@ const previewChart = async (index: number) => {
   }
 }
 const analyze = async (index: number) => {
+  if (multi.value) return
   if (busy.value || saving.value || previewing.value || analyzing.value) return
   const epoch = generation
   const consentExecution = execution
@@ -595,6 +635,7 @@ const reloadHistory = async () => {
   }
 }
 const archiveConversation = async () => {
+  if (multi.value) return
   if (
     !session ||
     busy.value ||
@@ -667,6 +708,7 @@ const reask = () => {
   const record = archive.value
   if (!record || !datasets.value.some(item => item.id === record.datasetId)) return
   const question = record.turns.at(-1)?.question ?? ''
+  additionalDatasets.value = []
   dataset.value = record.datasetId
   reset()
   input.value = question
@@ -703,6 +745,37 @@ const removeSelected = async () => {
     if (current(epoch) && replaceId.value === target.id) emit('remove', target.id)
   } catch {
     if (current(epoch)) error.value = '图表权限或归属已变化，不能删除。'
+  } finally {
+    if (current(epoch)) saving.value = false
+  }
+}
+const relayout = async () => {
+  if (
+    !props.targetId ||
+    busy.value ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value ||
+    historyLoading.value
+  )
+    return
+  const epoch = generation
+  saving.value = true
+  try {
+    try {
+      await ElMessageBox.confirm(
+        '重新排列当前仪表板的顶层图表和筛选组件？仅改变桌面布局，原图表 ID、数据配置、联动和移动布局均保留；保存后生效。',
+        '自动重排',
+        { type: 'warning' }
+      )
+    } catch {
+      return
+    }
+    if (!current(epoch)) return
+    await checkAiReportEditorLayout(props.targetId)
+    if (current(epoch)) emit('relayout', layoutColumns.value)
+  } catch {
+    if (current(epoch)) error.value = '当前仪表板权限已变化，无法重排。'
   } finally {
     if (current(epoch)) saving.value = false
   }
@@ -836,6 +909,24 @@ const apply = async () => {
           >删除选中图表</el-button
         >
       </div>
+      <div v-if="targetId" class="report-controls">
+        <el-select
+          v-model="layoutColumns"
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
+        >
+          <el-option
+            v-for="count in [1, 2, 3]"
+            :key="count"
+            :label="count + ' 列桌面布局'"
+            :value="count"
+          />
+        </el-select>
+        <el-button
+          :disabled="busy || saving || previewing || analyzing || historyLoading"
+          @click="relayout"
+          >自动重排当前仪表板</el-button
+        >
+      </div>
       <p v-if="replaceId" class="muted">
         替换仅支持已保存且无其他组件依赖的顶层图表。原位置保留，保存前可撤销。
       </p>
@@ -863,7 +954,29 @@ const apply = async () => {
           >新建对话</el-button
         >
       </div>
-      <div v-if="!replaceId" class="report-controls">
+      <div v-if="!targetId && dataset" class="report-controls">
+        <el-select
+          v-model="additionalDatasets"
+          multiple
+          filterable
+          clearable
+          :multiple-limit="3"
+          placeholder="可选：追加其他数据集（最多3个）"
+          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
+        >
+          <el-option
+            v-for="item in datasets.filter(item => item.id !== dataset)"
+            :key="item.id"
+            :label="item.name"
+            :value="item.id"
+          />
+        </el-select>
+      </div>
+      <p v-if="multi" class="muted">
+        联合报表：每张图表独立查询一个数据集。暂不自动配置跨数据集筛选、联动、AI
+        解读或保存会话历史。
+      </p>
+      <div v-if="!replaceId && !multi" class="report-controls">
         <el-button
           size="small"
           :loading="recommending"
@@ -882,6 +995,7 @@ const apply = async () => {
       </div>
       <div class="report-controls">
         <el-switch
+          v-if="!multi"
           v-model="askMode"
           active-text="智能问数"
           inactive-text="制作报表"
@@ -909,7 +1023,7 @@ const apply = async () => {
         <el-button
           size="small"
           :disabled="
-            !messages.length || busy || saving || previewing || analyzing || historyLoading
+            multi || !messages.length || busy || saving || previewing || analyzing || historyLoading
           "
           @click="archiveConversation"
           >保存对话</el-button
@@ -969,6 +1083,11 @@ const apply = async () => {
             class="chart-plan"
           >
             {{ index + 1 }}. {{ chart.title }} · {{ chart.type }}
+            <p v-if="chart.datasetId" class="muted">
+              数据集：{{
+                datasets.find(item => item.id === chart.datasetId)?.name ?? chart.datasetId
+              }}
+            </p>
             <div v-if="chart.dateGranularity || chart.sort" class="muted">
               {{ chart.dateGranularity ? '日期粒度：' + chart.dateGranularity : '' }}
               {{ chart.sort ? '排序：' + chart.sort : '' }}
@@ -999,7 +1118,7 @@ const apply = async () => {
               }}</el-button
             >
             <el-button
-              v-if="previews[index] && chart.metrics.length"
+              v-if="!multi && previews[index] && chart.metrics.length"
               text
               size="small"
               :disabled="busy || saving || previewing || analyzing || historyLoading"

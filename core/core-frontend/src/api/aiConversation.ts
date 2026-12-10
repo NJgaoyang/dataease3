@@ -166,6 +166,7 @@ export interface AiReportPlan {
   linkages?: { sourceChart: number; targetChart: number; fieldId: string }[]
   selectors?: { fieldId: string; kind: 'select' | 'date' }[]
   charts: {
+    datasetId?: string | null
     type: 'indicator' | 'bar' | 'line' | 'pie' | 'table-info'
     title: string
     dimensions: string[]
@@ -329,6 +330,13 @@ export const prepareAiReportEditorPatch = (
       handleErrorLocally: true
     })
   )
+
+export const checkAiReportEditorLayout = (targetId: string) =>
+  request.post({
+    url: '/ai/report/editor-layout/check',
+    data: { targetId },
+    handleErrorLocally: true
+  })
 
 export const checkAiReportEditorChart = (targetId: string, chartId: string) =>
   request.post({

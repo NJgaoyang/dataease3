@@ -103,6 +103,14 @@ public class AiReportServer {
         return drafts.prepareEditorPatch(request.proposal(),request.targetId(),request.replaceId());
     }
 
+    public record EditorLayoutRequest(@jakarta.validation.constraints.NotBlank String targetId) {}
+    @PostMapping("/editor-layout/check")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public void checkEditorLayout(@Valid @RequestBody EditorLayoutRequest request) {
+        scene.requireUsage();
+        drafts.checkEditorLayout(request.targetId());
+    }
+
     public record EditorChartRequest(@jakarta.validation.constraints.NotBlank String targetId,
                                      @jakarta.validation.constraints.NotBlank String chartId) {}
     @PostMapping("/editor-chart/check")
@@ -136,6 +144,9 @@ public class AiReportServer {
         if(!request.consent())throw AiErrors.error("invalid");
         var owner=access.capture();
         var proposal=drafts.verify(request.query().proposal());
+        // Analysis evidence registry currently binds a single dataset revision.
+        if(proposal.reportPlan().charts().stream().anyMatch(c->c.datasetId()!=null))
+            throw AiErrors.error("unsupported");
         int index=request.query().chartIndex();
         if(index<0||index>=proposal.reportPlan().charts().size()||proposal.reportPlan().charts().get(index).metrics().isEmpty())
             throw AiErrors.error("invalid");

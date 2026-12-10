@@ -148,3 +148,23 @@ test('comparison and report drawer templates compile with the native Vue SFC com
     assert.equal(template.errors.length, 0)
   }
 })
+
+test('desktop relayout preserves identities, relations, mobile positions and original array', () => {
+  const exports = {}
+  const source = fs.readFileSync(path.resolve(__dirname, '../../src/views/ai-report/relayoutReport.ts'), 'utf8')
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports})
+  const layout=exports.relayoutReport
+  const base={x:1,y:5,sizeX:36,sizeY:10,style:{color:'blue'},inMobile:true,mx:1,my:23,mSizeX:72,mSizeY:14}
+  const components=[{...base,id:'100',component:'UserView',linkageFilters:[{id:'101'}]},
+    {...base,id:'101',component:'VQuery',sizeY:6,propValue:[{checkedFields:['100']}]},
+    {...base,id:'102',component:'UserView',sizeY:14},{...base,id:'103',component:'UserView'}]
+  const views={'100':{id:'100',type:'bar'},'101':{id:'101',type:'VQuery'},'102':{id:'102',type:'line'},'103':{id:'103',type:'indicator'}}
+  const result=layout(components,views,2)
+  assert.equal(result[0].y,7);assert.equal(result[1].y,1);assert.equal(result[1].sizeX,72)
+  assert.equal(result[2].x,37);assert.equal(result[3].y,21)
+  assert.equal(result[0].my,23);assert.equal(result[0].linkageFilters,components[0].linkageFilters)
+  assert.equal(result[1].propValue,components[1].propValue);assert.equal(result[0].style.color,'blue')
+  assert.equal(components[0].y,5)
+  assert.throws(()=>layout([...components,{...base,id:'104',component:'Group'}],views,2),/unsupported/)
+  assert.throws(()=>layout([{...components[0],isLock:true}],views,2),/unsupported/)
+})

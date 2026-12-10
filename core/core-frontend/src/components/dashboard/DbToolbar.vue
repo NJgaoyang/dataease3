@@ -3,6 +3,7 @@ import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSess
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { getAiReportAvailability, type AiReportEditorPatch } from '@/api/aiConversation'
 import { appendReportPatch, independentChart } from '@/views/ai-report/appendReport'
+import { relayoutReport } from '@/views/ai-report/relayoutReport'
 import { CopyDocument, Delete, EditPen } from '@element-plus/icons-vue'
 import dvBatch from '@/assets/svg/dv-batch.svg'
 import dvDashboard from '@/assets/svg/dv-dashboard.svg'
@@ -187,6 +188,20 @@ const appendAiReport = (patch: AiReportEditorPatch) => {
   }
 }
 
+const relayoutAiReport = (columns: number) => {
+  if (!editorCurrent()) return
+  try {
+    const next = relayoutReport(componentData.value, canvasViewInfo.value, columns)
+    dvMainStore.setComponentData(next)
+    dvMainStore.setCurComponent({ component: null, index: null })
+    snapshotStore.recordSnapshotCache('renderChart')
+    eventBus.emit('matrix-canvasInit', false)
+    aiReportVisible.value = false
+    ElMessage.success('桌面布局已重排，保存后生效，可撤销。')
+  } catch {
+    ElMessage.warning('只支持未锁定、可见的顶层图表与筛选组件；复杂布局保持不变。')
+  }
+}
 const removeAiReportChart = (id: string) => {
   if (!editorCurrent()) return
   try {
@@ -808,6 +823,7 @@ const userGroupShow = ref(false)
           :target-charts="aiReportCharts"
           @append="appendAiReport"
           @remove="removeAiReportChart"
+          @relayout="relayoutAiReport"
         />
 
         <template v-if="editMode !== 'preview'">

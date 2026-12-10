@@ -27,12 +27,36 @@ public final class AiReportValidator {
         try { return validate(JSON.readValue(value, AiReportPlan.class), fields); }
         catch (java.io.IOException e) { throw new IllegalArgumentException("invalid plan"); }
     }
+    static AiReportPlan parseScoped(String value,String primary,Map<String,Map<String,Field>> scopes) {
+        if(value==null||value.length()>7500)throw invalid();
+        try{return validateScoped(JSON.readValue(value,AiReportPlan.class),primary,scopes);}
+        catch(java.io.IOException malformed){throw invalid();}
+    }
+    static AiReportPlan validateScoped(AiReportPlan plan,String primary,Map<String,Map<String,Field>> scopes) {
+        if(scopes.size()==1)return validate(plan,Objects.requireNonNull(scopes.get(primary)));
+        if(plan==null||!label(plan.name(),64)||plan.charts()==null||plan.charts().isEmpty()||
+                plan.charts().size()>12||scopes.size()>4||!scopes.containsKey(primary)||
+                plan.columns()!=null&&(plan.columns()<1||plan.columns()>3)||
+                plan.selectors()!=null&&!plan.selectors().isEmpty()||
+                plan.linkages()!=null&&!plan.linkages().isEmpty())throw invalid();
+        var charts=new ArrayList<AiReportPlan.Chart>();
+        for(var chart:plan.charts()){
+            if(chart==null||chart.datasetId()==null||!scopes.containsKey(chart.datasetId()))throw invalid();
+            var local=new AiReportPlan.Chart(chart.type(),chart.title(),chart.dimensions(),chart.metrics(),
+                    chart.dateGranularity(),chart.sort(),chart.filters(),chart.drillFields());
+            var verified=validate(new AiReportPlan(plan.name(),List.of(local)),scopes.get(chart.datasetId())).charts().getFirst();
+            charts.add(new AiReportPlan.Chart(verified.type(),verified.title(),verified.dimensions(),verified.metrics(),
+                    verified.dateGranularity(),verified.sort(),verified.filters(),verified.drillFields(),chart.datasetId()));
+        }
+        return new AiReportPlan(plan.name().strip(),List.copyOf(charts),plan.columns(),null,null);
+    }
+
     static AiReportPlan validate(AiReportPlan plan, Map<String, Field> fields) {
         if (plan == null || !label(plan.name(), 64) || plan.charts() == null
                 || plan.charts().isEmpty() || plan.charts().size() > 12) throw invalid();
         var charts = new ArrayList<AiReportPlan.Chart>();
         for (var chart : plan.charts()) {
-            if (chart == null || chart.type() == null || !label(chart.title(), 80)
+            if (chart == null || chart.datasetId()!=null || chart.type() == null || !label(chart.title(), 80)
                     || chart.dimensions() == null || chart.metrics() == null) throw invalid();
             var dims = chart.dimensions();
             var metrics = chart.metrics();

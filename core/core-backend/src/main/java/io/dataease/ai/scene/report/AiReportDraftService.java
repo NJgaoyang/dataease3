@@ -155,6 +155,11 @@ public class AiReportDraftService {
             throw AiErrors.error("forbidden");
     }
 
+    public void checkEditorLayout(String targetId) {
+        runtime.verifyUsage(access.capture());
+        requireEditorCanvas(parseId(targetId,false));
+    }
+
     public void checkEditorChart(String targetId,String chartId) {
         runtime.verifyUsage(access.capture());
         Long target=parseId(targetId,false);
@@ -176,7 +181,7 @@ public class AiReportDraftService {
         if(replaceId!=null) {
             checkEditorChart(targetId,replaceId);
             var identity=guard.editableChart(parseId(replaceId,false));
-            if(!Objects.equals(identity.tableId(),parseId(result.resourceId(),false))
+            if(result.reportPlan().charts().stream().anyMatch(c->c.datasetId()!=null)||!Objects.equals(identity.tableId(),parseId(result.resourceId(),false))
                     || result.reportPlan().charts().size()!=1
                     || result.reportPlan().selectors()!=null&&!result.reportPlan().selectors().isEmpty())
                 throw AiErrors.error("invalid");
@@ -207,12 +212,16 @@ public class AiReportDraftService {
         var result=verify(input);
         Long dataset=parseId(result.resourceId(),false);
         Long pid=parseId(input.pid(),true);
-        guard.dataset(dataset,AuthEnum.READ);
-        guard.dataset(dataset,AuthEnum.USER);
-        authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,dataset,
-                EnterpriseIdentityContext.requireVerifiedActor().organizationId());
+        var fresh=new LinkedHashMap<Long,List<DatasetTableFieldDTO>>();
+        for(Long selected:planDatasets(dataset,result.reportPlan())){
+            guard.dataset(selected,AuthEnum.READ);
+            guard.dataset(selected,AuthEnum.USER);
+            authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,selected,
+                    EnterpriseIdentityContext.requireVerifiedActor().organizationId());
+            fresh.put(selected,fields.listFieldsWithPermissions(selected));
+        }
         if (checkDestination) destinations.check(pid,"dataV".equals(input.type())?BusiResourceEnum.SCREEN:BusiResourceEnum.PANEL);
-        var request=assemble(input,result.reportPlan(),dataset,pid,fields.listFieldsWithPermissions(dataset),IDUtils::snowID);
+        var request=assembleScoped(input,result.reportPlan(),dataset,pid,fresh,IDUtils::snowID);
         conversations.checkApplication(input.sessionId(),input.executionId(),
                 new Application(input.contextVersion(),input.draftVersion()));
         return request;
@@ -227,10 +236,38 @@ public class AiReportDraftService {
 
     static DataVisualizationBaseRequest assemble(Create input,AiReportPlan plan,Long dataset,Long pid,
                                                    List<DatasetTableFieldDTO> fresh,Supplier<Long> ids) {
-        var canonical=AiReportFields.allowed(dataset,fresh);
-        var projection=new LinkedHashMap<String,AiReportValidator.Field>();
-        canonical.forEach((id,f)->projection.put(id,AiReportFields.describe(f,"")));
-        plan=AiReportValidator.validate(plan,projection);
+        return assembleScoped(input,plan,dataset,pid,Map.of(dataset,fresh),ids);
+    }
+    static List<Long> planDatasets(Long primary,AiReportPlan plan){
+        var ids=new LinkedHashSet<Long>();ids.add(primary);
+        if(plan==null||plan.charts()==null||plan.charts().size()>12)throw AiErrors.error("invalid");
+        for(var chart:plan.charts()){
+            if(chart==null)throw AiErrors.error("invalid");
+            if(chart.datasetId()!=null)ids.add(parseId(chart.datasetId(),false));
+        }
+        if(ids.size()>4)throw AiErrors.error("invalid");
+        return List.copyOf(ids);
+    }
+    static DataVisualizationBaseRequest assembleScoped(Create input,AiReportPlan plan,Long primary,Long pid,
+            Map<Long,List<DatasetTableFieldDTO>> fresh,Supplier<Long> ids){
+        var canonicalScopes=new LinkedHashMap<String,Map<String,DatasetTableFieldDTO>>();
+        var projections=new LinkedHashMap<String,Map<String,AiReportValidator.Field>>();
+        fresh.forEach((dataset,fields)->{
+            var canonical=AiReportFields.allowed(dataset,fields);
+            var projection=new LinkedHashMap<String,AiReportValidator.Field>();
+            canonical.forEach((id,f)->projection.put(id,AiReportFields.describe(f,"")));
+            canonicalScopes.put(dataset.toString(),canonical);
+            projections.put(dataset.toString(),projection);
+        });
+        // A multi-mode plan may use only its primary dataset. Keep explicit scoping in that case.
+        if(projections.size()==1&&plan.charts().stream().anyMatch(c->c.datasetId()!=null)){
+            if(plan.charts().stream().anyMatch(c->!primary.toString().equals(c.datasetId()))||
+                    plan.selectors()!=null&&!plan.selectors().isEmpty()||plan.linkages()!=null&&!plan.linkages().isEmpty())
+                throw new IllegalArgumentException("invalid scoped plan");
+            plan=new AiReportPlan(plan.name(),plan.charts().stream().map(c->new AiReportPlan.Chart(c.type(),c.title(),
+                    c.dimensions(),c.metrics(),c.dateGranularity(),c.sort(),c.filters(),c.drillFields())).toList(),plan.columns(),null,null);
+        }
+        plan=AiReportValidator.validateScoped(plan,primary.toString(),projections);
         if (input.appearances()==null || input.appearances().size()!=plan.charts().size())
             throw new IllegalArgumentException("invalid appearance count");
         try {
@@ -260,6 +297,8 @@ public class AiReportDraftService {
             var allocated=new HashSet<Long>();
             for (int i=0;i<plan.charts().size();i++) {
                 var spec=plan.charts().get(i);
+                Long dataset=spec.datasetId()==null?primary:parseId(spec.datasetId(),false);
+                var canonical=canonicalScopes.get(dataset.toString());
                 var style=input.appearances().get(i);
                 if (style==null || style.customAttr()==null || style.customStyle()==null || style.senior()==null)
                     throw new IllegalArgumentException("invalid appearance");
@@ -383,7 +422,7 @@ public class AiReportDraftService {
             if(selectors) {
                 Long queryId=ids.get();
                 if(queryId==null||queryId<=0||!allocated.add(queryId))throw new IllegalStateException("query id unavailable");
-                var query=AiReportQueryComponent.build(queryId,dataset,plan.selectors(),canonical,views.keySet());
+                var query=AiReportQueryComponent.build(queryId,primary,plan.selectors(),canonicalScopes.get(primary.toString()),views.keySet());
                 components.addFirst(query.component());
                 views.put(queryId,query.view());
             }
