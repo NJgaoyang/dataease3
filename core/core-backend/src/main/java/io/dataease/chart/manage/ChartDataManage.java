@@ -103,17 +103,28 @@ public class ChartDataManage {
         Long userId = V3UserUtil.getUid();
         List<DatasetTableFieldDTO> allFields = new ArrayList<>(dataset.getAllFields());
         allFields.addAll(datasetTableFieldManage.getChartCalcFields(request.getChartId()));
-        List<DatasetTableFieldDTO> fields = permissionManage.filterColumnPermissions(allFields, new HashMap<>(), dataset.getId(), userId);
         List<DataSetRowPermissionsTreeDTO> rowPermissionsTree = permissionManage.getRowPermissionsTree(dataset.getId(), userId);
 
         // 临时字段不保存，只投影当前公式；其他字段用于解析引用和计算参数。
         ChartViewFieldDTO field = new ChartViewFieldDTO();
         field.setId(IDUtils.snowID());
+        field.setDatasetGroupId(dataset.getId());
+        field.setChartId(request.getChartId());
+        field.setDataeaseName("validation_" + field.getId());
         field.setOriginName(request.getOriginName());
         field.setExtField(ExtFieldConstant.EXT_CALC);
         field.setDeType(DeTypeConstants.DE_FLOAT);
         field.setParams(request.getParams());
-        fields.add(field);
+        List<DatasetTableFieldDTO> candidates = new ArrayList<>(allFields);
+        candidates.add(field);
+        var masks = new HashMap<String, ColumnPermissionItem>();
+        List<DatasetTableFieldDTO> fields = permissionManage.filterColumnPermissions(candidates, masks, dataset.getId(), userId);
+        // Evaluate dependencies before SQL generation. A denied or masked
+        // formula must never reach JDBC even when validation returns no rows.
+        if (fields.stream().noneMatch(candidate -> Objects.equals(candidate.getId(), field.getId()))
+                || masks.containsKey(field.getDataeaseName())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
+        }
 
         ChartExtRequest chartExtRequest = new ChartExtRequest();
         chartExtRequest.setUser(userId);
@@ -1110,9 +1121,7 @@ public class ChartDataManage {
     public List<String> getDrillFieldData(ChartViewDTO view, Long fieldId) throws Exception {
         requireEnumerationDataset(view);
         List<ChartViewFieldDTO> drillField = view.getDrillFields();
-        if (CollectionUtils.isEmpty(drillField)) {
-            return Collections.emptyList();
-        }
+        requireEnumerationTarget(drillField, fieldId);
         Map<Long, ChartViewFieldDTO> datasetFields = datasetFieldMap(getAllChartFields(view));
         ChartViewFieldDTO targetField = null;
         for (int i = 0; i < drillField.size(); i++) {
@@ -1124,7 +1133,7 @@ public class ChartDataManage {
         }
         ChartViewFieldDTO boundField = bindDatasetField(targetField, datasetFields);
         if (boundField == null) {
-            return Collections.emptyList();
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_no_column_permission");
         }
         view.setXAxis(Collections.singletonList(boundField));
 

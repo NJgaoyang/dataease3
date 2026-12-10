@@ -228,7 +228,8 @@ class Suite:
     def batch(self):
         good=query_body(self.view)
         bad=dict(good,sceneId=self.foreign)
-        items=[{'requestId':'allowed','chart':good},{'requestId':'foreign','chart':bad}]
+        allowed_id,foreign_id=secrets.token_hex(16),secrets.token_hex(16)
+        items=[{'requestId':allowed_id,'chart':good},{'requestId':foreign_id,'chart':bad}]
         r=self.a.check('mixed batch','chartData/getData/batch',items,self.custom)
         if not r.ok:return
         result=r.data or {}
@@ -236,17 +237,17 @@ class Suite:
             self.a.skip('extended 02','batch disabled on this installation')
             return
         found={v['requestId']:v for v in result.get('items',[])}
-        self.a.record('batch exact independent item inventory',set(found)=={'allowed','foreign'})
-        self.a.record('batch authorized rows',found.get('allowed',{}).get('code')==0
-                      and safe_rows(found['allowed']['data'],self.region_key,['A'],self.secret_key))
-        denied=found.get('foreign',{})
+        self.a.record('batch exact independent item inventory',set(found)=={allowed_id,foreign_id} and len(result.get('items',[]))==2)
+        self.a.record('batch authorized rows',found.get(allowed_id,{}).get('code')==0
+                      and safe_rows(found[allowed_id]['data'],self.region_key,['A'],self.secret_key))
+        denied=found.get(foreign_id,{})
         self.a.record('batch unauthorized item carries no result',denied.get('code') in (70001,70002)
                       and denied.get('data') is None)
         # Verify identity separation for the very same batch request.
         r=self.a.check('admin batch positive','chartData/getData/batch',[items[0]],self.admin)
         if r.ok:
             rr=(r.data or {}).get('items',[])
-            self.a.record('admin batch full rows',len(rr)==1 and rr[0].get('code')==0
+            self.a.record('admin batch full rows',len(rr)==1 and rr[0].get('requestId')==allowed_id and rr[0].get('code')==0
                           and safe_rows(rr[0]['data'],self.region_key,['A','B']))
 
     def linkage(self):
@@ -258,17 +259,30 @@ class Suite:
                    linkageFilters=filt(self.region_id,'B'))
         self.a.check('linkage hidden-field oracle blocked','chartData/getData',
                      query_body(self.view,linkageFilters=filt(self.secret_id,'alpha')),self.custom,expect='deny')
-        self.a.check('linkage same-canvas metadata','linkage/getViewLinkageGather',
-                     {'dvId':self.canvas,'sourceViewId':self.view['id'],
-                      'targetViewIds':[self.probe['id']],'resourceTable':'core'},self.custom)
-        self.a.check('linkage foreign canvas denied','linkage/getViewLinkageGather',
-                     {'dvId':self.foreign,'sourceViewId':self.view['id'],
-                      'targetViewIds':[self.probe['id']],'resourceTable':'core'},self.custom,expect='deny')
+        # The gather endpoint is used by the editor; the published preview
+        # reads the all-linkage endpoint. Keep the editor MANAGE gate intact.
+        req={'dvId':self.canvas,'sourceViewId':self.view['id'],
+             'targetViewIds':[self.probe['id']],'resourceTable':'core'}
+        self.a.check('linkage editor metadata requires manage','linkage/getViewLinkageGather',
+                     req,self.custom,expect='deny')
+        self.a.check('linkage editor metadata admin positive','linkage/getViewLinkageGather',
+                     req,self.admin)
+        path='linkage/getVisualizationAllLinkageInfo/'
+        self.a.check('published same-canvas linkage metadata',path+self.canvas+'/core',token=self.custom)
+        self.a.check('published foreign linkage metadata denied',path+self.foreign+'/core',
+                     token=self.custom,expect='deny')
+        self.a.check('draft linkage metadata requires manage',path+self.canvas+'/snapshot',
+                     token=self.custom,expect='deny')
 
     def drill(self):
         path='chartData/getDrillFieldData/'
         view=query_body(self.drill_view)
-        r=self.a.check('drill region values',path+self.region_id,view,self.custom)
+        # Raw enumeration rejects every protected companion axis (including
+        # drillFields). Test the authorized projection separately.
+        self.a.check('drill protected companion rejected',path+self.region_id,view,self.custom,expect='deny')
+        visible=copy.deepcopy(view)
+        visible['drillFields']=[f for f in visible['drillFields'] if str(f['id'])!=self.secret_id]
+        r=self.a.check('drill region values',path+self.region_id,visible,self.custom)
         if r.ok:self.a.record('drill values respect row policy',r.data==['A'])
         self.a.check('drill hidden field denied',path+self.secret_id,view,self.custom,expect='deny')
         r=self.a.check('admin drill hidden baseline',path+self.secret_id,view,self.admin)
@@ -295,7 +309,11 @@ class Suite:
     def detail(self):
         self.query(self.custom,label='restricted detail table')
         path='chartData/getFieldData/'
-        r=self.a.check('detail region enum',path+self.region_id+'/xAxis',query_body(self.probe),self.custom)
+        self.a.check('detail protected companion rejected',path+self.region_id+'/xAxis',
+                     query_body(self.probe),self.custom,expect='deny')
+        visible=query_body(self.probe)
+        visible['drillFields']=[f for f in visible['drillFields'] if str(f['id'])!=self.secret_id]
+        r=self.a.check('detail region enum',path+self.region_id+'/xAxis',visible,self.custom)
         if r.ok:self.a.record('detail enum exact A',r.data==['A'])
         self.a.check('detail hidden raw enum',path+self.secret_id+'/xAxis',
                      query_body(self.view),self.custom,expect='deny')
@@ -312,7 +330,7 @@ class Suite:
         # dependency. Do not count route errors, 5xx or successful validation.
         r=self.a.request('chartData/validateCalcField',body(self.secret_id),self.custom)
         self.a.record('calculation hidden dependency rejected',
-                      r.status in (400,403) and r.code not in (None,0,70002),
+                      r.status==403 and r.code==70001,
                       'HTTP='+str(r.status)+' code='+str(r.code))
         # Persist two real chart fields, not just a validation probe. Both
         # belong to this disposable chart and are deleted before copying it.
@@ -344,8 +362,9 @@ class Suite:
                     dependency_ok=sorted(float(row[hidden['dataeaseName']]) for row in rows)==[4,5]
                 else:
                     dependency_ok=all(hidden['dataeaseName'] not in row for row in rows)
-                self.a.record(label+' calculation values and hidden dependency',
-                              visible_ok and dependency_ok and safe_rows(r.data,self.region_key,expected))
+                self.a.record(label+' visible calculation correct',visible_ok)
+                self.a.record(label+' hidden dependency boundary',dependency_ok)
+                self.a.record(label+' calculation row policy',safe_rows(r.data,self.region_key,expected))
         finally:
             for ident in created:
                 self.a.check('cleanup calculated field','datasetField/delete/'+ident,{},self.admin)
@@ -360,13 +379,20 @@ class Suite:
         body=self.export_request()
         self.a.check('read user cannot export XLSX',path,body,self.custom,expect='deny')
         self.grant('PANEL',self.canvas,2,100)
-        self.a.check('submit real XLSX export',path,body,self.custom)
+        r=self.a.request(path,body,self.custom)
+        # The void servlet endpoint legitimately responds 200 with no body.
+        # Credit submission only here; file validation is independently mandatory.
+        self.a.record('submit real XLSX export',r.ok or (r.status==200 and r.empty_body),
+                      'HTTP='+str(r.status)+' code='+str(r.code))
         # This user was created by the current test; only its exact fixture task is selected.
         deadline=time.monotonic()+90
         task=None
         while time.monotonic()<deadline:
             r=self.a.request('exportCenter/exportTasks/ALL/1/100',{},self.custom)
-            if not r.ok:break
+            if not r.ok:
+                self.a.record('XLSX own task list readable',False,
+                              'HTTP='+str(r.status)+' code='+str(r.code)+' empty='+str(r.empty_body))
+                break
             matches=[x for x in (r.data or {}).get('records',[])
                      if str(x.get('exportFrom'))==self.view['id']]
             for x in matches:
@@ -375,7 +401,9 @@ class Suite:
             if matches and matches[0].get('exportStatus') in ('SUCCESS','FAILED','FAIL','ERROR'):
                 task=matches[0];break
             time.sleep(0.5)
-        if not self.a.record('XLSX task completed',task is not None and task.get('exportStatus')=='SUCCESS'):
+        if not self.a.record('XLSX task completed',task is not None and task.get('exportStatus')=='SUCCESS',
+                             'state='+str(task.get('exportStatus') if task else 'not found')):
+            self.grant('PANEL',self.canvas,2,0)
             return
         task_id=str(task['id'])
         uri=self.must('issue export download ticket','exportCenter/generateDownloadUri/'+task_id,token=self.custom)
@@ -582,7 +610,7 @@ class Suite:
         # This is a bounded live race, not proof of deterministic overlap.
         # Use a progressive batch handle, revoke dataset grant before delivery,
         # and inspect subsequent poll. Java QueryPolicyGuard covers exact ordering.
-        body=[{'requestId':'pending','chart':query_body(self.view)}]
+        body=[{'requestId':secrets.token_hex(16),'chart':query_body(self.view)}]
         _,_,other,_=self.second_actor()
         r=self.a.check('start undelivered progressive batch','chartData/getData/batch/start?waitMs=0',body,self.custom)
         if not r.ok:return
@@ -695,7 +723,9 @@ class Suite:
                     self.a.skip('cleanup isolated share','could not restore temporary creator grant')
             if self.canvas and hasattr(self,'view'):
                 r=self.a.request('exportCenter/exportTasks/ALL/1/100',{},self.custom)
-                if r.ok:
+                if not r.ok:
+                    self.a.skip('cleanup export task inventory','HTTP='+str(r.status)+' code='+str(r.code))
+                else:
                     for task in (r.data or {}).get('records',[]):
                         if str(task.get('exportFrom'))==self.view['id'] and str(task['id']) not in self.tasks:
                             self.tasks.append(str(task['id']))

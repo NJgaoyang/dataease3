@@ -209,7 +209,7 @@ public class PermissionManage {
         if(restricted) {
             // Only the verified grammar is accepted under column restrictions.
             // Every recursive dependency must remain readable and unmasked (except direct copies).
-            result.removeIf(field -> !safeDerivedField(field,readableFields,desensitizationList,new HashSet<>()));
+            result.removeIf(field -> !safeDerivedField(field,readableFields,desensitizationList,new HashSet<>(),datasetTableId));
         }
         return result;
     }
@@ -236,15 +236,30 @@ public class PermissionManage {
     static boolean safeDerivedField(DatasetTableFieldDTO field,
                                     Map<String,DatasetTableFieldDTO> readable,
                                     Map<String,ColumnPermissionItem> masks,Set<Long> visiting) {
-        return safeDerivedField(field,readable,masks,visiting,new int[]{0});
+        return safeDerivedField(field,readable,masks,visiting,null);
+    }
+
+    // Chart-local calculated fields intentionally have no persisted datasetGroupId.
+    // Resolve that absence only against the already authorized dataset scope; do
+    // not treat arbitrary null groups as interchangeable with a real dataset.
+    static boolean safeDerivedField(DatasetTableFieldDTO field,
+                                    Map<String,DatasetTableFieldDTO> readable,
+                                    Map<String,ColumnPermissionItem> masks,Set<Long> visiting,Long datasetId) {
+        return safeDerivedField(field,readable,masks,visiting,datasetId,new int[]{0});
+    }
+
+    private static Long effectiveDataset(DatasetTableFieldDTO field,Long datasetId) {
+        return field.getDatasetGroupId()==null && field.getChartId()!=null
+                ? datasetId : field.getDatasetGroupId();
     }
 
     private static boolean safeDerivedField(DatasetTableFieldDTO field,
                                             Map<String,DatasetTableFieldDTO> readable,
-                                            Map<String,ColumnPermissionItem> masks,Set<Long> visiting,int[] budget) {
+                                            Map<String,ColumnPermissionItem> masks,Set<Long> visiting,Long datasetId,int[] budget) {
         // Bound the entire traversal, not just depth: a DAG can repeat the same
         // dependencies exponentially even when there is no cycle.
         if(field==null||++budget[0]>4096)return false;
+        if(datasetId!=null&&!Objects.equals(datasetId,effectiveDataset(field,datasetId)))return false;
         Integer kind=field.getExtField();
         if(kind==null||Objects.equals(kind,ExtFieldConstant.EXT_NORMAL))return true;
         if(field.getId()==null||visiting.size()>=100||!visiting.add(field.getId()))return false;
@@ -261,9 +276,9 @@ public class PermissionManage {
             }else return false;
             for(Long reference:references){
                 DatasetTableFieldDTO source=readable.get(reference.toString());
-                if(source==null||!Objects.equals(source.getDatasetGroupId(),field.getDatasetGroupId())
+                if(source==null||!Objects.equals(effectiveDataset(source,datasetId),effectiveDataset(field,datasetId))
                         ||(source.getChartId()!=null&&!Objects.equals(source.getChartId(),field.getChartId()))
-                        ||!safeDerivedField(source,readable,masks,visiting,budget))return false;
+                        ||!safeDerivedField(source,readable,masks,visiting,datasetId,budget))return false;
                 ColumnPermissionItem mask=masks.get(source.getDataeaseName());
                 if(mask!=null){
                     if(!direct)return false; // transformations of masked values may reveal the original
