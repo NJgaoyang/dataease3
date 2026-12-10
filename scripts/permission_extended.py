@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import secrets
 import subprocess
+import re
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -40,8 +41,36 @@ def b64(value):
     return base64.b64encode(value.encode()).decode()
 
 
+def common_chart_background():
+    # Same shape as COMMON_COMPONENT_BACKGROUND_LIGHT in component-list.ts.
+    # historyItemAdaptor reads innerPadding and borderRadius unconditionally.
+    return {'backgroundColorSelect':True,'backgroundColor':'rgba(255,255,255,1)',
+            'backdropFilterEnable':False,'backdropFilter':4,'backgroundImageEnable':False,
+            'backgroundType':'innerImage','innerImage':'board/board_1.svg',
+            'innerImageColor':'rgba(16,148,229,1)','outerImage':None,
+            'innerPadding':{'mode':'uniform','top':12},
+            'borderRadius':{'mode':'uniform','topLeft':0}}
+
+
+def chart_component(view, index):
+    return {'id':view['id'],'component':'UserView','innerType':view['type'],
+            'name':view['title'],'label':view['title'],'icon':'table-info',
+            'x':1,'y':1+index*14,'sizeX':36,'sizeY':14,'matrixStyle':{},
+            'canvasId':'canvas-main','isShow':True,'isLock':False,'animations':[],
+            'groupStyle':{},'category':'base','commonBackground':common_chart_background(),
+            'editing':False,'canvasActive':False,'actionSelection':{'linkageActive':'custom'},
+            'style':{'adaptation':'adaptation','left':0,'top':index*260,'width':600,'height':240},
+            'propValue':{'textValue':'','urlList':[]}}
+
+
 def chart_payload(dataset, fields, title, typ='table-info'):
     """Use stored field metadata, not client-supplied aliases for authorization."""
+    source=(Path(__file__).resolve().parent.parent/
+            'core/core-frontend/src/views/chart/components/editor/util/dataVisualization.ts').read_text()
+    match=re.search(r"export const VIEW_DETAILS_BASH_STYLE\s*=\s*'([^'\n]+)'",source)
+    if not match:
+        raise ValueError('missing frontend table view defaults')
+    defaults=json.loads(match.group(1))
     view = dict(id=None, sceneId=None, tableId=dataset, title=title, type=typ,
                 dataFrom='dataset', chartType='private', render='antv',
                 isPlugin=False, resultCount=100, resultMode='custom',
@@ -50,6 +79,10 @@ def chart_payload(dataset, fields, title, typ='table-info'):
                                           'showSummary':False},'misc':{}},
                 chartExtRequest={'goPage':1,'pageSize':100,'cache':True},
                 linkageActive=True, jumpActive=False, stylePriority='view')
+    for key in ('customAttr','customStyle','senior'):
+        view[key]=defaults[key]
+    view['customAttr']['basicStyle'].update(tablePageMode='page',tablePageSize=100,showSummary=False)
+    view['customStyle']['text'].update(show=True)
     for axis in ('xAxis','xAxisExt','yAxis','yAxisExt','extStack','extBubble','extLabel',
                  'extTooltip','extColor','drillFields','viewFields','sortPriority',
                  'flowMapStartName','flowMapEndName'):
@@ -184,17 +217,24 @@ class Suite:
         views=[self.view,self.probe,self.drill_view]
         for v in views:v['id']=self.a.fixture_number()
         rev=secrets.token_hex(16)
-        components=[{'id':v['id'],'component':'UserView','innerType':v['type'],
-                     'name':v['title'],'label':v['title'],'style':{'left':0,'top':i*260,'width':600,'height':240},
-                     'propValue':{'viewId':v['id']}} for i,v in enumerate(views)]
+        components=[chart_component(v,i) for i,v in enumerate(views)]
         body={'name':name,'pid':0,'type':'dashboard','nodeType':'leaf',
               'componentData':json.dumps(components),'canvasStyleData':json.dumps({
                   'width':1920,'height':1080,'dvType':'dashboard','themeId':'10001','color':'#000000',
                   'backgroundColor':'#f5f6f7','backgroundColorSelect':True,'backgroundImageEnable':False,
                   'scale':100,'scaleWidth':100,'scaleHeight':100,'tScale':1,'tScaleWidth':1,'tScaleHeight':1,
                   'dashboardAdaptor':'keepHeightAndWidth','screenAdaptor':'widthFirst','fontSize':14,
-                  'dashboard':{'gap':'yes','gapSize':5,'gapMode':'middle','matrixBase':4,'resultMode':'all','themeColor':'light'},
-                  'component':{}}),
+                  'dashboard':{'gap':'yes','gapSize':5,'gapMode':'middle','matrixBase':4,'resultMode':'all','resultCount':1000,'themeColor':'light','mobileSetting':{'customSetting':False,'imageUrl':None,'backgroundType':'image','color':'#000'}},
+                  'fontFamily':'PingFang','openCommonStyle':True,
+                  'component':{'chartCommonStyle':common_chart_background(),
+                               'chartTitle':{'show':True,'fontSize':16,'hPosition':'left','vPosition':'top',
+                                             'isItalic':False,'isBolder':True,'remarkShow':False,'remark':'',
+                                             'fontFamily':'','letterSpace':'0','fontShadow':False,'color':'#000000',
+                                             'remarkBackgroundColor':'#ffffff'},
+                               'seniorStyleSetting':{'linkageIconColor':'#a6a6a6','drillLayerColor':'#a6a6a6',
+                                                     'pagerColor':'#a6a6a6','pagerSize':14},
+                               'chartColor':{'label':{'color':'#000000','fontSize':12},
+                                             'tooltip':{'color':'#000000','fontSize':12,'backgroundColor':'#ffffff'}}}}),
               'canvasViewInfo':{v['id']:v for v in views},'contentId':rev,
               'checkHistory':True,'expectedContentId':None,'mobileLayout':False}
         self.canvas=self.a.as_id(self.must('extended create chart canvas','dataVisualization/saveCanvas',body))
@@ -684,13 +724,20 @@ class Suite:
             for weight in (1,7):
                 self.grant('PANEL',self.canvas,weight)
                 payload['manage']=weight==7
+                self.a.visible(self.custom,'browser fixture tree','PANEL',self.canvas,True)
+                self.a.check('browser fixture readable weight '+str(weight),'dataVisualization/findById',
+                             {'id':self.canvas,'busiFlag':'dashboard','resourceTable':'core','source':'main'},
+                             self.custom)
                 run=subprocess.run(['node',str(helper)],input=json.dumps(payload).encode(),
-                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=100)
+                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=190)
                 if run.returncode==2:
                     self.a.skip('extended 15','browser dependency unavailable')
                     break
+                # Allow only the fixed diagnostic protocol, never arbitrary browser output.
+                diagnostics=[line for line in run.stdout.decode(errors='replace').splitlines()
+                             if re.fullmatch(r'BROWSER (?:PASS stage=complete pageErrors=\d+|FAIL stage=[a-z-]+ kind=(?:timeout|assertion-or-runtime) loginHTTP=\d+ loginCode=(?:\d+|none) pageErrors=\d+(?: treeHTTP=\d+ canvasHTTP=\d+ canvasCode=(?:\d+|none) loadError=[01] routePanel=[01] nodeVisible=[01])?)',line)]
                 self.a.record('real browser menu and buttons weight '+str(weight),run.returncode==0,
-                              'browser exit='+str(run.returncode))
+                              'browser exit='+str(run.returncode)+' '+(' '.join(diagnostics) or 'no safe diagnostic'))
         except (OSError,subprocess.TimeoutExpired):
             self.a.skip('extended 15','browser runtime unavailable or timed out')
         finally:self.grant('PANEL',self.canvas,2)

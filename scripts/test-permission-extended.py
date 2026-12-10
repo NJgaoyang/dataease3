@@ -51,6 +51,19 @@ class HarnessTest(unittest.TestCase):
             self.assertIsInstance(view[axis],list)
         self.assertNotIn('sort',f)
 
+    def test_browser_fixture_has_history_adapter_background(self):
+        view=ext.chart_payload('10',[{'id':'9','name':'region'}],'fixture')
+        view['id']='100'
+        comp=ext.chart_component(view,1)
+        self.assertEqual(comp['canvasId'],'canvas-main')
+        self.assertEqual(comp['commonBackground']['innerPadding']['mode'],'uniform')
+        self.assertEqual(comp['commonBackground']['borderRadius']['topLeft'],0)
+        self.assertEqual(comp['y'],15)
+        self.assertTrue(view['customStyle']['text']['show'])
+        self.assertIn('tableHeader',view['customAttr'])
+        self.assertIn('tableCell',view['customAttr'])
+        self.assertIn('functionCfg',view['senior'])
+
     def test_actual_xlsx_shared_and_inline_cells(self):
         xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
         out=io.BytesIO()
