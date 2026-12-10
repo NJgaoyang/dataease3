@@ -49,3 +49,39 @@ node --test tests/report-performance/regression.cjs tests/chart-performance/*.cj
 ## 验证状态
 
 开发机远程连接离线，本轮仅在 GitHub 完成源码整改及新增测试；没有执行 Maven、前端测试、生产打包或部署，没有实际新增压测、普通用户越权验证和长期运行结果。此前 389 项后端与 67 项前端通过属于 5b4f9e8 基线，不能作为本轮提交的测试结果。
+
+## node1 本地生产稳定性整改与回归（2026-12-10）
+
+基于 aa4eb748，node1 工作区快速前进后进行源码修改；不改变原 RBAC 角色模型、单机部署模式和 StarRocks 查询架构。
+
+### 新增整改
+
+- 画布关联：联动、跳转、外部参数读取区分草稿管理权限和发布态读取权限；联动目标查询限定 sceneId，草稿图表修改校验图表与画布归属；原始字段、SQL 变量和数据集定义读取要求数据集 MANAGE（与现有原始数据集字段接口一致）。
+- 写操作：草稿关联、画布创建、保存、发布、恢复、复制、移动和删除先获取策略变更锁并验证实时会话；关联修改推进业务版本。分享开关、链接属性、访客权限和 Ticket 写入同样先验证实时会话。保持公开分享创作者及访客隔离原规则，不扩张匿名访问范围。
+- 长期运行：分享开关使用固定 256 个锁条带替代无界 Map；会话、MFA 和审计历史删除使用显式批量 JPQL，避免逐实体加载（数据库大量历史积压时的删除耗时仍须验收）；性能监控每次最多清理 1000 条过期记录，满批次时下一次 flush 继续，避免持续积压。
+- 前端：旧联动请求传递正确的画布 ID 和草稿表标识。Node 回归补齐真实查询快照依赖、模拟渲染帧和监控边界；移除仅针对已退役定时报告表单的断言，保留实际筛选器规则回归及退役功能不存在检查；MFA 浏览器用例完整保留在 browser.cjs，并同步 Playwright 配置。没有为通过测试屏蔽现有业务断言。
+
+### 18 项审查及证据
+
+| 编号 | 专项 | 本地源码/自动化证据 | 仍需验收 |
+|---|---|---|---|
+| 01 | 系统管理员全局资源权限 | AdministratorDataPolicyTest、ResourceAuthorizationServiceTest | 两组织真实资源端到端 |
+| 02 | 组织管理员本组织隔离 | AdministratorDataPolicyTest、EnterpriseRoleScopeTest、ExportOrganizationScopeTest | 真实多组织、切换会话 |
+| 03 | 自定义角色 RBAC | ResourceAuthorizationServiceTest、CustomRoleLifecycleTest、custom-rbac 回归 | 管理端角色授权及撤权 |
+| 04 | 数据源、数据集资源权限 | DatasourceLifecycleBoundaryTest、DatasetTreeMetadataAuthorizationTest、DatasetFieldServerPolicyTest | 真实数据源/数据集操作 |
+| 05 | 行列权限及计算字段 | RowPolicyIdentityTest、PermissionManageSecurityTest、BatchPermissionReadScopeTest | StarRocks 真实结果与导出逐行比对 |
+| 06 | 联动、钻取及明细 | VisualizationAssociationBoundaryTest、DatasetDataServerPolicyTest；本轮加固关联接口和原始字段读取 | 浏览器配置及行列策略全链路 |
+| 07 | 仪表板、大屏保存和发布 | VisualizationDraftMetadataTest、canvas-edit-session 相关独立浏览器用例、editor-resource-permission 及 editor-draft-recovery Node 回归；本轮统一写入锁顺序 | 浏览器保存、发布、刷新、恢复，特别是新建图表及关联设置 |
+| 08 | 复制、分享、导出、删除 | VisualizationViewCopyTest、ImportReferenceRemapperTest、ChartExportIdentityTest；本轮写入锁前置 | 真实资源引用与导出文件 |
+| 09 | 分享过期、撤销和访客 | ShareExpiryBoundaryTest、ShareTicketActivationTest、ShareVisitorPermissionManageTest、SharePolicyBoundaryTest；本轮分享写入实时会话复核 | 公共链接、Ticket、撤销端到端 |
+| 10 | 会话撤销和用户禁用 | QueryPolicyGuardTest、QueryIdentityReaderTest、SessionRotationTest、ExportSessionBoundaryTest、ChartBatchServerTest | 实际查询与下载期间撤权 |
+| 11 | 缓存失效 | DataPolicyRevisionTest、ChartBatchContextTest、QueryResultReuseTest、SysVariableScopeTest | 实际并发修改权限、数据集、系统变量 |
+| 12 | 多用户多组织并发隔离 | ChartBatchServerTest、BatchPermissionReadScopeTest、scoped-query Node 回归 | 多账号真实并发压测 |
+| 13 | JDBC 异常、取消与恢复 | JdbcConnectionRecoveryTest、JdbcQueryCancellationTest、JdbcResultReadTest | StarRocks 断连和恢复 |
+| 14 | 线程池、连接池、队列 | ChartBatchServerTest、PerformanceMonitorTest | 真实池占用、超时、队列恢复 |
+| 15 | 16、32+图表 | chart-performance、report-performance、chart-viewport-load 等 Node 回归 | 真实报表、真实浏览器首屏与滚动加载 |
+| 16 | JVM/GC/缓存长期稳定 | ChartBatchContextTest；本轮分享锁存储固定容量 | JVM、RSS、GC、线程趋势及 24h |
+| 17 | 历史会话、监控清理 | 本轮改批量 JPQL，PerformanceMonitorTest 覆盖清理积压，ShareExpiryBoundaryTest 覆盖锁容量和撤权 | 大量过期记录、事务耗时、清理吞吐及索引检查 |
+| 18 | 完整编译及生产验收 | 本地 Maven 编译、402 项后端测试；470 项 Node 回归通过、1 项可选基线跳过；源码检查通过 | 前端生产构建、真实浏览器、独立数据库、多用户及长期验收 |
+
+上述测试是本地代码验证，不表示 A01–A12 端到端验收完成。未重新打包、未改动正在运行的生产实例，也未主动执行 GitHub Actions。MFA Playwright 未执行，node1 未发现仓库内可用 Playwright CLI 或 Chrome 可执行文件。前端全量 ESLint（npm run lint:check）通过。

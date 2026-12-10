@@ -24,11 +24,19 @@ public class VisualizationDraftManage {
     private SnapshotDataVisualizationInfoRepository snapshotDataVisualizationInfoRepository;
     @Resource
     private CoreVisualizationManage coreVisualizationManage;
+    @Resource
+    private io.dataease.enterprise.service.ResourceAuthorizationService authorization;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
+    @Resource
+    private io.dataease.enterprise.security.DataPolicyRevision policyRevision;
 
     public DataVisualizationInfo lock(Long id) {
         if (id == null) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
+        authorization.lockBusinessMutation();
+        resourceGuard.canvas(id, io.dataease.constant.AuthEnum.MANAGE);
         return dataVisualizationInfoRepository.lockForSave(id)
                 .filter(info -> !Boolean.TRUE.equals(info.getDeleteFlag()))
                 .orElseThrow(() -> DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found"));
@@ -42,6 +50,7 @@ public class VisualizationDraftManage {
 
     public void lockForAssociation(Long id, VisualizationDraftRevision revision) {
         DataVisualizationInfo resource = lock(id);
+        policyRevision.bumpBusiness();
         String nextContentId = revision == null ? UUID.randomUUID().toString() : revision.contentId();
         if (revision != null) {
             checkRevision(resource, revision.checkHistory(), revision.expectedContentId());

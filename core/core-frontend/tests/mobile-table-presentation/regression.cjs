@@ -78,7 +78,7 @@ test('production S2 preview uses actual preview route and skips hidden non-pivot
   assert.match(source,/valueFormatter\(number/)
   assert.match(source,/mobileTable.value = null/)
   assert.match(source,/mobile-table-s2-hidden/)
-  assert.match(source,/chartRuntime.instance = myChart/)
+  assert.match(source,/if \(current\(\) && sheet && sheet === myChart\) \{\s*chartRuntime.instance = sheet/)
   assert.match(source,/cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore/)
   assert.match(source,/chartRuntime.instance = undefined/)
 })

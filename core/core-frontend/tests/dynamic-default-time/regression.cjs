@@ -327,65 +327,8 @@ test('新相对规则的非法输入不被旧配置兼容逻辑归零', () => {
   c.clockOffset.minutes = 60
   assert.throws(() => runtime(c, baseline), /invalid_offset/)
 })
-test('报告独立保存入口拒绝非法时钟和颠倒范围，自动字段也校验', () => {
-  const source = fs.readFileSync(
-    path.join(root, 'src/views/menu/system/report/form/ConditionDefaultSet.vue'),
-    'utf8'
-  )
-  const start = source.indexOf('const validate = () =>')
-  const code = transformSync(source.slice(start, source.indexOf('const confirm =', start)), {
-    loader: 'ts'
-  }).code
-  const invalid = make({ auto: true })
-  invalid.clockOffset.minutes = 60
-  for (const item of [
-    invalid,
-    make({
-      displayType: '7',
-      clockOffsetRange: { mode: 'relative', hours: 2, minutes: 0, seconds: 0, around: 'f' }
-    })
-  ]) {
-    const messages = []
-    assert.equal(
-      vm.runInNewContext(code + ';validate()', {
-        filterInfo: { value: { defaultFilter: [item] } },
-        validateDynamicDefault: validate,
-        ElMessage: { error: key => messages.push(key) },
-        t: key => key
-      }),
-      true
-    )
-    assert.equal(messages.length, 1)
-  }
-})
-test('报告摘要展示单值、范围混合模式的完整时钟规则', () => {
-  const source = fs.readFileSync(
-    path.join(root, 'src/views/menu/system/report/form/ConditionDefaultSet.vue'),
-    'utf8'
-  )
-  const start = source.indexOf('const toDisplayText =')
-  const code = transformSync(source.slice(start, source.indexOf('const getValue =', start)), {
-    loader: 'ts'
-  }).code
-  const context = {
-    isCustomClockDefault: customClockDefault,
-    getValue: () => 'nonempty',
-    toDisplayString: value => String(value ?? ''),
-    dayjs: require('dayjs'),
-    relativeToCurrentList: { date: '日', f: '前', b: '后' },
-    t: key =>
-      ({ 'dynamic_time.hours': '时', 'dynamic_time.minutes': '分', 'dynamic_time.seconds': '秒' }[
-        key
-      ] || key)
-  }
-  const single = vm.runInNewContext(code + ';getDisplayLines(item)', { ...context, item: make() })
-  assert.match(single[0].text, /1时 30分 0秒 前/)
-  const range = vm.runInNewContext(code + ';getDisplayLines(item)', {
-    ...context,
-    item: make({ displayType: '7' })
-  })
-  assert.match(range[1].text, /1时 30分 0秒 前/)
-  assert.match(range[2].text, /23:59:59/)
+test('已移除的定时报告表单不会被重新引入', () => {
+  assert.equal(fs.existsSync(path.join(root, 'src/views/menu/system/report/form/ConditionDefaultSet.vue')), false)
 })
 test('重置非法配置时恢复原筛选、清理联动标记，不触发未过滤查询', () => {
   const source = fs.readFileSync(

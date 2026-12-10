@@ -61,6 +61,7 @@ public class ShareTicketManage {
         if(creator==null||creator.getExp()!=null&&(creator.getExp()<0||creator.getExp()>Long.MAX_VALUE/60_000L)
                 ||creator.getTicket()!=null&&creator.getTicket().length()>255)
             throw new IllegalArgumentException("Invalid share Ticket");
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         String uuid = creator.getUuid();
         if (StringUtils.isBlank(uuid)) {
@@ -121,6 +122,7 @@ public class ShareTicketManage {
     @Transactional
     public void deleteTicket(TicketDelRequest request) {
         if(request==null)throw new IllegalArgumentException("Invalid share Ticket");
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         String ticket = request.getTicket();
         if (StringUtils.isBlank(ticket)) {
@@ -153,6 +155,7 @@ public class ShareTicketManage {
     public void switchRequire(TicketSwitchRequest request) {
         if(request==null||request.getRequire()==null||StringUtils.isBlank(request.getResourceId()))
             throw new IllegalArgumentException("Invalid share Ticket requirement");
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         String resourceId = request.getResourceId();
         shareAuthorizationManage.requireManage(Long.valueOf(resourceId));

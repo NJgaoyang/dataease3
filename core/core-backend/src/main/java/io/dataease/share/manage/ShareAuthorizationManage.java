@@ -31,6 +31,11 @@ public class ShareAuthorizationManage {
         if(uid==null||access.isSystemAdmin(uid))deny();
     }
 
+    /** Serialize sharing mutations with permission changes and recheck the live login. */
+    public void lockMutation() {
+        communityAuthorization.lockBusinessMutation();
+    }
+
     /** Management operations require a login identity, never a public-link identity. */
     public Long requireManage(Long resourceId) {
         var actor=io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();

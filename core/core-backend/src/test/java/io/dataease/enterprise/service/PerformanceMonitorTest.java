@@ -105,6 +105,20 @@ class PerformanceMonitorTest {
         org.mockito.Mockito.verify(pool,org.mockito.Mockito.never()).getConnection();
     }
 
+    @Test void retentionBacklogContinuesOnNextFlushWithoutWaitingOneMinute() {
+        var jdbc = mock(JdbcTemplate.class);
+        var monitor = new PerformanceMonitor(jdbc, mock(EnterpriseAccessService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "ready", true);
+        String deletion = "DELETE FROM core_performance_event WHERE created_at < ? LIMIT 1000";
+        org.mockito.Mockito.when(jdbc.update(org.mockito.ArgumentMatchers.eq(deletion),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(1000, 17);
+        monitor.flush();
+        monitor.flush();
+        monitor.flush();
+        org.mockito.Mockito.verify(jdbc, org.mockito.Mockito.times(2)).update(
+                org.mockito.ArgumentMatchers.eq(deletion), org.mockito.ArgumentMatchers.anyLong());
+    }
+
     @Test void scopeRestoresNestedContextAndRejectsInvalidTrace() {
         assertTrue(PerformanceMonitor.validTrace(TRACE));
         assertFalse(PerformanceMonitor.validTrace("not-a-trace"));

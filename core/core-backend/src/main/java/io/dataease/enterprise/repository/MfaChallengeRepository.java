@@ -9,6 +9,8 @@ public interface MfaChallengeRepository extends JpaRepository<MfaChallengeEntity
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from MfaChallengeEntity c where c.id=:id")
     Optional<MfaChallengeEntity> findForUpdate(String id);
-    long deleteByExpiresAtLessThan(long timestamp);
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true)
+    @org.springframework.data.jpa.repository.Query("delete from MfaChallengeEntity e where e.expiresAt < :timestamp")
+    int deleteByExpiresAtLessThan(@org.springframework.data.repository.query.Param("timestamp") long timestamp);
     void deleteByUserId(Long userId);
 }

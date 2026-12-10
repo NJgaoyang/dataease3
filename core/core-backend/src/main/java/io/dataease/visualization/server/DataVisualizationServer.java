@@ -380,6 +380,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
+        resourceAuthorization.lockBusinessMutation();
         if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         checkSaveDestination(request);
         resourceGuard.checkInitialCanvas(request.getId(), request.getType(),
@@ -715,6 +716,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO updateCanvas(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         requireVisualizationDraftAccess(request.getId());
         DataVisualizationInfo saved = visualizationDraftManage.lockAndCheck(request);
         request.setType(saved.getType());
@@ -764,6 +766,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void updatePublishStatus(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if(request==null)throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         var stored=requireVisualizationDraftAccess(request.getId());
         if (request == null || request.getId() == null || StringUtils.isBlank(request.getName())
@@ -799,6 +802,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void recoverToPublished(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         requireVisualizationDraftAccess(request.getId());
         DataVisualizationInfo current = visualizationDraftManage.lockAndCheck(request);
         if (!Objects.equals(current.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
@@ -823,6 +827,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void updateBase(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         requireVisualizationDraftAccess(request.getId());
         if (request.getId() != null) {
             var saved=visualizationDraftManage.lock(request.getId());
@@ -848,6 +853,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void deleteLogic(ResourceDeleteRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if (request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode())) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         var stored=requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
         resourceAuthorization.requireDeleteSubtree(resourceGuard.type(stored),stored.getId(),dataVisualizationInfoRepository::queryChildrenId);
@@ -922,6 +928,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void move(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if (request == null || request.getId() == null || request.getPid() == null || request.getPid() < 0)
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DataVisualizationInfo resource = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
@@ -979,6 +986,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String copy(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if(request==null||StringUtils.isBlank(request.getName()))
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DataVisualizationInfo original = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);

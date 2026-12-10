@@ -67,6 +67,8 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
     private DataVisualizationServer dataVisualizationServer;
     @Resource
     private VisualizationDraftManage visualizationDraftManage;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
 
 
     private static final QSnapshotVisualizationOuterParams qOuterParams = QSnapshotVisualizationOuterParams.snapshotVisualizationOuterParams;
@@ -75,6 +77,7 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
 
     @Override
     public VisualizationOuterParamsDTO queryWithVisualizationId(Long visualizationId) {
+        resourceGuard.canvas(visualizationId, io.dataease.constant.AuthEnum.MANAGE);
         QSnapshotDataVisualizationInfo qSnapshotDataVisualizationInfo = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
         QSnapshotVisualizationOuterParams qSnapshotVisualizationOuterParams = QSnapshotVisualizationOuterParams.snapshotVisualizationOuterParams;
         VisualizationOuterParamsDTO visualizationOuterParamsDTO = queryFactory.select(Projections.fields(VisualizationOuterParamsDTO.class,
@@ -83,7 +86,8 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
                 )).from(qSnapshotDataVisualizationInfo)
                 .leftJoin(qSnapshotVisualizationOuterParams).on(qSnapshotVisualizationOuterParams.visualizationId.eq(String.valueOf(visualizationId)))
                 .where(qSnapshotDataVisualizationInfo.id.eq(visualizationId)).fetchFirst();
-        if (visualizationOuterParamsDTO != null && visualizationOuterParamsDTO.getChecked() == null) {
+        if (visualizationOuterParamsDTO == null) return null;
+        if (visualizationOuterParamsDTO.getChecked() == null) {
             visualizationOuterParamsDTO.setChecked(false);
         }
         visualizationOuterParamsDTO.setOuterParamsInfoArray(getOuterParamsInfoSnapshot(visualizationId));
@@ -226,6 +230,7 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
     @DeLinkPermit
     @Override
     public VisualizationOuterParamsBaseResponse getOuterParamsInfo(Long visualizationId) {
+        resourceGuard.canvas(visualizationId, io.dataease.constant.AuthEnum.READ);
         List<VisualizationOuterParamsInfoDTO> result = getVisualizationOuterParamsInfo(visualizationId);
         return new VisualizationOuterParamsBaseResponse(Optional.ofNullable(result).orElse(new ArrayList<>()).stream().collect(Collectors.toMap(VisualizationOuterParamsInfoDTO::getSourceInfo, VisualizationOuterParamsInfoDTO::getTargetInfoList)),
                 Optional.ofNullable(result).orElse(new ArrayList<>()).stream().collect(Collectors.toMap(VisualizationOuterParamsInfoDTO::getSourceInfo, paramsInfo -> paramsInfo))
@@ -325,6 +330,8 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
     }
 
     public List<ChartBaseVO> getViewInfo(Long datasetGroupId, Long visualizationId) {
+        resourceGuard.canvas(visualizationId, io.dataease.constant.AuthEnum.MANAGE);
+        resourceGuard.dataset(datasetGroupId, io.dataease.constant.AuthEnum.READ);
         QSnapshotCoreChartView ccv = QSnapshotCoreChartView.snapshotCoreChartView;
         QSnapshotDataVisualizationInfo dvi = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
 
@@ -345,6 +352,7 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
 
     @Override
     public List<CoreDatasetGroupVO> queryDsWithVisualizationId(Long visualizationId) {
+        resourceGuard.canvas(visualizationId, io.dataease.constant.AuthEnum.MANAGE);
 
         QCoreDatasetGroup qCoreDatasetGroup = QCoreDatasetGroup.coreDatasetGroup;
         QSnapshotCoreChartView qSnapshotCoreChartView = QSnapshotCoreChartView.snapshotCoreChartView;
@@ -387,6 +395,9 @@ public class VisualizationOuterParamsService implements VisualizationOuterParams
                         qCoreDatasetGroup.lastUpdateTime)
                 .fetch();
 
+        // This editor endpoint returns raw dataset info, fields and SQL variables.
+        // Canvas access alone must not grant access to another dataset's schema.
+        result.forEach(item -> resourceGuard.dataset(item.getId(), io.dataease.constant.AuthEnum.MANAGE));
         // 单独查询 info 字段并设置到结果中
         if (!CollectionUtils.isEmpty(result)) {
             List<Long> ids = result.stream().map(CoreDatasetGroupVO::getId).collect(Collectors.toList());

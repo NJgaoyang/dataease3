@@ -297,6 +297,12 @@ function chartHarness(file, scope) {
       return undefined
     },
     chartRenderVersion: 0,
+    retryCount: undefined,
+    inMobile: { value: false },
+    rendererChartRequest: environment().load('src/utils/chartRequestSnapshot.ts').rendererChartRequest,
+    // Scheduling itself has dedicated regression coverage; here preserve the
+    // current-generation check at the async boundary without real frame timers.
+    chartRenderFrame: async current => current(),
     showPosition: { value: 'preview' },
     chartData: { value: 'initial' },
     mobileTable: { value: null },
@@ -922,6 +928,8 @@ test('canvas metadata and linkage/jump follow-ups cannot write after another res
     findById: read,
     findCopyResource: read,
     normalizeCanvasWatermark: value => value,
+    performance,
+    beginReportPerformance: () => () => undefined,
     historyAdaptor: () => undefined,
     useAppearanceStoreWithOut: () => ({ setCurrentFont: () => undefined }),
     document: { documentElement: { style: { setProperty: () => undefined } } },

@@ -67,7 +67,7 @@ public class XpackShareServer implements XpackShareApi {
         }
         // Independently enforce the community resource ACL and the creator's
         // effective permissions; commercial license state is not an authorization decision.
-        dataPolicyRevision.lockCurrent();
+        shareAuthorizationManage.lockMutation();
         shareAuthorizationManage.requireManage(request.resourceId());
         // queryByResource is scoped to the logged-in creator; cannot edit another user's link.
         XpackShare share = xpackShareManage.queryByResource(request.resourceId());

@@ -256,8 +256,11 @@ public class PerformanceMonitor implements ApplicationRunner {
         if (now >= nextCleanup) {
             nextCleanup = now + 60000;
             try {
-                jdbc.update("DELETE FROM core_performance_event WHERE created_at < ? LIMIT 1000",
+                int removed = jdbc.update("DELETE FROM core_performance_event WHERE created_at < ? LIMIT 1000",
                         now - Duration.ofDays(7).toMillis());
+                // A full batch means backlog may remain. Continue on the next scheduled
+                // flush instead of accumulating more expired rows than we can delete.
+                if (removed == 1000) nextCleanup = now;
             } catch (RuntimeException failure) {
                 LOG.warn("Performance retention cleanup failed: {}",failure.getClass().getSimpleName());
             }

@@ -36,6 +36,8 @@ public class VisualizationLinkageManage {
 
     @Resource
     private CoreDatasetTableFieldRepository coreDatasetTableFieldRepository;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
 
 
 
@@ -191,7 +193,7 @@ public class VisualizationLinkageManage {
                         chartView.tableId,
                         chartView.title))
                 .from(chartView)
-                .where(chartView.id.in(targetViewIdList), chartView.type.ne("VQuery"))
+                .where(chartView.sceneId.eq(dvId), chartView.id.in(targetViewIdList), chartView.type.ne("VQuery"))
                 .fetch();
 
         // 2. 获取联动信息
@@ -236,6 +238,7 @@ public class VisualizationLinkageManage {
 
             // 设置目标视图字段
             if (targetView.getTableId() != null) {
+                resourceGuard.dataset(targetView.getTableId(), io.dataease.constant.AuthEnum.MANAGE);
                 List<DatasetTableFieldDTO> fields = coreDatasetTableFieldRepository.findByDatasetGroupId(targetView.getTableId())
                         .stream()
                         .map(field -> {
@@ -269,7 +272,7 @@ public class VisualizationLinkageManage {
                         chartView.tableId,
                         chartView.title))
                 .from(chartView)
-                .where(chartView.id.in(targetViewIdList), chartView.type.ne("VQuery"))
+                .where(chartView.sceneId.eq(dvId), chartView.id.in(targetViewIdList), chartView.type.ne("VQuery"))
                 .fetch();
 
         // 2. 获取联动信息
@@ -316,6 +319,7 @@ public class VisualizationLinkageManage {
 
             // 设置目标视图字段
             if (targetView.getTableId() != null) {
+                resourceGuard.dataset(targetView.getTableId(), io.dataease.constant.AuthEnum.MANAGE);
                 List<DatasetTableFieldDTO> fields = Optional.ofNullable(
                                 coreDatasetTableFieldRepository.findByDatasetTableId(targetView.getTableId())
                         )

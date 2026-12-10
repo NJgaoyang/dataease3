@@ -71,9 +71,30 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     private VisualizationLinkJumpManage visualizationLinkJumpManage;
     @Resource
     private VisualizationDraftManage visualizationDraftManage;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
+
+    private void requireCanvas(Long id, String table) {
+        if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(table)) {
+            resourceGuard.canvas(id, io.dataease.constant.AuthEnum.MANAGE);
+        } else if (CommonConstants.RESOURCE_TABLE.CORE.equals(table)) {
+            resourceGuard.canvas(id, io.dataease.constant.AuthEnum.READ);
+        } else {
+            throw invalidJump();
+        }
+    }
+
+    private void requireDraftChart(Long canvasId, Long chartId) {
+        var chart = snapshotCoreChartViewRepository.findById(chartId == null ? -1L : chartId).orElse(null);
+        if (chart == null || !Objects.equals(canvasId, chart.getSceneId())) {
+            throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        }
+    }
 
     @Override
     public List<DatasetTableFieldDTO> getTableFieldWithViewId(Long viewId) {
+        var chart = resourceGuard.chart(viewId, CommonConstants.RESOURCE_TABLE.CORE, io.dataease.constant.AuthEnum.MANAGE);
+        resourceGuard.dataset(chart.tableId(), io.dataease.constant.AuthEnum.MANAGE);
         return datasetTableFieldManage.queryTableFieldWithViewId(viewId);
     }
 
@@ -81,6 +102,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     //获取仪表板的跳转信息
     @Override
     public VisualizationLinkJumpBaseResponse queryVisualizationJumpInfo(Long dvId, String resourceTable) {
+        requireCanvas(dvId, resourceTable);
         Map<String, VisualizationLinkJumpInfoDTO> resultBase = new HashMap<>();
         List<VisualizationLinkJumpDTO> resultLinkJumpList = null;
         if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(resourceTable)) {
@@ -113,6 +135,8 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
 
     @Override
     public VisualizationLinkJumpDTO queryWithViewId(Long dvId, Long viewId) {
+        resourceGuard.canvas(dvId, io.dataease.constant.AuthEnum.MANAGE);
+        requireDraftChart(dvId, viewId);
         return visualizationLinkJumpManage.queryWithViewId(dvId, viewId, V3UserUtil.getUid(), LocalModelUtils.isDesktop());
     }
 
@@ -123,6 +147,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
         Long viewId = jumpDTO.getSourceViewId();
         Assert.notNull(viewId, "viewId cannot be null");
         visualizationDraftManage.lockForAssociation(dvId, jumpDTO.getRevision());
+        requireDraftChart(dvId, viewId);
         for (VisualizationLinkJumpInfoDTO info : Optional.ofNullable(jumpDTO.getLinkJumpInfoArray()).orElse(List.of())) {
             if (info == null || "spreadsheet".equals(info.getLinkType())) throw invalidJump();
         }
@@ -158,6 +183,8 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     @DeLinkPermit("#p0.targetDvId")
     @Override
     public VisualizationLinkJumpBaseResponse queryTargetVisualizationJumpInfo(VisualizationLinkJumpBaseRequest request) {
+        requireCanvas(request.getSourceDvId(), request.getResourceTable());
+        resourceGuard.canvas(request.getTargetDvId(), io.dataease.constant.AuthEnum.READ);
         if ("spreadsheet".equals(request.getTargetResourceType())) throw invalidJump();
         List<VisualizationLinkJumpDTO> result = null;
         if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable())) {
@@ -239,6 +266,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
 
     @Override
     public VisualizationComponentDTO viewTableDetailList(Long dvId) {
+        resourceGuard.canvas(dvId, io.dataease.constant.AuthEnum.READ);
         DataVisualizationInfo dvInfo = dataVisualizationInfoMapper.findById(dvId).orElse(null);
         List<VisualizationViewTableVO> result;
         List<VisualizationOutParamsJumpVO> outParamsJumpInfos;
@@ -254,6 +282,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
                             coreChartView.title,
                             coreChartView.type,
                             coreChartView.sceneId,
+                            coreChartView.tableId,
                             coreDatasetTableField.id,
                             coreDatasetTableField.originName,
                             coreDatasetTableField.name,
@@ -271,7 +300,13 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
             Map<Long, VisualizationViewTableVO> resultMap = new LinkedHashMap<>();
 
 
+            // Raw field names are dataset management metadata, not a report-read grant.
+            Set<Long> checkedDatasets = new HashSet<>();
             for (Tuple tuple : tuples) {
+                Long datasetId = tuple.get(coreChartView.tableId);
+                if (datasetId != null && checkedDatasets.add(datasetId)) {
+                    resourceGuard.dataset(datasetId, io.dataease.constant.AuthEnum.MANAGE);
+                }
                 Long viewId = tuple.get(coreChartView.id);
                 VisualizationViewTableVO vo = resultMap.computeIfAbsent(viewId, k -> {
                     VisualizationViewTableVO newVo = new VisualizationViewTableVO();
@@ -330,11 +365,9 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
                     .map(SnapshotCoreChartView::getSceneId)
                     .orElse(null);
         }
-        if (resourceId != null) {
-            visualizationDraftManage.lockForAssociation(resourceId, request.getRevision());
-        } else if (request.getRevision() != null) {
-            throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
-        }
+        if (resourceId == null) throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
+        visualizationDraftManage.lockForAssociation(resourceId, request.getRevision());
+        requireDraftChart(resourceId, request.getSourceViewId());
         snapshotCoreChartViewRepository.updateJumpActiveById(request.getSourceViewId(), request.getActiveStatus());
         if (request.getSourceDvId() != null) {
             return queryVisualizationJumpInfo(request.getSourceDvId(), CommonConstants.RESOURCE_TABLE.SNAPSHOT);
@@ -347,6 +380,7 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     @Transactional
     public void removeJumpSet(VisualizationLinkJumpDTO jumpDTO) {
         visualizationDraftManage.lockForAssociation(jumpDTO.getSourceDvId(), jumpDTO.getRevision());
+        requireDraftChart(jumpDTO.getSourceDvId(), jumpDTO.getSourceViewId());
         //清理原有数据
         visualizationLinkJumpManage.deleteJumpTargetViewInfoSnapshot(jumpDTO.getSourceDvId(), jumpDTO.getSourceViewId());
         visualizationLinkJumpManage.deleteJumpInfoSnapshot(jumpDTO.getSourceDvId(), jumpDTO.getSourceViewId());
