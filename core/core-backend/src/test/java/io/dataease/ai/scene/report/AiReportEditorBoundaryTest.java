@@ -29,7 +29,7 @@ class AiReportEditorBoundaryTest extends MessageSourceTestSupport {
         var linkages=mock(VisualizationLinkageApi.class);
         var drafts=new AiReportDraftService(mock(AiConversationManage.class),access,runtime,
                 mock(DatasetTableFieldManage.class),guard,mock(ResourceAuthorizationService.class),
-                mock(RootFolderCreatePermissionManage.class),visualization,linkages);
+                mock(RootFolderCreatePermissionManage.class),visualization,linkages,mock(io.dataease.api.chart.ChartDataApi.class),mock(io.dataease.api.dataset.DatasetTableApi.class),new AiReportQueryAdmission());
         var canvas=new DataVisualizationInfo();
         canvas.setId(100L);canvas.setType("dashboard");canvas.setNodeType("leaf");canvas.setOrgId(2L);
         when(guard.canvas(100L,AuthEnum.MANAGE)).thenReturn(canvas);

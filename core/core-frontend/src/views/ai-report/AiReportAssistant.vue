@@ -11,6 +11,7 @@ import {
   type AiReportHistorySummary,
   type AiReportArchive,
   previewAiReport,
+  validateAiReportCalculation,
   prepareAiReportEditorPatch,
   checkAiReportEditorChart,
   type AiReportPreview,
@@ -69,6 +70,7 @@ const input = ref('')
 const busy = ref(false)
 const saving = ref(false)
 const previewing = ref(false)
+const validatedCalculations = ref<number[]>([])
 const previews = ref<Record<number, AiReportPreview>>({})
 const askMode = ref(false)
 const comparing = ref(false)
@@ -113,6 +115,7 @@ const reset = () => {
   previewReader?.abort()
   previewReader = undefined
   previews.value = {}
+  validatedCalculations.value = []
   previewing.value = false
   analysisReader?.abort()
   analysisReader = undefined
@@ -303,6 +306,7 @@ const send = async () => {
   error.value = ''
   suggestion.value = undefined
   previews.value = {}
+  validatedCalculations.value = []
   analysisText.value = ''
   analysisIndex.value = -1
   saved.value = ''
@@ -447,11 +451,18 @@ const previewChart = async (index: number) => {
   error.value = ''
   // Never display a previous result after a failed or stale refresh.
   previews.value = {}
+  validatedCalculations.value = []
   analysisText.value = ''
   analysisIndex.value = -1
   try {
-    const result = await previewAiReport(draftRequest(), index, signal)
-    if (current(epoch) && !signal.aborted) previews.value = { [index]: result }
+    if (suggestion.value?.reportPlan?.charts[index]?.metrics.some(metric => metric.calculation)) {
+      const result = await validateAiReportCalculation(draftRequest(), index, signal)
+      if (current(epoch) && !signal.aborted && result.status === 'SQL_VALIDATED')
+        validatedCalculations.value = [index]
+    } else {
+      const result = await previewAiReport(draftRequest(), index, signal)
+      if (current(epoch) && !signal.aborted) previews.value = { [index]: result }
+    }
   } catch {
     if (current(epoch) && !signal.aborted)
       error.value = '查询失败或权限已变化，请重新生成方案后重试。'
@@ -723,6 +734,12 @@ const apply = async () => {
     }
     const request = draftRequest()
     if (props.targetId) {
+      if (
+        result.reportPlan.charts.some(chart => chart.metrics.some(metric => metric.calculation))
+      ) {
+        error.value = '新计算指标目前仅支持新建报表，请重新生成不含新计算字段的编辑方案。'
+        return
+      }
       if (result.reportPlan.linkages?.length) {
         error.value = '自动联动目前仅支持新建仪表板，请重新生成不包含联动的追加方案。'
         return
@@ -962,12 +979,24 @@ const apply = async () => {
             <div v-for="(filter, fi) in chart.filters" :key="fi" class="muted">
               筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
             </div>
+            <div v-for="(metric, mi) in chart.metrics" :key="'metric-' + mi">
+              <div v-if="metric.calculation" class="muted">
+                新计算指标：{{ metric.calculation.name }}
+                <code class="formula">{{ metric.calculation.expression }}</code>
+                仅原生 SQL 校验；保存为未发布草稿后可查询实际数据，不会修改共享数据集。
+              </div>
+            </div>
+            <p v-if="validatedCalculations.includes(index)" class="muted">
+              原生 SQL 校验通过（未查询实际业务数值）。
+            </p>
             <el-button
               size="small"
               text
               :disabled="busy || saving || previewing || analyzing || historyLoading"
               @click="previewChart(index)"
-              >查询预览</el-button
+              >{{
+                chart.metrics.some(metric => metric.calculation) ? '校验计算指标' : '查询预览'
+              }}</el-button
             >
             <el-button
               v-if="previews[index] && chart.metrics.length"
@@ -1151,6 +1180,12 @@ const apply = async () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+.formula {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin: 4px 0;
 }
 .result-table {
   overflow-x: auto;

@@ -30,7 +30,7 @@ public class AiReportCreateScene implements AiConversationScene {
     static final String PROPOSE = "propose_dashboard";
     private static final AiToolProtocol.Definition TOOL = new AiToolProtocol.Definition(PROPOSE,
             "Propose a dashboard using only the authorized field IDs in the context. No execution or saving.",
-            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],metrics:[{fieldId,aggregation}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind}],linkages?:[{sourceChart,targetChart,fieldId}]}. Max 12 charts. Aggregations lowercase."),
+            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],metrics:[{fieldId,aggregation,calculation?}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind}],linkages?:[{sourceChart,targetChart,fieldId}]}. Max 12 charts. Aggregations lowercase."),
             AiToolProtocol.RetrySafety.READ_ONLY);
     private record Scope(Long dataset, DataPolicyRevision.Versions version,
                          Map<String,AiReportValidator.Field> fields, Long existingChart, Long existingScene) implements SceneState {}
@@ -176,8 +176,17 @@ public class AiReportCreateScene implements AiConversationScene {
                 bar, line, pie (one dimension and one metric), or table-info (1-12 dimensions, no metrics).
                 Use numeric fields for sum/avg/min/max, count for non-null values. Saved fields marked calculated are
                 verified detail-level metrics only: use them as measures, not filters, dimensions or drill fields.
-                Never invent a formula or assume sum of row ratios equals a ratio of sums. No SQL, expressions, invented field IDs
-                or implicit date bucketing. Report plans are not saved until the user explicitly confirms.
+                Never invent a formula or assume sum of row ratios equals a ratio of sums. No free SQL or invented field IDs.
+                For a NEW report, an explicitly requested derived aggregate metric may use
+                {fieldId:null,aggregation:"formula",calculation:{name,expression}}.
+                Only SUM/AVG/MIN/MAX/COUNT([physical numeric field ID]), numeric literals, + - * /,
+                parentheses and ABS/ROUND/NULLIF/COALESCE are allowed. Every field must be inside a single-field aggregate.
+                Use NULLIF(denominator,0) for division; for a ratio of sums use SUM([numerator])/NULLIF(SUM([denominator]),0).
+                No nested aggregates, string literals, parameters, raw identifiers or arbitrary functions.
+                Explain metric definition and units, ask about ambiguous business definitions.
+                These generated fields belong only to the new chart; they require native SQL validation before saving.
+                They cannot be used in existing-editor patches or query previews until saved.
+                Report plans are not saved until the user explicitly confirms.
                 Optional dateGranularity: year/month/day for a single date dimension in bar/line/pie. Optional sort:
                 dimension-asc, dimension-desc, metric-asc, metric-desc for one-dimension one-metric charts.
                 Optional filters (max 6, AND): fieldId, operator eq/not_eq/lt/le/gt/ge, literal string value.
@@ -232,7 +241,7 @@ public class AiReportCreateScene implements AiConversationScene {
         try {
             var scope=(Scope)context.sceneState();
             var plan=AiReportValidator.parse(args.get("plan"),scope.fields());
-            if(scope.existingChart()!=null&&(plan.charts().size()!=1||plan.selectors()!=null&&!plan.selectors().isEmpty()))
+            if(scope.existingChart()!=null&&(plan.charts().size()!=1||plan.selectors()!=null&&!plan.selectors().isEmpty()||AiReportFormula.generated(plan)))
                 throw new IllegalArgumentException("invalid replacement");
             authorize(context);
             return AiToolProtocol.result(Map.of("status","VALID","plan",plan));

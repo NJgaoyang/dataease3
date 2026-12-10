@@ -48,12 +48,20 @@ public final class AiReportValidator {
                 Field f = fields.get(id);
                 if (f == null || f.calculated() || f.deType() == null || !Set.of(0,1,2,3,4,5,7).contains(f.deType())) throw invalid();
             }
+            var validatedMetrics=new ArrayList<AiReportPlan.Metric>();
             for (var metric : metrics) {
-                if (metric == null || metric.fieldId() == null || metric.aggregation() == null) throw invalid();
+                if(metric==null||metric.aggregation()==null)throw invalid();
+                if(metric.calculation()!=null){
+                    if(metric.fieldId()!=null||!"formula".equals(metric.aggregation()))throw invalid();
+                    validatedMetrics.add(new AiReportPlan.Metric(null,"formula",AiReportFormula.validate(metric.calculation(),fields)));
+                    continue;
+                }
+                if(metric.fieldId()==null)throw invalid();
                 Field f = fields.get(metric.fieldId());
                 if (dims.contains(metric.fieldId()) || f == null || f.deType() == null || !Set.of("sum","avg","min","max","count").contains(metric.aggregation()))
                     throw invalid();
                 if (!"count".equals(metric.aggregation()) && !Set.of(2,3).contains(f.deType())) throw invalid();
+                validatedMetrics.add(metric);
             }
             String grain=chart.dateGranularity();
             if (grain!=null && (!Set.of("year","month","day").contains(grain) || dims.size()!=1
@@ -79,7 +87,7 @@ public final class AiReportValidator {
                 }
                 drill=List.copyOf(drill);
             }
-            charts.add(new AiReportPlan.Chart(chart.type(), chart.title().strip(), List.copyOf(dims), List.copyOf(metrics),grain,sort,filters,drill));
+            charts.add(new AiReportPlan.Chart(chart.type(), chart.title().strip(), List.copyOf(dims), List.copyOf(validatedMetrics),grain,sort,filters,drill));
         }
         Integer columns=plan.columns();
         if(columns!=null && (columns<1||columns>3))throw invalid();

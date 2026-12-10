@@ -169,7 +169,11 @@ export interface AiReportPlan {
     type: 'indicator' | 'bar' | 'line' | 'pie' | 'table-info'
     title: string
     dimensions: string[]
-    metrics: { fieldId: string; aggregation: 'sum' | 'avg' | 'min' | 'max' | 'count' }[]
+    metrics: {
+      fieldId: string | null
+      aggregation: 'sum' | 'avg' | 'min' | 'max' | 'count' | 'formula'
+      calculation?: { name: string; expression: string } | null
+    }[]
     dateGranularity?: 'year' | 'month' | 'day'
     sort?: 'dimension-asc' | 'dimension-desc' | 'metric-asc' | 'metric-desc'
     filters?: { fieldId: string; operator: string; value: string }[]
@@ -290,6 +294,19 @@ export const previewAiReport = (
   data<AiReportPreview>(
     request.post({
       url: '/ai/report/preview',
+      data: { proposal, chartIndex },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+export const validateAiReportCalculation = (
+  proposal: AiReportDraftRequest,
+  chartIndex: number,
+  signal?: AbortSignal
+) =>
+  data<{ status: 'SQL_VALIDATED' }>(
+    request.post({
+      url: '/ai/report/validate-calculation',
       data: { proposal, chartIndex },
       signal,
       handleErrorLocally: true

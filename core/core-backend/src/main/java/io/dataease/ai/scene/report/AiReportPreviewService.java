@@ -41,6 +41,8 @@ public class AiReportPreviewService {
             var views=prepared.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType())).toList();
             if(request.chartIndex()<0||request.chartIndex()>=views.size())throw AiErrors.error("invalid");
             var view=views.get(request.chartIndex());
+            if(AiReportDraftService.generatedFields(prepared).stream().anyMatch(f->Objects.equals(f.getChartId(),view.getId())))
+                throw AiErrors.error("unsupported");
             var projected=query(view);
             policy.requireCurrent(snapshot,view.getTableId());
             drafts.verify(request.proposal());
@@ -62,6 +64,8 @@ public class AiReportPreviewService {
         var expected=new ArrayList<ChartViewFieldDTO>();
         expected.addAll(view.getXAxis());
         expected.addAll(view.getYAxis());
+        // Native chart API expects Base64 expression transport even for saved calculated fields.
+        io.dataease.dataset.utils.DatasetUtils.viewEncode(view);
         var result=charts.getData(view);
         return project(view.getTitle(),view.getType(),expected,result);
     }

@@ -9,6 +9,10 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiConversationDtos.Application;
 import io.dataease.api.ai.conversation.AiReportPlan;
 import io.dataease.api.visualization.DataVisualizationApi;
+import io.dataease.api.chart.ChartDataApi;
+import io.dataease.api.chart.request.ChartCalcFieldValidateRequest;
+import io.dataease.api.dataset.DatasetTableApi;
+import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.api.visualization.VisualizationLinkageApi;
 import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
 import io.dataease.constant.AuthEnum;
@@ -73,13 +77,16 @@ public class AiReportDraftService {
     private final RootFolderCreatePermissionManage destinations;
     private final DataVisualizationApi visualization;
     private final VisualizationLinkageApi linkages;
+    private final ChartDataApi charts;
+    private final DatasetTableApi chartFields;
+    private final AiReportQueryAdmission admission;
 
     public AiReportDraftService(AiConversationManage conversations,AiAccess access,AiRuntimeManage runtime,
                                DatasetTableFieldManage fields,VisualizationResourceGuard guard,
                                ResourceAuthorizationService authorization,RootFolderCreatePermissionManage destinations,
-                               DataVisualizationApi visualization,VisualizationLinkageApi linkages) {
+                               DataVisualizationApi visualization,VisualizationLinkageApi linkages,ChartDataApi charts,DatasetTableApi chartFields,AiReportQueryAdmission admission) {
         this.conversations=conversations;this.access=access;this.runtime=runtime;this.fields=fields;
-        this.guard=guard;this.authorization=authorization;this.destinations=destinations;this.visualization=visualization;this.linkages=linkages;
+        this.guard=guard;this.authorization=authorization;this.destinations=destinations;this.visualization=visualization;this.linkages=linkages;this.charts=charts;this.chartFields=chartFields;this.admission=admission;
     }
 
     @Transactional(rollbackFor=Exception.class)
@@ -90,8 +97,18 @@ public class AiReportDraftService {
         var edges=result.reportPlan().linkages();
         // Build before writing, then persist all native relations in this same transaction.
         var relations=AiReportLinkageAssembler.build(edges,request.getCanvasViewInfo());
+        var generated=generatedFields(request);
+        if(!generated.isEmpty()){
+            try(var permit=admission.acquire(access.capture())){
+                for(var field:generated)validateNativeFormula(field);
+            }
+            verify(input);
+        }
         String saved=visualization.saveCanvas(request);
         Long canvas=parseId(saved,false);
+        // Native chart and its generated field are saved in this same transaction.
+        // No reusable dataset field is created; failures roll back the new report.
+        for(var field:generated)chartFields.save(field);
         String content=request.getContentId();
         for(var relation:relations){
             String next=UUID.randomUUID().toString();
@@ -101,6 +118,33 @@ public class AiReportDraftService {
             content=next;
         }
         return saved;
+    }
+
+    static List<ChartViewFieldDTO> generatedFields(DataVisualizationBaseRequest request){
+        return request.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType()))
+                .flatMap(v->v.getYAxis().stream().filter(f->Objects.equals(f.getChartId(),v.getId())&&Objects.equals(f.getExtField(),2)))
+                .toList();
+    }
+    private void validateNativeFormula(ChartViewFieldDTO field) throws Exception {
+        var request=new ChartCalcFieldValidateRequest();
+        request.setDatasetId(field.getDatasetGroupId());request.setChartId(field.getChartId());
+        request.setOriginName(DatasetUtils.getEncode(field.getOriginName()));
+        request.setParams(List.of());
+        try{charts.validateCalcField(request);}
+        catch(Exception failure){throw AiErrors.error("invalid");}
+    }
+    /** Metadata/SQL compilation only. Never persist temporary fields to provide a preview. */
+    public void validateCalculation(AiReportPreviewService.Request input) throws Exception {
+        try(var permit=admission.acquire(access.capture())){
+            var prepared=prepare(input.proposal(),false);
+            var views=prepared.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType())).toList();
+            if(input.chartIndex()<0||input.chartIndex()>=views.size())throw AiErrors.error("invalid");
+            var view=views.get(input.chartIndex());
+            var generated=generatedFields(prepared).stream().filter(f->Objects.equals(f.getChartId(),view.getId())).toList();
+            if(generated.isEmpty())throw AiErrors.error("invalid");
+            for(var field:generated)validateNativeFormula(field);
+            verify(input.proposal());
+        }
     }
 
     public record EditorPatch(String componentData,Map<Long,ChartViewDTO> canvasViewInfo,String replaceId) {}
@@ -128,7 +172,7 @@ public class AiReportDraftService {
         var result=verify(input);
         // Native relation writes are revisioned separately. Only a new report can be
         // created atomically with generated linkages; do not silently discard them.
-        if(result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty())throw AiErrors.error("unsupported");
+        if(result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty()||AiReportFormula.generated(result.reportPlan()))throw AiErrors.error("unsupported");
         if(replaceId!=null) {
             checkEditorChart(targetId,replaceId);
             var identity=guard.editableChart(parseId(replaceId,false));
@@ -142,6 +186,7 @@ public class AiReportDraftService {
             if(!"VQuery".equals(view.getType()))authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,view.getTableId(),
                     EnterpriseIdentityContext.requireVerifiedActor().organizationId());
             view.setSceneId(target);
+            DatasetUtils.viewEncode(view);
         }
         requireEditorCanvas(target);
         if(replaceId!=null)checkEditorChart(targetId,replaceId);
@@ -212,13 +257,14 @@ public class AiReportDraftService {
                 screenStyle.put("dataVActualSizeVersion",1);
                 screenStyle.put("tScale",1);screenStyle.put("tScaleWidth",1);screenStyle.put("tScaleHeight",1);
             }
+            var allocated=new HashSet<Long>();
             for (int i=0;i<plan.charts().size();i++) {
                 var spec=plan.charts().get(i);
                 var style=input.appearances().get(i);
                 if (style==null || style.customAttr()==null || style.customStyle()==null || style.senior()==null)
                     throw new IllegalArgumentException("invalid appearance");
                 Long id=ids.get();
-                if (id==null || id<=0 || views.containsKey(id)) throw new IllegalStateException("chart id unavailable");
+                if (id==null || id<=0 || !allocated.add(id)) throw new IllegalStateException("chart id unavailable");
                 String render="indicator".equals(spec.type())?"custom":"antv";
                 var view=new ChartViewDTO();
                 view.setId(id);
@@ -238,7 +284,17 @@ public class AiReportDraftService {
                 view.setJumpActive(false);
                 view.setStylePriority("view");
                 view.setXAxis(spec.dimensions().stream().map(field->axis(canonical.get(field),"none","d")).toList());
-                view.setYAxis(spec.metrics().stream().map(metric->axis(canonical.get(metric.fieldId()),metric.aggregation(),"q")).toList());
+                var metrics=new ArrayList<ChartViewFieldDTO>();
+                for(var metric:spec.metrics()){
+                    if(metric.calculation()==null)metrics.add(axis(canonical.get(metric.fieldId()),metric.aggregation(),"q"));
+                    else{
+                        Long fieldId=ids.get();
+                        if(fieldId==null||fieldId<=0||!allocated.add(fieldId)||canonical.containsKey(fieldId.toString()))
+                            throw new IllegalStateException("field id unavailable");
+                        metrics.add(calculatedAxis(metric.calculation(),fieldId,id,dataset));
+                    }
+                }
+                view.setYAxis(metrics);
                 if(spec.dateGranularity()!=null) view.getXAxis().getFirst().setDateStyle(switch(spec.dateGranularity()){
                     case "year" -> "y"; case "month" -> "y_M"; default -> "y_M_d";
                 });
@@ -326,7 +382,7 @@ public class AiReportDraftService {
             }
             if(selectors) {
                 Long queryId=ids.get();
-                if(queryId==null||queryId<=0||views.containsKey(queryId))throw new IllegalStateException("query id unavailable");
+                if(queryId==null||queryId<=0||!allocated.add(queryId))throw new IllegalStateException("query id unavailable");
                 var query=AiReportQueryComponent.build(queryId,dataset,plan.selectors(),canonical,views.keySet());
                 components.addFirst(query.component());
                 views.put(queryId,query.view());
@@ -347,6 +403,18 @@ public class AiReportDraftService {
         } catch (java.io.IOException malformed) {
             throw new IllegalArgumentException("invalid appearance");
         }
+    }
+    static ChartViewFieldDTO calculatedAxis(AiReportPlan.Calculation formula,Long id,Long chart,Long dataset){
+        var field=new DatasetTableFieldDTO();
+        field.setId(id);field.setChartId(chart);field.setDatasetGroupId(dataset);
+        field.setName(formula.name());field.setOriginName(formula.expression());
+        String alias=io.dataease.dataset.utils.TableUtils.fieldNameShort(id.toString());
+        field.setDataeaseName(alias);field.setFieldShortName(alias);
+        field.setType("DECIMAL");field.setDeType(3);field.setDeExtractType(3);field.setGroupType("q");
+        field.setExtField(2);field.setChecked(true);field.setParams(List.of());
+        var metric=axis(field,"","q");
+        metric.setAgg(true);
+        return metric;
     }
     private static ChartViewFieldDTO axis(DatasetTableFieldDTO field,String summary,String group) {
         var result=new ChartViewFieldDTO();

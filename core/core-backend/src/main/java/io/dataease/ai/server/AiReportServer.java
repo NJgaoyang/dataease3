@@ -87,6 +87,13 @@ public class AiReportServer {
         return previews.preview(request);
     }
 
+    @PostMapping("/validate-calculation")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public java.util.Map<String,String> validateCalculation(@Valid @RequestBody AiReportPreviewService.Request request) throws Exception {
+        drafts.validateCalculation(request);
+        return java.util.Map.of("status","SQL_VALIDATED");
+    }
+
     public record EditorRequest(@Valid @jakarta.validation.constraints.NotNull AiReportDraftService.Create proposal,
                                 @jakarta.validation.constraints.NotBlank String targetId, String replaceId) {}
 
