@@ -912,6 +912,7 @@ test('report deep link opens the current permitted leaf without relying on DOM c
     mounted: {value:false}, selectedNodeKey: {value:'101'}, returnMounted: {value:true},
     expandedArray: {value:[]}, curCanvasType:{value:'dashboard'},
     getDefaultExpandedKeys: () => ['folder'],
+    syncRequestedResource: () => false,
     onInitReady: () => undefined, nextTick: fn => ticks.push(fn),
     resourceListTree:{value:{setCurrentKey:id=>highlights.push(id)}},
     applyFilter: () => undefined, filterText:{value:''},
@@ -949,6 +950,35 @@ test('report deep link opens the current permitted leaf without relying on DOM c
   ticks.shift()()
   assert.equal(calls.length,1)
   assert.equal(context.returnMounted.value,true)
+})
+
+test('report URL selection survives delayed routing and retains exact Snowflake IDs', () => {
+  const first='1328403658492219392', second='1328403658492219393'
+  const context={
+    showPosition:{value:'preview'},curCanvasType:{value:'dashboard'},embeddedStore:{dvId:''},
+    window:{location:{hash:'#/workbranch/index'}},URLSearchParams,
+    lastRequestedResource:{value:null},selectedNodeKey:{value:null},returnMounted:{value:false}
+  }
+  const api=selectedMethods('src/views/common/DeResourceTree.vue',
+    ['requestedResourceId','syncRequestedResource'],context)
+  assert.equal(api.syncRequestedResource(),false)
+  context.window.location.hash='#/panel/index?dvId='+first
+  assert.equal(api.syncRequestedResource(),true)
+  assert.equal(context.selectedNodeKey.value,first)
+  assert.equal(api.syncRequestedResource(),false)
+  context.returnMounted.value=false
+  context.window.location.hash='#/panel/index?dvId='+second
+  assert.equal(api.syncRequestedResource(),true)
+  assert.equal(context.selectedNodeKey.value,second)
+  assert.equal(context.returnMounted.value,true)
+  context.window.location.hash='#/screen/index?dvId=999'
+  assert.equal(api.syncRequestedResource(),false)
+  context.window.location.hash='#/panel/index?dvId=abc'
+  assert.equal(api.syncRequestedResource(),false)
+  assert.equal(context.selectedNodeKey.value,second)
+  context.showPosition.value='multiplexing'
+  context.window.location.hash='#/panel/index?dvId='+first
+  assert.equal(api.syncRequestedResource(),false)
 })
 
 test('canvas metadata and linkage/jump follow-ups cannot write after another resource becomes current', async () => {
