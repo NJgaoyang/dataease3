@@ -69,6 +69,8 @@ public class ChartViewManege {
     @Resource
     private SnapshotCoreChartViewRepository snapshotCoreChartViewRepository;
     @Resource
+    private io.dataease.visualization.manage.VisualizationTemplateExtendDataManage templateExtendDataManage;
+    @Resource
     private ChartDataManage chartDataManage;
     @Resource
     private ChartViewQueryManage chartViewQueryManage;
@@ -545,6 +547,7 @@ public class ChartViewManege {
         return snapshotResult;
     }
 
+    @Transactional
     public void viewCopyWithDv(Long sourceDvId, Long newDvId, Long copyId, String resourceTable) {
         if (resourceTable.equalsIgnoreCase("snapshot")) {
             // 1. 查询源数据
@@ -558,6 +561,10 @@ public class ChartViewManege {
                         newView.setSceneId(newDvId);
                         newView.setCopyFrom(source.getId());
                         newView.setCopyId(copyId);
+                        if (CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(source.getDataFrom())) {
+                            templateExtendDataManage.copyChartData(sourceDvId, source.getId(),
+                                    newDvId, newView.getId(), copyId);
+                        }
                         return newView;
                     })
                     .collect(Collectors.toList());
@@ -576,6 +583,10 @@ public class ChartViewManege {
                         newView.setSceneId(newDvId);
                         newView.setCopyFrom(source.getId());
                         newView.setCopyId(copyId);
+                        if (CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(source.getDataFrom())) {
+                            templateExtendDataManage.copyChartData(sourceDvId, source.getId(),
+                                    newDvId, newView.getId(), copyId);
+                        }
                         return newView;
                     })
                     .collect(Collectors.toList());
