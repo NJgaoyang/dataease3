@@ -216,8 +216,19 @@ class Suite:
         self.drill_view['drillFields']=[dict(f,sort='asc') for f in (self.group,self.region,self.secret)]
         views=[self.view,self.probe,self.drill_view]
         for v in views:v['id']=self.a.fixture_number()
+        self.canvas,stored=self.publish_chart_fixture(name,views)
+        self.view=stored[self.view['id']]
+        self.probe=stored[self.probe['id']]
+        self.drill_view=stored[self.drill_view['id']]
+        self.grant('PANEL',self.canvas,2,0)
+
+    def publish_chart_fixture(self,name,views,grid=False):
         rev=secrets.token_hex(16)
         components=[chart_component(v,i) for i,v in enumerate(views)]
+        if grid:
+            for i,component in enumerate(components):
+                component.update(x=1+(i%2)*36,y=1+(i//2)*14)
+                component['style'].update(left=(i%2)*600,top=(i//2)*260)
         body={'name':name,'pid':0,'type':'dashboard','nodeType':'leaf',
               'componentData':json.dumps(components),'canvasStyleData':json.dumps({
                   'width':1920,'height':1080,'dvType':'dashboard','themeId':'10001','color':'#000000',
@@ -237,20 +248,17 @@ class Suite:
                                              'tooltip':{'color':'#000000','fontSize':12,'backgroundColor':'#ffffff'}}}}),
               'canvasViewInfo':{v['id']:v for v in views},'contentId':rev,
               'checkHistory':True,'expectedContentId':None,'mobileLayout':False}
-        self.canvas=self.a.as_id(self.must('extended create chart canvas','dataVisualization/saveCanvas',body))
-        self.a.cleanup.append(('PANEL',self.canvas,self.org,'dashboard'))
+        canvas=self.a.as_id(self.must('extended create chart canvas','dataVisualization/saveCanvas',body))
+        self.a.cleanup.append(('PANEL',canvas,self.org,'dashboard'))
         self.must('extended publish chart canvas','dataVisualization/updatePublishStatus',
-                  {'id':self.canvas,'type':'dashboard','name':name,'status':1,'mobileLayout':False,
+                  {'id':canvas,'type':'dashboard','name':name,'status':1,'mobileLayout':False,
                    'checkHistory':True,'expectedContentId':rev,'activeViewIds':[v['id'] for v in views]})
-        published=self.open_canvas(self.canvas)
+        published=self.open_canvas(canvas)
         stored=published.get('canvasViewInfo') or {}
         if not self.a.record('extended published chart inventory',
                              set(stored)=={v['id'] for v in views}):
             raise self.a.Blocked('stored chart inventory mismatch')
-        self.view=stored[self.view['id']]
-        self.probe=stored[self.probe['id']]
-        self.drill_view=stored[self.drill_view['id']]
-        self.grant('PANEL',self.canvas,2,0)
+        return canvas,stored
 
     def query(self,token,view=None,expect=('A',),label='chart',hidden=True,**ext):
         r=self.a.check(label,'chartData/getData',query_body(view or self.view,**ext),token)
@@ -744,6 +752,62 @@ class Suite:
             self.a.skip('extended 15','browser runtime unavailable or timed out')
         finally:self.grant('PANEL',self.canvas,2)
 
+    def dashboard_load(self):
+        if not self.args.dashboard_load:return
+        from permission_monitor import percentile
+        self.a.menu_grant(self.admin,self.org,self.role,2,1)
+        account,password=self.a.actor_credentials['custom']
+        helper=Path(__file__).resolve().parent.parent/'tests/browser/permission-live.mjs'
+        # Sequential, bounded fixture reports; no real business data is modified.
+        for count in (8,16,32):
+            name=self.a.PREFIX+'_load_'+str(count)
+            views=[chart_payload(self.dataset,[self.region,self.secret],name+'_'+str(i+1))
+                   for i in range(count)]
+            for view in views:view['id']=self.a.fixture_number()
+            canvas,stored=self.publish_chart_fixture(name,views,grid=True)
+            self.grant('PANEL',canvas,2,0)
+            payload={'base':self.a.BASE[:-len('/de2api/')],'account':account,'password':password,
+                     'name':name,'id':canvas,'mode':'direct','manage':False,
+                     'loadCharts':list(stored),'regionKey':self.region_key,'hiddenKey':self.secret_key}
+            completed=[]
+            for round_no in range(1,6):
+                try:
+                    run=subprocess.run(['node',str(helper)],input=json.dumps(payload).encode(),
+                                       stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=190)
+                except (OSError,subprocess.TimeoutExpired):
+                    self.a.record('dashboard load charts='+str(count)+' round='+str(round_no),False,'browser process unavailable or timeout')
+                    break
+                if run.returncode==2:
+                    self.a.skip('dashboard load','browser dependency unavailable')
+                    return
+                lines=run.stdout.decode(errors='replace').splitlines()
+                diagnostic=next((line for line in lines if re.fullmatch(
+                    r'DASHBOARD LOAD charts=\d+ rendered=\d+ verified=\d+ header_ms=\d+ first_ms=\d+ all_ms=\d+ query_http=\d+ batch_http=\d+ first_paint_ms=\d+ page_errors=\d+',
+                    line)),None)
+                if diagnostic:
+                    values={k:int(v) for k,v in re.findall(r'([a-z_]+)=(\d+)',diagnostic)}
+                else:
+                    values={}
+                ok=(run.returncode==0 and values.get('charts')==count
+                    and values.get('rendered')==count and values.get('verified')==count
+                    and values.get('page_errors')==0)
+                self.a.record('dashboard load charts='+str(count)+' round='+str(round_no),
+                              ok,diagnostic or 'no complete dashboard measurements')
+                if not ok:
+                    # Fixed-form stage diagnostics, no payloads or URLs.
+                    failure=next((line for line in lines if re.fullmatch(
+                        r'BROWSER FAIL stage=[a-z-]+ kind=(?:timeout|assertion-or-runtime) loginHTTP=\d+ loginCode=(?:\d+|none) pageErrors=\d+ treeHTTP=\d+ canvasHTTP=\d+ canvasCode=(?:\d+|none) loadError=[01] routePanel=[01] nodeVisible=[01] routeTarget=[01] nodeDisabled=[01] nodeSelected=[01] canvasRequests=\d+ canvasAnyHTTP=\d+ canvasRequestFailed=\d+',line)),None)
+                    if failure:print(failure,flush=True)
+                    break
+                completed.append(values)
+            summary={'charts':count,'rounds_passed':len(completed),'rounds_expected':5,
+                     'all_p50_ms':percentile([x['all_ms'] for x in completed],.5),
+                     'all_max_ms':max([x['all_ms'] for x in completed],default=None),
+                     'header_p50_ms':percentile([x['header_ms'] for x in completed],.5),
+                     'first_p50_ms':percentile([x['first_ms'] for x in completed],.5),
+                     'query_http_max':max([x['query_http'] for x in completed],default=None)}
+            print('DASHBOARD SUMMARY '+json.dumps(summary,sort_keys=True),flush=True)
+
     def soak(self):
         if not self.args.soak_seconds:
             self.a.skip('extended 16','set --soak-seconds to enable sustained workload')
@@ -786,6 +850,11 @@ class Suite:
                          ('09',self.share),('10',self.expiry),('11',self.sso),('12',self.copy_report),
                          ('13',self.race),('14',self.concurrent),('16',self.soak),('15',self.browser)]:
                 self.scenario(n,fn)
+            if self.args.dashboard_load:
+                try:self.dashboard_load()
+                except self.a.Blocked as e:self.a.skip('dashboard load',str(e))
+                except (ValueError,TypeError,KeyError,IndexError,OSError) as e:
+                    self.a.record('dashboard fixture or measurement',False,type(e).__name__)
         finally:
             # Cleanup precedes parent fixture cleanup and session revocation.
             if self.share_open:

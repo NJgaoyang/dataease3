@@ -64,6 +64,38 @@ class HarnessTest(unittest.TestCase):
         self.assertIn('tableCell',view['customAttr'])
         self.assertIn('functionCfg',view['senior'])
 
+    def test_dashboard_fixture_inventory_and_layout(self):
+        created=[]
+        checked=[]
+        class API:
+            cleanup=[]
+            @staticmethod
+            def as_id(value):return value
+            @staticmethod
+            def record(label,passed,detail=''):
+                checked.append(passed)
+                return passed
+        suite=ext.Suite.__new__(ext.Suite)
+        suite.a=API()
+        suite.org='1'
+        def must(label,path,body=None,token=None):
+            created.append((path,body))
+            return '100'
+        suite.must=must
+        views=[ext.chart_payload('10',[{'id':'9','name':'region'}],'fixture_'+str(i))
+               for i in range(32)]
+        for i,v in enumerate(views):v['id']=str(1000+i)
+        suite.open_canvas=lambda ident:{'canvasViewInfo':{v['id']:v for v in views}}
+        ident,stored=suite.publish_chart_fixture('fixture',views,grid=True)
+        self.assertEqual(ident,'100')
+        self.assertEqual(len(stored),32)
+        self.assertEqual(suite.a.cleanup,[('PANEL','100','1','dashboard')])
+        import json
+        comps=json.loads(created[0][1]['componentData'])
+        self.assertEqual(len({(v['x'],v['y']) for v in comps}),32)
+        self.assertEqual(created[1][1]['activeViewIds'],[v['id'] for v in views])
+        self.assertEqual(checked,[True])
+
     def test_monitor_numeric_samples_and_percentiles(self):
         import permission_monitor as mon
         fields="Timestamp EU OU OC MU YGC YGCT FGC FGCT GCT"
