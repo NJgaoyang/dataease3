@@ -328,6 +328,19 @@ for (const opt of ['create', 'copy']) {
     await again
   })
 }
+test('模板首次保存沿用预览 ID，成功后才成为已保存画布', async () => {
+  const x = saveFixture('create', null)
+  x.f.doc.templatePreviewId = 'preview-id'
+  const saving = x.save()
+  assert.equal(x.writes[0].method, 'create')
+  assert.equal(x.writes[0].payload.id, 'preview-id')
+  assert.equal(x.writes[0].payload.templatePreviewId, undefined)
+  assert.equal(x.f.doc.id, null)
+  x.writes[0].resolve({ data: 'preview-id' })
+  await saving
+  assert.equal(x.f.doc.id, 'preview-id')
+  assert.equal(x.f.doc.templatePreviewId, undefined)
+})
 test('加载未就绪时所有公共保存入口均不发请求', async () => {
   const x = saveFixture(undefined, 'a')
   x.f.session.begin()

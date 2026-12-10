@@ -1040,6 +1040,10 @@ export async function canvasSaveWithParams(params, callBack) {
     return
   }
   const method = sourceResourceId && canvasInfo.optType !== 'copy' ? updateCanvas : saveCanvas
+  if (method === saveCanvas && !sourceResourceId && savingDvInfo.templatePreviewId) {
+    canvasInfo.id = savingDvInfo.templatePreviewId
+  }
+  delete canvasInfo.templatePreviewId
   if (method === updateCanvas) {
     await dvNameCheck({
       opt: 'edit',
@@ -1086,6 +1090,7 @@ export async function canvasSaveWithParams(params, callBack) {
       dvMainStore.updateDvInfoCall(status, null, newContentId)
     } else {
       dvMainStore.updateDvInfoCall(0, res.data, newContentId)
+      delete curDvInfo.value.templatePreviewId
     }
     dvMainStore.confirmLinkageChanges(invalidatedLinkageViewIds)
     save.saved(curDvInfo.value.id)
@@ -1455,6 +1460,7 @@ export async function decompressionPre(params, callBack, isCurrent = () => true)
     componentData: sourceComponentData,
     canvasViewInfo,
     appData: appData,
+    templatePreviewId: deTemplateDataTemp.id,
     materialBundle: deTemplateDataTemp.materialBundle,
     materialSourceTemplateId: deTemplateDataTemp.materialSourceTemplateId,
     baseInfo: {

@@ -146,6 +146,7 @@ export const dvMainStore = defineStore('dataVisualization', {
           contentId?: string | null
           materialBundle?: MaterialBundle
           materialSourceTemplateId?: string
+          templatePreviewId?: string
         }),
         dataState: null,
         optType: null,

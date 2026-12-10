@@ -441,6 +441,7 @@ const initializeEditor = async () => {
         dvMainStore.setCanvasStyle(deTemplateData['canvasStyleData'])
         dvMainStore.setCanvasViewInfo(deTemplateData['canvasViewInfo'])
         dvMainStore.setAppDataInfo(deTemplateData['appData'])
+        dvInfo.value.templatePreviewId = deTemplateData.templatePreviewId
         dvInfo.value.materialBundle = deTemplateData.materialBundle
         dvInfo.value.materialSourceTemplateId = deTemplateData.materialSourceTemplateId
         setTimeout(() => {

@@ -51,6 +51,27 @@ public class VisualizationResourceGuard {
         templatePreviews.requireChart(sceneId, chartId);
     }
 
+    /**
+     * The create editor has no persisted canvas ID yet. Reuse its registered
+     * preview ID rather than allocating a second scene and orphaning sample data.
+     * Every active template chart must belong to this login's same preview.
+     */
+    public Long initialTemplateCanvasId(Long requestedId, Set<Long> activeIds,
+            java.util.Map<Long, io.dataease.extensions.view.dto.ChartViewDTO> views) {
+        if (views == null || views.isEmpty()) return requestedId;
+        Long sceneId = requestedId;
+        for (var view : views.values()) {
+            if (view == null || !activeIds.contains(view.getId())
+                    || !CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(view.getDataFrom())) continue;
+            Long previewId = view.getSceneId();
+            if (previewId == null || previewId <= 0
+                    || (sceneId != null && !Objects.equals(sceneId, previewId))) throw denied();
+            requireTemplatePreview(previewId, view.getId());
+            sceneId = previewId;
+        }
+        return sceneId;
+    }
+
     /** Static template data must match a server-issued preview or a stored template chart. */
     public void checkTemplateChartInput(Long id, Long sceneId, Long tableId) {
         if (id == null || id <= 0 || sceneId == null || sceneId <= 0) throw denied();

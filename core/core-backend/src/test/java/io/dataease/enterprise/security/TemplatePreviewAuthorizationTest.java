@@ -63,6 +63,26 @@ class TemplatePreviewAuthorizationTest {
         V3UserUtil.clear();
     }
 
+    @Test void firstSaveReusesPreviewIdentityAndRejectsForeignOrMixedCharts() {
+        login(2L, 1L, "owner", false);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        guard.registerTemplatePreview(11L, Set.of(21L));
+        var view = new io.dataease.extensions.view.dto.ChartViewDTO();
+        view.setId(20L);
+        view.setSceneId(10L);
+        view.setDataFrom("template");
+        assertEquals(10L, guard.initialTemplateCanvasId(null, Set.of(20L), java.util.Map.of(20L, view)));
+        assertEquals(10L, guard.initialTemplateCanvasId(10L, Set.of(20L), java.util.Map.of(20L, view)));
+        assertThrows(DEException.class, () -> guard.initialTemplateCanvasId(99L, Set.of(20L), java.util.Map.of(20L, view)));
+        var other = new io.dataease.extensions.view.dto.ChartViewDTO();
+        other.setId(21L);
+        other.setSceneId(11L);
+        other.setDataFrom("template");
+        assertThrows(DEException.class, () -> guard.initialTemplateCanvasId(null, Set.of(20L,21L), java.util.Map.of(20L,view,21L,other)));
+        login(3L, 1L, "foreign", false);
+        assertThrows(DEException.class, () -> guard.initialTemplateCanvasId(null, Set.of(20L), java.util.Map.of(20L,view)));
+    }
+
     @Test void creatorCanPreviewBeforeCanvasIsSaved() {
         login(1L, 1L, "admin", true);
         guard.registerTemplatePreview(10L, Set.of(20L));

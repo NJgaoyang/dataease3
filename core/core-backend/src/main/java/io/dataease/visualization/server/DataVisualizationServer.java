@@ -383,6 +383,11 @@ public class DataVisualizationServer implements DataVisualizationApi {
         resourceAuthorization.lockBusinessMutation();
         if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         checkSaveDestination(request);
+        if (!DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())
+                && request.getAppData() == null) {
+            request.setId(resourceGuard.initialTemplateCanvasId(request.getId(),
+                    VisualizationUtils.canvasViewIds(request.getComponentData()), request.getCanvasViewInfo()));
+        }
         resourceGuard.checkInitialCanvas(request.getId(), request.getType(),
                 DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType()),
                 request.getId() != null && snapshotDataVisualizationInfoRepository.existsById(request.getId()));
