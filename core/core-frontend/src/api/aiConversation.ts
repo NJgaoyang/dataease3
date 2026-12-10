@@ -215,12 +215,72 @@ export interface AiReportDraftRequest {
 export const createAiReportDraft = (value: AiReportDraftRequest) =>
   data<string>(request.post({ url: '/ai/report/drafts', data: value, handleErrorLocally: true }))
 
+export interface AiReportFacts {
+  returnedRows: number
+  numericRows: number
+  missingRows: number
+  minimum: string | null
+  maximum: string | null
+  partial: boolean
+}
+export interface AiReportComparisonField {
+  id: string
+  name: string
+  deType: number
+  calculated: boolean
+}
+export interface AiReportOperand {
+  datasetId: string
+  fieldId: string
+  aggregation: 'sum' | 'avg' | 'min' | 'max' | 'count'
+  dateField?: string
+  from?: string
+  until?: string
+}
+export interface AiReportComparisonValue {
+  operand: AiReportOperand
+  fieldName: string
+  value: string | null
+}
+export interface AiReportComparison {
+  current: AiReportComparisonValue
+  baseline: AiReportComparisonValue
+  comparison: {
+    difference: string | null
+    ratio: string | null
+    percentChange: string | null
+  } | null
+}
+export const getAiReportComparisonFields = (datasetId: string, signal?: AbortSignal) =>
+  data<AiReportComparisonField[]>(
+    request.get({
+      url: '/ai/report/compare/fields/' + encodeURIComponent(datasetId),
+      signal,
+      handleErrorLocally: true
+    })
+  )
+export const compareAiReport = (
+  current: AiReportOperand,
+  baseline: AiReportOperand,
+  comparable: boolean,
+  appearance: AiReportDraftRequest['appearances'][number],
+  signal?: AbortSignal
+) =>
+  data<AiReportComparison>(
+    request.post({
+      url: '/ai/report/compare',
+      data: { current, baseline, comparable, appearance },
+      signal,
+      handleErrorLocally: true
+    })
+  )
 export interface AiReportPreview {
   title: string
   type: string
   columns: { id: string; name: string; aggregation: string; metric: boolean }[]
   rows: (string | null)[][]
   limitReached: boolean
+  facts?: AiReportFacts | null
 }
 export const previewAiReport = (
   proposal: AiReportDraftRequest,

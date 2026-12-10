@@ -34,6 +34,7 @@ import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { queryTreeApi } from '@/api/visualization/dataVisualization'
 import { reportAppearance } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
+import AiReportComparison from './AiReportComparison.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -70,6 +71,7 @@ const saving = ref(false)
 const previewing = ref(false)
 const previews = ref<Record<number, AiReportPreview>>({})
 const askMode = ref(false)
+const comparing = ref(false)
 const analyzing = ref(false)
 const analysisText = ref('')
 const analysisIndex = ref(-1)
@@ -100,6 +102,7 @@ const editorId = () =>
 let editor = editorId()
 const reset = () => {
   generation++
+  comparing.value = false
   recommendReader?.abort()
   recommendReader = undefined
   recommending.value = false
@@ -162,6 +165,14 @@ const loadFolders = async () => {
   } catch {
     // The server still enforces the destination permission, including root.
   }
+}
+const chooseRecommendedDataset = (id: string) => {
+  dataset.value = id
+  recommendations.value = []
+}
+const closeHistory = () => {
+  historyVisible.value = false
+  archive.value = undefined
 }
 const load = async () => {
   replaceId.value = ''
@@ -775,7 +786,16 @@ const apply = async () => {
     append-to-body
     :close-on-click-modal="false"
   >
-    <div class="report-assistant">
+    <AiReportComparison v-if="comparing" :datasets="datasets" @close="comparing = false" />
+    <div v-else class="report-assistant">
+      <div v-if="!targetId" class="report-controls">
+        <el-button
+          text
+          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
+          @click="comparing = true"
+          >跨数据集指标对比</el-button
+        >
+      </div>
       <div v-if="targetId" class="report-controls">
         <el-select
           v-model="replaceId"
@@ -839,14 +859,7 @@ const apply = async () => {
       <div v-if="recommendations.length" class="proposal">
         <p class="muted">按授权数据集名称及字段匹配推荐，请选择后发送问题。</p>
         <div v-for="match in recommendations" :key="match.id">
-          <el-button
-            text
-            @click="
-              dataset = match.id
-              recommendations = []
-            "
-            >{{ match.name }}</el-button
-          >
+          <el-button text @click="chooseRecommendedDataset(match.id)">{{ match.name }}</el-button>
           <span class="muted">{{ match.matched.join('、') }}</span>
         </div>
       </div>
@@ -884,14 +897,7 @@ const apply = async () => {
           @click="archiveConversation"
           >保存对话</el-button
         >
-        <el-button
-          v-if="historyVisible"
-          text
-          size="small"
-          @click="
-            historyVisible = false
-            archive = undefined
-          "
+        <el-button v-if="historyVisible" text size="small" @click="closeHistory"
           >返回对话</el-button
         >
       </div>
@@ -978,6 +984,14 @@ const apply = async () => {
             </div>
             <div v-if="previews[index]" class="result-table">
               <AiReportPreviewVisual :preview="previews[index]" />
+              <div v-if="previews[index].facts" class="muted">
+                服务端核算（仅本次返回数据）：
+                {{ previews[index].facts.numericRows }} 个数值，{{
+                  previews[index].facts.missingRows
+                }}
+                个缺失值； 最小 {{ previews[index].facts.minimum ?? '—' }}，最大
+                {{ previews[index].facts.maximum ?? '—' }}。
+              </div>
               <div v-if="previews[index].rows.length === 0" class="muted">没有匹配的授权数据</div>
               <table v-else>
                 <thead>

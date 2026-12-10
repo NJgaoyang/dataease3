@@ -38,6 +38,8 @@ public class AiReportAnalysisScene implements AiConversationScene {
                 Null values are missing, not zero. If limitReached is true, describe only the returned sample.
                 Do not invent totals, trends, causes, units, comparisons or forecasts. Do not request more data.
                 Distinguish observed results from hypotheses. Do not claim that you can execute SQL or change a report.
+                The separately computed numeric facts describe only these returned evidence rows, not the full dataset.
+                Do not recalculate sums or averages of already aggregated groups, and do not infer a cause from these facts.
                 Evidence:
                 """+AiToolProtocol.result(evidence.evidence());
         var context=new Context(dataset,evidence.evidence().title(),evidence.revision(),instructions,null,false,null,evidence);

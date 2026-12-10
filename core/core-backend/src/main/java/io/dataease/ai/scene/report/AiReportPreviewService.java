@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.report;
 
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.api.chart.ChartDataApi;
 import io.dataease.enterprise.security.QueryPolicyGuard;
 import io.dataease.extensions.view.dto.ChartExtRequest;
@@ -19,21 +20,35 @@ public class AiReportPreviewService {
     static final int LIMIT=50;
     public record Request(@Valid @NotNull AiReportDraftService.Create proposal, @Min(0) @Max(11) int chartIndex) {}
     public record Column(String id,String name,String aggregation,boolean metric) {}
-    public record Preview(String title,String type,List<Column> columns,List<List<String>> rows,boolean limitReached) {}
+    public record Preview(String title,String type,List<Column> columns,List<List<String>> rows,boolean limitReached) {
+        @com.fasterxml.jackson.annotation.JsonProperty("facts")
+        public AiReportNumbers.Facts facts(){return AiReportNumbers.facts(this);}
+    }
     private final AiReportDraftService drafts;
     private final ChartDataApi charts;
     private final QueryPolicyGuard policy;
+    private final AiAccess access;
+    private final AiReportQueryAdmission admission;
 
-    public AiReportPreviewService(AiReportDraftService drafts,ChartDataApi charts,QueryPolicyGuard policy) {
-        this.drafts=drafts;this.charts=charts;this.policy=policy;
+    public AiReportPreviewService(AiReportDraftService drafts,ChartDataApi charts,QueryPolicyGuard policy,AiAccess access,AiReportQueryAdmission admission) {
+        this.drafts=drafts;this.charts=charts;this.policy=policy;this.access=access;this.admission=admission;
     }
 
     public Preview preview(Request request) throws Exception {
-        var snapshot=policy.capture();
-        var prepared=drafts.prepare(request.proposal(),false);
-        var views=prepared.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType())).toList();
-        if (request.chartIndex()<0 || request.chartIndex()>=views.size()) throw AiErrors.error("invalid");
-        var view=views.get(request.chartIndex());
+        try(var permit=admission.acquire(access.capture())){
+            var snapshot=policy.capture();
+            var prepared=drafts.prepare(request.proposal(),false);
+            var views=prepared.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType())).toList();
+            if(request.chartIndex()<0||request.chartIndex()>=views.size())throw AiErrors.error("invalid");
+            var view=views.get(request.chartIndex());
+            var projected=query(view);
+            policy.requireCurrent(snapshot,view.getTableId());
+            drafts.verify(request.proposal());
+            policy.requireCurrent(snapshot,view.getTableId());
+            return projected;
+        }
+    }
+    Preview query(ChartViewDTO view) throws Exception {
         // Exactly one bounded query per action; no Excel export flag, raw SQL or client chart metadata.
         view.setResultCount(LIMIT);
         view.setResultMode("custom");
@@ -48,12 +63,7 @@ public class AiReportPreviewService {
         expected.addAll(view.getXAxis());
         expected.addAll(view.getYAxis());
         var result=charts.getData(view);
-        var projected=project(view.getTitle(),view.getType(),expected,result);
-        policy.requireCurrent(snapshot,view.getTableId());
-        // Recheck session and usage settings after SQL. A changed scope cannot deliver a preview.
-        drafts.verify(request.proposal());
-        policy.requireCurrent(snapshot,view.getTableId());
-        return projected;
+        return project(view.getTitle(),view.getType(),expected,result);
     }
 
     static Preview project(String title,String type,List<ChartViewFieldDTO> expected,ChartViewDTO result) {

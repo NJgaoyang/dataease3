@@ -5,6 +5,7 @@ import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.scene.report.AiReportCreateScene;
 import io.dataease.ai.scene.report.AiReportDraftService;
 import io.dataease.ai.scene.report.AiReportPreviewService;
+import io.dataease.ai.scene.report.AiReportCompareService;
 import io.dataease.ai.scene.report.AiReportHistoryService;
 import io.dataease.ai.scene.report.AiReportAnalysisRegistry;
 import io.dataease.ai.support.AiErrors;
@@ -27,8 +28,9 @@ public class AiReportServer {
     private final AiReportPreviewService previews;
     private final AiReportHistoryService history;
     private final AiReportAnalysisRegistry analysis;
-    public AiReportServer(AiAccess access,AiRuntimeManage runtime,AiReportCreateScene scene,AiReportDraftService drafts,AiReportPreviewService previews,AiReportHistoryService history,AiReportAnalysisRegistry analysis) {
-        this.access=access;this.runtime=runtime;this.scene=scene;this.drafts=drafts;this.previews=previews;this.history=history;this.analysis=analysis;
+    private final AiReportCompareService comparisons;
+    public AiReportServer(AiAccess access,AiRuntimeManage runtime,AiReportCreateScene scene,AiReportDraftService drafts,AiReportPreviewService previews,AiReportHistoryService history,AiReportAnalysisRegistry analysis,AiReportCompareService comparisons) {
+        this.access=access;this.runtime=runtime;this.scene=scene;this.drafts=drafts;this.previews=previews;this.history=history;this.analysis=analysis;this.comparisons=comparisons;
     }
     @GetMapping("/availability")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
@@ -62,6 +64,16 @@ public class AiReportServer {
             runtime.usageRevision(owner);
             return scene.recommend(request.question());
         }));
+    }
+    @GetMapping("/compare/fields/{datasetId}")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public List<AiReportCompareService.Field> comparisonFields(@PathVariable String datasetId){
+        return comparisons.fields(datasetId);
+    }
+    @PostMapping("/compare")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiReportCompareService.Result compare(@Valid @RequestBody AiReportCompareService.Request input) throws Exception {
+        return comparisons.compare(input);
     }
     @PostMapping("/drafts")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
