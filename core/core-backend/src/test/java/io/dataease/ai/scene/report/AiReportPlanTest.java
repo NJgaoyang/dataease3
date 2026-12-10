@@ -58,7 +58,7 @@ class AiReportPlanTest {
                 List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),sequence::incrementAndGet);
         assertNull(request.getId());assertEquals("dashboard",request.getType());
         assertEquals("leaf",request.getNodeType());assertEquals(3,request.getCanvasViewInfo().size());
-        assertNull(request.getAppData());assertFalse(request.getMobileLayout());
+        assertNull(request.getAppData());assertTrue(request.getMobileLayout());
         var components=new ObjectMapper().readTree(request.getComponentData());
         assertEquals(3,components.size());assertEquals("uniform",components.get(0).path("commonBackground").path("innerPadding").path("mode").asText());
         for(var component:components) {
@@ -183,5 +183,51 @@ class AiReportPlanTest {
         for(var edges:List.of(List.of(edge,new AiReportPlan.Linkage(1,0,REGION)),List.of(edge,edge),
                 List.of(new AiReportPlan.Linkage(0,2,REGION)),List.of(new AiReportPlan.Linkage(0,1,SALES))))
             assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("联动",List.of(bar,line),2,null,edges),FIELDS));
+    }
+    @Test void screenUsesNativeActualPixelGeometryAndMobileDashboardDoesNotOverlap() throws Exception {
+        var fields=List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET));
+        var base=input(3);
+        var screenInput=new AiReportDraftService.Create(base.sessionId(),base.executionId(),base.contextVersion(),base.draftVersion(),
+                base.pid(),"{\"dvType\":\"dataV\",\"width\":99999,\"scale\":20}",base.appearances(),"dataV");
+        var seq=new AtomicLong(1000);
+        var screen=AiReportDraftService.assemble(screenInput,plan(),DATASET,0L,fields,seq::incrementAndGet);
+        assertEquals("dataV",screen.getType());assertFalse(screen.getMobileLayout());
+        var json=new ObjectMapper();
+        var canvas=json.readTree(screen.getCanvasStyleData());
+        assertEquals(1920,canvas.path("width").asInt());assertEquals(100,canvas.path("scale").asInt());
+        assertEquals(1,canvas.path("dataVActualSizeVersion").asInt());
+        var nodes=json.readTree(screen.getComponentData());
+        for(var node:nodes){
+            var style=node.path("style");
+            assertTrue(style.path("left").asInt()+style.path("width").asInt()<=1920);
+            assertTrue(style.path("top").asInt()+style.path("height").asInt()<=1080);
+            assertFalse(node.has("inMobile"));
+        }
+        var dashboard=AiReportDraftService.assemble(base,plan(),DATASET,0L,fields,seq::incrementAndGet);
+        var mobile=json.readTree(dashboard.getComponentData());
+        assertTrue(dashboard.getMobileLayout());
+        assertEquals(36,mobile.get(0).path("mSizeX").asInt());
+        assertEquals(72,mobile.get(1).path("mSizeX").asInt());
+        assertEquals(9,mobile.get(1).path("my").asInt());
+        assertEquals(23,mobile.get(2).path("my").asInt());
+        assertTrue(mobile.get(2).path("inMobile").asBoolean());
+    }
+    @Test void savedCalculatedFieldsRequireVisibleRecursiveDependenciesAndNoAggregate() {
+        var sale=field(SALES,3,false,DATASET);
+        var region=field(REGION,0,false,DATASET);
+        var calc=field("20",3,false,DATASET);calc.setExtField(2);calc.setOriginName("["+SALES+"] * 2");
+        var nested=field("21",3,false,DATASET);nested.setExtField(2);nested.setOriginName("[20] / 2");
+        var hidden=field("22",3,true,DATASET);
+        var denied=field("23",3,false,DATASET);denied.setExtField(2);denied.setOriginName("[22] * 2");
+        var agg=field("24",3,false,DATASET);agg.setExtField(2);agg.setOriginName("SUM(["+SALES+"])");
+        var cycle=field("25",3,false,DATASET);cycle.setExtField(2);cycle.setOriginName("[25]");
+        var allowed=AiReportFields.allowed(DATASET,List.of(sale,region,calc,nested,hidden,denied,agg,cycle));
+        assertEquals(Set.of(SALES,REGION,"20","21"),allowed.keySet());
+        var seq=new AtomicLong(1000);
+        var plan=new AiReportPlan("计算指标",List.of(new AiReportPlan.Chart("indicator","指标",List.of(),List.of(new AiReportPlan.Metric("21","sum")))));
+        var draft=AiReportDraftService.assemble(input(1),plan,DATASET,0L,List.of(sale,region,calc,nested),seq::incrementAndGet);
+        assertEquals(21L,draft.getCanvasViewInfo().values().iterator().next().getYAxis().getFirst().getId());
+        sale.setDesensitized(true);
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,List.of(sale,region,calc,nested),seq::incrementAndGet));
     }
 }

@@ -79,6 +79,36 @@ public class AiReportCreateScene implements AiConversationScene {
             } else collect(node.getChildren(),result);
         }
     }
+    public List<AiReportDatasetRanker.Match> recommend(String question) {
+        if(question==null||question.isBlank()||question.length()>3500)throw AiErrors.error("invalid");
+        var available=resources();
+        var candidates=available.stream().map(r->new AiReportDatasetRanker.Candidate(r.id(),r.name(),List.of())).toList();
+        var ids=available.stream().map(r->Long.valueOf(r.id())).toList();
+        var before=revisions.versions(ids);
+        var shortlist=new HashSet<>(AiReportDatasetRanker.shortlist(question,candidates));
+        var scored=new ArrayList<AiReportDatasetRanker.Candidate>();
+        for(var candidate:candidates){
+            Long id=Long.valueOf(candidate.id());
+            requireDataset(id);
+            var labels=new ArrayList<String>();
+            if(shortlist.contains(candidate.id())){
+                for(var field:fields.listFieldsWithPermissions(id)){
+                    if(field.getId()==null||!Boolean.TRUE.equals(field.getChecked())||Boolean.TRUE.equals(field.getDesensitized())
+                            ||!Objects.equals(field.getDatasetGroupId(),id)||!Objects.equals(field.getExtField(),0))continue;
+                    if(field.getName()!=null)labels.add(field.getName());
+                    if(Boolean.TRUE.equals(field.getSemanticConfirmed())&&field.getSemanticBusinessName()!=null)
+                        labels.add(field.getSemanticBusinessName());
+                    if(labels.size()>=64)break;
+                }
+            }
+            scored.add(new AiReportDatasetRanker.Candidate(candidate.id(),candidate.name(),labels));
+        }
+        var matches=AiReportDatasetRanker.rank(question,scored);
+        for(var match:matches)requireDataset(Long.valueOf(match.id()));
+        if(!before.equals(revisions.versions(ids)))throw AiErrors.error("scope_changed");
+        return matches;
+    }
+
     void requireDataset(Long id) {
         requireUsage();
         var actor=EnterpriseIdentityContext.requireVerifiedActor();
@@ -103,16 +133,12 @@ public class AiReportCreateScene implements AiConversationScene {
         var saved=datasets.findById(dataset).filter(d->"dataset".equals(d.getNodeType()))
                 .orElseThrow(()->AiErrors.error("forbidden"));
         var projection=new LinkedHashMap<String,AiReportValidator.Field>();
-        // Only checked, unmasked physical fields in this initial scene. Do not send expressions or raw data.
-        for (var f:fields.listFieldsWithPermissions(dataset)) {
-            if (f.getId()==null || !Boolean.TRUE.equals(f.getChecked()) || Boolean.TRUE.equals(f.getDesensitized())
-                    || !Objects.equals(f.getExtField(),0) || !Objects.equals(f.getDatasetGroupId(),dataset) || f.getDeType()==null) continue;
+        // The same projection is rebuilt at application. Derived fields expose only their names, never expressions.
+        for (var f:AiReportFields.allowed(dataset,fields.listFieldsWithPermissions(dataset)).values()) {
             String meaning=Boolean.TRUE.equals(f.getSemanticConfirmed())
                     ? Objects.toString(f.getSemanticBusinessName(),"")+" "+Objects.toString(f.getSemanticDescription(),"") : "";
             if (meaning.length()>120) meaning=meaning.substring(0,120);
-            String name=Objects.toString(f.getName(),"");
-            if (name.length()>96) name=name.substring(0,96);
-            projection.put(f.getId().toString(),new AiReportValidator.Field(f.getId().toString(),name,f.getDeType(),f.getGroupType(),meaning));
+            projection.put(f.getId().toString(),AiReportFields.describe(f,meaning));
             if (projection.size()>=48) break;
         }
         if (projection.isEmpty()) throw AiErrors.error("forbidden");
@@ -148,7 +174,9 @@ public class AiReportCreateScene implements AiConversationScene {
                 Ask for clarification if business definitions are ambiguous. Do not claim to have queried data or created a report.
                 When the user requests a report or asks a quantitative question, call propose_dashboard with a JSON plan string. Use indicator (one metric),
                 bar, line, pie (one dimension and one metric), or table-info (1-12 dimensions, no metrics).
-                Use numeric fields for sum/avg/min/max, count for non-null values. No SQL, expressions, invented field IDs
+                Use numeric fields for sum/avg/min/max, count for non-null values. Saved fields marked calculated are
+                verified detail-level metrics only: use them as measures, not filters, dimensions or drill fields.
+                Never invent a formula or assume sum of row ratios equals a ratio of sums. No SQL, expressions, invented field IDs
                 or implicit date bucketing. Report plans are not saved until the user explicitly confirms.
                 Optional dateGranularity: year/month/day for a single date dimension in bar/line/pie. Optional sort:
                 dimension-asc, dimension-desc, metric-asc, metric-desc for one-dimension one-metric charts.
@@ -178,7 +206,7 @@ public class AiReportCreateScene implements AiConversationScene {
         for(var axis:axes){
             if(axis==null||axis.getId()==null)continue;
             var field=fields.get(axis.getId().toString());
-            if(field==null)continue;
+            if(field==null||(!metric&&field.calculated()))continue;
             if(metric){
                 String aggregation=axis.getSummary();
                 if(aggregation==null||!Set.of("sum","avg","min","max","count").contains(aggregation))continue;

@@ -52,6 +52,17 @@ public class AiReportServer {
             return scene.resources();
         }));
     }
+    public record RecommendRequest(@jakarta.validation.constraints.NotBlank
+                                   @jakarta.validation.constraints.Size(max=3500) String question) {}
+    @PostMapping("/datasets/recommend")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public List<io.dataease.ai.scene.report.AiReportDatasetRanker.Match> recommend(@Valid @RequestBody RecommendRequest request) {
+        var owner=access.capture();
+        return access.withAcceptedUsage(access.acceptUsage(owner),()->new AiIdentityScope(access).call(owner,()->{
+            runtime.usageRevision(owner);
+            return scene.recommend(request.question());
+        }));
+    }
     @PostMapping("/drafts")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public String createDraft(@Valid @RequestBody AiReportDraftService.Create input) throws Exception {

@@ -17,7 +17,7 @@ const load = () => {
   const exports = {}
   const imports = {
     '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults },
-    '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas },
+    '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas, DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK: {themeId:'10002', dataVActualSizeVersion:1, width:1920,height:1080} },
     '@/views/chart/components/js/panel': {
       getChartView(render, type) {
         if (type === 'bad') return undefined
@@ -112,4 +112,28 @@ test('native filter patch binds only freshly generated charts of the same datase
   selector.propValue[0].checkedFields=['999']
   patch.componentData=JSON.stringify([selector,chart])
   assert.throws(()=>append()([],{},patch),/invalid query binding/)
+})
+
+test('screen appearance uses native dark actual-size canvas without mutating dashboard defaults', () => {
+  const { appearance } = load()
+  const plan = {charts:[{type:'bar',title:'Screen'}]}
+  const screen = JSON.parse(appearance(plan,'dataV').canvasStyleData)
+  const board = JSON.parse(appearance(plan).canvasStyleData)
+  assert.equal(screen.dvType,'dataV')
+  assert.equal(screen.themeId,'10002')
+  assert.equal(screen.dataVActualSizeVersion,1)
+  assert.equal(board.dvType,'dashboard')
+  assert.equal(board.themeId,undefined)
+})
+test('append shifts mobile coordinates separately and replacement keeps existing mobile position', () => {
+  const existing=[{id:'100',component:'UserView',x:1,y:1,sizeX:36,sizeY:14,inMobile:true,mx:1,my:21,mSizeX:72,mSizeY:14,mStyle:{top:240},style:{left:0,top:0,width:600,height:300}}]
+  const views={'100':{id:'100',tableId:'9',type:'bar'}}
+  const patch={componentData:JSON.stringify([{id:'101',component:'UserView',x:1,y:1,sizeX:36,sizeY:14,inMobile:true,mx:1,my:1,mSizeX:36,mSizeY:8,mStyle:{top:0},style:{top:0}}]),canvasViewInfo:{'101':{id:'101',type:'indicator',tableId:'9'}}}
+  const result=append()(existing,views,patch)
+  assert.equal(result.components[1].y,15)
+  assert.equal(result.components[1].my,35)
+  assert.equal(existing[0].my,21)
+  const replacement=append()(existing,views,{...patch,replaceId:'100'})
+  assert.equal(replacement.components[0].my,21)
+  assert.equal(replacement.components[0].mSizeX,72)
 })

@@ -19,6 +19,8 @@ import {
   type AiAnswerMetering,
   closeConversation,
   getAiReportDatasets,
+  recommendAiReportDatasets,
+  type AiReportDatasetMatch,
   openConversation,
   startConversationExecution,
   stopConversationExecution,
@@ -48,6 +50,13 @@ const visible = computed({
   set: value => emit('update:modelValue', value)
 })
 const dataset = ref('')
+const canvasType = ref<'dashboard' | 'dataV'>('dashboard')
+const savedType = ref<'dashboard' | 'dataV'>('dashboard')
+const recommendations = ref<AiReportDatasetMatch[]>([])
+const datasetHint = ref('')
+const recommending = ref(false)
+let recommendReader: AbortController | undefined
+let folderSequence = 0
 const replaceId = ref('')
 const replaceTarget = computed(() =>
   props.targetCharts?.find(chart => chart.id === replaceId.value)
@@ -91,6 +100,11 @@ const editorId = () =>
 let editor = editorId()
 const reset = () => {
   generation++
+  recommendReader?.abort()
+  recommendReader = undefined
+  recommending.value = false
+  recommendations.value = []
+  datasetHint.value = ''
   reader?.abort()
   reader = undefined
   previewReader?.abort()
@@ -121,23 +135,20 @@ const reset = () => {
   messages.value = []
   error.value = ''
 }
-const load = async () => {
-  replaceId.value = ''
-  dataset.value = ''
-  reset()
-  authCurrent = captureAuthScope()
-  datasets.value = []
+const loadFolders = async () => {
+  const sequence = ++folderSequence
+  const type = canvasType.value
   folders.value = []
   destination.value = '0'
-  const epoch = generation
   try {
-    const [list, tree] = await Promise.all([
-      getAiReportDatasets(),
-      queryTreeApi({ busiFlag: 'dashboard', leaf: false, weight: 7 }).catch(() => [])
-    ])
-    if (!current(epoch)) return
-    datasets.value = list
-    if (!list.length) error.value = '当前组织没有可用于 AI 制作报表的数据集。'
+    const tree = await queryTreeApi({ busiFlag: type, leaf: false, weight: 7 })
+    if (
+      sequence !== folderSequence ||
+      type !== canvasType.value ||
+      !visible.value ||
+      !authCurrent()
+    )
+      return
     const walk = (nodes: any[], prefix = '') => {
       for (const node of nodes ?? []) {
         if (node.leaf) continue
@@ -149,7 +160,75 @@ const load = async () => {
     }
     if (Array.isArray(tree)) walk(tree)
   } catch {
+    // The server still enforces the destination permission, including root.
+  }
+}
+const load = async () => {
+  replaceId.value = ''
+  canvasType.value = 'dashboard'
+  dataset.value = ''
+  reset()
+  authCurrent = captureAuthScope()
+  datasets.value = []
+  const epoch = generation
+  try {
+    const [list] = await Promise.all([getAiReportDatasets(), loadFolders()])
+    if (!current(epoch)) return
+    datasets.value = list
+    if (!list.length) error.value = '当前组织没有可用于 AI 制作报表的数据集。'
+  } catch {
     if (current(epoch)) error.value = 'AI 服务不可用或当前账号没有访问权限。请检查模型配置。'
+  }
+}
+watch(
+  canvasType,
+  () => {
+    reset()
+    if (visible.value) void loadFolders()
+  },
+  { flush: 'sync' }
+)
+const recommend = async () => {
+  if (
+    recommending.value ||
+    busy.value ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value ||
+    historyLoading.value ||
+    replaceId.value
+  )
+    return
+  const question = input.value.trim()
+  if (!question || question.length > 3500) return
+  const epoch = generation
+  recommending.value = true
+  datasetHint.value = ''
+  recommendations.value = []
+  error.value = ''
+  recommendReader = new AbortController()
+  const signal = recommendReader.signal
+  try {
+    const matches = await recommendAiReportDatasets(question, signal)
+    if (!current(epoch) || signal.aborted || input.value.trim() !== question) return
+    recommendations.value = matches.filter(match =>
+      datasets.value.some(item => item.id === match.id)
+    )
+    if (!recommendations.value.length) {
+      error.value = '未找到明确匹配的数据集，请手动选择。'
+      return
+    }
+    // Only an unambiguous dataset-name match may preselect a resource. Never start a query here.
+    const named = recommendations.value.filter(match => match.matched.includes(match.name))
+    if (named.length === 1 && recommendations.value[0].id === named[0].id) {
+      const chosen = named[0]
+      dataset.value = chosen.id
+      datasetHint.value = '已推荐并选中：' + chosen.name + '。请确认数据集后发送。'
+    }
+  } catch {
+    if (current(epoch) && !signal.aborted) error.value = '无法推荐数据集，请手动选择。'
+  } finally {
+    if (current(epoch)) recommending.value = false
   }
 }
 watch(
@@ -160,6 +239,10 @@ watch(
   },
   { immediate: true }
 )
+watch(input, () => {
+  recommendations.value = []
+  datasetHint.value = ''
+})
 watch(dataset, () => reset(), { flush: 'sync' })
 watch(
   replaceId,
@@ -187,10 +270,14 @@ const send = async () => {
     previewing.value ||
     analyzing.value ||
     historyLoading.value ||
-    !dataset.value ||
+    recommending.value ||
     !input.value.trim()
   )
     return
+  if (!dataset.value) {
+    await recommend()
+    return
+  }
   const epoch = generation
   const question = input.value.trim()
   if (question.length > 3500) {
@@ -240,6 +327,8 @@ const send = async () => {
         ? '请为以下问数需求生成最少的查询图表方案，不要编造数值：' + question
         : props.targetId
         ? '向现有仪表板追加图表，不生成新图表联动配置。需求：' + question
+        : canvasType.value === 'dataV'
+        ? '生成1920×1080数据大屏方案，不生成交互筛选组件，最多12张图表：' + question
         : question,
       editorId()
     )
@@ -334,7 +423,8 @@ const draftRequest = (): AiReportDraftRequest => {
     contextVersion: session.contextVersion,
     draftVersion: session.draftVersion,
     pid: destination.value,
-    ...reportAppearance(suggestion.value.reportPlan)
+    canvasType: canvasType.value,
+    ...reportAppearance(suggestion.value.reportPlan, canvasType.value)
   }
 }
 const previewChart = async (index: number) => {
@@ -616,6 +706,10 @@ const apply = async () => {
   try {
     const result = suggestion.value
     if (!result?.reportPlan || result.resourceId !== dataset.value) throw new Error('scope changed')
+    if (canvasType.value === 'dataV' && result.reportPlan.selectors?.length) {
+      error.value = '大屏暂不支持自动生成交互筛选组件，请重新生成大屏方案。'
+      return
+    }
     const request = draftRequest()
     if (props.targetId) {
       if (result.reportPlan.linkages?.length) {
@@ -654,6 +748,7 @@ const apply = async () => {
     if (!current(epoch)) return
     const savedId = String(created)
     if (!/^[1-9][0-9]{0,18}$/.test(savedId)) throw new Error('invalid resource')
+    savedType.value = canvasType.value
     saved.value = savedId
     // Saving changes the data policy generation. The next turn uses a new context.
     session = undefined
@@ -707,6 +802,15 @@ const apply = async () => {
       <p v-if="replaceId" class="muted">
         替换仅支持已保存且无其他组件依赖的顶层图表。原位置保留，保存前可撤销。
       </p>
+      <div v-if="!targetId" class="report-controls">
+        <el-radio-group
+          v-model="canvasType"
+          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
+        >
+          <el-radio-button value="dashboard">仪表板</el-radio-button>
+          <el-radio-button value="dataV">数据大屏</el-radio-button>
+        </el-radio-group>
+      </div>
       <div class="report-controls">
         <el-select
           v-model="dataset"
@@ -722,6 +826,30 @@ const apply = async () => {
           >新建对话</el-button
         >
       </div>
+      <div v-if="!replaceId" class="report-controls">
+        <el-button
+          size="small"
+          :loading="recommending"
+          :disabled="!input.trim() || busy || saving || previewing || analyzing || historyLoading"
+          @click="recommend"
+          >推荐数据集</el-button
+        >
+      </div>
+      <p v-if="datasetHint" class="muted">{{ datasetHint }}</p>
+      <div v-if="recommendations.length" class="proposal">
+        <p class="muted">按授权数据集名称及字段匹配推荐，请选择后发送问题。</p>
+        <div v-for="match in recommendations" :key="match.id">
+          <el-button
+            text
+            @click="
+              dataset = match.id
+              recommendations = []
+            "
+            >{{ match.name }}</el-button
+          >
+          <span class="muted">{{ match.matched.join('、') }}</span>
+        </div>
+      </div>
       <div class="report-controls">
         <el-switch
           v-model="askMode"
@@ -730,6 +858,13 @@ const apply = async () => {
           :disabled="busy || saving || previewing || analyzing || historyLoading"
         />
       </div>
+      <p v-if="dataset" class="muted">
+        需要新建计算字段或调整 SQL？
+        <a :href="'#/dataset-form?id=' + encodeURIComponent(dataset)" target="_blank" rel="noopener"
+          >打开数据集 AI 编辑器</a
+        >
+        （需要数据集编辑权限；保存后重新开启报表对话）
+      </p>
       <p class="muted">
         先由 AI
         生成查询方案，再以当前账号查询真实数据。查询结果仅在本页面显示，不自动发送给模型。每次预览最多50行。
@@ -899,10 +1034,13 @@ const apply = async () => {
         <div v-if="saved" class="proposal">
           草稿已创建，尚未发布。
           <a
-            :href="'#/dashboard?resourceId=' + encodeURIComponent(saved)"
+            :href="
+              (savedType === 'dataV' ? '#/dvCanvas?dvId=' : '#/dashboard?resourceId=') +
+              encodeURIComponent(saved)
+            "
             target="_blank"
             rel="noopener"
-            >打开仪表板编辑器</a
+            >打开报表编辑器</a
           >
         </div>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -924,7 +1062,7 @@ const apply = async () => {
           v-else
           type="primary"
           :disabled="
-            !dataset || !input.trim() || saving || previewing || analyzing || historyLoading
+            !input.trim() || saving || previewing || analyzing || historyLoading || recommending
           "
           @click="send"
           >发送</el-button

@@ -186,6 +186,22 @@ export const getAiReportDatasets = () =>
     request.get({ url: '/ai/report/datasets', handleErrorLocally: true })
   )
 
+export interface AiReportDatasetMatch {
+  id: string
+  name: string
+  score: number
+  matched: string[]
+}
+export const recommendAiReportDatasets = (question: string, signal?: AbortSignal) =>
+  data<AiReportDatasetMatch[]>(
+    request.post({
+      url: '/ai/report/datasets/recommend',
+      data: { question },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+
 export interface AiReportDraftRequest {
   sessionId: string
   executionId: string
@@ -193,6 +209,7 @@ export interface AiReportDraftRequest {
   draftVersion: string
   pid: string
   canvasStyleData: string
+  canvasType?: 'dashboard' | 'dataV'
   appearances: { customAttr: unknown; customStyle: unknown; senior: unknown }[]
 }
 export const createAiReportDraft = (value: AiReportDraftRequest) =>

@@ -1,12 +1,18 @@
 import type { AiReportPlan } from '@/api/aiConversation'
 import { BASE_VIEW_CONFIG } from '@/views/chart/components/editor/util/chart'
-import { DEFAULT_CANVAS_STYLE_DATA_LIGHT } from '@/views/chart/components/editor/util/dataVisualization'
+import {
+  DEFAULT_CANVAS_STYLE_DATA_LIGHT,
+  DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
+} from '@/views/chart/components/editor/util/dataVisualization'
 import chartViewManager from '@/views/chart/components/js/panel'
 import { cloneDeep } from 'lodash-es'
 
 // Send native appearance defaults only. The server creates all resource IDs,
 // data references, axes, layout and unpublished canvas from the owned plan.
-export function reportAppearance(plan: AiReportPlan) {
+export function reportAppearance(
+  plan: AiReportPlan,
+  canvasType: 'dashboard' | 'dataV' = 'dashboard'
+) {
   if (!plan.charts.length || plan.charts.length > 12) throw new Error('invalid plan')
   const appearances = plan.charts.map(chart => {
     const render = chart.type === 'indicator' ? 'custom' : 'antv'
@@ -18,12 +24,41 @@ export function reportAppearance(plan: AiReportPlan) {
       render,
       title: chart.title
     } as unknown as ChartObj)
+    if (canvasType === 'dataV') {
+      const style = view.customStyle
+      if (style?.text) {
+        style.text.show = true
+        style.text.color = '#ffffff'
+      }
+      for (const axis of [style?.xAxis, style?.yAxis, style?.yAxisExt]) {
+        if (!axis) continue
+        axis.color = '#dce7f5'
+        if (axis.axisLabel) axis.axisLabel.color = '#dce7f5'
+      }
+      if (style?.legend) style.legend.color = '#dce7f5'
+      if (view.customAttr?.misc) {
+        view.customAttr.misc.nameFontColor = '#dce7f5'
+        view.customAttr.misc.valueFontColor = '#ffffff'
+      }
+      if (view.customAttr?.tableHeader) {
+        view.customAttr.tableHeader.tableHeaderBgColor = '#243b55'
+        view.customAttr.tableHeader.tableHeaderFontColor = '#ffffff'
+      }
+      if (view.customAttr?.tableCell) {
+        view.customAttr.tableCell.tableItemBgColor = '#111d30'
+        view.customAttr.tableCell.tableFontColor = '#dce7f5'
+      }
+    }
     return { customAttr: view.customAttr, customStyle: view.customStyle, senior: view.senior }
   })
   return {
     canvasStyleData: JSON.stringify({
-      ...cloneDeep(DEFAULT_CANVAS_STYLE_DATA_LIGHT),
-      dvType: 'dashboard'
+      ...cloneDeep(
+        canvasType === 'dataV'
+          ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
+          : DEFAULT_CANVAS_STYLE_DATA_LIGHT
+      ),
+      dvType: canvasType
     }),
     appearances
   }

@@ -55,7 +55,14 @@ public class AiReportDraftService {
                          @NotBlank @Size(max=100) String draftVersion,
                          @NotBlank @Pattern(regexp="0|[1-9][0-9]{0,18}") String pid,
                          @NotBlank @Size(max=100000) String canvasStyleData,
-                         @NotNull @Size(min=1,max=12) List<@Valid Appearance> appearances) {}
+                         @NotNull @Size(min=1,max=12) List<@Valid Appearance> appearances,
+                         @Pattern(regexp="dashboard|dataV") String canvasType) {
+        public Create(String sessionId,String executionId,String contextVersion,String draftVersion,String pid,
+                      String canvasStyleData,List<Appearance> appearances){
+            this(sessionId,executionId,contextVersion,draftVersion,pid,canvasStyleData,appearances,null);
+        }
+        String type(){return canvasType==null?"dashboard":canvasType;}
+    }
 
     private final AiConversationManage conversations;
     private final AiAccess access;
@@ -117,6 +124,7 @@ public class AiReportDraftService {
     public EditorPatch prepareEditorPatch(Create input, String targetId,String replaceId) {
         Long target=parseId(targetId,false);
         requireEditorCanvas(target);
+        if(!"dashboard".equals(input.type()))throw AiErrors.error("invalid");
         var result=verify(input);
         // Native relation writes are revisioned separately. Only a new report can be
         // created atomically with generated linkages; do not silently discard them.
@@ -158,7 +166,7 @@ public class AiReportDraftService {
         guard.dataset(dataset,AuthEnum.USER);
         authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,dataset,
                 EnterpriseIdentityContext.requireVerifiedActor().organizationId());
-        if (checkDestination) destinations.check(pid,BusiResourceEnum.PANEL);
+        if (checkDestination) destinations.check(pid,"dataV".equals(input.type())?BusiResourceEnum.SCREEN:BusiResourceEnum.PANEL);
         var request=assemble(input,result.reportPlan(),dataset,pid,fields.listFieldsWithPermissions(dataset),IDUtils::snowID);
         conversations.checkApplication(input.sessionId(),input.executionId(),
                 new Application(input.contextVersion(),input.draftVersion()));
@@ -174,31 +182,36 @@ public class AiReportDraftService {
 
     static DataVisualizationBaseRequest assemble(Create input,AiReportPlan plan,Long dataset,Long pid,
                                                    List<DatasetTableFieldDTO> fresh,Supplier<Long> ids) {
-        var canonical=new LinkedHashMap<String,DatasetTableFieldDTO>();
+        var canonical=AiReportFields.allowed(dataset,fresh);
         var projection=new LinkedHashMap<String,AiReportValidator.Field>();
-        for (var f:fresh) {
-            if (f==null || f.getId()==null || !Boolean.TRUE.equals(f.getChecked()) || Boolean.TRUE.equals(f.getDesensitized())
-                    || !Objects.equals(f.getExtField(),0) || !Objects.equals(f.getDatasetGroupId(),dataset)) continue;
-            String id=f.getId().toString();
-            canonical.put(id,f);
-            projection.put(id,new AiReportValidator.Field(id,f.getName(),f.getDeType(),f.getGroupType(),""));
-        }
+        canonical.forEach((id,f)->projection.put(id,AiReportFields.describe(f,"")));
         plan=AiReportValidator.validate(plan,projection);
         if (input.appearances()==null || input.appearances().size()!=plan.charts().size())
             throw new IllegalArgumentException("invalid appearance count");
         try {
             JsonNode canvas=JSON.readTree(input.canvasStyleData());
-            if (canvas==null || !canvas.isObject() || !"dashboard".equals(canvas.path("dvType").asText()))
+            if (canvas==null || !canvas.isObject() || !Set.of("dashboard","dataV").contains(input.type()) || !input.type().equals(canvas.path("dvType").asText()))
                 throw new IllegalArgumentException("invalid canvas style");
             // Validate bounded JSON before copying native UI appearance defaults.
             if (JSON.writeValueAsString(input.appearances()).length()>600000)
                 throw new IllegalArgumentException("appearance too large");
             var components=new ArrayList<Map<String,Object>>();
             var views=new LinkedHashMap<Long,ChartViewDTO>();
+            boolean screen="dataV".equals(input.type());
+            if(screen && plan.selectors()!=null&&!plan.selectors().isEmpty())
+                throw new IllegalArgumentException("screen selectors not supported");
             int columns=plan.columns()==null?2:plan.columns();
             int width=72/columns;
             boolean selectors=plan.selectors()!=null&&!plan.selectors().isEmpty();
             int header=selectors?6:0;
+            if(screen){
+                // v3 native actual-pixel coordinates; never let client scale create off-canvas geometry.
+                var screenStyle=(com.fasterxml.jackson.databind.node.ObjectNode)canvas;
+                screenStyle.put("width",1920);screenStyle.put("height",1080);
+                screenStyle.put("scale",100);screenStyle.put("scaleWidth",100);screenStyle.put("scaleHeight",100);
+                screenStyle.put("dataVActualSizeVersion",1);
+                screenStyle.put("tScale",1);screenStyle.put("tScaleWidth",1);screenStyle.put("tScaleHeight",1);
+            }
             for (int i=0;i<plan.charts().size();i++) {
                 var spec=plan.charts().get(i);
                 var style=input.appearances().get(i);
@@ -302,6 +315,13 @@ public class AiReportDraftService {
                 component.put("style",Map.of("adaptation","adaptation","width",1200/columns,"height",300,
                         "left",i%columns*(1200/columns),"top",header*22+i/columns*300));
                 component.put("propValue",Map.of("textValue","","urlList",List.of()));
+                if(screen){
+                    var rect=AiReportLayout.screenRect(i,plan.charts().size(),columns);
+                    component.put("style",rect);
+                    var dark=background();
+                    dark.put("backgroundColor","rgba(17,29,48,1)");
+                    component.put("commonBackground",dark);
+                }
                 components.add(component);
             }
             if(selectors) {
@@ -311,17 +331,18 @@ public class AiReportDraftService {
                 components.addFirst(query.component());
                 views.put(queryId,query.view());
             }
+            if(!screen)AiReportLayout.mobile(components,views);
             var request=new DataVisualizationBaseRequest();
             request.setName(plan.name());
             request.setPid(pid);
-            request.setType("dashboard");
+            request.setType(input.type());
             request.setNodeType("leaf");
             request.setCanvasStyleData(JSON.writeValueAsString(canvas));
             request.setComponentData(JSON.writeValueAsString(components));
             request.setCanvasViewInfo(views);
             request.setContentId(UUID.randomUUID().toString().replace("-",""));
             request.setCheckHistory(true);
-            request.setMobileLayout(false);
+            request.setMobileLayout(!screen);
             return request;
         } catch (java.io.IOException malformed) {
             throw new IllegalArgumentException("invalid appearance");

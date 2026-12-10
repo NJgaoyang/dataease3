@@ -55,10 +55,16 @@ export function appendReportPatch(
   if (replacing && (additions.length !== 1 || additions[0].component !== 'UserView'))
     throw new Error('invalid replacement')
   let bottom = 1
+  let mobileBottom = 1
   for (const component of components) {
     const end = Number(component.y) + Number(component.sizeY)
     if (!Number.isFinite(end) || end < 1) throw new Error('invalid grid')
     bottom = Math.max(bottom, end)
+    if (component.inMobile) {
+      const mobileEnd = Number(component.my) + Number(component.mSizeY)
+      if (!Number.isFinite(mobileEnd) || mobileEnd < 1) throw new Error('invalid mobile grid')
+      mobileBottom = Math.max(mobileBottom, mobileEnd)
+    }
   }
   let queries = 0
   const added = new Set<string>()
@@ -91,6 +97,12 @@ export function appendReportPatch(
         y: replacing.y,
         sizeX: replacing.sizeX,
         sizeY: replacing.sizeY,
+        inMobile: replacing.inMobile,
+        mx: replacing.mx,
+        my: replacing.my,
+        mSizeX: replacing.mSizeX,
+        mSizeY: replacing.mSizeY,
+        mStyle: replacing.mStyle,
         style: {
           ...component.style,
           left: replacing.style.left,
@@ -99,6 +111,17 @@ export function appendReportPatch(
           height: replacing.style.height
         }
       }
+    }
+    if (component.inMobile) {
+      if (
+        ![component.mx, component.my, component.mSizeX, component.mSizeY].every(
+          v => Number.isInteger(v) && v > 0
+        ) ||
+        component.mx + component.mSizeX > 73
+      )
+        throw new Error('invalid mobile grid')
+      component.my = mobileBottom + component.my - 1
+      component.mStyle = { ...component.mStyle, top: (component.my - 1) * 12 }
     }
     return {
       ...component,

@@ -17,7 +17,11 @@ public final class AiReportValidator {
         JSON.getFactory().setStreamReadConstraints(com.fasterxml.jackson.core.StreamReadConstraints.builder()
                 .maxNestingDepth(8).maxStringLength(8192).maxNumberLength(20).build());
     }
-    public record Field(String id, String name, Integer deType, String groupType, String meaning) {}
+    public record Field(String id, String name, Integer deType, String groupType, String meaning, boolean calculated) {
+        public Field(String id,String name,Integer deType,String groupType,String meaning){
+            this(id,name,deType,groupType,meaning,false);
+        }
+    }
     public static AiReportPlan parse(String value, Map<String, Field> fields) {
         if (value == null || value.length() > 7500) throw new IllegalArgumentException("invalid plan");
         try { return validate(JSON.readValue(value, AiReportPlan.class), fields); }
@@ -42,7 +46,7 @@ public final class AiReportValidator {
             for (String id : dims) {
                 if (id == null) throw invalid();
                 Field f = fields.get(id);
-                if (f == null || f.deType() == null || !Set.of(0,1,2,3,4,5,7).contains(f.deType())) throw invalid();
+                if (f == null || f.calculated() || f.deType() == null || !Set.of(0,1,2,3,4,5,7).contains(f.deType())) throw invalid();
             }
             for (var metric : metrics) {
                 if (metric == null || metric.fieldId() == null || metric.aggregation() == null) throw invalid();
@@ -71,7 +75,7 @@ public final class AiReportValidator {
                 for(String id:drill) {
                     if(id==null || dims.contains(id) || metrics.stream().anyMatch(m->id.equals(m.fieldId()))) throw invalid();
                     var f=fields.get(id);
-                    if(f==null || f.deType()==null || !Set.of(0,1,2,3,5).contains(f.deType())) throw invalid();
+                    if(f==null || f.calculated() || f.deType()==null || !Set.of(0,1,2,3,5).contains(f.deType())) throw invalid();
                 }
                 drill=List.copyOf(drill);
             }
@@ -86,7 +90,7 @@ public final class AiReportValidator {
             for(var selector:selectors) {
                 if(selector==null||selector.fieldId()==null||selector.kind()==null||!seen.add(selector.fieldId()))throw invalid();
                 var field=fields.get(selector.fieldId());
-                if(field==null||field.deType()==null)throw invalid();
+                if(field==null||field.calculated()||field.deType()==null)throw invalid();
                 if(!("select".equals(selector.kind())&&Set.of(0,2,3,5).contains(field.deType())
                         ||"date".equals(selector.kind())&&field.deType()==1))throw invalid();
             }
@@ -127,7 +131,7 @@ public final class AiReportValidator {
                 || !Set.of("eq","not_eq","lt","le","gt","ge").contains(filter.operator())) throw invalid();
         var field=fields.get(filter.fieldId());
         String value=filter.value();
-        if(field==null || field.deType()==null || value.isBlank() || value.length()>100) throw invalid();
+        if(field==null || field.calculated() || field.deType()==null || value.isBlank() || value.length()>100) throw invalid();
         switch(field.deType()) {
             case 0,5 -> {
                 if(!Set.of("eq","not_eq").contains(filter.operator()) ||
