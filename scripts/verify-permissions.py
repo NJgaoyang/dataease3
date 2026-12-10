@@ -26,11 +26,12 @@ class Blocked(Exception):
 
 
 class Response:
-    def __init__(self,status,code,data,elapsed):
+    def __init__(self,status,code,data,elapsed,empty_body=False):
         self.status=status
         self.code=code
         self.data=data
         self.elapsed=elapsed
+        self.empty_body=empty_body
 
     @property
     def ok(self):
@@ -44,20 +45,21 @@ def request(path, body=None, token=None, method=None):
     req = urllib.request.Request(BASE + path, data=None if body is None else json.dumps(body).encode(),
                                  headers=headers, method=method)
     start = time.monotonic()
+    raw=b''
     try:
         with urllib.request.urlopen(req, timeout=45) as r:
-            status, obj = r.status, json.load(r)
+            status, raw = r.status, r.read()
     except urllib.error.HTTPError as e:
-        status = e.code
-        try:
-            obj = json.load(e)
-        except ValueError:
-            obj = {}
-    except (OSError, ValueError):
-        status, obj = 0, {}
+        status, raw = e.code, e.read()
+    except OSError:
+        status=0
+    try:
+        obj=json.loads(raw)
+    except (ValueError,UnicodeError):
+        obj={}
     if not isinstance(obj, dict):
         obj = {}
-    return Response(status, obj.get('code'), obj.get('data'), round((time.monotonic()-start)*1000))
+    return Response(status, obj.get('code'), obj.get('data'), round((time.monotonic()-start)*1000),not raw.strip())
 
 
 def record(label, passed, detail=''):
@@ -78,11 +80,14 @@ def check(label, path, body=None, token=None, expect='allow', method=None):
     elif expect == 'deny':
         # Do not count 404 route-not-found, 409, validation errors, or server errors as successful authorization.
         ok = r.status == 403 and r.code in DENIED_CODES
+    elif expect == 'menu-deny':
+        # Only explicit menu-boundary probes may credit the interceptor's empty 403.
+        ok = r.status == 403 and (r.empty_body or r.code in DENIED_CODES)
     elif expect == 'unauth':
         ok = r.status == 401 and r.code == 20001
     else:
         raise ValueError(expect)
-    record(label, ok, 'expected='+expect+' HTTP='+str(r.status)+' code='+str(r.code)+' ms='+str(r.elapsed))
+    record(label, ok, 'expected='+expect+' HTTP='+str(r.status)+' code='+str(r.code)+' ms='+str(r.elapsed)+(' empty-body' if r.empty_body else ''))
     return r
 
 
@@ -177,6 +182,11 @@ def grant(admin, org, role, kind, ident, weight, ext=0, actor=None, expect='allo
                  {'id':role,'type':1,'flag':kind,'oid':org,
                   'permissions':[{'id':ident,'weight':weight,'ext':ext}]},
                  actor or admin, expect=expect)
+
+
+def menu_grant(admin, org, role, ident, weight):
+    if not grant(admin,org,role,'MENU',ident,weight).ok:
+        raise Blocked('Failed to set menu prerequisite '+str(ident))
 
 
 def matrix(token, label, kind, ident, allowed):
@@ -313,7 +323,18 @@ def data_policy_test(admin,custom,org,role,folder,source,admin_uid,org_admin=Non
     # Grant only this run's disposable role on this run's dataset.
     if not grant(admin,org,role,'DATASET',dataset,9,111).ok:
         raise Blocked('SQL dataset grant')
+    # The raw configuration endpoint needs menu MANAGE as well as object MANAGE.
+    # Grant the former solely to this run's disposable role, prove the route
+    # gate is open, then check the latter. Never grant the existing source.
+    menu_grant(admin,org,role,6,7)
+    check('datasource manage menu prerequisite','auth/checkAuth',
+          {'id':6,'busiEnum':'MENU','authEnum':'MANAGE'},custom)
     check('raw datasource configuration denied despite dataset grant','datasource/get/'+source_id,token=custom,expect='deny')
+    menu_grant(admin,org,role,6,1)
+    # Positive dataset API control before testing same-session revocation.
+    r=check('granted dataset metadata read','datasetTree/get/'+dataset,{},custom)
+    if r.ok:
+        record('granted dataset metadata identity',isinstance(r.data,dict) and str(r.data.get('id'))==dataset)
     enum_values(admin,'administrator baseline region',region,['A','B'])
     enum_values(admin,'administrator baseline secret',secret,['alpha','beta'])
     enum_values(custom,'custom baseline region',region,['A','B'])
@@ -335,6 +356,8 @@ def data_policy_test(admin,custom,org,role,folder,source,admin_uid,org_admin=Non
     if not grant(admin,org,role,'DATASET',dataset,0).ok:raise Blocked('SQL dataset revoke')
     # No explicit data-source grant exists: a saved dataset grant must not grant raw source access.
     check('dataset access revoked on same session','datasetTree/get/'+dataset,{},custom,expect='deny')
+    check('revoked dataset permission','auth/checkAuth',
+          {'id':dataset,'busiEnum':'DATASET','authEnum':'READ'},custom,expect='deny')
 
 
 def main():
@@ -379,6 +402,21 @@ def main():
         cleanup.append(('role',role,org,None))
         uid,custom=create_user(admin,org,role,'custom')
         identity(custom,'custom',org)
+        # Check the route/menu gate itself before granting menu entry.
+        for kind,path,mid in [('DATASET','datasetTree/tree',5),('DATASOURCE','datasource/tree',6)]:
+            check('no menu '+kind+' gate',path,
+                  {'busiFlag':kind.lower(),'weight':1},custom,expect='menu-deny')
+        # Object-level tests below must pass the menu gate. Do not grant any
+        # actual dataset/source object by granting its menu.
+        menu_grant(admin,org,role,5,1)
+        menu_grant(admin,org,role,6,1)
+        for mid in (5,6):
+            check('menu read prerequisite '+str(mid),'auth/checkAuth',
+                  {'id':mid,'busiEnum':'MENU','authEnum':'READ'},custom)
+        for kind in ('DATASET','DATASOURCE'):
+            r=tree(custom,kind)
+            if not record('menu entry '+kind,r.ok,'HTTP='+str(r.status)+' code='+str(r.code)):
+                raise Blocked('Menu prerequisite failed for '+kind)
         outsider_org=as_id(required('create foreign test organization','org/page/create',
                             {'name':PREFIX+'_foreign','pid':org,'adminIds':[]},admin))
         cleanup.append(('org',outsider_org,outsider_org,None))
@@ -397,7 +435,7 @@ def main():
         canvas_read(custom,'custom foreign','PANEL',foreign,False)
         check('foreign organization switch forbidden','enterprise/session/switch-org/'+outsider_org,{},custom,expect='deny')
         r=check('custom cannot create roles','role/create',
-              {'name':PREFIX+'_unexpected_role','typeCode':0},custom,expect='deny')
+              {'name':PREFIX+'_unexpected_role','typeCode':0},custom,expect='menu-deny')
         if r.ok:cleanup.append(('role',as_id(r.data),org,None))
         # Direct endpoint checks: avoid interpreting a blocked UI/menu as sufficient protection.
         for k in ('PANEL','SCREEN'):
@@ -419,7 +457,10 @@ def main():
             for k,rid in resources.items():
                 if not grant(admin,org,role,k,rid,weight,ext).ok:
                     raise Blocked('Failed to configure expected test grant')
-                matrix(custom,'custom grant '+str(weight)+'/'+str(ext),k,rid,allowed)
+                # DATASOURCE deliberately discards independent export bits; AUTH
+                # still implies all weights in the generic permission evaluator.
+                expected = allowed if k!='DATASOURCE' or weight>=9 else allowed-{'EXPORT','EXPORT_VIEW','EXPORT_DETAIL'}
+                matrix(custom,'custom grant '+str(weight)+'/'+str(ext),k,rid,expected)
                 if weight in (1,0):
                     visible(custom,'custom grant '+str(weight),k,rid,weight==1)
                 if k in ('PANEL','SCREEN'):

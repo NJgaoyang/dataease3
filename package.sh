@@ -20,7 +20,7 @@ command -v flock >/dev/null || { echo "flock is required to serialize builds" >&
 command -v sha256sum >/dev/null || { echo "sha256sum is required" >&2; exit 1; }
 mkdir -p "$ROOT/target"
 exec 8>"$ROOT/target/.package.lock"
-flock -n 8 || { echo "Another package.sh build is running" >&2; exit 1; }
+flock -n 8 || { echo "Another package or local build is running; retry after it finishes." >&2; exit 1; }
 
 # Never leave an earlier successful archive at the canonical output path while
 # a new build is running or after it fails. Keep the previous release for recovery.

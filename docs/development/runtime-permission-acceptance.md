@@ -23,7 +23,7 @@ credentials and rotate them through the normal authentication API.
 * A second temporary organization; global system-admin read versus local custom
   and org-admin isolation.
 * PANEL, SCREEN, DATASET and DATASOURCE grant matrix: READ, USER, MANAGE, AUTH,
-  three independent export bits; grant and revoke on the same session.
+  three independent export bits for supported resource types; grant and revoke on the same session. Datasource and menu grants do not persist independent export bits.
 * Real list visibility, published and draft canvas reads, metadata updates,
   copy denial, share-management access, unauthorized deletion and self-grant denial.
 * Denial of direct existing dataset metadata/policy reads by the ungranted test
@@ -44,8 +44,8 @@ rather than silently declaring success.
 ## Interpreting results
 
 Each check records its expected authorization outcome, HTTP status, business
-code, and elapsed milliseconds. Expected denial must be HTTP 403 with a
-permission/not-found business code; a route-not-found 404, validation error,
+code, and elapsed milliseconds. Resource-level expected denial must be HTTP 403 with a
+permission/not-found business code. Explicit menu-gate checks can also accept an empty HTTP 403; object checks cannot. The test role receives dataset/source menu access separately from business-resource grants; a route-not-found 404, validation error,
 server failure or version conflict is not credited as an authorization pass.
 Failures require investigation, including possible fixture/API contract errors.
 
@@ -66,3 +66,20 @@ browser rendering, simultaneous users under load and long-run stability are not
 covered by this script. Source regression tests remain separate from HTTP
 acceptance. Do not treat passing authorization checks as proof of complete
 business or production security.
+
+
+## Build isolation
+
+The live Python script does not compile source. For Java regression tests use
+the same build lock as the production packaging script:
+
+```bash
+bash scripts/with-build-lock.sh mvn -o -f core/core-backend/pom.xml test -Dcheckstyle.skip=true
+```
+
+Run production packaging directly with `bash package.sh` (it acquires the
+lock itself). Do not wrap it again or run unguarded Maven commands against the
+same checkout while packaging is active. Raw Maven commands do not acquire
+the lock automatically. Concurrent compilation/cleaning can remove class
+files from under Surefire and produce misleading Mockito or class-loading
+failures. Do not delete the lock file while builds may be active.
