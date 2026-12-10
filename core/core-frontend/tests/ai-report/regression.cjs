@@ -212,3 +212,53 @@ test('AI workbench handoff is limited to the explicitly loaded dataset and nativ
   child.children=[root]
   assert.deepEqual(Array.from(exports.sqlEditorNodes([root]),node=>node.id),['2'])
 })
+
+test('complex dashboard layout preserves fixed nested canvases and reflows without overlaps', () => {
+  const exports={}
+  const source=fs.readFileSync(path.resolve(__dirname,'../../src/views/ai-report/relayoutReport.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports})
+  const base={x:1,y:1,sizeX:36,sizeY:10,style:{color:'blue'},inMobile:true,my:23}
+  const tab={...base,id:'200',component:'DeTabs',propValue:[{componentData:[{id:'201',component:'UserView'}]}]}
+  const locked={...base,id:'202',component:'UserView',x:37,isLock:true}
+  const chart={...base,id:'203',component:'UserView',linkageFilters:[{id:'201'}]}
+  const filter={...base,id:'204',component:'VQuery',sizeY:4,propValue:[{checkedFields:['203']}]}
+  const views={'202':{id:'202',type:'bar'},'203':{id:'203',type:'line'},'204':{id:'204',type:'VQuery'}}
+  const result=exports.relayoutAroundFixed([tab,locked,chart,filter],views,2)
+  assert.equal(result[0],tab);assert.equal(result[1],locked)
+  assert.equal(result[3].y,11);assert.equal(result[3].sizeX,72)
+  assert.equal(result[2].y,15);assert.equal(result[2].my,23)
+  assert.equal(result[2].linkageFilters,chart.linkageFilters)
+  assert.equal(result[3].propValue,filter.propValue)
+  assert.equal(chart.y,1)
+  const overlap=(a,b)=>a.x<b.x+b.sizeX&&b.x<a.x+a.sizeX&&a.y<b.y+b.sizeY&&b.y<a.y+a.sizeY
+  for(let i=0;i<result.length;i++)for(let j=i+1;j<result.length;j++)assert.equal(overlap(result[i],result[j]),false)
+  assert.throws(()=>exports.relayoutAroundFixed([{...tab,isHang:true},chart],views,2))
+  assert.throws(()=>exports.relayoutAroundFixed([tab,locked],views,2))
+})
+
+test('AI recovery repeats only a frozen idempotent transport request and stops on scope change', async () => {
+  const exports={}
+  const source=fs.readFileSync(path.resolve(__dirname,'../../src/views/ai-report/reportRecovery.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports})
+  let count=0
+  const keys=[]
+  const frozen={submissionKey:'same-key',text:'query'}
+  const result=await exports.replayReportOperation(async()=>{
+    keys.push(frozen.submissionKey)
+    if(++count<3)throw {transportCode:'ERR_NETWORK'}
+    return 'same-execution'
+  },()=>true,async()=>{})
+  assert.equal(result,'same-execution')
+  assert.deepEqual(keys,['same-key','same-key','same-key'])
+  for(const status of [401,403,409,422]){
+    count=0
+    await assert.rejects(exports.replayReportOperation(async()=>{count++;throw {response:{status}}},()=>true,async()=>{}))
+    assert.equal(count,1)
+  }
+  let current=true
+  count=0
+  await assert.rejects(exports.replayReportOperation(async()=>{count++;throw {transportCode:'ETIMEDOUT'}},()=>current,async()=>{current=false}))
+  assert.equal(count,1)
+  assert.equal(exports.uncertainReportResponse({response:{status:503}}),true)
+  assert.equal(exports.uncertainReportResponse({response:{status:503},messageKey:'i18n_ai_forbidden'}),false)
+})

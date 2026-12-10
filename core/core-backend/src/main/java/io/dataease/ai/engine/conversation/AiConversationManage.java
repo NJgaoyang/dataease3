@@ -51,6 +51,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         volatile List<HistoryTarget> historyTargets = List.of();
         final Set<String> deliveredTasks = new HashSet<>();
         Map<String, Object> selectedSuggestion = Map.of();
+        Result latestReportProposal;
         int turns;
         long historyVersion;
         volatile boolean retired;
@@ -230,6 +231,12 @@ public class AiConversationManage implements AiToolConversationFeature {
                 check(source);
                 if (source.single || !source.view.scene().equals(scene.code())
                         || !source.view.editorId().equals(request.editorId())) throw AiErrors.error("scope_changed");
+                if("report-create".equals(scene.code())&&
+                        (!Objects.equals(source.view.resourceId(),context.resourceId())||
+                         !Objects.equals(source.view.resourceVersion(),context.revision())||
+                         !Objects.equals(source.opening.sql(),request.sql())||
+                         !scene.reportArchiveDatasets(source.context).equals(scene.reportArchiveDatasets(context))))
+                    throw AiErrors.error("scope_changed");
                 sourceHistory = source.historyVersion;
             }
         }
@@ -252,6 +259,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     if (source.executing.get() || source.historyVersion != sourceHistory) throw AiErrors.error("concurrency");
                     created.stepHistory = source.stepHistory;
                     created.selectedSuggestion = source.selectedSuggestion;
+                    created.latestReportProposal=source.latestReportProposal;
                     created.history.addAll(source.history); created.toolHistory.addAll(source.toolHistory);
                     var targets = new ArrayList<>(source.historyTargets);
                     int size = source.toolHistory.isEmpty() ? source.history.size() : source.toolHistory.size();
@@ -266,7 +274,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     synchronized (previous) {
                         if (previous.executing.get() || previous.retired && previous.retryContinuation == null) continue;
                         previous.retryContinuation = null;
-                        previous.retired = true; previous.history.clear(); previous.toolHistory.clear();
+                        previous.retired = true; previous.history.clear(); previous.toolHistory.clear(); previous.latestReportProposal=null;
                         // Frozen results/retries still depend on every historical resource's authority.
                         for (Run old : previous.runs.values()) discardText(old, scene.editorConversation());
                     }
@@ -771,6 +779,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.text=new StringBuilder(verifiedResult.text());
                     finalText=verifiedResult.text();
                 }
+                if("report-create".equals(target.scene())){
+                    String candidateText=run.text.toString();
+                    verifiedResult=authorized(run.state,()->scene.result(run.state.context,candidateText,run.resultTools,
+                            target.editorId(),target.draftVersion()));
+                }
                 boolean editorRetry = run.sourceAttemptId != null && scene(run.state.view.scene()).editorConversation();
                 boolean recordHistory = !run.state.single && (run.state.retired ? editorRetry : run.task.historyVersion == run.state.historyVersion);
                 if (run.state.single || recordHistory) {
@@ -790,7 +803,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                         run.state.toolHistory.add(AiToolProtocol.Message.text("assistant", Objects.toString(finalText, run.text.toString())));
                     } else if (run.stream instanceof AiRuntimeManage.ToolStreaming) {
                         var completed = new ArrayList<>(run.transcript);
-                        completed.set(run.task.input.messages().size() - 1, AiToolProtocol.Message.text("user", run.question));
+                        completed.set(run.task.input.messages().size() - 1, AiToolProtocol.Message.text("user",
+                                "report-create".equals(target.scene())?run.task.request.text():run.question));
                         run.state.toolHistory.addAll(completed.stream().filter(message -> !"system".equals(message.role())).toList());
                     } else {
                         var original = run.task.prompt.getInstructions();
@@ -800,6 +814,9 @@ public class AiConversationManage implements AiToolConversationFeature {
                         run.state.history.add(new AssistantMessage(run.text.toString()));
                     }
                     run.state.selectedSuggestion = run.task.selectedSuggestion;
+                    if("report-create".equals(target.scene())&&verifiedResult!=null&&
+                            "REPORT_SUGGESTION".equals(verifiedResult.type())&&verifiedResult.reportPlan()!=null)
+                        run.state.latestReportProposal=verifiedResult;
                     run.state.retryContinuation = editorRetry ? run.stream.executionId() : null;
                     run.task.historyVersion = ++run.state.historyVersion;
                 }
@@ -920,9 +937,21 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
         }
         if (request.generationBasis() != null && !scene.editorConversation()) throw AiErrors.error("invalid");
+        if("report-create".equals(scene.code())&&state.latestReportProposal!=null){
+            return reportFollowUpQuestion(question,state.context,state.latestReportProposal,targetData(state.context));
+        }
         if (state.historyTargets.isEmpty()) return question;
         try { return JSON.writeValueAsString(Map.of("currentTarget", targetData(state.context), "userMessage", question)); }
         catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw AiErrors.error("invalid"); }
+    }
+    static String reportFollowUpQuestion(String question,AiConversationScene.Context context,Result previous,
+                                         Map<String,String> currentTarget){
+        if(previous==null||!"REPORT_SUGGESTION".equals(previous.type())||
+                !Objects.equals(previous.resourceId(),context.resourceId())||
+                !Objects.equals(previous.resourceVersion(),context.revision())||previous.reportPlan()==null)
+            throw AiErrors.error("scope_changed");
+        return AiToolProtocol.result(Map.of("userMessage",question,"previousValidatedProposal",previous.reportPlan(),
+                "currentTarget",currentTarget));
     }
     private AiToolProtocol.Input toolInput(State state, String system, String question, List<AiToolProtocol.Definition> definitions, EditorDialogue dialogue) {
         var messages = new ArrayList<AiToolProtocol.Message>();
@@ -1168,7 +1197,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 for (OperationKey key : state.operations) { var binding = operations.get(key); if (binding != null && binding.state == state) { binding.state = null; binding.task = null; } }
                 state.operations.clear();
             }
-            state.history.clear(); state.toolHistory.clear(); state.historyTargets = List.of(); state.stepHistory = new EditorStepHistory(); state.runs.clear(); state.tasks.clear(); sessions.remove(state.view.sessionId(), state);
+            state.history.clear(); state.toolHistory.clear(); state.latestReportProposal=null; state.historyTargets = List.of(); state.stepHistory = new EditorStepHistory(); state.runs.clear(); state.tasks.clear(); sessions.remove(state.view.sessionId(), state);
         }
     }
     public void close(String id) {

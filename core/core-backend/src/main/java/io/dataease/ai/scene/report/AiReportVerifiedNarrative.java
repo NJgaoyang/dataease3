@@ -24,17 +24,44 @@ final class AiReportVerifiedNarrative {
         String coverage="数据范围：本次授权查询返回的"+preview.rows().size()+"行汇总样本"+
                 (preview.limitReached()?"（已截断，只能描述这些返回行）。":"（仅描述本次结果）。");
         var facts=new ArrayList<Fact>();
-        int metric=-1,dimension=-1;
+        var metrics=new ArrayList<Integer>();
+        int dimension=-1;
         for(int i=0;i<preview.columns().size();i++){
             if(preview.columns().get(i).metric()){
-                if(metric>=0)return new Catalog(coverage,List.of());
-                metric=i;
+                metrics.add(i);
             }else{
                 if(dimension>=0)return new Catalog(coverage,List.of());
                 dimension=i;
             }
         }
-        if(metric<0)return new Catalog(coverage,List.of());
+        if(metrics.isEmpty()||metrics.size()>4)return new Catalog(coverage,List.of());
+        if(metrics.size()>1){
+            coverage+=" 各指标独立核算，不默认单位可比。";
+            // Reuse the single-metric calculator over exact per-metric projections.
+            for(int metric:metrics){
+                var columns=new ArrayList<AiReportPreviewService.Column>();
+                if(dimension>=0)columns.add(preview.columns().get(dimension));
+                columns.add(preview.columns().get(metric));
+                var rows=new ArrayList<List<String>>();
+                for(var row:preview.rows()){
+                    if(row.size()!=preview.columns().size())return new Catalog(coverage,List.of());
+                    var cells=new ArrayList<String>();
+                    if(dimension>=0)cells.add(row.get(dimension));
+                    cells.add(row.get(metric));
+                    rows.add(Collections.unmodifiableList(cells));
+                }
+                var part=catalog(new AiReportPreviewService.Preview(preview.title(),preview.type(),columns,rows,preview.limitReached()));
+                String prefix="m"+metric+"_";
+                String metricName=label(preview.columns().get(metric).name());
+                for(var fact:part.facts()){
+                    // Bound the prompt: counts, extrema and first four row facts per metric.
+                    if(fact.id().startsWith("row_")&&Integer.parseInt(fact.id().substring(4))>=4)continue;
+                    facts.add(new Fact(prefix+fact.id(),fact.id().equals("counts")?metricName+"："+fact.text():fact.text()));
+                }
+            }
+            return new Catalog(coverage,List.copyOf(facts));
+        }
+        int metric=metrics.getFirst();
         var column=preview.columns().get(metric);
         String name=label(column.name());
         boolean fraction=column.aggregation()!=null&&column.aggregation().endsWith("(fraction)");
@@ -79,7 +106,11 @@ final class AiReportVerifiedNarrative {
         if(!valid){
             selected.clear();
             for(String id:List.of("counts","minimum","maximum"))if(available.containsKey(id))selected.add(id);
-            if(selected.isEmpty())available.keySet().stream().limit(3).forEach(selected::add);
+            if(selected.isEmpty()){
+                available.keySet().stream().filter(id->id.endsWith("_counts")).limit(4).forEach(selected::add);
+                available.keySet().stream().filter(id->id.endsWith("_maximum")).limit(Math.max(0,6-selected.size())).forEach(selected::add);
+                if(selected.isEmpty())available.keySet().stream().limit(3).forEach(selected::add);
+            }
         }
         var out=new StringBuilder(catalog.coverage());
         out.append(valid?"\n已核验事实（AI 选择，服务端生成）：":"\n基础事实摘要（模型选择未通过校验，服务端回退）：");

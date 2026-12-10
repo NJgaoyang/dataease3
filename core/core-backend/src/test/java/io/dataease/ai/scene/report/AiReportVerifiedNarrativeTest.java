@@ -87,4 +87,26 @@ class AiReportVerifiedNarrativeTest extends MessageSourceTestSupport {
         when(revisions.versions(List.of(19L))).thenReturn(new DataPolicyRevision.Versions(2,1,2,Map.of(19L,1L)));
         assertThrows(AiErrors.Failure.class,()->scene.result(context,"{\"facts\":[\"minimum\"]}",List.of(),"editor","draft"));
     }
+    @Test void multipleMetricsHaveIndependentFactsAndNeverInventCrossUnitCalculations(){
+        var preview=new AiReportPreviewService.Preview("多指标","bar",List.of(
+                new AiReportPreviewService.Column("1","区域","none",false),
+                new AiReportPreviewService.Column("2","销售额","sum",true),
+                new AiReportPreviewService.Column("3","订单数","count",true)),
+                List.of(List.of("A","123456789012345.67","2"),Arrays.asList("B",null,"5")),false);
+        var evidence=AiReportAnalysisRegistry.aggregate(preview);
+        var facts=AiReportVerifiedNarrative.catalog(evidence);
+        var answer=AiReportVerifiedNarrative.render(facts,"{\"facts\":[\"m1_maximum\",\"m2_counts\",\"m2_row_1\"]}");
+        assertTrue(answer.contains("销售额"));
+        assertTrue(answer.contains("123456789012345.67"));
+        assertTrue(answer.contains("订单数"));
+        assertTrue(answer.contains("有效数值 2 行"));
+        assertTrue(answer.contains("「B」：「订单数」 = 5"));
+        assertTrue(answer.contains("不默认单位可比"));
+        var invalid=AiReportVerifiedNarrative.render(facts,"{\"facts\":[\"m1_sum_all\"]}");
+        assertTrue(invalid.contains("服务端回退"));
+        assertFalse(invalid.contains("m1_sum_all"));
+        var malformed=new AiReportPreviewService.Preview("错误","bar",preview.columns(),
+                List.of(List.of("A","not-a-number","2")),false);
+        assertThrows(AiErrors.Failure.class,()->AiReportAnalysisRegistry.aggregate(malformed));
+    }
 }

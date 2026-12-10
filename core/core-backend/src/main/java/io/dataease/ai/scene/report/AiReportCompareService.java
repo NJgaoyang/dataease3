@@ -25,9 +25,18 @@ public class AiReportCompareService {
                           String dateField,String from,String until){}
     public record Request(@Valid @NotNull Operand current,@Valid @NotNull Operand baseline,
                           boolean comparable,@NotNull @Valid AiReportDraftService.Appearance appearance){}
+    public record GroupRequest(@Valid @NotNull Operand current,@Valid @NotNull Operand baseline,
+                               @NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String currentKey,
+                               @NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String baselineKey,
+                               boolean comparable,@NotBlank @Pattern(regexp="sum|difference|product|ratio|percent") String operation,
+                               @NotNull @Valid AiReportDraftService.Appearance appearance){}
+    public record GroupRow(String key,boolean currentPresent,boolean baselinePresent,
+                           String current,String baseline,String calculated){}
+    public record GroupResult(Operand current,Operand baseline,String currentKey,String baselineKey,
+                              String operation,List<GroupRow> rows){}
     public record Value(Operand operand,String fieldName,String value){}
     public record Result(Value current,Value baseline,AiReportNumbers.Comparison comparison){}
-    private record Prepared(Long dataset,Operand operand,ChartViewDTO view){}
+    private record Prepared(Long dataset,Operand operand,ChartViewDTO view,Integer keyType){}
     private final AiAccess access;
     private final AiRuntimeManage runtime;
     private final AiReportCreateScene reports;
@@ -70,6 +79,80 @@ public class AiReportCompareService {
             return new Result(current,baseline,result);
         }
     }
+    /**
+     * Aggregate in each authorized native dataset first. Align bounded, unique exact keys.
+     * Never join detail rows, send data to a model, return partial groups or infer absent values.
+     */
+    public GroupResult group(GroupRequest input) throws Exception{
+        if(input==null||!input.comparable()||input.currentKey()==null||input.baselineKey()==null||
+                input.operation()==null||!Set.of("sum","difference","product","ratio","percent").contains(input.operation()))
+            throw AiErrors.error("invalid");
+        var owner=access.capture();String usage=runtime.usageRevision(owner);
+        try(var permit=admission.acquire(owner)){
+            var snapshot=policy.capture();
+            var a=prepare(input.current(),input.appearance(),input.currentKey());
+            var b=prepare(input.baseline(),input.appearance(),input.baselineKey());
+            if(!Objects.equals(a.keyType(),b.keyType()))throw AiErrors.error("invalid");
+            var datasets=new LinkedHashSet<>(List.of(a.dataset(),b.dataset()));
+            verify(owner,usage,snapshot,datasets);
+            var current=groups(a.operand(),input.currentKey(),a.keyType(),previews.query(a.view()));
+            verify(owner,usage,snapshot,datasets);
+            var baseline=groups(b.operand(),input.baselineKey(),b.keyType(),previews.query(b.view()));
+            verify(owner,usage,snapshot,datasets);
+            var rows=align(current,baseline,input.operation());
+            verify(owner,usage,snapshot,datasets);
+            return new GroupResult(a.operand(),b.operand(),input.currentKey(),input.baselineKey(),input.operation(),rows);
+        }
+    }
+    static Map<String,String> groups(Operand operand,String key,Integer type,AiReportPreviewService.Preview preview){
+        if(preview==null||!"bar".equals(preview.type())||preview.limitReached()||
+                preview.columns().size()!=2||preview.rows().size()>=AiReportPreviewService.LIMIT||
+                preview.columns().getFirst().metric()||!Objects.equals(key,preview.columns().getFirst().id())||
+                !preview.columns().getLast().metric()||!Objects.equals(operand.fieldId(),preview.columns().getLast().id())||
+                !Objects.equals(operand.aggregation(),preview.columns().getLast().aggregation()))
+            throw AiErrors.error("response_invalid");
+        var result=new TreeMap<String,String>();
+        for(var row:preview.rows()){
+            if(row==null||row.size()!=2)throw AiErrors.error("response_invalid");
+            String value=row.getFirst(),metric=row.getLast();
+            // Projection can truncate text cells; reject oversize/empty keys and ambiguous duplicates.
+            if(value==null||value.isBlank()||value.length()>100||value.codePoints().anyMatch(Character::isISOControl)||
+                    metric!=null&&AiReportNumbers.number(metric)==null)throw AiErrors.error("response_invalid");
+            if(Set.of(2,3).contains(type)){
+                var number=AiReportNumbers.number(value);
+                if(number==null)throw AiErrors.error("response_invalid");
+                value=AiReportNumbers.text(number);
+                if(value.length()>100)throw AiErrors.error("response_invalid");
+            }
+            if(result.containsKey(value))throw AiErrors.error("response_invalid");
+            result.put(value,metric);
+        }
+        return Collections.unmodifiableMap(result);
+    }
+    static List<GroupRow> align(Map<String,String> current,Map<String,String> baseline,String operation){
+        if(operation==null||!Set.of("sum","difference","product","ratio","percent").contains(operation)||
+                current.size()>=AiReportPreviewService.LIMIT||baseline.size()>=AiReportPreviewService.LIMIT)
+            throw AiErrors.error("invalid");
+        var keys=new TreeSet<String>();keys.addAll(current.keySet());keys.addAll(baseline.keySet());
+        var rows=new ArrayList<GroupRow>();
+        for(var key:keys){
+            String a=current.get(key),b=baseline.get(key);
+            var x=AiReportNumbers.number(a);var y=AiReportNumbers.number(b);
+            String calculated=null;
+            if(x!=null&&y!=null){
+                calculated=switch(operation){
+                    case "sum" -> AiReportNumbers.text(x.add(y));
+                    case "difference" -> AiReportNumbers.text(x.subtract(y));
+                    case "product" -> AiReportNumbers.text(x.multiply(y));
+                    case "ratio" -> AiReportNumbers.compare(a,b).ratio();
+                    case "percent" -> AiReportNumbers.compare(a,b).percentChange();
+                    default -> throw AiErrors.error("invalid");
+                };
+            }
+            rows.add(new GroupRow(key,current.containsKey(key),baseline.containsKey(key),a,b,calculated));
+        }
+        return List.copyOf(rows);
+    }
     private void verify(AiAccess.Identity owner,String usage,QueryPolicyGuard.Snapshot snapshot,Collection<Long> datasets){
         JdbcQueryCancellation.requireNotCancelled();
         if(!Objects.equals(owner,access.capture())||!Objects.equals(usage,runtime.usageRevision(owner)))
@@ -78,6 +161,9 @@ public class AiReportCompareService {
         policy.requireCurrentScoped(snapshot,datasets);
     }
     private Prepared prepare(Operand operand,AiReportDraftService.Appearance appearance){
+        return prepare(operand,appearance,null);
+    }
+    private Prepared prepare(Operand operand,AiReportDraftService.Appearance appearance,String key){
         if(operand==null||appearance==null)throw AiErrors.error("invalid");
         Long dataset=AiReportDraftService.parseId(operand.datasetId(),false);
         reports.requireDataset(dataset);
@@ -87,13 +173,25 @@ public class AiReportCompareService {
             if(date==null||!Objects.equals(date.getDeType(),1)||!Objects.equals(date.getExtField(),0))
                 throw AiErrors.error("invalid");
         }
-        var plan=new AiReportPlan("指标对比",List.of(new AiReportPlan.Chart("indicator","汇总指标",List.of(),
-                List.of(new AiReportPlan.Metric(operand.fieldId(),operand.aggregation())),null,null,dateFilters(operand))));
+        Integer keyType=null;
+        if(key!=null){
+            var f=AiReportFields.allowed(dataset,fresh).get(key);
+            if(f==null||!Objects.equals(f.getExtField(),0)||!Set.of(0,2,3,5).contains(f.getDeType())||
+                    Objects.equals(key,operand.fieldId()))throw AiErrors.error("invalid");
+            keyType=f.getDeType();
+        }
+        var plan=new AiReportPlan("指标对比",List.of(new AiReportPlan.Chart(key==null?"indicator":"bar","汇总指标",
+                key==null?List.of():List.of(key),
+                List.of(new AiReportPlan.Metric(operand.fieldId(),operand.aggregation())),null,
+                key==null?null:"dimension-asc",dateFilters(operand))));
         var create=new AiReportDraftService.Create("comparison","comparison","comparison","comparison","0",
                 "{\"dvType\":\"dashboard\"}",List.of(appearance));
         // All fields and expressions come from trusted, currently authorized saved dataset metadata.
         var draft=AiReportDraftService.assemble(create,plan,dataset,0L,fresh,IDUtils::snowID);
-        return new Prepared(dataset,operand,draft.getCanvasViewInfo().values().iterator().next());
+        var view=draft.getCanvasViewInfo().values().iterator().next();
+        // This read-only calculation needs no display-derived auxiliary SQL.
+        view.setSenior(Map.of());
+        return new Prepared(dataset,operand,view,keyType);
     }
     static List<AiReportPlan.Filter> dateFilters(Operand operand){
         if(operand.dateField()==null&&operand.from()==null&&operand.until()==null)return List.of();

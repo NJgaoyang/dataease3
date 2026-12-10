@@ -320,4 +320,36 @@ class AiReportPlanTest {
         assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,
                 List.of(field(SALES,3,false,DATASET),field(date,1,true,DATASET)),seq::incrementAndGet));
     }
+    @Test void multiMetricChartPreservesPhysicalMetricAndStagesDistinctDerivedMetrics(){
+        String cost="21";
+        var fields=Map.of(SALES,FIELDS.get(SALES),REGION,FIELDS.get(REGION),
+                cost,new AiReportValidator.Field(cost,"成本",3,"q",""));
+        var metrics=List.of(new AiReportPlan.Metric(SALES,"sum"),
+                new AiReportPlan.Metric(null,"formula",new AiReportPlan.Calculation("毛利","SUM(["+SALES+"])-SUM(["+cost+"])")),
+                new AiReportPlan.Metric(null,"formula",new AiReportPlan.Calculation("成本","SUM(["+cost+"])")));
+        var chart=new AiReportPlan.Chart("bar","多指标",List.of(REGION),metrics,null,"dimension-asc",null);
+        var plan=new AiReportPlan("多指标",List.of(chart));
+        assertEquals(plan,AiReportValidator.validate(plan,fields));
+        var seq=new AtomicLong(1000);
+        var fresh=List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET),field(cost,3,false,DATASET));
+        var request=AiReportDraftService.assemble(input(1),plan,DATASET,0L,fresh,seq::incrementAndGet);
+        var view=request.getCanvasViewInfo().values().iterator().next();
+        assertEquals(3,view.getYAxis().size());
+        assertEquals(SALES,view.getYAxis().getFirst().getId().toString());
+        assertEquals(2,AiReportDraftService.generatedFields(request).size());
+        assertNotEquals(view.getYAxis().get(1).getId(),view.getYAxis().get(2).getId());
+        assertTrue(view.getYAxis().stream().allMatch(m->"none".equals(m.getSort())));
+        for(var bad:List.of(
+                new AiReportPlan.Chart("pie","错误",List.of(REGION),metrics),
+                new AiReportPlan.Chart("indicator","错误",List.of(),metrics),
+                new AiReportPlan.Chart("bar","错误",List.of(REGION),List.of(metrics.getFirst(),metrics.getFirst())),
+                new AiReportPlan.Chart("bar","错误",List.of(REGION),List.of(metrics.get(1),metrics.get(1))),
+                new AiReportPlan.Chart("bar","错误",List.of(REGION),metrics,null,"metric-desc",null),
+                new AiReportPlan.Chart("bar","错误",List.of(REGION),Collections.nCopies(5,metrics.getFirst()))))
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("错误",List.of(bad)),fields));
+        assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(
+                new AiReportPlan("超限",Collections.nCopies(7,chart)),fields));
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET),field(cost,3,true,DATASET)),seq::incrementAndGet));
+    }
 }

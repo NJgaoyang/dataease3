@@ -365,6 +365,7 @@ public class AiReportDraftService {
                         metrics.add(calculatedAxis(metric.calculation(),fieldId,id,dataset));
                     }
                 }
+                if(metrics.size()>1)metrics.forEach(m->m.setSort("none"));
                 view.setYAxis(metrics);
                 if(spec.dateGranularity()!=null&&!view.getXAxis().isEmpty())
                     view.getXAxis().getFirst().setDateStyle(dateStyle(spec.dateGranularity()));

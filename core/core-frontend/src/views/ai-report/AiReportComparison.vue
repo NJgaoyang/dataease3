@@ -2,6 +2,9 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   compareAiReport,
+  groupCompareAiReport,
+  type AiReportGroupComparison,
+  type AiReportGroupOperation,
   getAiReportComparisonFields,
   type AiConversationResource,
   type AiReportComparison,
@@ -20,6 +23,29 @@ const choices = ref<AiReportComparisonField[][]>([[], []])
 const loading = ref([false, false])
 const fieldRequests: (AbortController | undefined)[] = []
 const comparable = ref(false)
+const grouped = ref(false)
+const keys = ref(['', ''])
+const operation = ref<AiReportGroupOperation>('difference')
+const groupedResult = ref<AiReportGroupComparison>()
+const keyFields = (index: number) =>
+  choices.value[index].filter(
+    field =>
+      !field.calculated &&
+      [0, 2, 3, 5].includes(field.deType) &&
+      field.id !== operands[index].fieldId
+  )
+const mappingValid = computed(() => {
+  const a = keyFields(0).find(field => field.id === keys.value[0])
+  const b = keyFields(1).find(field => field.id === keys.value[1])
+  return !!a && !!b && a.deType === b.deType
+})
+const operations: { value: AiReportGroupOperation; label: string }[] = [
+  { value: 'difference', label: '当前 − 基准' },
+  { value: 'sum', label: '当前 + 基准' },
+  { value: 'product', label: '当前 × 基准' },
+  { value: 'ratio', label: '当前 ÷ 基准' },
+  { value: 'percent', label: '增长率 (%)' }
+]
 const result = ref<AiReportComparison>()
 const error = ref('')
 const busy = ref(false)
@@ -49,6 +75,7 @@ const invalidate = () => {
   query = undefined
   busy.value = false
   result.value = undefined
+  groupedResult.value = undefined
   error.value = ''
 }
 for (const index of [0, 1]) {
@@ -57,6 +84,7 @@ for (const index of [0, 1]) {
     async id => {
       fieldRequests[index]?.abort()
       choices.value[index] = []
+      keys.value[index] = ''
       operands[index].fieldId = ''
       operands[index].dateField = undefined
       operands[index].from = undefined
@@ -87,7 +115,15 @@ for (const index of [0, 1]) {
     }
   )
 }
-watch([operands, comparable], invalidate, { deep: true, flush: 'sync' })
+watch(
+  [operands, keys, grouped, operation],
+  () => {
+    comparable.value = false
+    invalidate()
+  },
+  { deep: true, flush: 'sync' }
+)
+watch(comparable, invalidate, { flush: 'sync' })
 const normalized = (operand: AiReportOperand): AiReportOperand => ({
   datasetId: operand.datasetId,
   fieldId: operand.fieldId,
@@ -97,7 +133,14 @@ const normalized = (operand: AiReportOperand): AiReportOperand => ({
     : {})
 })
 const run = async () => {
-  if (busy.value || !valid.value || loading.value.some(Boolean) || !identity()) return
+  if (
+    busy.value ||
+    !valid.value ||
+    (grouped.value && (!mappingValid.value || !comparable.value)) ||
+    loading.value.some(Boolean) ||
+    !identity()
+  )
+    return
   invalidate()
   const current = epoch
   const controller = new AbortController()
@@ -108,21 +151,35 @@ const run = async () => {
       name: '指标对比',
       charts: [
         {
-          type: 'indicator',
+          type: grouped.value ? 'bar' : 'indicator',
           title: '汇总指标',
-          dimensions: [],
+          dimensions: grouped.value ? [keys.value[0]] : [],
           metrics: [{ fieldId: operands[0].fieldId, aggregation: operands[0].aggregation }]
         }
       ]
     }).appearances[0]
-    const value = await compareAiReport(
-      normalized(operands[0]),
-      normalized(operands[1]),
-      comparable.value,
-      appearance,
-      controller.signal
-    )
-    if (current === epoch && identity() && !controller.signal.aborted) result.value = value
+    if (grouped.value) {
+      const value = await groupCompareAiReport(
+        normalized(operands[0]),
+        normalized(operands[1]),
+        keys.value[0],
+        keys.value[1],
+        comparable.value,
+        operation.value,
+        appearance,
+        controller.signal
+      )
+      if (current === epoch && identity() && !controller.signal.aborted) groupedResult.value = value
+    } else {
+      const value = await compareAiReport(
+        normalized(operands[0]),
+        normalized(operands[1]),
+        comparable.value,
+        appearance,
+        controller.signal
+      )
+      if (current === epoch && identity() && !controller.signal.aborted) result.value = value
+    }
   } catch {
     if (current === epoch && identity() && !controller.signal.aborted)
       error.value = '查询未完成：请检查字段、日期范围、权限或查询并发限制。没有返回部分结果。'
@@ -132,6 +189,7 @@ const run = async () => {
 }
 const stop = () => {
   query?.abort()
+  groupedResult.value = undefined
   result.value = undefined
   error.value = '已取消本次指标对比，不返回部分或迟到结果。'
 }
@@ -158,8 +216,14 @@ onBeforeUnmount(() => {
       <el-button text @click="emit('close')">返回对话</el-button>
     </div>
     <p class="muted">
-      分别查询两个已授权指标，不关联明细、不调用大模型、不写入报表。日期结束日不包含当天。
+      分别查询两个已授权指标，不关联明细、不调用大模型、不写入报表。日期结束日不包含当天。分组模式仅对齐完整汇总结果（每侧最多49组）。
     </p>
+    <el-switch
+      v-model="grouped"
+      active-text="按维度联合计算"
+      inactive-text="总量对比"
+      :disabled="busy"
+    />
     <div v-for="(operand, index) in operands" :key="index" class="operand">
       <strong>{{ index === 0 ? '当前值 / 实际值' : '基准值 / 目标值' }}</strong>
       <el-select
@@ -187,6 +251,20 @@ onBeforeUnmount(() => {
       >
         <el-option
           v-for="field in available(index)"
+          :key="field.id"
+          :label="field.name"
+          :value="field.id"
+        />
+      </el-select>
+      <el-select
+        v-if="grouped"
+        v-model="keys[index]"
+        placeholder="选择对齐维度"
+        filterable
+        :disabled="busy || loading[index]"
+      >
+        <el-option
+          v-for="field in keyFields(index)"
           :key="field.id"
           :label="field.name"
           :value="field.id"
@@ -222,18 +300,61 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
+    <template v-if="grouped">
+      <el-select v-model="operation" :disabled="busy">
+        <el-option
+          v-for="item in operations"
+          :key="item.value"
+          :value="item.value"
+          :label="item.label"
+        />
+      </el-select>
+      <p class="muted">
+        请确认两侧维度编码、类型、聚合粒度和指标单位符合计算规则。按精确键进行全外对齐；缺失分组不视为零。
+      </p>
+    </template>
     <el-checkbox v-model="comparable" :disabled="busy"
-      >我已确认两项指标口径、单位及期间可比，计算差值和比率</el-checkbox
+      >我已确认两项指标口径、单位、期间及所选运算可比</el-checkbox
     >
     <el-button
       type="primary"
       :loading="busy"
-      :disabled="!valid || loading.some(Boolean)"
+      :disabled="!valid || (grouped && (!mappingValid || !comparable)) || loading.some(Boolean)"
       @click="run"
       >查询并对比</el-button
     >
     <el-button v-if="busy" @click="stop">取消查询</el-button>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <div v-if="groupedResult" class="result">
+      <strong
+        >分组联合计算 ·
+        {{ operations.find(item => item.value === groupedResult?.operation)?.label }}</strong
+      >
+      <small
+        >{{ label(groupedResult.current.datasetId) }} /
+        {{ label(groupedResult.baseline.datasetId) }} · 完整返回
+        {{ groupedResult.rows.length }} 个对齐键</small
+      >
+      <el-table :data="groupedResult.rows" max-height="440">
+        <el-table-column prop="key" label="维度键" min-width="130" />
+        <el-table-column label="当前" min-width="110">
+          <template #default="{ row }">{{
+            row.currentPresent ? row.current ?? '空值' : '无该组'
+          }}</template>
+        </el-table-column>
+        <el-table-column label="基准" min-width="110">
+          <template #default="{ row }">{{
+            row.baselinePresent ? row.baseline ?? '空值' : '无该组'
+          }}</template>
+        </el-table-column>
+        <el-table-column label="计算值" min-width="120">
+          <template #default="{ row }">{{ row.calculated ?? '不可计算' }}</template>
+        </el-table-column>
+      </el-table>
+      <small
+        >独立授权查询，不保证数据库同一事务快照。缺失组和空值不参与运算；除零、非正基准增长率显示不可计算。</small
+      >
+    </div>
     <div v-if="result" class="result">
       <div v-for="(value, index) in [result.current, result.baseline]" :key="index" class="operand">
         <span

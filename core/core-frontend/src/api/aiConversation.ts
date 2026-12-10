@@ -318,6 +318,43 @@ export const compareAiReport = (
     )
   )
 
+export type AiReportGroupOperation = 'sum' | 'difference' | 'product' | 'ratio' | 'percent'
+export interface AiReportGroupComparison {
+  current: AiReportOperand
+  baseline: AiReportOperand
+  currentKey: string
+  baselineKey: string
+  operation: AiReportGroupOperation
+  rows: {
+    key: string
+    currentPresent: boolean
+    baselinePresent: boolean
+    current: string | null
+    baseline: string | null
+    calculated: string | null
+  }[]
+}
+export const groupCompareAiReport = (
+  current: AiReportOperand,
+  baseline: AiReportOperand,
+  currentKey: string,
+  baselineKey: string,
+  comparable: boolean,
+  operation: AiReportGroupOperation,
+  appearance: AiReportDraftRequest['appearances'][number],
+  signal?: AbortSignal
+) =>
+  scopedReportRead('ai-report-group-compare', signal, queryRequest =>
+    data<AiReportGroupComparison>(
+      request.post({
+        url: '/ai/report/compare/group',
+        data: { current, baseline, currentKey, baselineKey, comparable, operation, appearance },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+
 export interface AiReportPreview {
   title: string
   type: string

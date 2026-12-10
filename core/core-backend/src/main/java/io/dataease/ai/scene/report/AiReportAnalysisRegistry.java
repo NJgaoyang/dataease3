@@ -30,13 +30,25 @@ public class AiReportAnalysisRegistry {
         return entry;
     }
     static AiReportPreviewService.Preview aggregate(AiReportPreviewService.Preview preview) {
-        if(preview==null||"table-info".equals(preview.type())||preview.columns().isEmpty()||
-                preview.columns().size()>2||preview.columns().stream().filter(AiReportPreviewService.Column::metric).count()!=1)
+        if(preview==null||"table-info".equals(preview.type())||preview.columns().isEmpty()||preview.columns().size()>5)
+            throw AiErrors.error("invalid");
+        long metrics=preview.columns().stream().filter(AiReportPreviewService.Column::metric).count();
+        if(metrics<1||metrics>4||preview.columns().size()-metrics>1||
+                metrics>1&&!Set.of("bar","line").contains(preview.type()))
             throw AiErrors.error("invalid");
         var rows=new ArrayList<List<String>>();
         for(var row:preview.rows().stream().limit(20).toList()){
+            if(row.size()!=preview.columns().size())throw AiErrors.error("invalid");
             var cells=new ArrayList<String>();
-            for(String cell:row)cells.add(cell!=null&&cell.length()>100?cell.substring(0,100)+"…":cell);
+            for(int i=0;i<row.size();i++){
+                String cell=row.get(i);
+                // Numeric cells are exact or omitted, never truncated into a different number.
+                if(preview.columns().get(i).metric()){
+                    if(cell!=null&&AiReportNumbers.number(cell)==null)throw AiErrors.error("invalid");
+                    cells.add(cell);
+                }
+                else cells.add(cell!=null&&cell.length()>100?cell.substring(0,100)+"…":cell);
+            }
             rows.add(Collections.unmodifiableList(cells));
         }
         return new AiReportPreviewService.Preview(preview.title(),preview.type(),preview.columns(),List.copyOf(rows),

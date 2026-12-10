@@ -75,6 +75,11 @@ public class AiReportServer {
     public AiReportCompareService.Result compare(@Valid @RequestBody AiReportCompareService.Request input) throws Exception {
         return comparisons.compare(input);
     }
+    @PostMapping("/compare/group")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiReportCompareService.GroupResult groupCompare(@Valid @RequestBody AiReportCompareService.GroupRequest input) throws Exception {
+        return comparisons.group(input);
+    }
     @PostMapping("/drafts")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public String createDraft(@Valid @RequestBody AiReportDraftService.Create input) throws Exception {

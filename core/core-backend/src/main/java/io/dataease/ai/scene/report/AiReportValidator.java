@@ -97,6 +97,7 @@ public final class AiReportValidator {
             for(int i=0;i<charts.size();i++)checkAcyclic(i,edges,visiting,visited);
             linkages=List.copyOf(linkages);
         }
+        requireFormulaBudget(charts);
         return new AiReportPlan(plan.name().strip(),List.copyOf(charts),plan.columns(),selectors,linkages);
     }
 
@@ -121,7 +122,8 @@ public final class AiReportValidator {
             var metrics = chart.metrics();
             boolean shape = switch (chart.type()) {
                 case "indicator" -> dims.isEmpty() && metrics.size() == 1;
-                case "bar", "line", "pie" -> dims.size() == 1 && metrics.size() == 1;
+                case "bar", "line" -> dims.size() == 1 && metrics.size() >= 1 && metrics.size() <= 4;
+                case "pie" -> dims.size() == 1 && metrics.size() == 1;
                 case "table-info" -> !dims.isEmpty() && dims.size() <= 12 && metrics.isEmpty();
                 default -> false;
             };
@@ -132,14 +134,17 @@ public final class AiReportValidator {
                 if (f == null || f.calculated() || f.deType() == null || !Set.of(0,1,2,3,4,5,7).contains(f.deType())) throw invalid();
             }
             var validatedMetrics=new ArrayList<AiReportPlan.Metric>();
+            var metricIds=new HashSet<String>();
+            var formulaNames=new HashSet<String>();
             for (var metric : metrics) {
                 if(metric==null||metric.aggregation()==null)throw invalid();
                 if(metric.calculation()!=null){
+                    if(metric.calculation().name()==null||!formulaNames.add(metric.calculation().name().strip().toLowerCase(Locale.ROOT)))throw invalid();
                     if(metric.fieldId()!=null||metric.comparison()!=null||!"formula".equals(metric.aggregation()))throw invalid();
                     validatedMetrics.add(new AiReportPlan.Metric(null,"formula",AiReportFormula.validate(metric.calculation(),fields)));
                     continue;
                 }
-                if(metric.fieldId()==null)throw invalid();
+                if(metric.fieldId()==null||!metricIds.add(metric.fieldId()))throw invalid();
                 Field f = fields.get(metric.fieldId());
                 if (dims.contains(metric.fieldId()) || f == null || f.deType() == null || !Set.of("sum","avg","min","max","count").contains(metric.aggregation()))
                     throw invalid();
@@ -155,7 +160,7 @@ public final class AiReportValidator {
             for(var metric:validatedMetrics){
                 var comparison=metric.comparison();
                 if(comparison==null)continue;
-                if(grain==null||comparison.type()==null||comparison.result()==null||
+                if(metrics.size()!=1||grain==null||comparison.type()==null||comparison.result()==null||
                         !Set.of("pre","sub","percent").contains(comparison.result())||
                         chart.drillFields()!=null&&!chart.drillFields().isEmpty())throw invalid();
                 if(indicator){
@@ -185,7 +190,7 @@ public final class AiReportValidator {
             }
             String sort=chart.sort();
             if (sort!=null && (!Set.of("dimension-asc","dimension-desc","metric-asc","metric-desc").contains(sort)
-                    || dims.size()!=1 || metrics.size()!=1)) throw invalid();
+                    || dims.size()!=1 || metrics.isEmpty() || sort.startsWith("metric-")&&metrics.size()!=1)) throw invalid();
             List<AiReportPlan.Filter> filters=chart.filters();
             if (filters!=null) {
                 if (filters.size()>6) throw invalid();
@@ -241,6 +246,7 @@ public final class AiReportValidator {
             for(int i=0;i<charts.size();i++)checkAcyclic(i,edges,visiting,visited);
             linkages=List.copyOf(linkages);
         }
+        requireFormulaBudget(charts);
         return new AiReportPlan(plan.name().strip(), List.copyOf(charts),columns,selectors,linkages);
     }
     private static void checkAcyclic(int chart,List<Set<Integer>> edges,Set<Integer> visiting,Set<Integer> visited){
@@ -249,6 +255,10 @@ public final class AiReportValidator {
         for(int target:edges.get(chart))checkAcyclic(target,edges,visiting,visited);
         visiting.remove(chart);
         visited.add(chart);
+    }
+    private static void requireFormulaBudget(List<AiReportPlan.Chart> charts){
+        if(charts.stream().flatMap(c->c.metrics().stream()).filter(m->m.calculation()!=null).count()>12)
+            throw invalid();
     }
     private static void validateFilter(AiReportPlan.Filter filter,Map<String,Field> fields) {
         if(filter==null || filter.fieldId()==null || filter.operator()==null || filter.value()==null

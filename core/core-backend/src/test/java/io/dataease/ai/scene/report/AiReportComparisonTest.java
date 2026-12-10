@@ -120,4 +120,85 @@ class AiReportComparisonTest extends MessageSourceTestSupport {
             assertNull(service.compare(plain).comparison());
         }
     }
+    @Test void completeGroupedResultsAlignExactKeysAndNeverTreatMissingAsZero(){
+        var a=new TreeMap<String,String>();a.put("A","120.01");a.put("B",null);a.put("C","5");a.put("Z","3");
+        var b=new TreeMap<String,String>();b.put("A","100");b.put("B","2");b.put("D","9");b.put("Z","0");
+        var rows=AiReportCompareService.align(a,b,"difference");
+        assertEquals(List.of("A","B","C","D","Z"),rows.stream().map(AiReportCompareService.GroupRow::key).toList());
+        assertEquals("20.01",rows.getFirst().calculated());
+        assertNull(rows.get(1).calculated());assertTrue(rows.get(1).currentPresent());
+        assertFalse(rows.get(2).baselinePresent());assertNull(rows.get(2).calculated());
+        assertFalse(rows.get(3).currentPresent());assertNull(rows.get(3).calculated());
+        assertEquals("220.01",AiReportCompareService.align(a,b,"sum").getFirst().calculated());
+        assertEquals("12001",AiReportCompareService.align(a,b,"product").getFirst().calculated());
+        assertEquals("1.2001",AiReportCompareService.align(a,b,"ratio").getFirst().calculated());
+        assertNull(AiReportCompareService.align(a,b,"ratio").getLast().calculated());
+        assertEquals("20.01",AiReportCompareService.align(a,b,"percent").getFirst().calculated());
+        assertNull(AiReportCompareService.align(Map.of("a","10"),Map.of("a","-2"),"percent").getFirst().calculated());
+        assertThrows(AiErrors.Failure.class,()->AiReportCompareService.align(a,b,"SQL"));
+    }
+    private static AiReportPreviewService.Preview grouped(String key,String field,List<List<String>> rows,boolean limited){
+        return new AiReportPreviewService.Preview("Grouped","bar",List.of(
+                new AiReportPreviewService.Column(key,"group","none",false),
+                new AiReportPreviewService.Column(field,"metric","sum",true)),rows,limited);
+    }
+    @Test void groupingRejectsPartialResultsDuplicateKeysMalformedValuesAndForeignColumns(){
+        var operand=operand("19","101");
+        var rows=List.of(List.of("1.0","10"),List.of("2","20"));
+        assertEquals(Map.of("1","10","2","20"),AiReportCompareService.groups(operand,"103",3,grouped("103","101",rows,false)));
+        assertEquals(Map.of("1.0","10","2","20"),AiReportCompareService.groups(operand,"103",0,grouped("103","101",rows,false)));
+        for(var bad:List.of(
+                grouped("103","101",rows,true),grouped("999","101",rows,false),
+                grouped("103","999",rows,false),grouped("103","101",Collections.nCopies(50,List.of("A","1")),false),
+                grouped("103","101",List.of(List.of("A","1"),List.of("A","2")),false),
+                grouped("103","101",List.of(List.of("x".repeat(101),"1")),false),
+                grouped("103","101",List.of(List.of("","1")),false),
+                grouped("103","101",List.of(List.of("A","NaN")),false)))
+            assertThrows(AiErrors.Failure.class,()->AiReportCompareService.groups(operand,"103",0,bad));
+        assertThrows(AiErrors.Failure.class,()->AiReportCompareService.groups(operand,"103",3,
+                grouped("103","101",List.of(List.of("1.0","1"),List.of("1","2")),false)));
+    }
+    private static DatasetTableFieldDTO groupField(long id,long dataset,int type,boolean masked){
+        var f=field(id,dataset,masked);f.setGroupType("d");f.setDeType(type);return f;
+    }
+    @Test void groupedQueryPreauthorizesBothSchemasAndRechecksScopeBetweenQueries() throws Exception{
+        var access=mock(AiAccess.class);when(access.capture()).thenReturn(OWNER);
+        var runtime=mock(AiRuntimeManage.class);when(runtime.usageRevision(OWNER)).thenReturn("1");
+        var reports=mock(AiReportCreateScene.class);
+        var metadata=mock(DatasetTableFieldManage.class);
+        when(metadata.listFieldsWithPermissions(19L)).thenReturn(List.of(field(101,19,false),groupField(103,19,0,false)));
+        when(metadata.listFieldsWithPermissions(20L)).thenReturn(List.of(field(102,20,false),groupField(104,20,0,false)));
+        var policy=mock(QueryPolicyGuard.class);
+        var snapshot=new QueryPolicyGuard.Snapshot(1,null,null);
+        when(policy.capture()).thenReturn(snapshot);
+        var previews=mock(AiReportPreviewService.class);
+        when(previews.query(any())).thenAnswer(call->{
+            ChartViewDTO view=call.getArgument(0);
+            assertEquals("bar",view.getType());
+            assertEquals("dimension-asc",view.getXAxis().getFirst().getSort().equals("asc")?"dimension-asc":"other");
+            return grouped(view.getXAxis().getFirst().getId().toString(),view.getYAxis().getFirst().getId().toString(),
+                    List.of(List.of("East",view.getTableId()==19L?"120":"100")),false);
+        });
+        var service=new AiReportCompareService(access,runtime,reports,metadata,policy,previews,new AiReportQueryAdmission());
+        var input=new AiReportCompareService.GroupRequest(operand("19","101"),operand("20","102"),"103","104",true,"ratio",request().appearance());
+        var ids=new AtomicLong(1000);
+        try(var idMock=mockStatic(IDUtils.class)){
+            idMock.when(IDUtils::snowID).thenAnswer(call->ids.incrementAndGet());
+            var denied=new AiReportCompareService.GroupRequest(input.current(),input.baseline(),"103","104",false,"ratio",input.appearance());
+            assertThrows(AiErrors.Failure.class,()->service.group(denied));
+            when(metadata.listFieldsWithPermissions(20L)).thenReturn(List.of(field(102,20,false),groupField(104,20,0,true)));
+            assertThrows(AiErrors.Failure.class,()->service.group(input));
+            when(metadata.listFieldsWithPermissions(20L)).thenReturn(List.of(field(102,20,false),groupField(104,20,2,false)));
+            assertThrows(AiErrors.Failure.class,()->service.group(input));
+            verifyNoInteractions(previews);
+            when(metadata.listFieldsWithPermissions(20L)).thenReturn(List.of(field(102,20,false),groupField(104,20,0,false)));
+            doNothing().doThrow(AiErrors.error("scope_changed")).when(policy).requireCurrentScoped(eq(snapshot),anyCollection());
+            assertThrows(AiErrors.Failure.class,()->service.group(input));
+            verify(previews,times(1)).query(any());
+            doNothing().when(policy).requireCurrentScoped(eq(snapshot),anyCollection());
+            var result=service.group(input);
+            assertEquals(List.of(new AiReportCompareService.GroupRow("East",true,true,"120","100","1.2")),result.rows());
+            verify(previews,times(3)).query(any());
+        }
+    }
 }

@@ -67,3 +67,53 @@ test('跨数据集指标对比返回两个授权汇总且不保存资源', async
   await expect(drawer.locator('.comparison .result .number')).toHaveCount(2)
   expect(unexpected).toBeFalsy()
 })
+
+// Optional, explicitly configured small synthetic datasets. No credentials or row contents
+// are emitted to logs; both data sources must contain fewer than 50 groups.
+test('跨数据集分组联合计算按授权维度对齐并检查实际结果', async ({ page }) => {
+  const current = process.env.AI_REPORT_COMPARE_CURRENT_DATASET
+  const baseline = process.env.AI_REPORT_COMPARE_BASELINE_DATASET
+  const currentField = process.env.AI_REPORT_COMPARE_CURRENT_FIELD
+  const baselineField = process.env.AI_REPORT_COMPARE_BASELINE_FIELD
+  const currentKey = process.env.AI_REPORT_COMPARE_CURRENT_KEY
+  const baselineKey = process.env.AI_REPORT_COMPARE_BASELINE_KEY
+  const expectedKey = process.env.AI_REPORT_COMPARE_EXPECTED_KEY
+  const expectedValue = process.env.AI_REPORT_COMPARE_EXPECTED_DIFFERENCE
+  test.skip(!current || !baseline || !currentField || !baselineField || !currentKey || !baselineKey ||
+    expectedKey === undefined || expectedValue === undefined, 'Provide a known small authorized grouped fixture and exact expected result')
+  let unexpected = false
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'POST' && (/\/ai\/conversations(?:\/|$)/.test(path) || path.endsWith('/ai/report/drafts')))
+      unexpected = true
+  })
+  await page.goto('/#/workbranch/index')
+  await page.getByRole('button', {name: /AI 报表助手/}).click()
+  const drawer = page.getByRole('dialog', {name: 'AI 报表助手'})
+  await drawer.getByRole('button', {name: '跨数据集指标对比'}).click()
+  await drawer.getByRole('switch').click()
+  for (const [index,dataset,field,key] of [[0,current,currentField,currentKey],[1,baseline,baselineField,baselineKey]]) {
+    const operand = drawer.locator('.comparison > .operand').nth(index)
+    await operand.getByPlaceholder('选择授权数据集').click()
+    await page.getByRole('option',{name:dataset,exact:true}).click()
+    await operand.getByPlaceholder('选择指标字段').click()
+    await page.getByRole('option',{name:field,exact:true}).click()
+    await operand.getByPlaceholder('选择对齐维度').click()
+    await page.getByRole('option',{name:key,exact:true}).click()
+  }
+  const compare=drawer.getByRole('button',{name:'查询并对比'})
+  await expect(compare).toBeDisabled()
+  await drawer.getByRole('checkbox',{name:/我已确认两项指标口径/}).check()
+  const response=page.waitForResponse(response=>response.request().method()==='POST'&&
+    new URL(response.url()).pathname.endsWith('/ai/report/compare/group'),{timeout:120000})
+  await compare.click()
+  const reply=await response
+  expect(reply.ok()).toBeTruthy()
+  const body=await reply.json()
+  expect(String(body.code)==='0'&&body.data?.operation==='difference'&&Array.isArray(body.data?.rows)).toBeTruthy()
+  const row=body.data.rows.find(row=>row.key===expectedKey)
+  // Boolean assertions avoid printing fixture data to the runner.
+  expect(!!row&&row.currentPresent&&row.baselinePresent&&row.calculated===expectedValue).toBeTruthy()
+  await expect(drawer.locator('.comparison .result .ed-table')).toBeVisible()
+  expect(unexpected).toBeFalsy()
+})

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
 import {
   createAiReportDraft,
@@ -27,6 +27,8 @@ import {
   type AiReportDatasetMatch,
   openConversation,
   startConversationExecution,
+  retryConversationExecution,
+  type AiConversationExecution,
   stopConversationExecution,
   type AiAssistanceResult,
   type AiConversationResource,
@@ -40,6 +42,7 @@ import { reportAppearance } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 import AiReportComparison from './AiReportComparison.vue'
 import { aiEditorHref } from './workbenchHandoff'
+import { replayReportOperation, uncertainReportResponse } from './reportRecovery'
 
 const props = defineProps<{
   modelValue: boolean
@@ -97,6 +100,20 @@ const recovering = ref(false)
 const messages = ref<{ role: 'user' | 'assistant'; text: string; metering?: AiAnswerMetering }[]>(
   []
 )
+type ReportRun = {
+  opening: Parameters<typeof openConversation>[0]
+  question: string
+  submitKey: string
+  answerIndex: number
+  cursor: number
+  ask: boolean
+  owner: () => boolean
+  session?: AiConversationSession
+  run?: AiConversationExecution
+  retry?: { executionId: string; attemptId: string; key: string }
+}
+const pendingRun = shallowRef<ReportRun>()
+const retryableRun = shallowRef<ReportRun>()
 const suggestion = ref<AiAssistanceResult>()
 const saved = ref('')
 let session: AiConversationSession | undefined
@@ -120,6 +137,8 @@ const reset = () => {
   datasetHint.value = ''
   reader?.abort()
   reader = undefined
+  pendingRun.value = undefined
+  retryableRun.value = undefined
   previewReader?.abort()
   previewReader = undefined
   previews.value = {}
@@ -213,6 +232,7 @@ watch(
 )
 const recommend = async () => {
   if (
+    pendingRun.value ||
     recommending.value ||
     busy.value ||
     saving.value ||
@@ -297,6 +317,7 @@ onBeforeUnmount(reset)
 const send = async () => {
   if (
     busy.value ||
+    pendingRun.value ||
     saving.value ||
     previewing.value ||
     analyzing.value ||
@@ -321,7 +342,6 @@ const send = async () => {
     await recommend()
     return
   }
-  const epoch = generation
   const question = input.value.trim()
   if (question.length > 3500) {
     error.value = '请将问题限制在3500字以内。'
@@ -342,111 +362,216 @@ const send = async () => {
   busy.value = true
   input.value = ''
   messages.value.push({ role: 'user', text: question }, { role: 'assistant', text: '' })
-  const answer = messages.value[messages.value.length - 1]
+  const task: ReportRun = {
+    opening: {
+      scene: 'report-create',
+      resourceId: dataset.value,
+      editorId: editor,
+      sql: replacement
+        ? 'chart:' + replacement.id
+        : multi.value
+        ? 'datasets:' + additionalDatasets.value.join(',')
+        : '',
+      openKey: editorId()
+    },
+    question: replacement
+      ? '修改用户选中的现有图表，只生成同数据集的一个替换图表，不生成交互筛选组件。需求：' +
+        question
+      : multi.value
+      ? '生成多数据集联合报表，每张图表指定数据集 ID，各自独立取数。仅按明确需求生成类型一致的筛选或联动字段映射。需求：' +
+        question
+      : askMode.value
+      ? '请为以下问数需求生成最少的查询图表方案，不要编造数值：' + question
+      : props.targetId
+      ? '向现有仪表板追加图表，不生成新图表联动配置。需求：' + question
+      : canvasType.value === 'dataV'
+      ? '生成1920×1080数据大屏方案，最多12张图表，可生成顶部筛选组件：' + question
+      : question,
+    submitKey: editorId(),
+    answerIndex: messages.value.length - 1,
+    cursor: 0,
+    ask: askMode.value && !multi.value,
+    owner: authCurrent,
+    session
+  }
+  retryableRun.value = undefined
+  pendingRun.value = task
+  await resumeRun()
+}
+
+const resumeRun = async () => {
+  const task = pendingRun.value
+  if (
+    !task ||
+    !task.owner() ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value ||
+    historyLoading.value
+  )
+    return
+  const epoch = generation
+  const answer = messages.value[task.answerIndex]
+  if (!answer || answer.role !== 'assistant') return
+  const readFirst = !!task.run
+  reader?.abort()
   reader = new AbortController()
   const signal = reader.signal
+  const active = () =>
+    current(epoch) && !signal.aborted && pendingRun.value === task && task.owner()
+  busy.value = true
+  error.value = ''
+  let completedStatus = false
   try {
-    if (!session) {
-      const opened = await openConversation({
-        scene: 'report-create',
-        resourceId: dataset.value,
-        editorId: editor,
-        sql: replacement
-          ? 'chart:' + replacement.id
-          : multi.value
-          ? 'datasets:' + additionalDatasets.value.join(',')
-          : '',
-        openKey: editorId()
-      })
-      if (!current(epoch) || signal.aborted) {
-        void closeConversation(opened.sessionId).catch(() => undefined)
+    if (!task.session) {
+      const opened = await replayReportOperation(() => openConversation(task.opening), active)
+      if (!active()) {
+        if (task.owner()) void closeConversation(opened.sessionId).catch(() => undefined)
         return
       }
+      task.session = opened
       session = opened
     }
-    const owned = session
-    const run = await startConversationExecution(
-      owned.sessionId,
-      owned.contextVersion,
-      replacement
-        ? '修改用户选中的现有图表，只生成同数据集的一个替换图表，不生成交互筛选组件。需求：' +
-            question
-        : multi.value
-        ? '生成多数据集联合报表，每张图表指定数据集 ID，各自独立取数。仅按明确需求生成类型一致的筛选或联动字段映射。需求：' +
-          question
-        : askMode.value
-        ? '请为以下问数需求生成最少的查询图表方案，不要编造数值：' + question
-        : props.targetId
-        ? '向现有仪表板追加图表，不生成新图表联动配置。需求：' + question
-        : canvasType.value === 'dataV'
-        ? '生成1920×1080数据大屏方案，最多12张图表，可生成顶部筛选组件：' + question
-        : question,
-      editorId()
-    )
-    if (!current(epoch) || signal.aborted) {
-      void stopConversationExecution(owned.sessionId, run.executionId).catch(() => undefined)
-      return
+    const owned = task.session
+    if (!task.run) {
+      const run = await replayReportOperation(
+        () =>
+          task.retry
+            ? retryConversationExecution(
+                owned.sessionId,
+                task.retry.executionId,
+                task.retry.attemptId,
+                task.retry.key
+              )
+            : startConversationExecution(
+                owned.sessionId,
+                owned.contextVersion,
+                task.question,
+                task.submitKey
+              ),
+        active
+      )
+      if (!active()) {
+        if (task.owner())
+          void stopConversationExecution(owned.sessionId, run.executionId).catch(() => undefined)
+        return
+      }
+      task.run = run
     }
+    const run = task.run
     execution = run.executionId
-    let cursor = 0
     const completed = await followConversation({
       session: owned,
-      executionId: execution,
-      cursor: () => cursor,
+      executionId: run.executionId,
+      cursor: () => task.cursor,
       signal,
       modelDeadline: run.deadline,
-      readFirst: false,
+      readFirst,
       recovering: value => {
-        if (current(epoch)) recovering.value = value
+        if (active()) recovering.value = value
       },
-      terminalReadError: error => [401, 403, 409].includes((error as any)?.response?.status),
+      terminalReadError: error => [401, 403, 404, 409].includes((error as any)?.response?.status),
       update: page => {
-        if (!current(epoch) || signal.aborted) return
+        if (!active()) return
         if (
           page.sessionId !== owned.sessionId ||
           page.executionId !== run.executionId ||
           page.contextVersion !== owned.contextVersion
         )
           throw new Error('scope changed')
+        if (page.cursor < task.cursor) return
         for (const event of page.events) {
-          if (event.sequence <= cursor) continue
+          if (event.sequence <= task.cursor) continue
+          if (event.sequence !== task.cursor + 1) throw new Error('event gap')
           if (event.type === 'TEXT') answer.text += event.text ?? ''
-          cursor = event.sequence
+          task.cursor = event.sequence
         }
-        cursor = Math.max(cursor, page.cursor)
+        if (page.cursor !== task.cursor) throw new Error('event gap')
         if (page.status === 'COMPLETED') {
           if (page.metering) answer.metering = page.metering
           if (page.result?.text) answer.text = page.result.text
           if (page.result?.type === 'REPORT_SUGGESTION' && page.result.reportPlan)
             suggestion.value = page.result
-        } else if (page.status === 'FAILED') error.value = '生成失败，请重新提问。'
-        else if (page.status === 'CANCELLED') error.value = '生成已停止。'
+          completedStatus = true
+          pendingRun.value = undefined
+          retryableRun.value = undefined
+        } else if (page.status === 'FAILED' || page.status === 'CANCELLED') {
+          answer.text = ''
+          suggestion.value = undefined
+          error.value =
+            page.status === 'FAILED' ? '生成失败。可重试本次问题或开始新对话。' : '生成已停止。'
+          pendingRun.value = undefined
+          if (page.retryEligible && page.attemptId) {
+            task.retry = {
+              executionId: run.executionId,
+              attemptId: page.attemptId,
+              key: editorId()
+            }
+            retryableRun.value = task
+          }
+        }
       }
     })
-    if (!completed && current(epoch)) error.value = '连接中断，生成状态未确认，请新建对话。'
+    if (!completed && active())
+      error.value = '连接中断，尚未确认生成状态。可继续读取同一次执行，不会重复提交模型任务。'
     if (
-      completed &&
+      completedStatus &&
       current(epoch) &&
-      !multi.value &&
-      askMode.value &&
+      !signal.aborted &&
+      task.ask &&
       suggestion.value?.reportPlan
     ) {
       busy.value = false
       await previewChart(0)
     }
-  } catch {
-    if (current(epoch) && !signal.aborted)
-      error.value = 'AI 生成失败或资源权限已变化，请新建对话后重试。'
+  } catch (failure) {
+    if (active()) {
+      if (uncertainReportResponse(failure)) {
+        error.value = '请求状态未确认。恢复时将复用原请求标识，不会创建重复任务。'
+      } else {
+        pendingRun.value = undefined
+        retryableRun.value = undefined
+        suggestion.value = undefined
+        answer.text = ''
+        error.value = 'AI 生成失败或资源权限已变化，请新建对话后重试。'
+      }
+    }
   } finally {
-    if (current(epoch)) {
+    if (current(epoch) && !signal.aborted) {
       busy.value = false
       recovering.value = false
     }
   }
 }
+const retryLastRun = async () => {
+  const task = retryableRun.value
+  if (
+    !task ||
+    !task.retry ||
+    !task.owner() ||
+    busy.value ||
+    pendingRun.value ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value ||
+    historyLoading.value
+  )
+    return
+  task.run = undefined
+  task.cursor = 0
+  const answer = messages.value[task.answerIndex]
+  if (!answer) return
+  answer.text = ''
+  answer.metering = undefined
+  retryableRun.value = undefined
+  pendingRun.value = task
+  await resumeRun()
+}
 const stop = async () => {
   const owned = session
-  const id = execution
+  const id = pendingRun.value?.run?.executionId || execution
+  pendingRun.value = undefined
+  retryableRun.value = undefined
   reader?.abort()
   generation++
   busy.value = false
@@ -653,6 +778,7 @@ const reloadHistory = async () => {
 const archiveConversation = async () => {
   if (
     !session ||
+    pendingRun.value ||
     busy.value ||
     saving.value ||
     analyzing.value ||
@@ -741,6 +867,7 @@ const removeSelected = async () => {
   const target = replaceTarget.value
   if (
     !props.targetId ||
+    pendingRun.value ||
     !target ||
     busy.value ||
     saving.value ||
@@ -776,6 +903,7 @@ const removeSelected = async () => {
 const relayout = async () => {
   if (
     !props.targetId ||
+    pendingRun.value ||
     busy.value ||
     saving.value ||
     previewing.value ||
@@ -788,7 +916,7 @@ const relayout = async () => {
   try {
     try {
       await ElMessageBox.confirm(
-        '重新排列当前仪表板的顶层图表和筛选组件？仅改变桌面布局，原图表 ID、数据配置、联动和移动布局均保留；保存后生效。',
+        '重新排列当前仪表板可移动的顶层图表和筛选组件？保留锁定组件、页签、分组及嵌套内容的位置，不改变原图表 ID、联动和移动布局；保存后生效。',
         '自动重排',
         { type: 'warning' }
       )
@@ -1168,7 +1296,15 @@ const apply = async () => {
             <div v-for="(filter, fi) in chart.filters" :key="fi" class="muted">
               筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
             </div>
+            <p v-if="chart.metrics.length > 1" class="muted">
+              {{ chart.metrics.length }}
+              个指标共用原生图表；请确认单位与统计口径。预览展示完整返回表格，单指标才支持 AI
+              事实解读。
+            </p>
             <div v-for="(metric, mi) in chart.metrics" :key="'metric-' + mi">
+              <div v-if="metric.fieldId" class="muted">
+                指标字段：{{ metric.fieldId }} · {{ metric.aggregation }}
+              </div>
               <div v-if="metric.comparison" class="muted">
                 期间比较：{{ metric.comparison.type }} ·
                 {{
@@ -1299,13 +1435,17 @@ const apply = async () => {
         :rows="3"
         maxlength="4000"
         placeholder="描述报表需求，或继续调整生成方案…"
-        :disabled="busy || saving || previewing || analyzing || historyLoading"
+        :disabled="busy || !!pendingRun || saving || previewing || analyzing || historyLoading"
         @keydown.ctrl.enter.prevent="send"
       />
       <div class="report-actions">
-        <el-button v-if="busy" @click="stop">停止生成</el-button>
+        <el-button v-if="busy || pendingRun" @click="stop">停止生成</el-button>
+        <el-button v-if="pendingRun && !busy" type="primary" @click="resumeRun"
+          >恢复本次执行</el-button
+        >
+        <el-button v-else-if="retryableRun && !busy" @click="retryLastRun">重试本次问题</el-button>
         <el-button
-          v-else
+          v-if="!busy && !pendingRun"
           type="primary"
           :disabled="
             !input.trim() || saving || previewing || analyzing || historyLoading || recommending
