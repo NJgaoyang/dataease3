@@ -85,6 +85,8 @@ public class AiReportDraftService {
     private final ChartDataApi charts;
     private final DatasetTableApi chartFields;
     private final AiReportQueryAdmission admission;
+    @jakarta.annotation.Resource
+    private AiReportFormulaCommitService formulaCommit;
 
     public AiReportDraftService(AiConversationManage conversations,AiAccess access,AiRuntimeManage runtime,
                                DatasetTableFieldManage fields,VisualizationResourceGuard guard,
@@ -184,14 +186,14 @@ public class AiReportDraftService {
     }
 
     /** Apply into the browser's current draft only; ordinary editor save/CAS stays authoritative. */
-    public EditorPatch prepareEditorPatch(Create input, String targetId,String replaceId) {
+    public EditorPatch prepareEditorPatch(Create input, String targetId,String replaceId) throws Exception {
         Long target=parseId(targetId,false);
         requireEditorCanvas(target);
         if(!"dashboard".equals(input.type()))throw AiErrors.error("invalid");
         var result=verify(input);
         // Native relation writes are revisioned separately. Only a new report can be
         // created atomically with generated linkages; do not silently discard them.
-        if(scopedMappings(result.reportPlan())||result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty()||AiReportFormula.generated(result.reportPlan()))throw AiErrors.error("unsupported");
+        if(scopedMappings(result.reportPlan())||result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty())throw AiErrors.error("unsupported");
         if(replaceId!=null) {
             checkEditorChart(targetId,replaceId);
             var identity=guard.editableChart(parseId(replaceId,false));
@@ -201,11 +203,18 @@ public class AiReportDraftService {
                 throw AiErrors.error("invalid");
         }
         var prepared=prepare(input,false);
+        var generated=generatedFields(prepared);
+        if(!generated.isEmpty()){
+            try(var permit=admission.acquire(access.capture())){
+                for(var field:generated)validateNativeFormula(field);
+            }
+            verify(input);
+            formulaCommit.stage(target,generated);
+        }
         for(var view:prepared.getCanvasViewInfo().values()) {
             if(!"VQuery".equals(view.getType()))authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,view.getTableId(),
                     EnterpriseIdentityContext.requireVerifiedActor().organizationId());
             view.setSceneId(target);
-            DatasetUtils.viewEncode(view);
         }
         requireEditorCanvas(target);
         if(replaceId!=null)checkEditorChart(targetId,replaceId);

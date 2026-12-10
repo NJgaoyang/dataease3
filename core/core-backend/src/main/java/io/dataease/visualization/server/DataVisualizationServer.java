@@ -126,6 +126,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Resource
     private ChartDataManage chartDataManage;
+    @Resource
+    private io.dataease.ai.scene.report.AiReportFormulaCommitService aiReportFormulaCommit;
 
     @Resource
     private VisualizationTemplateRepository visualizationTemplateRepository;
@@ -382,6 +384,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
         resourceAuthorization.lockBusinessMutation();
         if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        if(io.dataease.ai.scene.report.AiReportFormulaCommitService.hasTickets(request))
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         checkSaveDestination(request);
         if (!DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())
                 && request.getAppData() == null) {
@@ -736,6 +740,11 @@ public class DataVisualizationServer implements DataVisualizationApi {
         }
         Long dvId = request.getId();
         Set<Long> viewIds = VisualizationUtils.canvasViewIds(request.getComponentData());
+        boolean stagedAiFields=io.dataease.ai.scene.report.AiReportFormulaCommitService.hasTickets(request);
+        if(stagedAiFields&&!Boolean.TRUE.equals(request.getCheckHistory()))
+            throw DEException.of(ErrorCategory.CONFLICT,"i18n_error_conflict");
+        var generated=stagedAiFields?aiReportFormulaCommit.prepare(request,viewIds):
+                java.util.List.<io.dataease.extensions.view.dto.ChartViewFieldDTO>of();
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         BeanUtils.copyBean(visualizationInfo, request);
         if (request.getSelfWatermarkStatus() != null && request.getSelfWatermarkStatus()) {
@@ -764,6 +773,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         coreVisualizationManage.innerEditDraft(visualizationInfo);
         //保存图表信息
         chartDataManage.saveChartViewFromVisualization(viewIds, dvId, request.getCanvasViewInfo());
+        if(!generated.isEmpty())aiReportFormulaCommit.persist(generated);
         return new DataVisualizationVO(visualizationInfo.getStatus());
     }
 

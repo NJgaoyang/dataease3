@@ -41,4 +41,9 @@ public class ChartViewFieldDTO extends ChartViewFieldBaseDTO implements Serializ
     private Boolean show;
 
     private String field;
+
+    /** Ephemeral server-issued authority to create an AI chart-local field on native draft save.
+     * Cleared before chart snapshot serialization. Never grants query or publication authority. */
+    @JsonProperty(access = JsonProperty.Access.READ_WRITE)
+    private String aiFormulaTicket;
 }

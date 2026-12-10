@@ -188,7 +188,7 @@ public class AiReportCreateScene implements AiConversationScene {
                 Use numeric fields for sum/avg/min/max, count for non-null values. Saved fields marked calculated are
                 verified detail-level metrics only: use them as measures, not filters, dimensions or drill fields.
                 Never invent a formula or assume sum of row ratios equals a ratio of sums. No free SQL or invented field IDs.
-                For a NEW report, an explicitly requested derived aggregate metric may use
+                For a new report or replacement chart, an explicitly requested derived aggregate metric may use
                 {fieldId:null,aggregation:"formula",calculation:{name,expression}}.
                 Only SUM/AVG/MIN/MAX/COUNT([physical numeric field ID]), numeric literals, + - * /,
                 parentheses and ABS/ROUND/NULLIF/COALESCE are allowed. Every field must be inside a single-field aggregate.
@@ -196,7 +196,7 @@ public class AiReportCreateScene implements AiConversationScene {
                 No nested aggregates, string literals, parameters, raw identifiers or arbitrary functions.
                 Explain metric definition and units, ask about ambiguous business definitions.
                 These generated fields belong only to the new chart; they require native SQL validation before saving.
-                They cannot be used in existing-editor patches or query previews until saved.
+                In an existing dashboard, generated chart fields are staged and committed only on the native draft save. They cannot be queried until saved.
                 Report plans are not saved until the user explicitly confirms.
                 Optional dateGranularity: year/month/day for a single date dimension in bar/line/pie. Optional sort:
                 dimension-asc, dimension-desc, metric-asc, metric-desc for one-dimension one-metric charts.
@@ -287,7 +287,7 @@ public class AiReportCreateScene implements AiConversationScene {
         try {
             var scope=(Scope)context.sceneState();
             var plan=AiReportValidator.parseScoped(args.get("plan"),scope.dataset().toString(),scope.scopes());
-            if(scope.existingChart()!=null&&(plan.charts().size()!=1||plan.selectors()!=null&&!plan.selectors().isEmpty()||AiReportFormula.generated(plan)))
+            if(scope.existingChart()!=null&&(plan.charts().size()!=1||plan.selectors()!=null&&!plan.selectors().isEmpty()))
                 throw new IllegalArgumentException("invalid replacement");
             authorize(context);
             return AiToolProtocol.result(Map.of("status","VALID","plan",plan));

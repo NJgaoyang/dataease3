@@ -99,7 +99,7 @@ public class AiReportServer {
 
     @PostMapping("/editor-patch")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
-    public AiReportDraftService.EditorPatch editorPatch(@Valid @RequestBody EditorRequest request) {
+    public AiReportDraftService.EditorPatch editorPatch(@Valid @RequestBody EditorRequest request) throws Exception {
         return drafts.prepareEditorPatch(request.proposal(),request.targetId(),request.replaceId());
     }
 

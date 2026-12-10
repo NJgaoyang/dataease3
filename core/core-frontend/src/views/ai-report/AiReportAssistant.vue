@@ -870,12 +870,6 @@ const apply = async () => {
     if (!result?.reportPlan || result.resourceId !== dataset.value) throw new Error('scope changed')
     const request = draftRequest()
     if (props.targetId) {
-      if (
-        result.reportPlan.charts.some(chart => chart.metrics.some(metric => metric.calculation))
-      ) {
-        error.value = '新计算指标目前仅支持新建报表，请重新生成不含新计算字段的编辑方案。'
-        return
-      }
       if (result.reportPlan.linkages?.length) {
         error.value = '自动联动目前仅支持新建仪表板，请重新生成不包含联动的追加方案。'
         return
@@ -1183,7 +1177,8 @@ const apply = async () => {
               <div v-if="metric.calculation" class="muted">
                 新计算指标：{{ metric.calculation.name }}
                 <code class="formula">{{ metric.calculation.expression }}</code>
-                仅原生 SQL 校验；保存为未发布草稿后可查询实际数据，不会修改共享数据集。
+                仅原生 SQL
+                校验；保存为未发布草稿后可查询实际数据，不会修改共享数据集。编辑器内新公式随原生保存事务提交。
               </div>
             </div>
             <p v-if="validatedCalculations.includes(index)" class="muted">

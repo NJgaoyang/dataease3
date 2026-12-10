@@ -168,3 +168,29 @@ test('desktop relayout preserves identities, relations, mobile positions and ori
   assert.throws(()=>layout([...components,{...base,id:'104',component:'Group'}],views,2),/unsupported/)
   assert.throws(()=>layout([{...components[0],isLock:true}],views,2),/unsupported/)
 })
+
+test('native canvas save encodes staged formula exactly once and leaves editor undo data intact', async () => {
+  const compilerOptions={module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}
+  const fields={}
+  const raw=fs.readFileSync(path.resolve(__dirname,'../../src/utils/CalculateFields.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(raw,{compilerOptions}).outputText,{
+    exports:fields,require:name=>{assert.equal(name,'js-base64');return require(name)}
+  })
+  const exports={}
+  const calls=[]
+  const api=fs.readFileSync(path.resolve(__dirname,'../../src/api/visualization/dataVisualization.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(api,{compilerOptions}).outputText,{
+    exports,require:name=>{
+      if(name==='@/config/axios')return {post:async options=>{calls.push(options);return {data:'ok'}}}
+      if(name==='@/utils/CalculateFields')return fields
+      if(name==='lodash-es')return {cloneDeep:structuredClone}
+      return {}
+    }
+  })
+  const original={canvasViewInfo:{'1001':{yAxis:[{extField:2,originName:'SUM([101])',aiFormulaTicket:'ticket'}]}}}
+  await exports.updateCanvas(original)
+  const field=calls[0].data.canvasViewInfo['1001'].yAxis[0]
+  assert.equal(require('js-base64').Base64.decode(field.originName),'SUM([101])')
+  assert.equal(field.aiFormulaTicket,'ticket')
+  assert.equal(original.canvasViewInfo['1001'].yAxis[0].originName,'SUM([101])')
+})

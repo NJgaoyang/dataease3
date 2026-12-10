@@ -180,8 +180,15 @@ const appendAiReport = (patch: AiReportEditorPatch) => {
     snapshotStore.recordSnapshotCache('renderChart')
     eventBus.emit('matrix-canvasInit', false)
     aiReportVisible.value = false
+    const pendingFormula = Object.values(patch.canvasViewInfo).some(view =>
+      view.yAxis?.some(field => field.aiFormulaTicket)
+    )
     ElMessage.success(
-      patch.replaceId ? 'AI 图表已替换，保存后生效。' : 'AI 图表已追加，保存后生效。'
+      pendingFormula
+        ? 'AI 计算指标已暂存，保存仪表板后才能取数。'
+        : patch.replaceId
+        ? 'AI 图表已替换，保存后生效。'
+        : 'AI 图表已追加，保存后生效。'
     )
   } catch {
     ElMessage.error('AI 图表应用失败，未覆盖已有图表。')
