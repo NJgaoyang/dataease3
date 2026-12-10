@@ -11,12 +11,44 @@ final class AiReportQueryComponent {
     record Built(Map<String,Object> component,ChartViewDTO view){}
     static Built build(Long id,Long dataset,List<AiReportPlan.Selector> selectors,
                        Map<String,DatasetTableFieldDTO> fields,Set<Long> chartIds) {
-        var ids=chartIds.stream().map(String::valueOf).toList();
-        var conditions=new ArrayList<Map<String,Object>>();
+        var bindings=new ArrayList<Resolved>();
         for(var selector:selectors){
-            var field=Objects.requireNonNull(fields.get(selector.fieldId()));
             var checked=new LinkedHashMap<String,String>();
-            ids.forEach(chart->checked.put(chart,selector.fieldId()));
+            chartIds.forEach(chart->checked.put(chart.toString(),selector.fieldId()));
+            bindings.add(new Resolved(selector,dataset,Objects.requireNonNull(fields.get(selector.fieldId())),checked));
+        }
+        return buildResolved(id,bindings);
+    }
+    private record Resolved(AiReportPlan.Selector selector,Long dataset,DatasetTableFieldDTO field,
+                            Map<String,String> checked){}
+    static Built buildScoped(Long id,Long primary,List<AiReportPlan.Selector> selectors,
+                            Map<String,Map<String,DatasetTableFieldDTO>> scopes,Map<Long,ChartViewDTO> views){
+        var charts=new ArrayList<>(views.values());
+        if(selectors.stream().allMatch(s->s.sourceChart()==null))
+            return build(id,primary,selectors,scopes.get(primary.toString()),views.keySet());
+        var resolved=new ArrayList<Resolved>();
+        for(var selector:selectors){
+            var source=charts.get(selector.sourceChart());
+            var field=Objects.requireNonNull(scopes.get(source.getTableId().toString()).get(selector.fieldId()));
+            var checked=new LinkedHashMap<String,String>();
+            for(var binding:selector.bindings()){
+                var target=charts.get(binding.chart());
+                var mapped=Objects.requireNonNull(scopes.get(target.getTableId().toString()).get(binding.fieldId()));
+                if(!Objects.equals(mapped.getDeType(),field.getDeType()))throw new IllegalArgumentException("invalid binding");
+                checked.put(target.getId().toString(),binding.fieldId());
+            }
+            resolved.add(new Resolved(selector,source.getTableId(),field,checked));
+        }
+        return buildResolved(id,resolved);
+    }
+    private static Built buildResolved(Long id,List<Resolved> bindings){
+        var conditions=new ArrayList<Map<String,Object>>();
+        for(var binding:bindings){
+            var selector=binding.selector();
+            var field=binding.field();
+            var dataset=binding.dataset();
+            var checked=binding.checked();
+            var ids=List.copyOf(checked.keySet());
             var condition=new LinkedHashMap<String,Object>();
             condition.put("id",UUID.randomUUID().toString().replace("-",""));
             condition.put("name",Objects.toString(field.getName(),"筛选"));

@@ -139,4 +139,84 @@ class AiReportMultiDatasetTest extends MessageSourceTestSupport {
             verify(canvas).saveCanvas(argThat(r->r.getCanvasViewInfo().values().stream().map(v->v.getTableId()).toList().equals(List.of(19L,20L))));
         }
     }
+    private static AiReportPlan mappedPlan(){
+        var source=new AiReportPlan.Chart("bar","实际区域",List.of("103"),List.of(new AiReportPlan.Metric("101","sum")),
+                null,null,null,null,"19");
+        return new AiReportPlan("跨数据集筛选",List.of(source,chart("20","102")),2,
+                List.of(new AiReportPlan.Selector("103","select",0,List.of(
+                        new AiReportPlan.SelectorBinding(0,"103"),new AiReportPlan.SelectorBinding(1,"104")))),
+                List.of(new AiReportPlan.Linkage(0,1,"103","104")));
+    }
+    private static DatasetTableFieldDTO region(long id,long dataset,boolean masked){
+        var f=field(id,dataset,masked);
+        f.setDeType(0);f.setDeExtractType(0);f.setType("VARCHAR");f.setGroupType("d");
+        return f;
+    }
+    private static Map<Long,List<DatasetTableFieldDTO>> mappedFields(){
+        return Map.of(19L,List.of(field(101,19,false),region(103,19,false)),
+                20L,List.of(field(102,20,false),region(104,20,false)));
+    }
+    @Test void explicitCrossDatasetBindingsUseNativeChartAndFieldIds() throws Exception {
+        var seq=new AtomicLong(1000);
+        var plan=mappedPlan();
+        var request=AiReportDraftService.assembleScoped(input(),plan,19L,0L,mappedFields(),seq::incrementAndGet);
+        var nodes=new com.fasterxml.jackson.databind.ObjectMapper().readTree(request.getComponentData());
+        var selector=nodes.get(0).path("propValue").get(0);
+        assertEquals("19",selector.path("dataset").path("id").asText());
+        assertEquals("103",selector.path("checkedFieldsMap").path("1001").asText());
+        assertEquals("104",selector.path("checkedFieldsMap").path("1002").asText());
+        assertFalse(selector.path("checkedFieldsMap").has("1003"));
+        var linkage=AiReportLinkageAssembler.build(plan.linkages(),request.getCanvasViewInfo()).getFirst();
+        assertEquals(1001L,linkage.getSourceViewId());
+        var target=linkage.getLinkageInfo().getFirst();
+        assertEquals(1002L,target.getTargetViewId());assertEquals(20L,target.getTableId());
+        assertEquals(103L,target.getLinkageFields().getFirst().getSourceField());
+        assertEquals(104L,target.getLinkageFields().getFirst().getTargetField());
+    }
+    @Test void mappingRejectsHiddenWrongDatasetIncompatibleAndMissingSourceBindings(){
+        var seq=new AtomicLong(1000);
+        var plan=mappedPlan();
+        for(var fresh:List.of(
+                Map.of(19L,List.of(field(101,19,false),region(103,19,false)),20L,List.of(field(102,20,false),region(104,20,true))),
+                Map.of(19L,List.of(field(101,19,false),region(103,19,false)),20L,List.of(field(102,20,false),field(104,20,false))),
+                Map.of(19L,List.of(field(101,19,false),region(103,19,false),region(104,19,false)),20L,List.of(field(102,20,false)))))
+            assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assembleScoped(input(),plan,19L,0L,fresh,seq::incrementAndGet));
+        for(var bindings:List.of(List.of(new AiReportPlan.SelectorBinding(1,"104")),
+                List.of(new AiReportPlan.SelectorBinding(0,"103"),new AiReportPlan.SelectorBinding(1,"103")),
+                List.of(new AiReportPlan.SelectorBinding(0,"103"),new AiReportPlan.SelectorBinding(2,"104")),
+                List.of(new AiReportPlan.SelectorBinding(0,"103"),new AiReportPlan.SelectorBinding(0,"103")))){
+            var bad=new AiReportPlan(plan.name(),plan.charts(),2,List.of(new AiReportPlan.Selector("103","select",0,bindings)),null);
+            assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assembleScoped(input(),bad,19L,0L,mappedFields(),seq::incrementAndGet));
+        }
+        var bad=new AiReportPlan(plan.name(),plan.charts(),2,null,List.of(new AiReportPlan.Linkage(0,1,"103","103")));
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assembleScoped(input(),bad,19L,0L,mappedFields(),seq::incrementAndGet));
+    }
+    @Test void mappedPlanRequiresExplicitConfirmationBeforeAnyWrite() throws Exception {
+        var access=mock(AiAccess.class);when(access.capture()).thenReturn(new AiAccess.Identity(1L,2L,null,null,"family"));
+        var conversations=mock(AiConversationManage.class);
+        when(conversations.checkApplication(eq("s"),eq("e"),any())).thenReturn(new Result(
+                "REPORT_SUGGESTION","",null,"19","联合","revision","editor","draft",List.of(),null,mappedPlan()));
+        var fields=mock(DatasetTableFieldManage.class);
+        mappedFields().forEach((id,list)->when(fields.listFieldsWithPermissions(id)).thenReturn(list));
+        var canvas=mock(DataVisualizationApi.class);when(canvas.saveCanvas(any())).thenReturn("700");
+        var links=mock(VisualizationLinkageApi.class);
+        var service=new AiReportDraftService(conversations,access,mock(AiRuntimeManage.class),fields,mock(VisualizationResourceGuard.class),
+                mock(ResourceAuthorizationService.class),mock(RootFolderCreatePermissionManage.class),canvas,
+                links,mock(ChartDataApi.class),mock(DatasetTableApi.class),new AiReportQueryAdmission());
+        assertThrows(AiErrors.Failure.class,()->service.create(input()));
+        verifyNoInteractions(canvas,links);
+        var base=input();
+        var confirmed=new AiReportDraftService.Create(base.sessionId(),base.executionId(),base.contextVersion(),base.draftVersion(),
+                base.pid(),base.canvasStyleData(),base.appearances(),"dashboard",true);
+        var seq=new AtomicLong(1000);
+        try(var identity=mockStatic(EnterpriseIdentityContext.class);var ids=mockStatic(IDUtils.class)){
+            identity.when(EnterpriseIdentityContext::requireVerifiedActor).thenReturn(
+                    new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true));
+            ids.when(IDUtils::snowID).thenAnswer(i->seq.incrementAndGet());
+            assertEquals("700",service.create(confirmed));
+            var order=inOrder(canvas,links);
+            order.verify(canvas).saveCanvas(any());
+            order.verify(links).saveLinkage(argThat(r->r.getDvId()==700L&&r.getLinkageInfo().getFirst().getLinkageFields().getFirst().getTargetField()==104L));
+        }
+    }
 }

@@ -20,7 +20,9 @@ final class AiReportLinkageAssembler {
                 throw new IllegalArgumentException("invalid linkage");
             var source=charts.get(edge.sourceChart());var target=charts.get(edge.targetChart());
             Long field=Long.parseLong(edge.fieldId());
-            if(!Objects.equals(source.getTableId(),target.getTableId())||source.getTableId()==null||
+            Long targetField=edge.targetFieldId()==null?field:Long.parseLong(edge.targetFieldId());
+            if(source.getTableId()==null||target.getTableId()==null||
+                    edge.targetFieldId()==null&&!Objects.equals(source.getTableId(),target.getTableId())||
                     source.getXAxis()==null||source.getXAxis().stream().noneMatch(f->Objects.equals(f.getId(),field)))
                 throw new IllegalArgumentException("invalid linkage");
             var request=requests.computeIfAbsent(source.getId(),id->{
@@ -34,7 +36,7 @@ final class AiReportLinkageAssembler {
             dto.setTargetViewName(target.getTitle());dto.setTargetViewType(target.getType());
             dto.setTableId(target.getTableId());dto.setLinkageActive(true);
             var binding=new VisualizationLinkageFieldVO();
-            binding.setSourceField(field);binding.setTargetField(field);
+            binding.setSourceField(field);binding.setTargetField(targetField);
             dto.setLinkageFields(List.of(binding));
             request.getLinkageInfo().add(dto);
         }

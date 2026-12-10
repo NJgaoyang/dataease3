@@ -11,7 +11,9 @@ public record AiReportPlan(String name, List<Chart> charts, Integer columns, Lis
         this(name, charts, columns, selectors, null);
     }
     /** Zero-based indices within this proposal, never existing chart IDs. */
-    public record Linkage(int sourceChart, int targetChart, String fieldId) {}
+    public record Linkage(int sourceChart, int targetChart, String fieldId, String targetFieldId) {
+        public Linkage(int sourceChart,int targetChart,String fieldId){this(sourceChart,targetChart,fieldId,null);}
+    }
     public record Calculation(String name,String expression) {}
     public record Comparison(String type,String result) {}
     public record Metric(String fieldId, String aggregation, Calculation calculation, Comparison comparison) {
@@ -19,7 +21,10 @@ public record AiReportPlan(String name, List<Chart> charts, Integer columns, Lis
         public Metric(String fieldId,String aggregation,Calculation calculation){this(fieldId,aggregation,calculation,null);}
     }
     public record Filter(String fieldId, String operator, String value) {}
-    public record Selector(String fieldId, String kind) {}
+    public record SelectorBinding(Integer chart, String fieldId) {}
+    public record Selector(String fieldId, String kind, Integer sourceChart, List<SelectorBinding> bindings) {
+        public Selector(String fieldId,String kind){this(fieldId,kind,null,null);}
+    }
     public record Chart(String type, String title, List<String> dimensions, List<Metric> metrics,
                         String dateGranularity, String sort, List<Filter> filters, List<String> drillFields, String datasetId) {
         public Chart(String type, String title, List<String> dimensions, List<Metric> metrics,

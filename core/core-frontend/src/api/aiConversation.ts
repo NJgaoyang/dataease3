@@ -163,8 +163,18 @@ export interface AiSqlTableEvidence {
 export interface AiReportPlan {
   name: string
   columns?: 1 | 2 | 3
-  linkages?: { sourceChart: number; targetChart: number; fieldId: string }[]
-  selectors?: { fieldId: string; kind: 'select' | 'date' }[]
+  linkages?: {
+    sourceChart: number
+    targetChart: number
+    fieldId: string
+    targetFieldId?: string | null
+  }[]
+  selectors?: {
+    fieldId: string
+    kind: 'select' | 'date'
+    sourceChart?: number | null
+    bindings?: { chart: number; fieldId: string }[] | null
+  }[]
   charts: {
     datasetId?: string | null
     type: 'indicator' | 'bar' | 'line' | 'pie' | 'table-info'
@@ -219,6 +229,7 @@ export interface AiReportDraftRequest {
   pid: string
   canvasStyleData: string
   canvasType?: 'dashboard' | 'dataV'
+  confirmMappings?: boolean
   appearances: { customAttr: unknown; customStyle: unknown; senior: unknown }[]
 }
 export const createAiReportDraft = (value: AiReportDraftRequest) =>

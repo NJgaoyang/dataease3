@@ -30,7 +30,7 @@ public class AiReportCreateScene implements AiConversationScene {
     static final String PROPOSE = "propose_dashboard";
     private static final AiToolProtocol.Definition TOOL = new AiToolProtocol.Definition(PROPOSE,
             "Propose a dashboard using only the authorized field IDs in the context. No execution or saving.",
-            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],datasetId?,metrics:[{fieldId,aggregation,calculation?,comparison?:{type,result}}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind}],linkages?:[{sourceChart,targetChart,fieldId}]}. Max 12 charts. Aggregations lowercase."),
+            Map.of("plan", "JSON string: {name,charts:[{type,title,dimensions:[fieldId strings],datasetId?,metrics:[{fieldId,aggregation,calculation?,comparison?:{type,result}}],dateGranularity?,sort?,filters?:[{fieldId,operator,value}],drillFields?:[fieldId]}],columns?:1|2|3,selectors?:[{fieldId,kind,sourceChart?,bindings?:[{chart,fieldId}]}],linkages?:[{sourceChart,targetChart,fieldId,targetFieldId?}]}. Max 12 charts. Aggregations lowercase."),
             AiToolProtocol.RetrySafety.READ_ONLY);
     private record Scope(Long dataset, DataPolicyRevision.Versions version,
                          Map<String,AiReportValidator.Field> fields, Long existingChart, Long existingScene, Map<String,Map<String,AiReportValidator.Field>> scopes) implements SceneState {}
@@ -213,8 +213,7 @@ public class AiReportCreateScene implements AiConversationScene {
                 Optional selectors: up to 4 fields for native interactive filters across this report, kind select for
                 text/numeric fields, date for date fields. Use only authorized fields, no default values.
                 For a NEW dashboard only, optional linkages: up to 16 directional chart pairs, sourceChart and targetChart
-                are ZERO-BASED indices in charts; fieldId must be the source chart dimension. All charts use the same dataset
-                and field. No cycles, self links or existing resource IDs. Do not propose linkages when editing an existing dashboard.
+                are ZERO-BASED indices in charts; fieldId must be the source chart dimension. In single-dataset mode use the same field. No cycles, self links or existing resource IDs. Do not propose linkages when editing an existing dashboard.
                 Do not invent filter values. Explain the filter and aggregation; ask if unclear.
                 For a quantitative question propose the minimum charts required (one indicator for a total, bar or line for a grouped question).
                 The client can preview real data through the current user's permission-checked query service. Never invent results.
@@ -224,7 +223,12 @@ public class AiReportCreateScene implements AiConversationScene {
                 """.formatted(java.time.LocalDate.now())+(multi
                 ? "\nMULTI-DATASET MODE: every chart MUST set datasetId to one of the selected IDs. "
                   +"Use fields ONLY from that chart's dataset, including all formula references and filters. "
-                  +"Do not join rows, mix fields across datasets, compare values automatically, or propose selectors/linkages. "
+                  +"Do not join rows, mix metric fields across datasets, or compare values automatically. "
+                  +"For explicitly requested shared filters use selectors with sourceChart (zero-based chart index), fieldId and kind, "
+                  +"and bindings [{chart,fieldId}] including the source chart itself. For explicit linked charts supply sourceChart,targetChart,fieldId,targetFieldId. "
+                  +"Each target field must be in its own dataset, physical, visible, and have exactly the same deType. "
+                  +"Linkage source must be a plotted non-date dimension with no drill. No cycles. "
+                  +"Only propose mappings if the user requests them and business meaning and units are clear; otherwise ask. Explain all mappings for user confirmation. "
                   +"Each chart queries its own dataset. Explain this limitation. "
                   +AiToolProtocol.result(names)+"\nFields by dataset ID: "+AiToolProtocol.result(scopes)
                 : "\nSINGLE-DATASET MODE: omit datasetId. "+AiToolProtocol.result(projection.values()))+existing;

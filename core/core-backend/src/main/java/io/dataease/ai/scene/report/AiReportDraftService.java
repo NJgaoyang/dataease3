@@ -60,7 +60,11 @@ public class AiReportDraftService {
                          @NotBlank @Pattern(regexp="0|[1-9][0-9]{0,18}") String pid,
                          @NotBlank @Size(max=100000) String canvasStyleData,
                          @NotNull @Size(min=1,max=12) List<@Valid Appearance> appearances,
-                         @Pattern(regexp="dashboard|dataV") String canvasType) {
+                         @Pattern(regexp="dashboard|dataV") String canvasType, Boolean confirmMappings) {
+        public Create(String sessionId,String executionId,String contextVersion,String draftVersion,String pid,
+                      String canvasStyleData,List<Appearance> appearances,String canvasType){
+            this(sessionId,executionId,contextVersion,draftVersion,pid,canvasStyleData,appearances,canvasType,null);
+        }
         public Create(String sessionId,String executionId,String contextVersion,String draftVersion,String pid,
                       String canvasStyleData,List<Appearance> appearances){
             this(sessionId,executionId,contextVersion,draftVersion,pid,canvasStyleData,appearances,null);
@@ -93,6 +97,8 @@ public class AiReportDraftService {
     public String create(Create input) throws Exception {
         authorization.lockBusinessMutation();
         var result=verify(input);
+        if(scopedMappings(result.reportPlan())&&!Boolean.TRUE.equals(input.confirmMappings()))
+            throw AiErrors.error("invalid");
         var request=prepare(input,true);
         var edges=result.reportPlan().linkages();
         // Build before writing, then persist all native relations in this same transaction.
@@ -120,6 +126,10 @@ public class AiReportDraftService {
         return saved;
     }
 
+    static boolean scopedMappings(AiReportPlan plan){
+        return plan.charts().stream().anyMatch(c->c.datasetId()!=null)&&
+                (plan.selectors()!=null&&!plan.selectors().isEmpty()||plan.linkages()!=null&&!plan.linkages().isEmpty());
+    }
     static List<ChartViewFieldDTO> generatedFields(DataVisualizationBaseRequest request){
         return request.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType()))
                 .flatMap(v->v.getYAxis().stream().filter(f->Objects.equals(f.getChartId(),v.getId())&&Objects.equals(f.getExtField(),2)))
@@ -177,7 +187,7 @@ public class AiReportDraftService {
         var result=verify(input);
         // Native relation writes are revisioned separately. Only a new report can be
         // created atomically with generated linkages; do not silently discard them.
-        if(result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty()||AiReportFormula.generated(result.reportPlan()))throw AiErrors.error("unsupported");
+        if(scopedMappings(result.reportPlan())||result.reportPlan().linkages()!=null&&!result.reportPlan().linkages().isEmpty()||AiReportFormula.generated(result.reportPlan()))throw AiErrors.error("unsupported");
         if(replaceId!=null) {
             checkEditorChart(targetId,replaceId);
             var identity=guard.editableChart(parseId(replaceId,false));
@@ -259,14 +269,6 @@ public class AiReportDraftService {
             canonicalScopes.put(dataset.toString(),canonical);
             projections.put(dataset.toString(),projection);
         });
-        // A multi-mode plan may use only its primary dataset. Keep explicit scoping in that case.
-        if(projections.size()==1&&plan.charts().stream().anyMatch(c->c.datasetId()!=null)){
-            if(plan.charts().stream().anyMatch(c->!primary.toString().equals(c.datasetId()))||
-                    plan.selectors()!=null&&!plan.selectors().isEmpty()||plan.linkages()!=null&&!plan.linkages().isEmpty())
-                throw new IllegalArgumentException("invalid scoped plan");
-            plan=new AiReportPlan(plan.name(),plan.charts().stream().map(c->new AiReportPlan.Chart(c.type(),c.title(),
-                    c.dimensions(),c.metrics(),c.dateGranularity(),c.sort(),c.filters(),c.drillFields())).toList(),plan.columns(),null,null);
-        }
         plan=AiReportValidator.validateScoped(plan,primary.toString(),projections);
         if (input.appearances()==null || input.appearances().size()!=plan.charts().size())
             throw new IllegalArgumentException("invalid appearance count");
@@ -432,7 +434,7 @@ public class AiReportDraftService {
             if(selectors) {
                 Long queryId=ids.get();
                 if(queryId==null||queryId<=0||!allocated.add(queryId))throw new IllegalStateException("query id unavailable");
-                var query=AiReportQueryComponent.build(queryId,primary,plan.selectors(),canonicalScopes.get(primary.toString()),views.keySet());
+                var query=AiReportQueryComponent.buildScoped(queryId,primary,plan.selectors(),canonicalScopes,views);
                 if(screen){
                     query.component().put("style",AiReportLayout.screenSelectorRect());
                     var dark=background();

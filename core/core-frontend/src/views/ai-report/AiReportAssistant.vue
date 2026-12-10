@@ -21,6 +21,8 @@ import {
   type AiAnswerMetering,
   closeConversation,
   getAiReportDatasets,
+  getAiReportComparisonFields,
+  type AiReportPlan,
   recommendAiReportDatasets,
   type AiReportDatasetMatch,
   openConversation,
@@ -369,7 +371,7 @@ const send = async () => {
         ? '修改用户选中的现有图表，只生成同数据集的一个替换图表，不生成交互筛选组件。需求：' +
             question
         : multi.value
-        ? '生成多数据集联合报表，每张图表指定数据集 ID，各自独立取数，不生成交互筛选及联动。需求：' +
+        ? '生成多数据集联合报表，每张图表指定数据集 ID，各自独立取数。仅按明确需求生成类型一致的筛选或联动字段映射。需求：' +
           question
         : askMode.value
         ? '请为以下问数需求生成最少的查询图表方案，不要编造数值：' + question
@@ -788,6 +790,50 @@ const relayout = async () => {
     if (current(epoch)) saving.value = false
   }
 }
+const confirmReportMappings = async (plan: AiReportPlan, epoch: number) => {
+  const ids = [...new Set(plan.charts.map(chart => chart.datasetId ?? dataset.value))]
+  const fields = new Map(
+    await Promise.all(ids.map(async id => [id, await getAiReportComparisonFields(id)] as const))
+  )
+  if (!current(epoch)) return false
+  const name = (index: number, fieldId: string) => {
+    const chart = plan.charts[index]
+    if (!chart) throw new Error('invalid chart')
+    const id = chart.datasetId ?? dataset.value
+    const field = fields.get(id)?.find(item => item.id === fieldId)
+    const source = datasets.value.find(item => item.id === id)
+    if (!field || !source) throw new Error('scope changed')
+    return source.name + ' / ' + field.name + '（' + chart.title + '）'
+  }
+  const mappings: string[] = []
+  for (const selector of plan.selectors ?? []) {
+    if (selector.sourceChart == null || !selector.bindings?.length)
+      throw new Error('invalid mapping')
+    const source = name(selector.sourceChart, selector.fieldId)
+    for (const binding of selector.bindings)
+      mappings.push('筛选：' + source + ' → ' + name(binding.chart, binding.fieldId))
+  }
+  for (const linkage of plan.linkages ?? []) {
+    if (!linkage.targetFieldId) throw new Error('invalid mapping')
+    mappings.push(
+      '联动：' +
+        name(linkage.sourceChart, linkage.fieldId) +
+        ' → ' +
+        name(linkage.targetChart, linkage.targetFieldId)
+    )
+  }
+  try {
+    await ElMessageBox.confirm(
+      mappings.join('；\n') +
+        '\n请核对这些字段的业务含义、单位、编码和值域是否一致。类型一致不代表业务含义相同。确认后才保存草稿。',
+      '确认跨数据集字段映射',
+      { type: 'warning', confirmButtonText: '确认映射并保存', cancelButtonText: '取消' }
+    )
+  } catch {
+    return false
+  }
+  return current(epoch)
+}
 const apply = async () => {
   if (
     !session ||
@@ -848,6 +894,15 @@ const apply = async () => {
       const patch = await prepareAiReportEditorPatch(request, props.targetId, selected?.id)
       if (current(epoch)) emit('append', patch)
       return
+    }
+    if (
+      result.reportPlan.charts.some(chart => chart.datasetId != null) &&
+      (result.reportPlan.selectors?.length ?? 0) + (result.reportPlan.linkages?.length ?? 0) > 0
+    ) {
+      if (!(await confirmReportMappings(result.reportPlan, epoch))) return
+      if (!current(epoch) || session !== owned || execution !== id || suggestion.value !== result)
+        return
+      request.confirmMappings = true
     }
     const created = await createAiReportDraft(request)
     if (!current(epoch)) return
@@ -977,8 +1032,7 @@ const apply = async () => {
         </el-select>
       </div>
       <p v-if="multi" class="muted">
-        联合报表：每张图表独立查询一个数据集。暂不自动配置跨数据集筛选、联动、AI
-        解读或保存会话历史。
+        联合报表：每张图表独立查询一个数据集。支持显式跨数据集筛选与联动映射，保存前须确认业务口径一致。
       </p>
       <div v-if="!replaceId && !multi" class="report-controls">
         <el-button

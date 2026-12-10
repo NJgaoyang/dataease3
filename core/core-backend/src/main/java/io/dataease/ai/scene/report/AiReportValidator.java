@@ -33,12 +33,12 @@ public final class AiReportValidator {
         catch(java.io.IOException malformed){throw invalid();}
     }
     static AiReportPlan validateScoped(AiReportPlan plan,String primary,Map<String,Map<String,Field>> scopes) {
-        if(scopes.size()==1)return validate(plan,Objects.requireNonNull(scopes.get(primary)));
+        if(scopes.size()==1 && plan!=null && plan.charts()!=null &&
+                plan.charts().stream().noneMatch(c->c!=null&&c.datasetId()!=null))
+            return validate(plan,Objects.requireNonNull(scopes.get(primary)));
         if(plan==null||!label(plan.name(),64)||plan.charts()==null||plan.charts().isEmpty()||
                 plan.charts().size()>12||scopes.size()>4||!scopes.containsKey(primary)||
-                plan.columns()!=null&&(plan.columns()<1||plan.columns()>3)||
-                plan.selectors()!=null&&!plan.selectors().isEmpty()||
-                plan.linkages()!=null&&!plan.linkages().isEmpty())throw invalid();
+                plan.columns()!=null&&(plan.columns()<1||plan.columns()>3))throw invalid();
         var charts=new ArrayList<AiReportPlan.Chart>();
         for(var chart:plan.charts()){
             if(chart==null||chart.datasetId()==null||!scopes.containsKey(chart.datasetId()))throw invalid();
@@ -48,9 +48,68 @@ public final class AiReportValidator {
             charts.add(new AiReportPlan.Chart(verified.type(),verified.title(),verified.dimensions(),verified.metrics(),
                     verified.dateGranularity(),verified.sort(),verified.filters(),verified.drillFields(),chart.datasetId()));
         }
-        return new AiReportPlan(plan.name().strip(),List.copyOf(charts),plan.columns(),null,null);
+        var selectors=plan.selectors();
+        if(selectors!=null){
+            if(selectors.size()>4)throw invalid();
+            var seen=new HashSet<String>();
+            for(var selector:selectors){
+                if(selector==null||selector.sourceChart()==null||selector.bindings()==null||
+                        selector.bindings().isEmpty()||selector.bindings().size()>charts.size())throw invalid();
+                int source=selector.sourceChart();
+                var sourceFields=chartScope(charts,scopes,source);
+                validate(new AiReportPlan("筛选",List.of(unscoped(charts.get(source))),null,
+                        List.of(new AiReportPlan.Selector(selector.fieldId(),selector.kind()))),sourceFields);
+                var field=sourceFields.get(selector.fieldId());
+                if(!seen.add(charts.get(source).datasetId()+":"+field.id()))throw invalid();
+                var bound=new HashSet<Integer>();
+                boolean sourceBound=false;
+                for(var binding:selector.bindings()){
+                    if(binding==null||binding.chart()==null||binding.fieldId()==null||!bound.add(binding.chart()))throw invalid();
+                    var target=chartScope(charts,scopes,binding.chart()).get(binding.fieldId());
+                    if(!compatible(field,target))throw invalid();
+                    if(binding.chart()==source){
+                        if(!field.id().equals(target.id()))throw invalid();
+                        sourceBound=true;
+                    }
+                }
+                if(!sourceBound)throw invalid();
+            }
+            selectors=List.copyOf(selectors);
+        }
+        var linkages=plan.linkages();
+        if(linkages!=null){
+            if(linkages.size()>16)throw invalid();
+            var pairs=new HashSet<String>();
+            var edges=new ArrayList<Set<Integer>>();
+            for(int i=0;i<charts.size();i++)edges.add(new HashSet<>());
+            for(var edge:linkages){
+                if(edge==null||edge.sourceChart()==edge.targetChart()||edge.fieldId()==null||edge.targetFieldId()==null||
+                        !pairs.add(edge.sourceChart()+":"+edge.targetChart()))throw invalid();
+                var source=chartScope(charts,scopes,edge.sourceChart()).get(edge.fieldId());
+                var target=chartScope(charts,scopes,edge.targetChart()).get(edge.targetFieldId());
+                var sourceChart=charts.get(edge.sourceChart());
+                if(!Set.of("bar","line","pie").contains(sourceChart.type())||!sourceChart.dimensions().contains(edge.fieldId())||
+                        !compatible(source,target)||!Set.of(0,2,3,5).contains(source.deType())||
+                        sourceChart.drillFields()!=null&&!sourceChart.drillFields().isEmpty())throw invalid();
+                edges.get(edge.sourceChart()).add(edge.targetChart());
+            }
+            var visiting=new HashSet<Integer>();var visited=new HashSet<Integer>();
+            for(int i=0;i<charts.size();i++)checkAcyclic(i,edges,visiting,visited);
+            linkages=List.copyOf(linkages);
+        }
+        return new AiReportPlan(plan.name().strip(),List.copyOf(charts),plan.columns(),selectors,linkages);
     }
 
+    private static AiReportPlan.Chart unscoped(AiReportPlan.Chart c){
+        return new AiReportPlan.Chart(c.type(),c.title(),c.dimensions(),c.metrics(),c.dateGranularity(),c.sort(),c.filters(),c.drillFields());
+    }
+    private static Map<String,Field> chartScope(List<AiReportPlan.Chart> charts,Map<String,Map<String,Field>> scopes,int index){
+        if(index<0||index>=charts.size())throw invalid();
+        return scopes.get(charts.get(index).datasetId());
+    }
+    private static boolean compatible(Field a,Field b){
+        return a!=null&&b!=null&&!a.calculated()&&!b.calculated()&&a.deType()!=null&&a.deType().equals(b.deType());
+    }
     static AiReportPlan validate(AiReportPlan plan, Map<String, Field> fields) {
         if (plan == null || !label(plan.name(), 64) || plan.charts() == null
                 || plan.charts().isEmpty() || plan.charts().size() > 12) throw invalid();
@@ -135,7 +194,7 @@ public final class AiReportValidator {
             if(selectors.size()>4)throw invalid();
             var seen=new HashSet<String>();
             for(var selector:selectors) {
-                if(selector==null||selector.fieldId()==null||selector.kind()==null||!seen.add(selector.fieldId()))throw invalid();
+                if(selector==null||selector.fieldId()==null||selector.kind()==null||selector.sourceChart()!=null||selector.bindings()!=null||!seen.add(selector.fieldId()))throw invalid();
                 var field=fields.get(selector.fieldId());
                 if(field==null||field.calculated()||field.deType()==null)throw invalid();
                 if(!("select".equals(selector.kind())&&Set.of(0,2,3,5).contains(field.deType())
@@ -152,7 +211,7 @@ public final class AiReportValidator {
             for(var linkage:linkages){
                 if(linkage==null||linkage.sourceChart()<0||linkage.targetChart()<0||
                         linkage.sourceChart()>=charts.size()||linkage.targetChart()>=charts.size()||
-                        linkage.sourceChart()==linkage.targetChart()||linkage.fieldId()==null)throw invalid();
+                        linkage.sourceChart()==linkage.targetChart()||linkage.fieldId()==null||linkage.targetFieldId()!=null)throw invalid();
                 var source=charts.get(linkage.sourceChart());
                 if(!Set.of("bar","line","pie").contains(source.type())||!source.dimensions().contains(linkage.fieldId())||
                         !fields.containsKey(linkage.fieldId())||!pairs.add(linkage.sourceChart()+":"+linkage.targetChart()))throw invalid();
