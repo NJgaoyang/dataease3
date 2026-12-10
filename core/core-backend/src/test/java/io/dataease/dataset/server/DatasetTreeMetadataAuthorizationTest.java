@@ -16,6 +16,8 @@ class DatasetTreeMetadataAuthorizationTest extends io.dataease.testutil.MessageS
         var server=new DatasetTreeServer();
         var auth=mock(ResourceAuthorizationService.class);
         var data=mock(DatasetGroupManage.class);
+        var policy=mock(io.dataease.enterprise.security.QueryPolicyGuard.class);
+        ReflectionTestUtils.setField(server,"queryPolicy",policy);
         ReflectionTestUtils.setField(server,"resourceAuthorization",auth);
         ReflectionTestUtils.setField(server,"datasetGroupManage",data);
         var denied=DEException.of(ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
@@ -23,7 +25,29 @@ class DatasetTreeMetadataAuthorizationTest extends io.dataease.testutil.MessageS
         assertSame(denied,assertThrows(DEException.class,()->server.detailWithPerm(List.of(9L))));
         assertSame(denied,assertThrows(DEException.class,()->server.panelGetDsDetails(List.of(9L))));
         assertSame(denied,assertThrows(DEException.class,()->server.details(9L)));
+        assertSame(denied,assertThrows(DEException.class,()->server.getSqlParams(List.of(9L))));
         verifyNoInteractions(data);
+    }
+
+    @Test void metadataScopeIsCapturedBeforeAuthorizationAndRecheckedAfterReading() throws Exception {
+        var server=new DatasetTreeServer();
+        var auth=mock(ResourceAuthorizationService.class);
+        var data=mock(DatasetGroupManage.class);
+        var policy=mock(io.dataease.enterprise.security.QueryPolicyGuard.class);
+        var snapshot=new io.dataease.enterprise.security.QueryPolicyGuard.Snapshot(7,null,null);
+        ReflectionTestUtils.setField(server,"resourceAuthorization",auth);
+        ReflectionTestUtils.setField(server,"datasetGroupManage",data);
+        ReflectionTestUtils.setField(server,"queryPolicy",policy);
+        when(policy.capture()).thenReturn(snapshot);
+        var ids=List.of(9L);
+        var stale=DEException.of(ErrorCategory.CONFLICT,"i18n_error_version_conflict");
+        doThrow(stale).when(policy).requireCurrentScoped(snapshot,ids);
+        assertSame(stale,assertThrows(DEException.class,()->server.panelGetDsDetails(ids)));
+        var order=inOrder(policy,auth,data);
+        order.verify(policy).capture();
+        order.verify(auth).require(any());
+        order.verify(data).getDetail(ids);
+        order.verify(policy).requireCurrentScoped(snapshot,ids);
     }
 
     @Test void virtualOrganizationRootCannotBeSavedOrMoved(){

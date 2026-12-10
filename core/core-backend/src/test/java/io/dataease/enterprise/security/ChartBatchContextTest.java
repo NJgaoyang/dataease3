@@ -235,6 +235,44 @@ class ChartBatchContextTest {
         }
     }
 
+    @Test void versionCacheChargesLargeFieldExpressionsAndDatasetUnionSql() {
+        var field=new io.dataease.dao.auto.entity.CoreDatasetTableField();
+        field.setParams("x".repeat(200000));
+        assertTrue(ChartBatchContext.checkedFieldWeight(field)>256*1024);
+        field.setParams(null);
+        field.setSemanticValueReferences("x".repeat(200000));
+        assertTrue(ChartBatchContext.checkedFieldWeight(field)>256*1024);
+        var dataset=new io.dataease.dao.auto.entity.CoreDatasetGroup();
+        dataset.setUnionSql("x".repeat(200000));
+        assertTrue(ChartBatchContext.datasetWeight(dataset)>256*1024);
+    }
+
+    @Test void versionCacheClearCannotBeUndoneByAnInFlightLoader() throws Exception {
+        var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"clear-race",true);
+        var cache=new VersionedChartCache();
+        var scope=new QueryPolicyGuard.Snapshot(7,actor,null);
+        var started=new CountDownLatch(1);
+        var released=new CountDownLatch(1);
+        try(var executor=Executors.newSingleThreadExecutor()){
+            var future=executor.submit(()->{
+                EnterpriseIdentityContext.set(actor);
+                try{
+                    return cache.read(scope,"sql",42L,()->{
+                        started.countDown();
+                        try{if(!released.await(5,TimeUnit.SECONDS))throw new AssertionError("loader timed out");}
+                        catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+                        return "old";
+                    },String::length);
+                }finally{EnterpriseIdentityContext.clear();}
+            });
+            try{assertTrue(started.await(5,TimeUnit.SECONDS));cache.clear();}
+            finally{released.countDown();}
+            assertEquals("old",future.get(5,TimeUnit.SECONDS));
+            EnterpriseIdentityContext.set(actor);
+            assertEquals("fresh",cache.read(scope,"sql",42L,()->"fresh",String::length));
+        }
+    }
+
     @Test void crossRequestVersionCacheNeverSharesAcrossSessionsOrRevisions() {
         var actor=new EnterpriseIdentityContext.Identity(1L,2L,false,false,"s",true);
         EnterpriseIdentityContext.set(actor);

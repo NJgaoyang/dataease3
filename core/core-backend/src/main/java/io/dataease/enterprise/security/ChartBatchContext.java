@@ -143,6 +143,18 @@ public final class ChartBatchContext {
         }
     }
 
+    static int datasetWeight(CoreDatasetGroup row) {
+        return VersionedChartCache.stringWeight(1024,row.getName(),row.getNodeType(),row.getType(),row.getInfo(),
+                row.getUnionSql(),row.getCreateBy(),row.getUpdateBy(),row.getQrtzInstance(),row.getSyncStatus());
+    }
+
+    static int checkedFieldWeight(CoreDatasetTableField field) {
+        return VersionedChartCache.stringWeight(1024,field.getOriginName(),field.getName(),field.getDescription(),
+                field.getDataeaseName(),field.getFieldShortName(),field.getGroupList(),field.getOtherGroup(),
+                field.getGroupType(),field.getType(),field.getDateFormat(),field.getDateFormatType(),field.getParams(),
+                field.getSemanticBusinessName(),field.getSemanticDescription(),field.getSemanticAliases(),field.getSemanticValueReferences());
+    }
+
     private static CoreDatasetGroup copyDataset(CoreDatasetGroup row) {
         return row == null ? null : BeanUtils.copyBean(new CoreDatasetGroup(), row);
     }
@@ -157,7 +169,7 @@ public final class ChartBatchContext {
         var cache = current.metadata.datasets;
         if (cache.size() >= 128 && !cache.containsKey(id)) return copyDataset(load.get());
         return copyDataset(timedLoad(cache,id,key -> Optional.ofNullable(versioned(current,"dataset",key,
-                ()->copyDataset(load.get()),row->1024+(row.getInfo()==null?0:2*row.getInfo().length())))).orElse(null));
+                ()->copyDataset(load.get()),ChartBatchContext::datasetWeight))).orElse(null));
     }
 
     public static CoreDatasource datasourceMetadata(Long id, Supplier<CoreDatasource> load) {
@@ -221,8 +233,7 @@ public final class ChartBatchContext {
             },value->{
                 long bytes=0;
                 for(var field:value) {
-                    bytes+=1024L+2L*java.util.Objects.toString(field.getOriginName(),"").length()
-                            +2L*java.util.Objects.toString(field.getName(),"").length();
+                    bytes+=checkedFieldWeight(field);
                     if(bytes>256*1024)return 256*1024+1;
                 }
                 return (int)bytes;

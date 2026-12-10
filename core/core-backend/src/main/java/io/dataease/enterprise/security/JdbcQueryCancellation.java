@@ -111,11 +111,22 @@ public final class JdbcQueryCancellation {
                 CANCELLED.remove(CANCELLED.keySet().iterator().next());
             }
             entry = ACTIVE.get(key);
+            // The logical cancellation remains recorded even when the driver has
+            // already completed the query. Do not cancel the same statement twice.
+            if (entry != null && entry.cancelled) return;
             if (entry != null) entry.cancelled = true;
         }
         // Never hold the global registry lock while calling a JDBC driver.
         if (entry != null) synchronized (entry) {
-            if (!entry.closed) entry.statement.cancel();
+            if (!entry.closed) {
+                try { entry.statement.cancel(); }
+                catch (SQLException failure) {
+                    // MySQL-compatible drivers report 1094 when the query/thread
+                    // completed before KILL reached the server. Other failures
+                    // remain visible to the caller; the logical marker stays set.
+                    if (failure.getErrorCode()!=1094 || !"HY000".equals(failure.getSQLState())) throw failure;
+                }
+            }
         }
     }
 

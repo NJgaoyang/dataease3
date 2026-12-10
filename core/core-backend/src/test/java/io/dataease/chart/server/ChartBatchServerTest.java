@@ -92,6 +92,37 @@ class ChartBatchServerTest {
         verify(policy,atLeastOnce()).requireStreamCurrent(eq(snapshot),anyCollection());
     }
 
+    @Test void revokedPolicyDuringNdjsonDeliveryCannotPublishSecondFrame() throws Exception {
+        var snapshot=identity(10,20,false);
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        org.springframework.test.util.ReflectionTestUtils.setField(server,"streamEnabled",true);
+        org.springframework.test.util.ReflectionTestUtils.setField(server,"json",mapper);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        try {
+            when(charts.getData(any())).thenAnswer(invocation->{
+                ChartViewDTO chart=invocation.getArgument(0);
+                if(chart.getTableId()==200L && !release.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                    throw new IllegalStateException("test timeout");
+                return chart;
+            });
+            var stale=new DEException(50005,"stale").setCategory(ErrorCategory.CONFLICT);
+            when(policy.requireStreamCurrent(eq(snapshot),anyCollection())).thenAnswer(invocation->{
+                java.util.Collection<Long> datasets=invocation.getArgument(1);
+                if(datasets.contains(200L))throw stale;
+                release.countDown();
+                return new io.dataease.enterprise.security.DataPolicyRevision.Versions(5L,3L,5L,java.util.Map.of(100L,2L));
+            });
+            var response=new org.springframework.mock.web.MockHttpServletResponse();
+            server.stream(List.of(item(1,100),item(2,200)),request,response);
+            var lines=response.getContentAsString().strip().split("\\n");
+            assertEquals(1,lines.length);
+            var first=mapper.readTree(lines[0]);
+            assertFalse(first.get("done").asBoolean());
+            assertEquals(item(1,100).requestId(),first.get("items").get(0).get("requestId").asText());
+            verify(policy).requireStreamCurrent(eq(snapshot),eq(List.of(200L)));
+        }finally{release.countDown();}
+    }
+
     @Test void eachChartUsesTrustedWorkerIdentityAndOneDeniedItemDoesNotLeakOrBlockSibling() throws Exception {
         var snapshot = identity(10, 20, false);
         when(charts.getData(any())).thenAnswer(invocation -> {

@@ -34,6 +34,45 @@ class JdbcQueryCancellationTest {
             RequestContextHolder.resetRequestAttributes();
         }
     }
+    @Test void alreadyCompletedDriverQueryIsAnIdempotentLogicalCancellation() throws Exception {
+        String id="4123456789abcdef0123456789abcdef";
+        var request=new MockHttpServletRequest();
+        request.addHeader("X-DE-Request-ID",id);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L,10L,false,false,"idempotent",true));
+        Statement statement=mock(Statement.class);
+        doThrow(new java.sql.SQLException("Unknown thread id","HY000",1094)).when(statement).cancel();
+        try {
+            try(var registration=JdbcQueryCancellation.track(statement)){
+                JdbcQueryCancellation.cancel(id);
+                JdbcQueryCancellation.cancel(id);
+                org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, registration::checkCancelled);
+                verify(statement,times(1)).cancel();
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class,()->JdbcQueryCancellation.track(statement));
+        } finally {
+            EnterpriseIdentityContext.clear();
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test void unexpectedDriverCancellationFailureIsNotSilenced() throws Exception {
+        String id="5123456789abcdef0123456789abcdef";
+        var request=new MockHttpServletRequest();
+        request.addHeader("X-DE-Request-ID",id);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L,10L,false,false,"driver-error",true));
+        Statement statement=mock(Statement.class);
+        doThrow(new java.sql.SQLException("Connection lost","08006",0)).when(statement).cancel();
+        try(var registration=JdbcQueryCancellation.track(statement)){
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class,()->JdbcQueryCancellation.cancel(id));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class,registration::checkCancelled);
+        } finally {
+            EnterpriseIdentityContext.clear();
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     @Test void abortBeforeRegistrationIsScopedAndPreventsLaterStatements() throws Exception {
         String id="1123456789abcdef0123456789abcdef";
         var request=new MockHttpServletRequest();

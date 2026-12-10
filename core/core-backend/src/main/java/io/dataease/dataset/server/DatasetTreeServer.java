@@ -164,34 +164,44 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public DatasetGroupInfoDTO details(Long id) throws Exception {
+        var snapshot=queryPolicy.capture();
         requireDataset(id, io.dataease.constant.AuthEnum.MANAGE);
-        return datasetGroupManage.getDetail(id);
+        var result=datasetGroupManage.getDetail(id);
+        queryPolicy.requireCurrent(snapshot,id);
+        return result;
     }
 
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> panelGetDsDetails(List<Long> ids) throws Exception {
-        requireDatasetBatch(ids);
         var snapshot=queryPolicy.capture();
+        requireDatasetBatch(ids);
         var result=datasetGroupManage.getDetail(ids);
-        queryPolicy.requireCurrent(snapshot);
+        queryPolicy.requireCurrentScoped(snapshot,ids.stream().distinct().toList());
         return result;
     }
 
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<SqlVariableDetails> getSqlParams(List<Long> ids) throws Exception {
-        if (ids != null) ids.forEach(id -> requireDataset(id, io.dataease.constant.AuthEnum.READ));
-        return datasetGroupManage.getSqlParams(ids);
+        var snapshot=queryPolicy.capture();
+        if(ids==null||ids.isEmpty()) {
+            queryPolicy.requireCurrent(snapshot);
+            return List.of();
+        }
+        requireDatasetBatch(ids);
+        var result=datasetGroupManage.getSqlParams(ids);
+        queryPolicy.requireCurrentScoped(snapshot,ids.stream().distinct().toList());
+        return result;
     }
 
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public List<DatasetTableDTO> detailWithPerm(List<Long> ids) throws Exception {
-        requireDatasetBatch(ids);
         var snapshot=queryPolicy.capture();
+        requireDatasetBatch(ids);
         var result=datasetGroupManage.getDetailWithPerm(ids);
-        queryPolicy.requireCurrent(snapshot);
+        queryPolicy.requireCurrentScoped(snapshot,ids.stream().distinct().toList());
         return result;
     }
 
