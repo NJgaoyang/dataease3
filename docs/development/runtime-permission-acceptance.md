@@ -83,3 +83,86 @@ same checkout while packaging is active. Raw Maven commands do not acquire
 the lock automatically. Concurrent compilation/cleaning can remove class
 files from under Surefire and produce misleading Mockito or class-loading
 failures. Do not delete the lock file while builds may be active.
+
+## Extended permission-chain suite (16 scenarios)
+
+The original matrix remains the default. Add `--extended` to execute the
+new fixture-based suite after the row and column permission checks:
+
+```bash
+cd /root/dataease3
+set -o pipefail
+python3 -B scripts/verify-permissions.py --write-tests --extended \
+  2>&1 | tee /tmp/dataease-permissions-extended.log
+```
+
+All charts and policies belong to the same disposable constant-SQL dataset.
+The extended dataset returns A/alpha/G and B/beta/G. The second custom role
+has an independent B-only policy. No existing resource grants are changed.
+The parent script cleans the fixture reports, users, roles and dataset; the
+extended suite additionally cleans its calculated fields, export tasks and
+public share. An interrupted write or a lost response can still require
+manual cleanup of its prefixed fixtures.
+
+| ID | Automated scenario | Evidence / limitation |
+|---|---|---|
+| 01 | Chart row/column policy | Published chart, exact table rows, hidden field omitted, client user override |
+| 02 | Batch chart isolation | Mixed allowed/denied item, same request as admin and custom |
+| 03 | Linkage | Actual linkage-filter A/B/hidden field and same/foreign canvas linkage metadata |
+| 04 | Drill | Actual visible hierarchy drill, drill field enumeration, prohibited next axis |
+| 05 | Detail | Actual table rows and raw field lookup, foreign chart identity |
+| 06 | Calculated fields | Formula validation plus persisted visible/hidden dependencies and actual chart queries |
+| 07 | XLSX | Normal asynchronous export task, download ticket, parsed workbook header/rows, revoked ticket |
+| 08 | CSV | Source capability check; current export implementation is XLSX-only. N/A, not a passed CSV download |
+| 09 | Share visitor | Actual public token for restricted creator, rows/columns, export/edit/foreign report denial |
+| 10 | Share expiry/revoke | Absolute past expiry, old token rejection, active removal and reissue rejection |
+| 11 | Mobile SSO | Optional real signed token and URL/ticket exchange, replay, identity and chart result comparison |
+| 12 | Copy | Copy/save/publish, independent chart IDs and ACL, query after explicit grant |
+| 13 | Policy change during delivery | Undelivered progressive batch, other-session handle denial, revoke before poll, no stale rows |
+| 14 | Concurrent users | Same chart request with two independently authenticated A/B roles, actual results and p95 |
+| 15 | Browser | Optional real UI login, report preview and read-only/manage buttons; Chromium required |
+| 16 | Soak | Optional bounded repeated A/B queries with exact results, elapsed duration and latency |
+
+Scenario 13 checks stale delivery after a permission change; the live race
+does not guarantee that the JDBC statement was still executing at the exact
+moment of revocation. Deterministic ordering remains covered separately by
+the Java policy-guard and batch regression tests.
+
+The script prints a separate `COVERAGE 01..16` ledger and
+`EXTENDED SUMMARY`. A required fixture failure is not a pass. Optional
+scenarios not requested or unavailable remain SKIP and the script returns
+incomplete (exit 2 if no failures). Scenario 08 remains N/A on the current
+XLSX-only release; if CSV support is detected it becomes incomplete until
+a format-specific live test exists.
+
+To include SSO, browser controls and a five-minute sustained workload:
+
+```bash
+python3 -B scripts/verify-permissions.py --write-tests --extended \
+  --sso --browser --workers 4 --soak-seconds 300 \
+  2>&1 | tee /tmp/dataease-permissions-full.log
+```
+
+The SSO flag prompts for the configured app ID and secret without echoing
+the secret. It never reads configuration secrets or commits credentials.
+The browser flag requires `tests/browser/node_modules/@playwright/test`
+and a working Playwright Chromium installation. Install these separately
+if needed, using `npm ci --prefix tests/browser` and
+`(cd tests/browser && npx playwright install chromium)` on an authorized
+test host. The browser helper consumes the disposable user's credentials
+only via stdin and creates no persistent authentication state or trace.
+No browser dependency is silently downloaded by the acceptance script.
+
+Use 2–16 workers and 0–86400 seconds. For example, a 24-hour permission
+soak uses `--soak-seconds 86400`; run only on an isolated test server.
+A five-minute run is not a 24-hour acceptance. Session expiry, failed
+requests or unexpected results fail the workload rather than being ignored.
+The soak is a permission/query check, not a heap/GC or infrastructure SLA
+certification.
+
+Offline harness verification (does not authenticate or touch the database):
+
+```bash
+python3 -B scripts/test-permission-extended.py
+node --check tests/browser/permission-live.mjs
+```

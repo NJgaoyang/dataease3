@@ -19,38 +19,50 @@ results = []
 incomplete = []
 cleanup = []
 actors = []
+actor_credentials = {}
 
 
 class Blocked(Exception):
     pass
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward the test session or share header to a redirected URL."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Response:
-    def __init__(self,status,code,data,elapsed,empty_body=False):
+    def __init__(self,status,code,data,elapsed,empty_body=False,headers=None,raw=b""):
         self.status=status
         self.code=code
         self.data=data
         self.elapsed=elapsed
         self.empty_body=empty_body
+        self.headers=headers or {}
+        self.raw=raw
 
     @property
     def ok(self):
         return self.status == 200 and self.code == 0
 
 
-def request(path, body=None, token=None, method=None):
-    headers = {'Content-Type': 'application/json', 'Accept-Language': 'zh-CN'}
+def request(path, body=None, token=None, method=None, headers=None, binary=False):
+    headers = dict({'Content-Type':'application/json','Accept-Language':'zh-CN'}, **(headers or {}))
     if token:
         headers['X-DE-TOKEN'] = token
     req = urllib.request.Request(BASE + path, data=None if body is None else json.dumps(body).encode(),
                                  headers=headers, method=method)
     start = time.monotonic()
     raw=b''
+    response_headers={}
     try:
-        with urllib.request.urlopen(req, timeout=45) as r:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=45) as r:
             status, raw = r.status, r.read()
+            response_headers=r.headers
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
+        response_headers=e.headers
     except OSError:
         status=0
     try:
@@ -59,7 +71,7 @@ def request(path, body=None, token=None, method=None):
         obj={}
     if not isinstance(obj, dict):
         obj = {}
-    return Response(status, obj.get('code'), obj.get('data'), round((time.monotonic()-start)*1000),not raw.strip())
+    return Response(status, obj.get('code'), obj.get('data'), round((time.monotonic()-start)*1000),not raw.strip(),response_headers,raw if binary else b'')
 
 
 def record(label, passed, detail=''):
@@ -154,8 +166,8 @@ def identity(token, label, org, system=False, org_admin=False):
     return d
 
 
-def create_user(admin, org, rid, label):
-    account = PREFIX.lower()+'_'+label
+def create_user(admin, org, rid, label, account=None):
+    account = account or PREFIX.lower()+'_'+label
     d = required('create '+label, 'user/create',
                  {'account': account, 'name': account, 'defaultOid':org, 'roleIds':[rid], 'enable':True}, admin)
     if not isinstance(d,dict):raise Blocked('Missing user response')
@@ -174,6 +186,7 @@ def create_user(admin, org, rid, label):
     check(label+' temporary session revoked','user/info',token=temp,expect='unauth')
     token=login(account,permanent,label)
     actors.append((label,token))
+    actor_credentials[label]=(account,permanent)
     return uid,token
 
 
@@ -261,7 +274,7 @@ def fixture_number():
     return str((1 << 60) + secrets.randbelow(1 << 59))
 
 
-def constant_dataset(admin, org, folder, source_id):
+def constant_dataset(admin, org, folder, source_id, extended=False):
     candidates=[source_id] if source_id else list(leaves(tree(admin,'DATASOURCE').data))
     chosen=None
     for ident in candidates:
@@ -274,13 +287,15 @@ def constant_dataset(admin, org, folder, source_id):
         return None
     # Exactly two known rows, no physical table access, no DDL/DML.
     sql="SELECT 'A' AS rbac_region, 'alpha' AS rbac_secret UNION ALL SELECT 'B', 'beta'"
+    if extended:
+        sql="SELECT 'A' AS rbac_region, 'alpha' AS rbac_secret, 'G' AS rbac_group UNION ALL SELECT 'B', 'beta', 'G'"
     name=PREFIX+'_sql'
     table={'id':fixture_number(),'name':name,'tableName':name,'type':'sql','datasourceId':chosen,
            'info':json.dumps({'table':name,'sql':base64.b64encode(sql.encode()).decode()}),
            'isCross':False}
     fields=required('constant SQL field discovery','datasetData/tableField',table,admin)
-    if not isinstance(fields,list) or len(fields)!=2:
-        skip('row/column actual data','constant SQL did not return expected two fields')
+    if not isinstance(fields,list) or len(fields)!=(3 if extended else 2):
+        skip('row/column actual data','constant SQL did not return expected fields')
         return None
     for f in fields:
         f.update(id=fixture_number(),datasetTableId=table['id'],datasourceId=chosen,checked=True)
@@ -316,8 +331,8 @@ def apply_policy(admin,dataset,target_type,target_id,region,secret):
     required('save isolated column policy '+target_type,'dataset/columnPermissions/save',col,admin)
 
 
-def data_policy_test(admin,custom,org,role,folder,source,admin_uid,org_admin=None):
-    fixture=constant_dataset(admin,org,folder,source)
+def data_policy_test(admin,custom,org,role,folder,source,admin_uid,org_admin=None,extended=None):
+    fixture=constant_dataset(admin,org,folder,source,extended is not None)
     if fixture is None:return
     dataset,region,secret,source_id=fixture
     # Grant only this run's disposable role on this run's dataset.
@@ -353,6 +368,7 @@ def data_policy_test(admin,custom,org,role,folder,source,admin_uid,org_admin=Non
         enum_values(t,'org admin targeted column exemption',secret,['alpha','beta'])
     else:
         skip('org admin row/column exemption','no removable org admin fixture')
+    if extended is not None:extended(dataset,region,secret)
     if not grant(admin,org,role,'DATASET',dataset,0).ok:raise Blocked('SQL dataset revoke')
     # No explicit data-source grant exists: a saved dataset grant must not grant raw source access.
     check('dataset access revoked on same session','datasetTree/get/'+dataset,{},custom,expect='deny')
@@ -365,7 +381,14 @@ def main():
     parser.add_argument('--write-tests',action='store_true',help='Opt in to temporary role/user/resource creation')
     parser.add_argument('--public-only',action='store_true',help='No login or resource changes')
     parser.add_argument('--starrocks-id',help='Use a specific existing StarRocks connection for the constant-SQL fixture')
+    parser.add_argument('--extended',action='store_true',help='Run additional permission-chain tests using disposable chart fixtures')
+    parser.add_argument('--sso',action='store_true',help='Opt in to real mobile SSO; prompt for secret')
+    parser.add_argument('--browser',action='store_true',help='Opt in to browser checks (Playwright Chromium required)')
+    parser.add_argument('--workers',type=int,default=4,help='Concurrent chart requests, 2..16')
+    parser.add_argument('--soak-seconds',type=int,default=0,help='Optional sustained test duration, 0..86400 seconds')
     args=parser.parse_args()
+    if not 2<=args.workers<=16 or not 0<=args.soak_seconds<=86400:parser.error('invalid workload limits')
+    if (args.sso or args.browser or args.soak_seconds) and not args.extended:parser.error('requires --extended')
     print('RUN',PREFIX,flush=True)
     for p in ('user/info','role/query','auth/checkAuth','dataVisualization/findById',
               'dataset/rowPermissions/pager/1/1/10','dataset/columnPermissions/pager/1/1/10'):
@@ -382,6 +405,7 @@ def main():
     account=input('System administrator [admin]: ').strip() or 'admin'
     password=getpass.getpass('Administrator password: ')
     admin=None
+    extended_started=False
     oa_fixture=None
     org=None
     active=None
@@ -503,7 +527,13 @@ def main():
                 skip('organization admin runtime','no existing enabled admin; avoid unremovable last admin fixture')
         else:
             skip('organization admin runtime','no built-in org-admin role')
-        data_policy_test(admin,custom,org,role,resources['DATASET'],args.starrocks_id,as_id(info['id']),oa_fixture)
+        def run_extended(dataset,region,secret):
+            nonlocal extended_started
+            extended_started=True
+            from permission_extended import Suite
+            Suite(sys.modules[__name__],args,admin,custom,org,role,uid,dataset,region,secret,foreign).run()
+        data_policy_test(admin,custom,org,role,resources['DATASET'],args.starrocks_id,as_id(info['id']),
+                         oa_fixture,run_extended if args.extended else None)
         required('revoke custom sessions','enterprise/session/user/'+uid+'/revoke-all',{},admin)
         check('revoked custom token','user/info',token=custom,expect='unauth')
     except Blocked as exc:
@@ -539,9 +569,15 @@ def main():
                     print('RETAINED FIXTURE',kind,ident,flush=True)
                     skip('cleanup '+kind+' '+ident,'cannot switch organization')
             check('administrator logout','logout',token=admin)
+    if args.extended and not extended_started:
+        from permission_extended import CASES
+        for n,name in CASES.items():
+            skip('extended '+n,'base fixture did not reach extended suite')
+            print('COVERAGE',n,'SKIP',name,flush=True)
     print('SUMMARY',sum(results),'passed of',len(results),'failed',len(results)-sum(results),flush=True)
     print('INCOMPLETE',', '.join(incomplete) or 'none',flush=True)
-    print('NOT COVERED: actual export files, chart drill/linkage, visitor links, browser rendering, long-running concurrency. See SKIP for unavailable row/column fixtures.',flush=True)
+    if not args.extended:print('NOT COVERED: actual export files, chart drill/linkage, visitor links, browser rendering, long-running concurrency; use --extended.',flush=True)
+    actor_credentials.clear()
     return 1 if not all(results) else 2 if incomplete else 0
 
 
