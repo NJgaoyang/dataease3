@@ -1,4 +1,5 @@
 import { hasErrorContract } from '@/config/axios/error'
+import { beginReportPerformance } from '@/utils/reportPerformance'
 import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
@@ -622,6 +623,8 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
   const copyFlag = busiFlag != null && busiFlag.includes('-copy')
   const busiFlagCustom = copyFlag ? busiFlag.split('-')[0] : busiFlag
   const method = copyFlag ? findCopyResource : findById
+  const reportMonitor =
+    !copyFlag && params.resourceTable !== 'snapshot' ? beginReportPerformance(dvId) : undefined
   let attachInfo = { source: params.source ? params.source : 'main' }
   if (dvMainStore.canvasAttachInfo && !!dvMainStore.canvasAttachInfo.taskId) {
     attachInfo = { source: 'report', taskId: dvMainStore.canvasAttachInfo.taskId }
@@ -635,11 +638,15 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
     }
   }
   attachInfo['resourceTable'] = params.resourceTable ? params.resourceTable : 'core'
+  const canvasStarted = performance.now()
+  const canvasStages: Record<string, number> = {}
   return method(dvId, busiFlagCustom, attachInfo, params.queryRequest)
-    .then(res => {
+    .then(async res => {
       if (params.queryRequest && !params.queryRequest.isCurrent()) return
       if (params.isCurrent && !params.isCurrent()) return
       const canvasInfo = res.data
+      const received = performance.now()
+      canvasStages.canvasResponse = Math.round(received - canvasStarted)
       const watermarkInfo = normalizeCanvasWatermark(canvasInfo.watermarkInfo)
 
       const dvInfo = {
@@ -665,6 +672,8 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
       const canvasDataResult = JSON.parse(canvasInfo.componentData)
       const canvasStyleResult = JSON.parse(canvasInfo.canvasStyleData)
       const canvasViewInfoPreview = canvasInfo.canvasViewInfo
+      const decoded = performance.now()
+      canvasStages.canvasDecode = Math.round(decoded - received)
       historyAdaptor(canvasStyleResult, canvasDataResult, canvasInfo, attachInfo, canvasVersion)
       const curPreviewGap =
         dvInfo.type === 'dashboard' && canvasStyleResult['dashboard'].gap === 'yes'
@@ -676,13 +685,24 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
         '--de-canvas_custom_font',
         `${canvasStyleResult.fontFamily}`
       )
-      return callBack({
+      const adapted = performance.now()
+      canvasStages.canvasAdapt = Math.round(adapted - decoded)
+      const result = await callBack({
         canvasDataResult,
         canvasStyleResult,
         dvInfo,
         canvasViewInfoPreview,
         curPreviewGap
       })
+      canvasStages.canvasInstall = Math.round(performance.now() - adapted)
+      if (!params.queryRequest || params.queryRequest.isCurrent())
+        reportMonitor?.(true, canvasStages)
+      return result
+    })
+    .catch(error => {
+      if (!params.queryRequest || params.queryRequest.isCurrent())
+        reportMonitor?.(false, canvasStages)
+      throw error
     })
     .finally(() => params.queryRequest?.finish())
 }
@@ -851,13 +871,19 @@ export function initCanvasDataMobile(dvId, params, callBack) {
       getPanelAllLinkageInfo(dvInfo.id, params.resourceTable, params.queryRequest?.fork('linkage'))
         .then(rsp => {
           if (params.queryRequest && !params.queryRequest.isCurrent()) return
+          if (params.isCurrent && !params.isCurrent()) return
           dvMainStore.setNowPanelTrackInfo(rsp.data)
         })
         .catch(() => undefined)
       // 刷新跳转信息
-      queryVisualizationJumpInfo(dvInfo.id, 'snapshot', params.queryRequest?.fork('jump'))
+      queryVisualizationJumpInfo(
+        dvInfo.id,
+        params.mobileReportPreview ? 'core' : 'snapshot',
+        params.queryRequest?.fork('jump')
+      )
         .then(rsp => {
           if (params.queryRequest && !params.queryRequest.isCurrent()) return
+          if (params.isCurrent && !params.isCurrent()) return
           dvMainStore.setNowPanelJumpInfo(rsp.data)
         })
         .catch(() => undefined)
@@ -1014,6 +1040,10 @@ export async function canvasSaveWithParams(params, callBack) {
     return
   }
   const method = sourceResourceId && canvasInfo.optType !== 'copy' ? updateCanvas : saveCanvas
+  if (method === saveCanvas && !sourceResourceId && savingDvInfo.templatePreviewId) {
+    canvasInfo.id = savingDvInfo.templatePreviewId
+  }
+  delete canvasInfo.templatePreviewId
   if (method === updateCanvas) {
     await dvNameCheck({
       opt: 'edit',
@@ -1060,6 +1090,7 @@ export async function canvasSaveWithParams(params, callBack) {
       dvMainStore.updateDvInfoCall(status, null, newContentId)
     } else {
       dvMainStore.updateDvInfoCall(0, res.data, newContentId)
+      delete curDvInfo.value.templatePreviewId
     }
     dvMainStore.confirmLinkageChanges(invalidatedLinkageViewIds)
     save.saved(curDvInfo.value.id)
@@ -1429,6 +1460,7 @@ export async function decompressionPre(params, callBack, isCurrent = () => true)
     componentData: sourceComponentData,
     canvasViewInfo,
     appData: appData,
+    templatePreviewId: deTemplateDataTemp.id,
     materialBundle: deTemplateDataTemp.materialBundle,
     materialSourceTemplateId: deTemplateDataTemp.materialSourceTemplateId,
     baseInfo: {

@@ -67,6 +67,8 @@ public class CalciteProvider extends Provider {
     private EngineConfigManage engineConfigManage;
     @Resource
     private io.dataease.enterprise.security.QueryResultReuse queryResultReuse;
+    @Resource
+    private io.dataease.enterprise.service.PerformanceMonitor performanceMonitor;
     protected ExtendedJdbcClassLoader extendedJdbcClassLoader;
 
     @Value("${dataease.jdbc.pool.max-wait-ms:10000}")
@@ -350,10 +352,21 @@ public class CalciteProvider extends Provider {
                     statement.setQueryTimeout(previewQueryTimeout(statement.getQueryTimeout(), deadline));
                 }
                 cancellation.checkCancelled();
+                long started=System.nanoTime(), executed=0;
+                boolean success=false;
                 try (var rows = statement.executeQuery()) {
+                    executed=System.nanoTime();
                     T result = reader.read(rows);
                     cancellation.checkCancelled();
+                    success=true;
                     return result;
+                } finally {
+                    if (performanceMonitor!=null) {
+                        long finished=System.nanoTime();
+                        performanceMonitor.sql(null,request.getQuery(),(finished-started)/1_000_000,null,
+                                ((executed==0?finished:executed)-started)/1_000_000,
+                                executed==0?null:(finished-executed)/1_000_000,null,success);
+                    }
                 }
             }
         }
@@ -401,13 +414,31 @@ public class CalciteProvider extends Provider {
     }
 
     @Override
+    public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap, boolean forSqlbot) throws DEException {
+        // Provider.rebuildSQL invokes this overload, not the two-argument overload.
+        // StarRocks uses MysqlSqlDialect.DEFAULT regardless of the database major
+        // version. Do not check out a JDBC connection merely to discard that version.
+        var source=dsMap.values().iterator().next();
+        if (!"StarRocks".equals(source.getType())) return super.transSqlDialect(sql,dsMap,forSqlbot);
+        long started=System.nanoTime();
+        try {
+            return io.dataease.enterprise.security.ChartBatchContext.starRocksDialect(sql,
+                    () -> super.transSqlDialect(sql,dsMap,true));
+        } finally {
+            io.dataease.enterprise.service.PerformanceMonitor.stage("dialect",System.nanoTime()-started);
+        }
+    }
+
+    @Override
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
         DatasourceSchemaDTO value = dsMap.entrySet().iterator().next().getValue();
-        try (Connection connection = getConnectionFromPool(value.getId());) {
-            // 获取数据库version
-            if (connection != null) {
-                value.setDsVersion(connection.getMetaData().getDatabaseMajorVersion());
-            }
+        if("StarRocks".equals(value.getType())) return transSqlDialect(sql,dsMap,true);
+        try {
+            // Same-batch version discovery avoids a pool checkout per chart.
+            // The loader closes its connection before CPU-only SQL parsing starts.
+            Integer version = io.dataease.enterprise.security.ChartBatchContext.databaseMajorVersion(
+                    value.getId(), () -> readDatabaseMajorVersion(value.getId()));
+            if (version != null) value.setDsVersion(version);
             SqlParser parser = SqlParser.create(sql, SqlParser.Config.DEFAULT.withLex(Lex.JAVA));
             SqlNode sqlNode = parser.parseStmt();
             return sqlNode.toSqlString(getDialect(value)).toString();
@@ -416,6 +447,12 @@ public class CalciteProvider extends Provider {
             DEException.throwException(e.getMessage());
         }
         return null;
+    }
+
+    private Integer readDatabaseMajorVersion(Long datasourceId) throws SQLException {
+        try (Connection connection = getConnectionFromPool(datasourceId)) {
+            return connection == null ? null : connection.getMetaData().getDatabaseMajorVersion();
+        }
     }
 
     private List<TableField> fetchResultField(ResultSet rs) throws Exception {
@@ -504,28 +541,49 @@ public class CalciteProvider extends Provider {
     public List<TableField> enrichSqlFieldNames(DatasourceRequest request, String originalSql, List<TableField> originalFields) {
         // Query-result metadata can be reused by other requests; never change its cached objects.
         if (originalFields == null || originalFields.isEmpty()) return originalFields;
-        if (request.getDsList() == null || request.getDsList().size() != 1) return originalFields;
+        if (request == null || request.getDsList() == null || request.getDsList().size() != 1) return originalFields;
+        var source = request.getDsList().values().iterator().next();
+        if (source == null || StringUtils.isBlank(source.getType())) return originalFields;
         var fields = originalFields.stream().map(original -> {
             var copy = new TableField();
             BeanUtils.copyBean(copy, original);
             return copy;
         }).toList();
-        var source = request.getDsList().values().iterator().next();
         String type = source.getType().toLowerCase(Locale.ROOT);
         boolean mysqlFamily = Set.of("mysql", "mariadb", "tidb", "starrocks", "doris").contains(type);
         if (!mysqlFamily && !Set.of("pg", "oracle", "sqlserver", "db2", "kingbase", "gaussdb", "redshift", "h2").contains(type))
             return fields;
         try (Connection connection = getConnectionFromPool(source.getId())) {
             String database = mysqlFamily ? mysqlDatabase(JsonUtil.parseObject(source.getConfiguration(), Mysql.class)) : null;
-            if (mysqlFamily && StringUtils.contains(database, ".")) return fields; // external catalog: no safe default mapping
-            SqlFieldDisplayNames.apply(originalSql, fields, table -> mysqlFamily
-                    ? mysqlColumnComments(connection, database, table)
-                    : jdbcColumnComments(connection, source, table));
+            if ("starrocks".equals(type)) {
+                SqlFieldDisplayNames.apply(originalSql, fields,
+                        table -> starRocksColumnComments(connection, database, table));
+            } else {
+                if (mysqlFamily && StringUtils.contains(database, ".")) return fields;
+                SqlFieldDisplayNames.apply(originalSql, fields, table -> mysqlFamily
+                        ? mysqlColumnComments(connection, database, table)
+                        : jdbcColumnComments(connection, source, table));
+            }
         } catch (Exception unavailable) {
             // Comment lookup is optional; the already executed SQL and its valid metadata remain usable.
             LogUtil.debug("SQL dataset column comment lookup unavailable: " + unavailable.getClass().getSimpleName());
         }
         return fields;
+    }
+
+    static List<SqlFieldDisplayNames.Field> starRocksColumnComments(Connection connection, String database,
+                                                                     SqlFieldDisplayNames.TableRef table) throws SQLException {
+        // The internal StarRocks catalog is represented by INFORMATION_SCHEMA.COLUMNS.
+        // Do not infer metadata for external catalogs from a similarly named internal table.
+        if (database != null && database.contains(".")) {
+            String[] parts = database.split("\\.", -1);
+            if (parts.length != 2 || !"default_catalog".equalsIgnoreCase(parts[0]) || parts[1].isBlank())
+                return List.of();
+            database = parts[1];
+        }
+        if (table.catalog() != null && !"default_catalog".equalsIgnoreCase(table.catalog())) return List.of();
+        return mysqlColumnComments(connection, database,
+                new SqlFieldDisplayNames.TableRef(null, table.schema(), table.name()));
     }
 
     static List<SqlFieldDisplayNames.Field> mysqlColumnComments(Connection connection, String database,
@@ -851,7 +909,8 @@ public class CalciteProvider extends Provider {
         List<String[]> dataList = new LinkedList<>();
 
         long started = System.nanoTime();
-        long acquired = started, executed = started, read = started;
+        long acquired = started, dispatched = 0, executed = started, read = started;
+        String monitoredSql = null;
         boolean success = false;
         // Close the result and statement before returning the connection to the pool.
         try (var lease = borrowPooled(value.getId())) {
@@ -893,16 +952,20 @@ public class CalciteProvider extends Provider {
                     }
                     cancellation.checkCancelled();
                     state.markDispatched();
+                    monitoredSql = datasourceRequest.getQuery();
+                    dispatched = System.nanoTime();
                     resultSet = ((PreparedStatement) statement).executeQuery();
                 } else {
                     cancellation.checkCancelled();
                     state.markDispatched();
-                    resultSet = statement.executeQuery(datasourceRequest.getQuery());
+                    monitoredSql = datasourceRequest.getQuery();
+                    dispatched = System.nanoTime();
+                    resultSet = statement.executeQuery(monitoredSql);
                 }
                 executed = System.nanoTime();
                 try (ResultSet rows = resultSet) {
                     fieldList = getField(rows, datasourceRequest);
-                    dataList = getData(rows, datasourceRequest);
+                    dataList = getData(rows, datasourceRequest, cancellation);
                 }
                 cancellation.checkCancelled();
                 read = System.nanoTime();
@@ -912,6 +975,14 @@ public class CalciteProvider extends Provider {
                 throw e;
             }
         } finally {
+            if (performanceMonitor != null && dispatched != 0) {
+                long finished = System.nanoTime();
+                performanceMonitor.sql(value.getId(), monitoredSql, (finished-started)/1_000_000,
+                        (acquired-started)/1_000_000,
+                        ((executed>=dispatched?executed:finished)-dispatched)/1_000_000,
+                        executed>=dispatched?((read>=executed?read:finished)-executed)/1_000_000:null,
+                        success?(long)dataList.size():null,success);
+            }
             if ("StarRocks".equalsIgnoreCase(value.getType())) {
                 LogUtil.info("StarRocks JDBC source=" + value.getId() + " success=" + success
                         + " pool_ms=" + (acquired - started) / 1_000_000
@@ -1096,7 +1167,8 @@ public class CalciteProvider extends Provider {
             if (StringUtils.containsIgnoreCase(f, "ROWNUM")) {
                 continue;
             }
-            String l = StringUtils.isNotEmpty(metaData.getColumnLabel(j + 1)) ? metaData.getColumnLabel(j + 1) : f;
+            String label = metaData.getColumnLabel(j + 1);
+            String l = StringUtils.isNotEmpty(label) ? label : f;
             String t = metaData.getColumnTypeName(j + 1).toUpperCase();
             TableField field = new TableField();
             field.setOriginName(l);
@@ -1111,7 +1183,9 @@ public class CalciteProvider extends Provider {
         return fieldList;
     }
 
-    private List<String[]> getData(ResultSet rs, DatasourceRequest datasourceRequest) throws Exception {
+    List<String[]> getData(ResultSet rs, DatasourceRequest datasourceRequest,
+                           io.dataease.enterprise.security.JdbcQueryCancellation.Registration cancellation) throws Exception {
+        cancellation.checkCancelled();
         String targetCharset = null;
         String originCharset = null;
         if (datasourceRequest != null && datasourceRequest.getDatasource().getType().equalsIgnoreCase("oracle")) {
@@ -1134,19 +1208,20 @@ public class CalciteProvider extends Provider {
             typeNames[i] = metaData.getColumnTypeName(i + 1);
         }
         while (rs.next()) {
+            // Buffered result sets can continue to yield rows after Statement.cancel().
+            // Stop decoding immediately instead of keeping the worker and heap occupied.
+            cancellation.checkCancelled();
             String[] row = new String[columnCount];
             for (int j = 0; j < columnCount; j++) {
                 int columnType = types[j];
                 switch (columnType) {
                     case Types.DATE:
-                        if (rs.getDate(j + 1) != null) {
-                            row[j] = rs.getDate(j + 1).toString();
-                        }
+                        java.sql.Date date = rs.getDate(j + 1);
+                        row[j] = date == null ? null : date.toString();
                         break;
                     case Types.TIMESTAMP:
-                        if (rs.getTimestamp(j + 1) != null) {
-                            row[j] = rs.getTimestamp(j + 1).toString();
-                        }
+                        Timestamp timestamp = rs.getTimestamp(j + 1);
+                        row[j] = timestamp == null ? null : timestamp.toString();
                         break;
                     case Types.BOOLEAN:
                         row[j] = rs.getBoolean(j + 1) ? "1" : "0";
@@ -1161,16 +1236,17 @@ public class CalciteProvider extends Provider {
                             row[j] = readBinaryValue(rs, j + 1, columnTypeName);
                         } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
                             row[j] = "";
-                        } else if (targetCharset != null && StringUtils.isNotEmpty(rs.getString(j + 1)) && columnType == Types.CLOB) {
-                            if (originCharset == null) {
-                                row[j] = new String(rs.getString(j + 1).getBytes(), targetCharset);
-                            } else {
-                                row[j] = new String(rs.getString(j + 1).getBytes(originCharset), targetCharset);
-                            }
-                        } else if (targetCharset != null && StringUtils.isNotEmpty(rs.getString(j + 1)) && (columnType != Types.NVARCHAR && columnType != Types.NCHAR)) {
-                            row[j] = new String(rs.getBytes(j + 1), targetCharset);
                         } else {
-                            row[j] = rs.getString(j + 1);
+                            String text = rs.getString(j + 1);
+                            if (targetCharset != null && StringUtils.isNotEmpty(text) && columnType == Types.CLOB) {
+                                row[j] = new String(originCharset == null ? text.getBytes() : text.getBytes(originCharset),
+                                        targetCharset);
+                            } else if (targetCharset != null && StringUtils.isNotEmpty(text)
+                                    && columnType != Types.NVARCHAR && columnType != Types.NCHAR) {
+                                row[j] = new String(rs.getBytes(j + 1), targetCharset);
+                            } else {
+                                row[j] = text;
+                            }
                         }
 
                         break;
@@ -1178,6 +1254,7 @@ public class CalciteProvider extends Provider {
             }
             list.add(row);
         }
+        cancellation.checkCancelled();
         return list;
     }
 
@@ -1529,9 +1606,14 @@ public class CalciteProvider extends Provider {
                     dataSource.setPassword(configuration.getPassword());
                 }
                 dataSource.setDefaultQueryTimeout(Integer.valueOf(configuration.getQueryTimeout()));
-                dataSource.setInitialSize(configuration.getInitialPoolSize());
-                dataSource.setMaxTotal(configuration.getMaxPoolSize());
-                dataSource.setMinIdle(configuration.getMinPoolSize());
+                if (starRocks) {
+                    JdbcConnectionRecovery.configureStarRocksCapacity(dataSource, configuration.getInitialPoolSize(),
+                            configuration.getMinPoolSize(), configuration.getMaxPoolSize());
+                } else {
+                    dataSource.setInitialSize(configuration.getInitialPoolSize());
+                    dataSource.setMaxTotal(configuration.getMaxPoolSize());
+                    dataSource.setMinIdle(configuration.getMinPoolSize());
+                }
                 startSshSession(configuration, null, ds.getId());
                 dataSource.setUrl(configuration.getJdbc());
                 databaseSchema = configuration.getDataBase();

@@ -3,7 +3,7 @@ import { store } from '../index'
 import { useCache } from '@/hooks/web/useCache'
 const { wsCache } = useCache()
 import { modelApi } from '@/api/login'
-import { xpackModelApi } from '@/api/plugin'
+let capabilitiesFlight: Promise<void> | undefined
 interface AppState {
   size: boolean
   pageLoading: boolean
@@ -14,8 +14,6 @@ interface AppState {
   isIframe: boolean
   embeddedTab: boolean
   arrowSide: boolean
-  xpackValid: boolean
-  xpackValidLoaded: boolean
   communityEnterprise: boolean
   communityCapabilities: Record<string, boolean>
   communityCapabilitiesLoaded: boolean
@@ -33,8 +31,6 @@ export const useAppStore = defineStore('app', {
       embeddedTab: false,
       desktop: false,
       arrowSide: false,
-      xpackValid: false,
-      xpackValidLoaded: false,
       communityEnterprise: false,
       communityCapabilities: {},
       communityCapabilitiesLoaded: false
@@ -68,9 +64,6 @@ export const useAppStore = defineStore('app', {
     getDesktop(): boolean {
       return this.desktop
     },
-    getXpackValid(): boolean {
-      return this.xpackValid
-    },
     getCommunityEnterprise(): boolean {
       return this.communityEnterprise
     },
@@ -86,30 +79,27 @@ export const useAppStore = defineStore('app', {
       this.desktop = data
       wsCache.set('app.desktop', this.desktop)
     },
-    async setXpackValid() {
-      if (this.xpackValidLoaded) {
-        return
-      }
-      this.xpackValidLoaded = true
-      const res = await xpackModelApi()
-      this.xpackValid = res.data || false
-    },
-    async refreshXpackValid() {
-      this.xpackValidLoaded = false
-      await this.setXpackValid()
-    },
     async setCommunityCapabilities() {
       if (this.communityCapabilitiesLoaded) return
-      this.communityCapabilitiesLoaded = true
+      if (capabilitiesFlight) return capabilitiesFlight
+      const flight = (async () => {
+        try {
+          const request = (await import('@/config/axios')).default
+          const res = await request.get({ url: '/community/capabilities' })
+          const capabilities = (res.data || {}) as Record<string, boolean>
+          this.communityCapabilities = capabilities
+          this.communityEnterprise = !!capabilities.enterpriseCommunity
+          this.communityCapabilitiesLoaded = true
+        } catch {
+          this.communityCapabilities = {}
+          this.communityEnterprise = false
+        }
+      })()
+      capabilitiesFlight = flight
       try {
-        const request = (await import('@/config/axios')).default
-        const res = await request.get({ url: '/community/capabilities' })
-        const capabilities = (res.data || {}) as Record<string, boolean>
-        this.communityCapabilities = capabilities
-        this.communityEnterprise = !!capabilities.enterpriseCommunity
-      } catch {
-        this.communityCapabilities = {}
-        this.communityEnterprise = false
+        await flight
+      } finally {
+        if (capabilitiesFlight === flight) capabilitiesFlight = undefined
       }
     },
     setSize(size: boolean) {

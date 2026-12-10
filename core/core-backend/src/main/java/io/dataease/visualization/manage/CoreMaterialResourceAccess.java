@@ -6,11 +6,9 @@ import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.*;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
-import io.dataease.dao.auto.repo.PerBusiResourceRepository;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.exception.ErrorResponses;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.result.ResultCode;
@@ -29,7 +27,6 @@ public class CoreMaterialResourceAccess implements MaterialResourceAccess {
     @Resource private DataVisualizationInfoRepository resources;
     @Resource private SnapshotDataVisualizationInfoRepository snapshots;
     @Resource private VisualizationTemplateRepository templates;
-    @Resource private PerBusiResourceRepository registeredResources;
     private final ObjectProvider<InteractiveAuthApi> authProvider;
 
     public CoreMaterialResourceAccess(ObjectProvider<InteractiveAuthApi> authProvider) {
@@ -78,18 +75,17 @@ public class CoreMaterialResourceAccess implements MaterialResourceAccess {
             if (permissions.creatorPermissions(resource.getId()) == 0) throw denied();
         } else {
             if (V3UserUtil.getUid() == null) throw denied();
-            if (!LicenseUtil.licenseValid()) {
-                requireCommunityResource(resource, edit);
-            } else if (!(edit && Objects.equals(resource.getPid(), -1L)
-                    && Objects.equals(resource.getCreateBy(), V3UserUtil.getUid().toString()))) {
+            if (Boolean.TRUE.equals(resource.getDeleteFlag()) || !"leaf".equals(resource.getNodeType())) throw denied();
+            if (Objects.equals(resource.getPid(), -1L)) {
+                var actor = io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor();
+                if (!edit || !Objects.equals(resource.getCreateBy(), String.valueOf(actor.userId()))
+                        || !Objects.equals(resource.getOrgId(), actor.organizationId())) throw denied();
+            } else {
                 var permission = new BusiPerCheckDTO(resource.getId(),
                         "dataV".equals(resource.getType()) ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL,
                         edit || draft ? AuthEnum.MANAGE : AuthEnum.READ);
-                if (edit) {
-                    checkSelectionPermission(permission);
-                } else {
-                    requireAuth().checkAuth(permission);
-                }
+                if (edit) checkSelectionPermission(permission);
+                else requireAuth().checkAuth(permission);
             }
         }
         if (draft) {
@@ -152,19 +148,6 @@ public class CoreMaterialResourceAccess implements MaterialResourceAccess {
             var batch = templates.findAll(PageRequest.of(page, 200));
             if (batch.stream().anyMatch(value -> MaterialReferences.collect(value.getTemplateStyle(), value.getTemplateData()).contains(materialId))) return true;
             if (!batch.hasNext()) return false;
-        }
-    }
-
-    private void requireCommunityResource(DataVisualizationInfo resource, boolean edit) {
-        Long uid = V3UserUtil.getUid();
-        boolean ownDraft = edit && Objects.equals(resource.getPid(), -1L)
-                && Objects.equals(resource.getCreateBy(), String.valueOf(uid));
-        // Community trees exclude registered enterprise resources, even after a license expires.
-        if (!Objects.equals(uid, 1L) || V3UserUtil.getProxy().isProxy()
-                || Boolean.TRUE.equals(resource.getDeleteFlag()) || !"leaf".equals(resource.getNodeType())
-                || (Objects.equals(resource.getPid(), -1L) && !ownDraft)
-                || registeredResources.existsById(resource.getId())) {
-            throw denied();
         }
     }
 

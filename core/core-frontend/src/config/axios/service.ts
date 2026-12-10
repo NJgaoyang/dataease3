@@ -1,5 +1,6 @@
 import { embeddedErrorMessage } from './embeddedError'
 import { observePolicyRevision, policyRuntimeBlocked } from './policyRuntime'
+import { registerPolicyService } from './policyService'
 import axios, {
   AxiosInstance,
   AxiosRequestHeaders,
@@ -25,6 +26,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 // 顶层捕获会永久得到降级透传 t（永远返回 key）。必须在函数体内实时调用 useI18n()。
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { clearCache } from '@/utils/cacheUtil'
+import { isMobileReportRoute, recoverMobileReportSession } from '@/utils/miniProgramNavigation'
 import { securityConfig } from './hmac'
 import { getHmacFailure } from './hmacError'
 import { getHmacMessage } from './hmacMessage'
@@ -84,44 +86,40 @@ export interface AxiosInstanceWithLoading extends AxiosInstance {
   ): Promise<R>
 }
 
-const getTimeOut = () => {
-  let time = 100
-  const url = PATH_URL + '/sysParameter/requestTimeOut'
-  const xhr = new XMLHttpRequest()
-  xhr.onreadystatechange = () => {
-    if (xhr.readyState === 4 && xhr.status === 200) {
-      if (xhr.responseText) {
-        try {
-          const response = JSON.parse(xhr.responseText)
-          if (response.code === 0) {
-            time = response.data
-          } else {
-            // 模块求值期早于 setupI18n，i18n 未就绪，此处暂不国际化（保留中文）
-            ElMessage.error('系统异常，请联系管理员')
-          }
-        } catch (e) {
-          // 模块求值期早于 setupI18n，i18n 未就绪，此处暂不国际化（保留中文）
-          ElMessage.error('系统异常，请联系管理员')
-        }
-      } else {
-        // 模块求值期早于 setupI18n，i18n 未就绪，此处暂不国际化（保留中文）
-        ElMessage.error('网络异常，请联系网管')
-      }
-    }
-  }
-
-  xhr.open('get', url, false)
-  xhr.send()
-  return time
-}
-
-// 创建axios实例
-const time = getTimeOut()
+// Use the previous fallback immediately; load the deployment setting without blocking
+// module evaluation, locale initialization or the first route.
+const time = 100
 window._de_get_time_out = time
 const service: AxiosInstanceWithLoading = axios.create({
-  baseURL: PATH_URL, // api 的 base_url
-  timeout: time ? time * 1000 : config.request_timeout // 请求超时时间
+  baseURL: PATH_URL,
+  timeout: time * 1000
 })
+
+const loadRequestTimeout = () => {
+  const xhr = new XMLHttpRequest()
+  xhr.onload = () => {
+    if (xhr.status !== 200) return
+    try {
+      const response = JSON.parse(xhr.responseText)
+      const seconds = Number(response.data)
+      if (response.code === 0 && Number.isFinite(seconds) && seconds > 0) {
+        window._de_get_time_out = seconds
+        service.defaults.timeout = seconds * 1000
+      }
+    } catch {
+      // Keep the existing fallback when the public setting is unavailable.
+    }
+  }
+  try {
+    xhr.open('get', PATH_URL + '/sysParameter/requestTimeOut', true)
+    xhr.timeout = 10000
+    xhr.send()
+  } catch {
+    // A failed configuration request must not prevent the application from starting.
+  }
+}
+loadRequestTimeout()
+
 const permissionStore = usePermissionStoreWithOut()
 const linkStore = useLinkStoreWithOut()
 let reloadingLink = false
@@ -325,6 +323,18 @@ service.interceptors.response.use(
       linkStore.setLinkToken(response.headers['x-de-link-token'])
     }
 
+    if (
+      response.config.url === '/chartData/getData/batch/stream' &&
+      response.config.responseType === 'stream'
+    ) {
+      if (
+        String(response.headers['content-type']).startsWith('application/x-ndjson') &&
+        typeof response.data?.getReader === 'function'
+      )
+        return response
+      void response.data?.cancel?.().catch(() => undefined)
+      return Promise.reject(new Error('Invalid chart stream response'))
+    }
     if (response.config.responseType === 'blob') {
       // Successful binary responses keep their original shape. JSON errors are handled below.
       if (!(response.data instanceof Blob) || !response.data.type.includes('json')) return response
@@ -402,6 +412,7 @@ const rejectBusinessResponse = async (
       if (obsoleteUserRequest(response.config)) return Promise.reject(failure)
       clearCache()
       useUserStoreWithOut().clear()
+      if (recoverMobileReportSession()) return Promise.reject(failure)
       let queryRedirectPath = '/workbranch/index'
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
@@ -510,7 +521,10 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
   const refreshFailure =
     normalized.httpStatus === 401 && /^\/?login\/refresh(?:\?|$)/.test(error.config?.url || '')
   const gatewayFailure =
-    refreshFailure || header.has('DE-GATEWAY-FLAG') || reason === 'UNAUTHENTICATED'
+    refreshFailure ||
+    header.has('DE-GATEWAY-FLAG') ||
+    reason === 'UNAUTHENTICATED' ||
+    (normalized.httpStatus === 401 && isMobileReportRoute())
   const embeddedRequest = AxiosHeaders.from(error.config?.headers).has('X-EMBEDDED-TOKEN')
   if (embeddedRequest && (gatewayFailure || normalized.httpStatus === 401)) {
     ElMessage({
@@ -558,6 +572,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     if (obsoleteUserRequest(error.config)) return Promise.reject(normalized)
     clearCache()
     useUserStoreWithOut().clear()
+    if (recoverMobileReportSession()) return Promise.reject(normalized)
     if (!(userToken && inPlatformClient)) {
       const flag = header.get('DE-GATEWAY-FLAG') || 'Invalid%20token'
       localStorage.setItem('DE-GATEWAY-FLAG', flag.toString())
@@ -641,5 +656,7 @@ const executeVersionHandler = (response: AxiosResponse) => {
     showMsg(useI18n().t('common.system_upgrade_tips'), '-sys-upgrade-')
   }
 }
+
+registerPolicyService(service)
 
 export { service, cancelMap, cancelRequestBatch, cancelAllRequest }

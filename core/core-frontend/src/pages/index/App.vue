@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { ref, defineAsyncComponent, nextTick } from 'vue'
+import { ref, shallowRef, nextTick, type Component } from 'vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import configGlobal from '@/components/config-global/src/ConfigGlobal.vue'
 const exportExcelRef = ref()
-const exportExcelRefShow = ref(false)
-const ExportExcelDraw = defineAsyncComponent(
-  () => import('@/views/visualized/data/dataset/ExportExcelDraw.vue')
-)
-const exportExcelCenter = params => {
-  exportExcelRefShow.value = true
-  nextTick(() => {
-    exportExcelRef.value.init(params)
-  })
+const exportExcelComponent = shallowRef<Component>()
+let exportRequest = 0
+const exportExcelCenter = async params => {
+  const current = ++exportRequest
+  if (!exportExcelComponent.value) {
+    const { default: component } = await import(
+      '@/views/visualized/data/dataset/ExportExcelDraw.vue'
+    )
+    if (current !== exportRequest) return
+    exportExcelComponent.value = component
+  }
+  await nextTick()
+  if (current === exportRequest) exportExcelRef.value?.init(params)
 }
 useEmitt({
   name: 'data-export-center',
@@ -21,6 +25,6 @@ useEmitt({
 <template>
   <config-global>
     <router-view />
-    <ExportExcelDraw ref="exportExcelRef"></ExportExcelDraw>
+    <component v-if="exportExcelComponent" :is="exportExcelComponent" ref="exportExcelRef" />
   </config-global>
 </template>

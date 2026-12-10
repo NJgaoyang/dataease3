@@ -40,15 +40,19 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
         this.organizations=organizations;this.menus=menus;this.menuPermissions=menuPermissions;this.access=access;
     }
 
-    @Override public List<Long> menuIds(){return menus.findAll().stream()
-            .filter(m->!io.dataease.enterprise.init.EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(m.getId()))
-            .filter(m->!Boolean.TRUE.equals(m.getAuth())||menuPermissions.canRead(m.getId())).map(CoreMenu::getId).toList();}
+    @Override public List<Long> menuIds(){return menuPermissions.filterVisible(menus.findAll()).stream()
+            .map(CoreMenu::getId).toList();}
 
     @Override
     public List<BusiNodeVO> resource(BusiNodeRequest request){
         BusiResourceEnum type=resourceType(request==null?null:request.getBusiFlag());
-        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.require();
-        List<ResourceEntity> candidates = resources.findByResourceTypeOrderByNameAsc(type.name().toLowerCase(Locale.ROOT));
+        EnterpriseIdentityContext.Identity actor=EnterpriseIdentityContext.requireVerifiedActor();
+        String key = type.name().toLowerCase(Locale.ROOT);
+        // The evaluator only accepts active-organization business rows for non-system users.
+        // Avoid reading every organization's rows only to discard them after permission checks.
+        List<ResourceEntity> candidates = actor.systemAdmin() || type == BusiResourceEnum.MENU
+                ? resources.findByResourceTypeOrderByNameAsc(key)
+                : resources.findByResourceTypeAndOrganizationIdOrderByNameAsc(key, actor.organizationId());
         Map<Long, PermissionValVO> permissions = type == BusiResourceEnum.MENU ? new HashMap<>()
                 : authorization.currentBusinessPermissions(type, candidates.stream().map(ResourceEntity::getResourceId).toList());
         List<ResourceEntity> visible = candidates.stream()
@@ -73,7 +77,9 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
     @Override public void moveResource(BusiResourceMover mover){authorization.confirmExistingMove(mover);}
     @Override public void checkAuth(BusiPerCheckDTO dto){authorization.require(dto);}
     @Override public void checkWriteDestination(BusiPerCheckDTO dto){
-        if(dto==null||dto.getId()==null||dto.getBusiEnum()==null)throw access.forbidden();
+        if(dto==null||dto.getId()==null||dto.getId()<0||dto.getBusiEnum()==null
+                ||!Set.of(BusiResourceEnum.PANEL,BusiResourceEnum.SCREEN,BusiResourceEnum.DATASET,BusiResourceEnum.DATASOURCE).contains(dto.getBusiEnum()))
+            throw access.forbidden();
         var actor=EnterpriseIdentityContext.requireVerifiedActor();
         access.requireFreshActor(actor);
         if(dto.getId()==0 || (Objects.equals(dto.getId(),actor.organizationId()) &&
@@ -91,7 +97,7 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
                     .orElseThrow(access::forbidden);
             // Admin may inspect every organization, but writes use the selected organization.
             if(target.isLeaf()||!Objects.equals(target.getOrganizationId(),actor.organizationId()))throw access.forbidden();
-            authorization.require(dto);
+            authorization.require(new BusiPerCheckDTO(dto.getId(),dto.getBusiEnum(),AuthEnum.MANAGE));
         }
     }
 
@@ -176,25 +182,24 @@ public class EnterpriseInteractiveAuthServer implements InteractiveAuthApi {
 
     @Override
     public Boolean checkAiAuditAccess(Long actorId,Long currentOrg,Long proxyOrg,Long auditOrg){
-        if(actorId==null||auditOrg==null)return false;
+        if(!checkAiCommunityAllowed(actorId)||proxyOrg!=null)return false;
         if(access.isSystemAdmin(actorId))return true;
-        Long scope=proxyOrg!=null?proxyOrg:currentOrg;
-        return scope!=null&&access.hasOrganization(actorId,scope)&&access.isDescendantOrSelf(auditOrg,scope);
+        return currentOrg!=null&&Objects.equals(currentOrg,auditOrg)&&access.hasOrganization(actorId,currentOrg)
+                &&access.isOrganizationAdmin(actorId,currentOrg);
     }
-    @Override public Boolean checkAiCommunityAllowed(Long actorId){return actorId!=null&&users.findById(actorId).map(UserEntity::isEnabled).orElse(false);}
+    @Override public Boolean checkAiCommunityAllowed(Long actorId){return actorId!=null&&users.findById(actorId).map(user -> user.isEnabled() && !user.isLocked()).orElse(false);}
     @Override
     public Boolean checkAiAllowed(Long actorId,Long orgId,Long proxyOrg,boolean configuration){
-        if(!checkAiCommunityAllowed(actorId))return false;
-        Long scope=proxyOrg!=null?proxyOrg:orgId;
-        if(scope==null||!access.hasOrganization(actorId,scope)&&!access.isSystemAdmin(actorId))return false;
-        if(!configuration)return true;
-        return authorization.checkFor(actorId,scope,new BusiPerCheckDTO(AuthResourceEnum.AI_CONFIG.getMenuId(),BusiResourceEnum.MENU,AuthEnum.READ));
+        if(!checkAiCommunityAllowed(actorId)||proxyOrg!=null||orgId==null||!organizations.existsById(orgId))return false;
+        boolean admin=access.isSystemAdmin(actorId);
+        if(!admin&&!access.hasOrganization(actorId,orgId))return false;
+        return !configuration||admin;
     }
     @Override public void checkAiCommunityAccess(Long actorId){if(!checkAiCommunityAllowed(actorId))throw access.forbidden();}
     @Override
     public List<AiOrganization> aiOrganizations(Long actorId,Long orgId,Long proxyOrg){
-        Long scope=proxyOrg!=null?proxyOrg:orgId;
-        return organizations.findAll().stream().filter(o->access.isSystemAdmin(actorId)||scope!=null&&access.isDescendantOrSelf(o.getId(),scope))
+        if(!checkAiAllowed(actorId,orgId,proxyOrg,true))throw access.forbidden();
+        return organizations.findAll().stream()
                 .map(o->new AiOrganization(o.getId(),o.getName(),o.getParentId())).toList();
     }
     @Override public void checkAiAccess(Long actorId,Long orgId,Long proxyOrg,boolean configuration){if(!checkAiAllowed(actorId,orgId,proxyOrg,configuration))throw access.forbidden();}

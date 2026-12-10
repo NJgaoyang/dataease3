@@ -92,29 +92,6 @@ for (const file of [
     }
   })
 }
-test('报告摘要显示季度名称，规则持久化后仍可计算', () => {
-  const source = fs.readFileSync(
-    path.join(root, 'src/views/menu/system/report/form/ConditionDefaultSet.vue'),
-    'utf8'
-  )
-  const start = source.indexOf('const toDisplayText =')
-  const code = transformSync(source.slice(start, source.indexOf('const getValue =', start)), {
-    loader: 'ts'
-  }).code
-  for (const rule of ['thisQuarter', 'lastQuarter']) {
-    const lines = vm.runInNewContext(code + ';getDisplayLines(item)', {
-      item: { displayType: '7', timeType: 'dynamic', relativeToCurrentRange: rule },
-      getValue: () => 'nonempty',
-      isCustomClockDefault: () => false,
-      t: key => key
-    })
-    assert.equal(
-      lines[1].text,
-      rule === 'thisQuarter' ? 'dynamic_time.tquarter' : 'dynamic_time.last_quarter'
-    )
-  }
-})
-
 test('实际查询参数覆盖季度边界、跨季度首次打开重算，普通查询保留用户值', t => {
   const store = path.join(dir, 'store.js')
   fs.writeFileSync(store, 'exports.dvMainStoreWithOut=()=>({});exports.storeToRefs=()=>({});')

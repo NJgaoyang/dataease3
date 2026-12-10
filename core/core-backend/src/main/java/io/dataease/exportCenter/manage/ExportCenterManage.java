@@ -18,7 +18,6 @@ import io.dataease.exportCenter.util.ExportFileNameUtils;
 import io.dataease.exportCenter.dao.auto.mapper.CoreExportDownloadTaskRepository;
 import io.dataease.exportCenter.dao.auto.mapper.CoreExportTaskRepository;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.log.DeLog;
 import io.dataease.model.ExportTaskDTO;
 import io.dataease.constant.XpackSettingConstants;
@@ -84,7 +83,6 @@ public class ExportCenterManage implements BaseExportApi {
     @Value("${dataease.security.jwt-secret:}")
     private String exportTicketMasterSecret;
 
-    @XpackInteract(value = "perSetting", replace = true)
     public String singleValue(String key) {
         return "sync";
     }
@@ -200,7 +198,6 @@ public class ExportCenterManage implements BaseExportApi {
         return result;
     }
 
-    @XpackInteract(value = "exportCenter", before = false)
     public void setOrg(ExportTaskDTO exportTaskDTO) {
     }
 

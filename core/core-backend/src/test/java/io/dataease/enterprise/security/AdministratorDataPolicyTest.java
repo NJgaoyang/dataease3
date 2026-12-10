@@ -19,7 +19,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class AdministratorDataPolicyTest {
+class AdministratorDataPolicyTest extends io.dataease.testutil.MessageSourceTestSupport {
     private final ResourceRepository resources = mock(ResourceRepository.class);
 
     private void login(boolean system, boolean organization) {

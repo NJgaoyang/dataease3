@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/xpackModel', route => route.fulfill({ json: { code: 0, data: false } }))
+  await page.route('**/perSetting/hmac/info', route => route.fulfill({ json: { code: 0, data: { version: 2, enabled: false } } }))
   await page.goto('/errors.html')
   await page.waitForFunction(() => window.hmacService)
   await page.evaluate(() => { window.hmacErrorFixtureState = { messages: [], redirects: [], cleared: 0, dialogs: 0 } })

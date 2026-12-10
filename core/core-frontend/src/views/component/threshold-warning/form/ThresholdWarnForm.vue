@@ -22,9 +22,6 @@
             v-for="item in platformOptions"
             :key="item.value"
             :label="item.value"
-            :class="{
-              'disabled-platform-option': !platformCategory[item.flag],
-            }"
           >
             {{ item.name }}
           </el-checkbox>
@@ -47,159 +44,6 @@
           popper-class="reci-custom-email-popper"
           class="reci-custom-email-select"
         >
-        </el-select>
-      </el-form-item>
-
-      <el-form-item
-        v-if="platformCategory.lark"
-        :label="t('report.lark_groups')"
-        prop="larkGroupList"
-      >
-        <el-select
-          ref="groupSelect"
-          v-model="formState.larkGroupList"
-          multiple
-          collapse-tags
-          collapse-tags-tooltip
-          :max-collapse-tags="3"
-          :placeholder="t('threshold.please_choose_lark_group')"
-          style="width: 100%"
-          @change="setGroupHeight"
-          @remove-tag="removeLarkGroupTag"
-        >
-          <el-option
-            v-for="item in state.larkGroupOptions"
-            :key="item.chat_id"
-            :label="item.name"
-            :value="item.chat_id"
-          >
-            <span class="custom-option">
-              <Icon
-                name="peoples"
-                class-name="view-type-icon"
-                style="width: 14px; height: 14px"
-                ><peoples class="svg-icon"
-              /></Icon>
-              <span style="float: left; margin-left: 4px; font-size: 14px">
-                {{ item.name }}
-              </span>
-            </span>
-          </el-option>
-
-          <template #tag="{ data }">
-            <div ref="groupTags" class="ed-select__tags" :style="data">
-              <div class="ed-select-tags-wrapper has-prefix">
-                <el-tag
-                  @close="removeLarkGroupTag(id)"
-                  v-for="id in formState.larkGroupList"
-                  :key="id"
-                  type="info"
-                  closable
-                >
-                  <div v-if="state.larkGroupMap.get(id)">
-                    <span class="custom-option">
-                      <Icon
-                        name="peoples"
-                        class-name="view-type-icon"
-                        style="width: 14px; height: 14px"
-                        ><peoples class="svg-icon"
-                      /></Icon>
-                      <span style="float: left; margin-left: 4px">
-                        {{ state.larkGroupMap.get(id)?.name }}
-                      </span>
-                    </span>
-                  </div>
-                </el-tag>
-              </div>
-            </div>
-          </template>
-        </el-select>
-      </el-form-item>
-
-      <el-form-item
-        v-if="platformCategory.larksuite"
-        :label="t('report.larksuite_groups')"
-        prop="larksuiteGroupList"
-      >
-        <el-select
-          ref="suiteGroupSelect"
-          v-model="formState.larksuiteGroupList"
-          multiple
-          collapse-tags
-          collapse-tags-tooltip
-          :max-collapse-tags="3"
-          :placeholder="t('threshold.please_choose_lark_group')"
-          style="width: 100%"
-          @change="setSuiteGroupHeight"
-          @remove-tag="removeLarksuiteGroupTag"
-        >
-          <el-option
-            v-for="item in state.larksuiteGroupOptions"
-            :key="item.chat_id"
-            :label="item.name"
-            :value="item.chat_id"
-          >
-            <span class="custom-option">
-              <Icon
-                name="peoples"
-                class-name="view-type-icon"
-                style="width: 14px; height: 14px"
-                ><peoples class="svg-icon"
-              /></Icon>
-              <span style="float: left; margin-left: 4px; font-size: 14px">
-                {{ item.name }}
-              </span>
-            </span>
-          </el-option>
-
-          <template #tag="{ data }">
-            <div ref="suiteGroupTags" class="ed-select__tags" :style="data">
-              <div class="ed-select-tags-wrapper has-prefix">
-                <el-tag
-                  @close="removeLarksuiteGroupTag(id)"
-                  v-for="id in formState.larksuiteGroupList"
-                  :key="id"
-                  type="info"
-                  closable
-                >
-                  <div v-if="state.larksuiteGroupMap.get(id)">
-                    <span class="custom-option">
-                      <Icon
-                        name="peoples"
-                        class-name="view-type-icon"
-                        style="width: 14px; height: 14px"
-                        ><peoples class="svg-icon"
-                      /></Icon>
-                      <span style="float: left; margin-left: 4px">
-                        {{ state.larksuiteGroupMap.get(id)?.name }}
-                      </span>
-                    </span>
-                  </div>
-                </el-tag>
-              </div>
-            </div>
-          </template>
-        </el-select>
-      </el-form-item>
-
-      <el-form-item v-if="hasOrgContext" label="Webhook" prop="webhook">
-        <el-select
-          v-model="formState.webhookList"
-          class="custom-clear-class"
-          clearable
-          multiple
-          collapse-tags
-          collapse-tags-tooltip
-          :clear-icon="CircleCloseFilled"
-          :placeholder="t('commons.please_select') + 'Webhook'"
-          style="width: 100%"
-        >
-          <el-option
-            v-for="item in state.webhookOptions"
-            :key="item.id"
-            :label="item.name"
-            :value="item.id"
-          />
         </el-select>
       </el-form-item>
 
@@ -270,34 +114,20 @@
 </template>
 
 <script lang="ts" setup>
-import { CircleCloseFilled } from '@element-plus/icons-vue'
-import peoples from "@/assets/svg/peoples.svg";
 import icon_notification_filled from "@/assets/svg/icon_notification_filled.svg";
-import { reactive, ref, onMounted, computed, nextTick } from "vue";
+import { ref, onMounted, computed } from "vue";
 import {
   reciRules,
-  LarkGroupItem,
-  PlatformCategory,
   platformOptions,
 } from "./FormPage";
 import { useI18n } from "@/hooks/web/useI18n";
 import { Icon } from "@/components/icon-custom";
 import { sanitizeHtml } from "@/utils/utils";
 import deRichText from "@/components/rich-text/TinymacEditorAlarm.vue";
-import {
-  queryCategoryStatusApi,
-  larkGroupOptionApi,
-  larksuiteGroupOptionApi,
-} from "../../../menu/system/report/api";
 import { ElMessage } from "element-plus-secondary";
-import { contentTemplate, quotaTemplate } from "./FormPage";
-import { thresholdPreviewApi, webhookOptionsApi } from "../api";
+import { renderContentTemplate, renderQuotaTemplate } from "./FormPage";
+import { thresholdPreviewApi } from "../api";
 import ReciSelect from "../../reci-select/index.vue";
-
-import { useUserStoreWithOut } from '@/store/modules/user'
-
-const userStore = useUserStoreWithOut()
-const hasOrgContext = computed(() => !!userStore.getOid || !!userStore.getProxyInfo?.proxyOid)
 
 const { t } = useI18n();
 
@@ -357,23 +187,9 @@ const previewRef = ref()
 const thresholdReciForm = ref(null);
 const reciVal = ref([] as string[]);
 const reciSelector = ref();
-const groupSelect = ref();
-const groupTags = ref();
-const suiteGroupSelect = ref();
-const suiteGroupTags = ref();
 const previewHml = ref("");
 const rulesText = ref("");
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-const platformCategory = ref({
-  email: true,
-} as PlatformCategory);
-const state = reactive({
-  larkGroupOptions: [] as LarkGroupItem[],
-  larksuiteGroupOptions: [] as LarkGroupItem[],
-  larkGroupMap: new Map<string, LarkGroupItem>(),
-  larksuiteGroupMap: new Map<string, LarkGroupItem>(),
-  webhookOptions: [] as any[],
-});
 const defaultFormData = ref({
   reciFlagList: [1],
   uidList: [] as string[],
@@ -397,54 +213,6 @@ const setHeight = () => {
   if (reciSelector?.value?.setHeight) {
     reciSelector.value.setHeight();
   }
-};
-const setGroupHeight = () => {
-  if (!groupSelect.value) return;
-  setTimeout(() => {
-    const input = groupSelect.value.$el.querySelector(
-      "input"
-    ) as HTMLInputElement;
-    const _tags = groupTags.value;
-    nextTick(() => {
-      input.style.minHeight = `${_tags.clientHeight + 8}px`;
-    });
-  }, 0);
-};
-const setSuiteGroupHeight = () => {
-  if (!suiteGroupSelect.value) return;
-  setTimeout(() => {
-    const input = suiteGroupSelect.value.$el.querySelector(
-      "input"
-    ) as HTMLInputElement;
-    const _tags = suiteGroupTags.value;
-    nextTick(() => {
-      input.style.minHeight = `${_tags.clientHeight + 8}px`;
-    });
-  }, 0);
-};
-const removeLarkGroupTag = (val) => {
-  let len = formState.value.larkGroupList.length;
-  while (len--) {
-    const id = formState.value.larkGroupList[len];
-    if (id === val) {
-      formState.value.larkGroupList.splice(len, 1);
-    }
-  }
-  nextTick(() => {
-    setGroupHeight();
-  });
-};
-const removeLarksuiteGroupTag = (val) => {
-  let len = formState.value.larksuiteGroupList.length;
-  while (len--) {
-    const id = formState.value.larksuiteGroupList[len];
-    if (id === val) {
-      formState.value.larksuiteGroupList.splice(len, 1);
-    }
-  }
-  nextTick(() => {
-    setSuiteGroupHeight();
-  });
 };
 const getFormData = async () => {
   if (!validateCur()) {
@@ -471,6 +239,10 @@ const formatReci2Data = () => {
   });
   formState.value.uidList = [...tempUidList];
   formState.value.ridList = [...tempRidList];
+  formState.value.reciFlagList = (formState.value.reciFlagList || []).filter(flag => flag === 1);
+  formState.value.larkGroupList = [];
+  formState.value.larksuiteGroupList = [];
+  formState.value.webhookList = [];
   return formState.value;
 };
 
@@ -479,6 +251,11 @@ const formatReci2Form = () => {
     for (const key in formState.value) {
       formState.value[key] = props.warnFormData[key];
     }
+    // Legacy platform recipients are no longer available in the standalone edition.
+    formState.value.reciFlagList = (formState.value.reciFlagList || []).filter(flag => flag === 1);
+    formState.value.larkGroupList = [];
+    formState.value.larksuiteGroupList = [];
+    formState.value.webhookList = [];
   }
   if (formState.value.uidList) {
     formState.value.uidList.forEach((id) => {
@@ -495,68 +272,13 @@ const formatReci2Form = () => {
     formState.value.ridList = [];
   }
 };
-const loadWebhookOptions = () => {
-  if (!hasOrgContext.value) {
-    state.webhookOptions = []
-    return
-  }
-
-  webhookOptionsApi().then((res) => {
-    state.webhookOptions = res.data;
-  });
-};
-const loadPlatformStatus = async () => {
-  const res = await queryCategoryStatusApi();
-  if (res["data"]) {
-    const list: any[] = res["data"] as any[];
-    list.forEach((item) => {
-      platformCategory.value[item.name] = item.enable;
-    });
-    if (platformCategory.value.lark) {
-      loadLarkGroupOptions();
-    }
-    if (platformCategory.value.larksuite) {
-      loadLarksuiteGroupOptions();
-    }
-  }
-};
-const loadLarkGroupOptions = () => {
-  larkGroupOptionApi().then((res) => {
-    const data = res.data;
-    if (data.valid) {
-      state.larkGroupOptions = data.groupList;
-      state.larkGroupMap = state.larkGroupOptions.reduce((acc, item) => {
-        acc.set(item.chat_id, item);
-        return acc;
-      }, new Map());
-    }
-  });
-};
-const loadLarksuiteGroupOptions = () => {
-  larksuiteGroupOptionApi().then((res) => {
-    const data = res.data;
-    if (data.valid) {
-      state.larksuiteGroupOptions = data.groupList;
-      state.larksuiteGroupMap = state.larksuiteGroupOptions.reduce(
-        (acc, item) => {
-          acc.set(item.chat_id, item);
-          return acc;
-        },
-        new Map()
-      );
-    }
-  });
-};
 const validateReciFlag = () => {
   return !reciVal.value?.length || formState.value.reciFlagList?.length;
 };
 const validateCur = () => {
   const valid =
     reciVal.value?.length ||
-    formState.value.emailList?.length ||
-    formState.value.larkGroupList?.length ||
-    formState.value.larksuiteGroupList?.length ||
-    formState.value.webhookList?.length;
+    formState.value.emailList?.length;
   if (valid && validateReciFlag()) {
     return true;
   }
@@ -597,13 +319,11 @@ const setDefaultContent = (thresholdRules?: string) => {
 
   if (matchFieldList.length && !formState.value.msgType) {
     const quota = matchFieldList
-      .map((row) => {
-        const tempText = eval(quotaTemplate);
-        return tempText;
-      })
+      .filter(Boolean)
+      .map((row) => renderQuotaTemplate(row))
       .join(" , ");
     if (quota?.length) {
-      formState.value.msgContent = eval(contentTemplate);
+      formState.value.msgContent = renderContentTemplate(quota, t);
     }
   }
   refreshView();
@@ -642,15 +362,11 @@ const refreshView = () => {
   });
 };
 
-const init = async () => {
-  loadWebhookOptions();
-  await loadPlatformStatus();
+const init = () => {
   formatReci2Form();
 };
 const setOwnSelectHeight = () => {
   setHeight();
-  setGroupHeight();
-  setSuiteGroupHeight();
 };
 defineExpose({
   getFormData,

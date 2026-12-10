@@ -189,11 +189,18 @@ const setupMobileInitialization = interactiveStore => {
   )
   const menus = []
   const permission = { ready: false, routes: [] }
+  let now = 10000
+  let broad = '1'
   const context = {
+    Date: { now: () => now },
     interactiveStore: interactiveStore,
     captureAuthScope: () => () => true,
     window: { addEventListener: () => {} },
-    getRoleRouters: () => new Promise((resolve, reject) => menus.push({ resolve, reject })),
+    readPermissionBootstrap: () => new Promise((resolve, reject) => menus.push({
+      resolve: items => resolve({ menus: items, broad, user: {} }), reject
+    })),
+    readPermissionRevision: async () => broad,
+    userStore: { refreshRoleFlags: async () => {} },
     permissionStore: {
       get getIsAddRouters() {
         return permission.ready
@@ -213,7 +220,7 @@ const setupMobileInitialization = interactiveStore => {
       ';this.api = { ensurePermissionInitialized, invalidatePermissionInitialization }',
     context
   )
-  return { ...context.api, menus, permission }
+  return { ...context.api, menus, permission, advance: () => { now += 11000 }, revision: value => { broad = value } }
 }
 
 const flush = async () => {
@@ -370,4 +377,27 @@ test('permission directives hide revoked buttons and restore only after a curren
   assert.equal(display, 'none')
   exports.checkPermission.unmounted(element)
   assert.equal(display, 'inline-flex')
+})
+
+test('mobile navigation reloads permissions after a revision change', async () => {
+  const { store, requests, cache } = setup()
+  const mobile = setupMobileInitialization(store)
+  const first = mobile.ensurePermissionInitialized()
+  mobile.menus[0].resolve([{ name: 'old-menu' }])
+  await flush()
+  resolveTrees(requests[0], 'old-')
+  await first
+  mobile.revision('2')
+  mobile.advance()
+  const next = mobile.ensurePermissionInitialized()
+  await flush()
+  assert.equal(mobile.permission.ready, false)
+  assert.equal(mobile.permission.routes.length, 0)
+  mobile.menus[1].resolve([{ name: 'new-menu' }])
+  await flush()
+  resolveTrees(requests[1], 'new-')
+  await next
+  assert.equal(mobile.permission.ready, true)
+  assert.equal(mobile.permission.routes[0].name, 'new-menu')
+  assert.equal(cache.get('panel-weight')['old-dashboard'], undefined)
 })

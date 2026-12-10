@@ -1,188 +1,221 @@
 <script setup lang="ts">
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
-const canvasQuery = useLatestQuery('canvas-load')
-import { reactive } from 'vue'
-import icon_collection_outlined from '@/assets/svg/icon_collection_outlined.svg'
-import visualStar from '@/assets/svg/visual-star.svg'
-import icon_replace_outlined from '@/assets/svg/icon_replace_outlined.svg'
-import { initCanvasDataMobile } from '@/utils/canvasUtils'
-import { ref, nextTick, onBeforeMount } from 'vue'
-import { useRoute, useRouter } from 'vue-router_2'
-import { storeApi, storeStatusApi } from '@/api/visualization/dataVisualization'
+import { reactive, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRoute } from 'vue-router_2'
+import { initCanvasData, initCanvasDataMobile } from '@/utils/canvasUtils'
+import { observeReportLayout, useDesktopReportLayout } from '@/utils/mobileReportLayout'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { checkMobileDashboard } from '@/api/mobile/report'
 import DePreview from '@/components/data-visualization/canvas/DePreview.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
-import VanSticky from 'vant/es/sticky'
-import VanNavBar from 'vant/es/nav-bar'
-import 'vant/es/nav-bar/style'
-import 'vant/es/sticky/style'
 import { downloadCanvas2 } from '@/utils/imgUtils'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import CanvasOptBar from '@/components/visualization/CanvasOptBar.vue'
+import { retainPolicyRuntime } from '@/config/axios/policyRuntime'
+
+const canvasQuery = useLatestQuery('canvas-load')
 const dvMainStore = dvMainStoreWithOut()
+const route = useRoute()
+// Change canvas only at the 768px boundary; each change rechecks published-resource access.
+const desktopLayout = ref(useDesktopReportLayout())
 const state = reactive({
   canvasDataPreview: null,
   canvasStylePreview: null,
   canvasViewInfoPreview: null,
-  dvInfo: {
-    name: '',
-    id: ''
-  },
+  dvInfo: null,
   curPreviewGap: 0
 })
-const dataInitState = ref(true)
+const loading = ref(true)
+const error = ref('')
 const dashboardPreview = ref(null)
 const previewCanvasContainer = ref(null)
 const downloadStatus = ref(false)
+let generation = 0
+let scope: (() => boolean) | undefined
+let releasePolicy: (() => void) | undefined
+let releaseLayout: (() => void) | undefined
+let accessInvalidated = false
 
-const loadCanvasData = (dvId, weight?) => {
-  dataInitState.value = false
-  initCanvasDataMobile(
-    dvId,
-    { busiFlag: 'dashboard', queryRequest: canvasQuery.start() },
-    function ({
-      canvasDataResult,
-      canvasStyleResult,
-      dvInfo,
-      canvasViewInfoPreview,
-      curPreviewGap
-    }) {
-      dvInfo['weight'] = weight
-      state.canvasDataPreview = canvasDataResult
-      state.canvasStylePreview = canvasStyleResult
-      state.canvasViewInfoPreview = canvasViewInfoPreview
-      state.dvInfo = dvInfo
-      state.curPreviewGap = curPreviewGap
-      dataInitState.value = true
-      nextTick(() => {
-        storeQuery()
-        dashboardPreview.value.restore()
-      })
-    }
-  )
+const clear = () => {
+  generation++
+  canvasQuery.invalidate()
+  state.canvasDataPreview = null
+  state.canvasStylePreview = null
+  state.canvasViewInfoPreview = null
+  state.dvInfo = null
+  loading.value = false
+}
+const invalidate = () => {
+  accessInvalidated = true
+  clear()
+  error.value = '权限或会话已变化，请返回后重新打开仪表板。'
 }
 
-const route = useRoute()
-const router = useRouter()
-let fromPage, cache
-onBeforeMount(() => {
-  dvMainStore.setMobileInPc(true)
-  dvMainStore.setInMobile(true)
-  const dvId = route.query.dvId as unknown as string
-  fromPage = route.query.from as unknown as string
-  cache = route.query.cache as unknown as string
-  loadCanvasData(dvId)
+const load = async () => {
+  // A resize must never reopen a preview whose permission/session was invalidated.
+  if (accessInvalidated || (scope && !scope())) {
+    invalidate()
+    return
+  }
+  clear()
+  const current = generation
+  const auth = captureAuthScope()
+  scope = auth
+  const id = route.query.dvId
+  const selectedDesktop = desktopLayout.value
+  const query = canvasQuery.start()
+  const isCurrent = () => current === generation && auth()
+  error.value = ''
+  loading.value = true
+  try {
+    // Unmount the previous canvas before changing its global presentation flags.
+    await nextTick()
+    if (!isCurrent()) return
+    dvMainStore.setMobileInPc(!selectedDesktop)
+    dvMainStore.setInMobile(!selectedDesktop)
+    if (typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id)) throw new Error('Invalid ID')
+    await checkMobileDashboard(id, query.fork('authorize'))
+    if (!isCurrent()) return
+    dvMainStore.setNowPanelTrackInfo({})
+    dvMainStore.setNowPanelJumpInfoInner({})
+    const initPreview = selectedDesktop ? initCanvasData : initCanvasDataMobile
+    await initPreview(
+      id,
+      {
+        busiFlag: 'dashboard',
+        resourceTable: 'core',
+        mobileReportPreview: true,
+        awaitLoad: true,
+        queryRequest: query,
+        isCurrent
+      },
+      ({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview, curPreviewGap }) => {
+        if (!isCurrent()) return
+        if (dvInfo.type !== 'dashboard' || ![1, 2].includes(Number(dvInfo.status))) {
+          error.value = '仪表板不可查看'
+          return
+        }
+        if (!selectedDesktop && !dvInfo.mobileLayout) {
+          error.value = '仪表板未开启移动端布局，暂无法查看。'
+          return
+        }
+        state.canvasDataPreview = canvasDataResult
+        state.canvasStylePreview = canvasStyleResult
+        state.canvasViewInfoPreview = canvasViewInfoPreview
+        state.dvInfo = dvInfo
+        state.curPreviewGap = curPreviewGap || 0
+        nextTick(() => {
+          if (isCurrent()) dashboardPreview.value?.restore()
+        })
+      }
+    )
+  } catch {
+    if (isCurrent()) error.value = '仪表板加载失败或无查看权限，请返回后重试。'
+  } finally {
+    query.finish()
+    if (current === generation) loading.value = false
+  }
+}
+
+const onStorage = (event: StorageEvent) => {
+  if (
+    event.key === null ||
+    event.key.includes('user.token') ||
+    event.key.includes('user.uid') ||
+    event.key.includes('user.oid')
+  ) {
+    if (scope && !scope()) invalidate()
+  }
+}
+const onVisible = () => {
+  if (!document.hidden && scope && !scope()) invalidate()
+}
+onMounted(() => {
+  releaseLayout = observeReportLayout(desktop => {
+    desktopLayout.value = desktop
+    if (!accessInvalidated) void load()
+  })
+  releasePolicy = retainPolicyRuntime(invalidate)
+  window.addEventListener('de-permission-invalidated', invalidate)
+  window.addEventListener('storage', onStorage)
+  document.addEventListener('visibilitychange', onVisible)
+  void load()
   useEmitt({
     name: 'canvasDownload',
-    callback: function () {
-      downloadH2('img')
+    callback: () => {
+      if (!state.dvInfo || !scope?.()) return
+      downloadStatus.value = true
+      nextTick(() => {
+        const dom = previewCanvasContainer.value?.querySelector('.canvas-container')
+        if (!dom) {
+          downloadStatus.value = false
+          return
+        }
+        downloadCanvas2('img', dom, state.dvInfo.name, () => {
+          downloadStatus.value = false
+        })
+      })
     }
   })
 })
-
-const downloadH2 = type => {
-  downloadStatus.value = true
-  nextTick(() => {
-    const vueDom = previewCanvasContainer.value.querySelector('.canvas-container')
-    downloadCanvas2(type, vueDom, state.dvInfo.name, () => {
-      downloadStatus.value = false
-    })
-  })
-}
-
-const onClickLeft = () => {
-  router.replace({
-    path: '/index',
-    query: {
-      from: fromPage,
-      cache: cache
-    }
-  })
-}
-const reload = () => {
-  window.location.reload()
-}
-const favorited = ref(false)
-const executeStore = () => {
-  const param = {
-    id: state.dvInfo.id,
-    type: 'panel'
-  }
-  storeApi(param).then(() => {
-    storeQuery()
-  })
-}
-const storeQuery = () => {
-  if (!state.dvInfo?.id) return
-  storeStatusApi(state.dvInfo.id).then(res => {
-    favorited.value = res.data
-  })
-}
+watch(
+  () => route.query.dvId,
+  () => void load()
+)
+onBeforeUnmount(() => {
+  releaseLayout?.()
+  clear()
+  dvMainStore.setMobileInPc(false)
+  dvMainStore.setInMobile(false)
+  releasePolicy?.()
+  window.removeEventListener('de-permission-invalidated', invalidate)
+  window.removeEventListener('storage', onStorage)
+  document.removeEventListener('visibilitychange', onVisible)
+})
 </script>
 
 <template>
   <div class="dv-common-layout-mobile" ref="previewCanvasContainer">
-    <van-sticky>
-      <van-nav-bar :title="state.dvInfo.name" left-arrow @click-left="onClickLeft" />
-    </van-sticky>
-    <div class="top-nav_refresh">
-      <el-icon
-        size="16"
-        @click="executeStore"
-        :style="{ color: favorited ? '#FFC60A' : '#646A73' }"
-      >
-        <icon
-          ><component
-            class="svg-icon"
-            :is="favorited ? visualStar : icon_collection_outlined"
-          ></component
-        ></icon>
-      </el-icon>
-      <el-icon style="margin-left: 16px" @click="reload" color="#646A73" size="16"
-        ><icon_replace_outlined
-      /></el-icon>
-    </div>
-    <canvas-opt-bar
-      style="top: 48px"
-      canvas-id="canvas-main"
-      :canvas-style-data="state.canvasStylePreview || {}"
-      :component-data="state.canvasDataPreview || []"
-    ></canvas-opt-bar>
-    <de-preview
-      ref="dashboardPreview"
-      v-if="state.canvasStylePreview && dataInitState"
-      :dv-info="state.dvInfo"
-      :cur-gap="state.curPreviewGap"
-      :component-data="state.canvasDataPreview"
-      :canvas-style-data="state.canvasStylePreview"
-      :canvas-view-info="state.canvasViewInfoPreview"
-      :download-status="downloadStatus"
-      :show-linkage-button="false"
-    ></de-preview>
+    <div v-if="loading" class="preview-state" role="status">加载中…</div>
+    <div v-else-if="error" class="preview-state" role="alert">{{ error }}</div>
+    <template v-else-if="state.canvasStylePreview">
+      <canvas-opt-bar
+        style="top: 0"
+        canvas-id="canvas-main"
+        :canvas-style-data="state.canvasStylePreview || {}"
+        :component-data="state.canvasDataPreview || []"
+      />
+      <de-preview
+        ref="dashboardPreview"
+        :dv-info="state.dvInfo"
+        :cur-gap="state.curPreviewGap"
+        :component-data="state.canvasDataPreview"
+        :canvas-style-data="state.canvasStylePreview"
+        :canvas-view-info="state.canvasViewInfoPreview"
+        :download-status="downloadStatus"
+        :show-linkage-button="false"
+      />
+    </template>
   </div>
 </template>
 
-<style lang="less">
+<style scoped lang="less">
 .dv-common-layout-mobile {
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
   overflow-y: auto;
-  --van-nav-bar-height: 44px;
-  --van-nav-bar-arrow-size: 20px;
-  --van-nav-bar-icon-color: #1f2329;
-  --van-nav-bar-title-text-color: #1f2329;
-  --van-font-bold: 500;
-  --van-nav-bar-title-font-size: 17px;
-
-  .top-nav_refresh {
-    position: absolute;
-    top: 14px;
-    right: 24px;
-    z-index: 10;
-    display: flex;
-    align-items: center;
+  :deep(#preview-canvas-main) {
+    height: 100% !important;
   }
-  #preview-canvas-main {
-    height: calc(100% - 44px) !important;
-  }
+}
+.preview-state {
+  min-height: 100%;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  padding: 24px;
+  color: #646a73;
+  font-size: 14px;
 }
 </style>

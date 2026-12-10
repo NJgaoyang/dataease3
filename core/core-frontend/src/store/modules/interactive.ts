@@ -150,6 +150,7 @@ export const interactiveStore = defineStore('interactive', {
         this.requestEpochs[flag] = epoch
         epochs.set(flag, epoch)
       }
+      if (!Object.keys(param).length) return
       const data = await queryBusiTreeApi(param)
       if (!isCurrent()) return
       for (const key of Object.keys(param)) {

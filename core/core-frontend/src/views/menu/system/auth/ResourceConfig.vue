@@ -963,7 +963,7 @@ const flagIconMap = {
 // 数据源插件图标，从接口 /xpackComponent/dsPlugins 动态获取
 const pluginIconMap = ref<Record<number, string>>({})
 const loadDsPlugins = () => {
-  if (!useAppStoreWithOut().getXpackValid) return
+  if (!useAppStoreWithOut().hasCommunityCapability('plugin')) return
   request
     .get({ url: '/xpackComponent/dsPlugins' })
     .then(res => {

@@ -51,9 +51,41 @@ public class VisualizationLinkageService implements VisualizationLinkageApi {
     private CoreVisualizationManage coreVisualizationManage;
     @Resource
     private VisualizationDraftManage visualizationDraftManage;
+    @Resource
+    private io.dataease.enterprise.security.VisualizationResourceGuard resourceGuard;
+
+    private void requireCanvas(Long id, String table) {
+        if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(table)) {
+            resourceGuard.canvas(id, io.dataease.constant.AuthEnum.MANAGE);
+        } else if (CommonConstants.RESOURCE_TABLE.CORE.equals(table)) {
+            resourceGuard.canvas(id, io.dataease.constant.AuthEnum.READ);
+        } else {
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,
+                    "i18n_error_invalid_parameter");
+        }
+    }
+
+    private void requireTargetIds(VisualizationLinkageRequest request) {
+        var ids = request.getTargetViewIds();
+        if (ids == null || ids.size() > 1000 || ids.stream().anyMatch(id -> id == null || !id.matches("[0-9]{1,19}"))) {
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,
+                    "i18n_error_invalid_parameter");
+        }
+    }
+
+    private void requireDraftChart(Long canvasId, Long chartId) {
+        var chart = snapshotCoreChartViewRepository.findById(chartId == null ? -1L : chartId).orElse(null);
+        if (chart == null || !Objects.equals(canvasId, chart.getSceneId())) {
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,
+                    "i18n_error_forbidden");
+        }
+    }
 
     @Override
     public Map<String, VisualizationLinkageDTO> getViewLinkageGather(VisualizationLinkageRequest request) {
+        resourceGuard.canvas(request.getDvId(), io.dataease.constant.AuthEnum.MANAGE);
+        requireCanvas(request.getDvId(), request.getResourceTable());
+        requireTargetIds(request);
         if (CollectionUtils.isNotEmpty(request.getTargetViewIds())) {
             List<VisualizationLinkageDTO> linkageDTOList = null;
             if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable())) {
@@ -61,13 +93,16 @@ public class VisualizationLinkageService implements VisualizationLinkageApi {
             } else {
                 linkageDTOList = visualizationLinkageManage.getViewLinkageGather(request.getDvId(), request.getSourceViewId(), request.getTargetViewIds());
             }
-            return linkageDTOList.stream().collect(Collectors.toMap(targetViewId -> String.valueOf(targetViewId), PanelViewLinkageDTO -> PanelViewLinkageDTO));
+            return linkageDTOList.stream().collect(Collectors.toMap(targetViewId -> String.valueOf(targetViewId.getTargetViewId()), PanelViewLinkageDTO -> PanelViewLinkageDTO));
         }
         return new HashMap<>();
     }
 
     @Override
     public List<VisualizationLinkageDTO> getViewLinkageGatherArray(VisualizationLinkageRequest request) {
+        resourceGuard.canvas(request.getDvId(), io.dataease.constant.AuthEnum.MANAGE);
+        requireCanvas(request.getDvId(), request.getResourceTable());
+        requireTargetIds(request);
         if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable())) {
             return visualizationLinkageManage.getViewLinkageGatherSnapshot(request.getDvId(), request.getSourceViewId(), request.getTargetViewIds());
         } else {
@@ -81,11 +116,19 @@ public class VisualizationLinkageService implements VisualizationLinkageApi {
         // 向镜像中保存
         Long updateTime = System.currentTimeMillis();
         List<VisualizationLinkageDTO> linkageInfo = request.getLinkageInfo();
+        if (linkageInfo == null || linkageInfo.size() > 1000 || linkageInfo.stream().anyMatch(Objects::isNull)) {
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,
+                    "i18n_error_invalid_parameter");
+        }
         Long sourceViewId = request.getSourceViewId();
         Long dvId = request.getDvId();
 
         Assert.notNull(sourceViewId, "source View ID can not be null");
         visualizationDraftManage.lockForAssociation(dvId, request.getRevision());
+        requireDraftChart(dvId, sourceViewId);
+        for (VisualizationLinkageDTO target : linkageInfo) {
+            requireDraftChart(dvId, target.getTargetViewId());
+        }
 
         // 清理原有关系
         coreVisualizationManage.deleteViewLinkageFieldSnapshot(dvId, sourceViewId);
@@ -124,6 +167,7 @@ public class VisualizationLinkageService implements VisualizationLinkageApi {
     @DeLinkPermit
     @Override
     public Map<String, List<String>> getVisualizationAllLinkageInfo(Long dvId, String resourceTable) {
+        requireCanvas(dvId, resourceTable);
         List<LinkageInfoDTO> info = null;
         if (CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(resourceTable)) {
             info = visualizationLinkageManage.getPanelAllLinkageInfoSnapshot(dvId);
@@ -137,6 +181,7 @@ public class VisualizationLinkageService implements VisualizationLinkageApi {
     @Transactional
     public Map updateLinkageActive(VisualizationLinkageRequest request) {
         visualizationDraftManage.lockForAssociation(request.getDvId(), request.getRevision());
+        requireDraftChart(request.getDvId(), request.getSourceViewId());
         snapshotCoreChartViewRepository.updateLinkageActiveById(request.getSourceViewId(),request.getActiveStatus());
         return getVisualizationAllLinkageInfo(request.getDvId(), CommonConstants.RESOURCE_TABLE.SNAPSHOT);
     }
@@ -145,6 +190,7 @@ public class VisualizationLinkageService implements VisualizationLinkageApi {
     @Transactional
     public void removeLinkage(VisualizationLinkageRequest request) {
         visualizationDraftManage.lockForAssociation(request.getDvId(), request.getRevision());
+        requireDraftChart(request.getDvId(), request.getSourceViewId());
         // 清理原有关系
         coreVisualizationManage.deleteViewLinkageFieldSnapshot(request.getDvId(), request.getSourceViewId());
         coreVisualizationManage.deleteViewLinkageSnapshot(request.getDvId(), request.getSourceViewId());

@@ -32,7 +32,6 @@ import io.dataease.extensions.view.dto.*;
 import io.dataease.extensions.view.filter.FilterTreeObj;
 import io.dataease.i18n.Lang;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.IDUtils;
 import io.dataease.utils.JsonUtil;
@@ -54,10 +53,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 
 import java.util.*;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -73,6 +68,8 @@ public class ChartViewManege {
     private CoreChartViewRepository coreChartViewRepository;
     @Resource
     private SnapshotCoreChartViewRepository snapshotCoreChartViewRepository;
+    @Resource
+    private io.dataease.visualization.manage.VisualizationTemplateExtendDataManage templateExtendDataManage;
     @Resource
     private ChartDataManage chartDataManage;
     @Resource
@@ -103,23 +100,22 @@ public class ChartViewManege {
         coreChartViewRepository.deleteById(id);
     }
 
-    @XpackInteract(value = "chartViewManage")
     public void disuse(List<Long> chartIdList) {
     }
 
     //镜像操作发布
-    @XpackInteract(value = "chartViewManage")
+
     public void publishThreshold(Long resourceId, List<Long> chartIdList) {
     }
 
     //镜像操作删除
-    @XpackInteract(value = "chartViewManage")
+
     public void removeThreshold(Long resourceId, String resourceTable) {
 
     }
 
     //镜像操作恢复
-    @XpackInteract(value = "chartViewManage")
+
     public void restoreThreshold(Long resourceId, String resourceTable) {
     }
 
@@ -155,15 +151,26 @@ public class ChartViewManege {
      * sceneId 为仪表板或者数据大屏id
      */
     public List<ChartViewDTO> listBySceneId(Long sceneId, String resourceTable) {
+        return listBySceneId(sceneId, resourceTable, null);
+    }
+
+    /** A canvas supplies its actual chart IDs before decoding chart JSON and reading dataset fields. */
+    public List<ChartViewDTO> listBySceneId(Long sceneId, String resourceTable, Set<Long> visibleCharts) {
+        if (visibleCharts != null && visibleCharts.isEmpty()) return Collections.emptyList();
         List<CoreChartView> coreChartViews;
+        boolean narrow=visibleCharts!=null && visibleCharts.size()<=256;
         if (resourceTable.equalsIgnoreCase("snapshot")) {
-            coreChartViews = snapshotCoreChartViewRepository.findBySceneId(sceneId).stream().map(ele -> {
+            coreChartViews = (narrow?snapshotCoreChartViewRepository.findBySceneIdAndIdIn(sceneId,visibleCharts):
+                    snapshotCoreChartViewRepository.findBySceneId(sceneId)).stream().map(ele -> {
                 CoreChartView coreChartView = new CoreChartView();
                 BeanUtils.copyBean(coreChartView, ele);
                 return coreChartView;
             }).collect(Collectors.toList());
         } else {
-            coreChartViews = coreChartViewRepository.findBySceneId(sceneId);
+            coreChartViews = narrow?coreChartViewRepository.findBySceneIdAndIdIn(sceneId,visibleCharts):coreChartViewRepository.findBySceneId(sceneId);
+        }
+        if (visibleCharts != null) {
+            coreChartViews = coreChartViews.stream().filter(chart -> visibleCharts.contains(chart.getId())).toList();
         }
         List<ChartViewDTO> chartViewDTOS = transChart(coreChartViews);
         if (!CollectionUtils.isEmpty(chartViewDTOS)) {
@@ -176,45 +183,24 @@ public class ChartViewManege {
                 List<CoreDatasetTableField> coreDatasetTableFields = coreDatasetTableFieldRepository.findByDatasetGroupIdIn(tableIds);
                 Map<Long, List<CoreDatasetTableField>> groupedByTableId = coreDatasetTableFields.stream()
                         .collect(Collectors.groupingBy(CoreDatasetTableField::getDatasetGroupId));
-                if (chartViewDTOS.size() < 10) {
-                    chartViewDTOS.forEach(dto -> {
-                        if (dto.getTableId() != null) {
-                            dto.setCalParams(Utils.getParams(datasetTableFieldManage.transDTO(groupedByTableId.get(dto.getTableId()))));
-                        }
-                    });
-                } else {
-                    ExecutorService executor = Executors.newFixedThreadPool(10);
-                    try {
-                        // 超过10个图表要处理启用多线程处理
-                        CountDownLatch latch = new CountDownLatch(chartViewDTOS.size());
-                        chartViewDTOS.forEach(dto -> {
-                            executor.submit(() -> {
-                                try {
-                                    if (dto.getTableId() != null) {
-                                        dto.setCalParams(Utils.getParams(datasetTableFieldManage.transDTO(groupedByTableId.get(dto.getTableId()))));
-                                    }
-                                } finally {
-                                    latch.countDown(); // 减少计数器
-                                }
-                            });
-                        });
-
-                        // 等待所有线程完成
-                        boolean completedInTime = latch.await(200, TimeUnit.SECONDS);
-                        if (!completedInTime) {
-                            throw new InterruptedException("Tasks did not complete within 200 seconds");
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        LogUtil.error(e);
-                    } finally {
-                        executor.shutdown(); // 确保线程池关闭
-                    }
+                // Build each dataset's calculation parameters once. A canvas must not
+                // create its own worker pool merely to repeat the same metadata conversion.
+                Map<Long, List<CalParam>> paramsByDataset = new HashMap<>();
+                for (ChartViewDTO dto : chartViewDTOS) {
+                    if (dto.getTableId() == null) continue;
+                    List<CalParam> params = paramsByDataset.computeIfAbsent(dto.getTableId(), datasetId ->
+                            Utils.getParams(datasetTableFieldManage.transDTO(groupedByTableId.get(datasetId))));
+                    dto.setCalParams(copyCalParams(params));
                 }
 
             }
         }
         return chartViewDTOS;
+    }
+
+    static List<CalParam> copyCalParams(List<CalParam> params) {
+        return params.stream().map(param -> BeanUtils.copyBean(new CalParam(), param))
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     public List<ChartViewDTO> transChart(List<CoreChartView> list) {
@@ -521,8 +507,8 @@ public class ChartViewManege {
                 .fetch();
         DataVisualizationInfo dvInfo = dataVisualizationInfoRepository.findById(resourceId).orElse(null);
         if (dvInfo != null && !CollectionUtils.isEmpty(result)) {
-            String componentData = dvInfo.getComponentData();
-            return result.stream().filter(item -> componentData.indexOf(String.valueOf(item.getId())) > 0).toList();
+            var viewIds = io.dataease.visualization.utils.VisualizationUtils.canvasViewIds(dvInfo.getComponentData());
+            return result.stream().filter(item -> viewIds.contains(item.getId())).toList();
         } else {
             return result;
         }
@@ -561,6 +547,7 @@ public class ChartViewManege {
         return snapshotResult;
     }
 
+    @Transactional
     public void viewCopyWithDv(Long sourceDvId, Long newDvId, Long copyId, String resourceTable) {
         if (resourceTable.equalsIgnoreCase("snapshot")) {
             // 1. 查询源数据
@@ -574,6 +561,10 @@ public class ChartViewManege {
                         newView.setSceneId(newDvId);
                         newView.setCopyFrom(source.getId());
                         newView.setCopyId(copyId);
+                        if (CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(source.getDataFrom())) {
+                            templateExtendDataManage.copyChartData(sourceDvId, source.getId(),
+                                    newDvId, newView.getId(), copyId);
+                        }
                         return newView;
                     })
                     .collect(Collectors.toList());
@@ -592,6 +583,10 @@ public class ChartViewManege {
                         newView.setSceneId(newDvId);
                         newView.setCopyFrom(source.getId());
                         newView.setCopyId(copyId);
+                        if (CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(source.getDataFrom())) {
+                            templateExtendDataManage.copyChartData(sourceDvId, source.getId(),
+                                    newDvId, newView.getId(), copyId);
+                        }
                         return newView;
                     })
                     .collect(Collectors.toList());

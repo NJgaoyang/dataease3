@@ -4,6 +4,8 @@ package io.dataease.visualization.manage;
 import com.querydsl.core.types.Projections;
 import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.dsl.NumberExpression;
+import com.querydsl.core.types.dsl.PathBuilder;
+import io.dataease.enterprise.domain.ResourceEntity;
 import com.querydsl.jpa.JPAExpressions;
 import io.dataease.api.permissions.auth.vo.PermissionValVO;
 import io.dataease.constant.AuthEnum;
@@ -16,7 +18,6 @@ import io.dataease.api.visualization.dto.VisualizationViewTableDTO;
 import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
 import io.dataease.api.visualization.request.VisualizationWorkbranchQueryRequest;
 import io.dataease.api.visualization.vo.DataVisualizationVO;
-import io.dataease.api.visualization.vo.VisualizationReportFilterVO;
 import io.dataease.api.visualization.vo.VisualizationResourceVO;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.commons.constants.DataVisualizationConstants;
@@ -28,7 +29,6 @@ import io.dataease.dao.auto.entity.QCoreDatasetGroup;
 import io.dataease.dao.auto.entity.QCoreDatasource;
 import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.operation.dao.auto.entity.QCoreOptRecent;
-import io.dataease.dao.auto.repo.VisualizationReportFilterRepository;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.model.BusiNodeRequest;
@@ -85,9 +85,6 @@ public class CoreVisualizationManage {
     private VisualizationStoreManage favorites;
     @Autowired
     private SnapshotCoreChartViewRepository snapshotCoreChartViewRepository;
-
-    @Resource
-    private VisualizationReportFilterRepository reportFilterRepository;
 
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         List<VisualizationNodeBO> nodes = new ArrayList<>();
@@ -226,6 +223,15 @@ public class CoreVisualizationManage {
     }
 
     public Long preInnerSave(DataVisualizationInfo visualizationInfo) {
+        return persistInitialCanvas(visualizationInfo, false);
+    }
+
+    /** Finalize only a private copy already allocated and registered by copy(). */
+    public Long finalizeCopy(DataVisualizationInfo visualizationInfo) {
+        return persistInitialCanvas(visualizationInfo, true);
+    }
+
+    private Long persistInitialCanvas(DataVisualizationInfo visualizationInfo, boolean copy) {
         if (visualizationInfo == null || Boolean.TRUE.equals(visualizationInfo.getOrgRoot())
                 || !("dashboard".equals(visualizationInfo.getType()) || "dataV".equals(visualizationInfo.getType()))
                 || !("leaf".equals(visualizationInfo.getNodeType()) || "folder".equals(visualizationInfo.getNodeType())))
@@ -238,18 +244,39 @@ public class CoreVisualizationManage {
         var actor = EnterpriseIdentityContext.requireVerifiedActor();
         Long uid = actor.userId();
         Long oid = actor.organizationId();
-        if (dataVisualizationInfoRepository.existsById(visualizationInfo.getId())
-                || snapshotDataVisualizationInfoRepository.existsById(visualizationInfo.getId()))
+        Long createdAt = System.currentTimeMillis();
+        if (copy) {
+            var stored = dataVisualizationInfoRepository.lockForSave(visualizationInfo.getId())
+                    .orElseThrow(CoreVisualizationManage::missingResource);
+            var draft = snapshotDataVisualizationInfoRepository.findById(visualizationInfo.getId())
+                    .orElseThrow(CoreVisualizationManage::missingResource);
+            if (!Objects.equals(stored.getPid(), -1L) || !Objects.equals(draft.getPid(), -1L)
+                    || !Objects.equals(stored.getType(), visualizationInfo.getType())
+                    || !Objects.equals(draft.getType(), stored.getType())
+                    || !Objects.equals(stored.getOrgId(), oid) || !Objects.equals(draft.getOrgId(), oid)
+                    || !Objects.equals(stored.getCreateBy(), uid.toString())
+                    || !Objects.equals(draft.getCreateBy(), uid.toString())
+                    || Boolean.TRUE.equals(stored.getDeleteFlag()) || Boolean.TRUE.equals(draft.getDeleteFlag())
+                    || visualizationInfo.getPid() == null || visualizationInfo.getPid() < 0
+                    || !"leaf".equals(visualizationInfo.getNodeType()))
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            createdAt = stored.getCreateTime();
+        } else if (dataVisualizationInfoRepository.existsById(visualizationInfo.getId())
+                || snapshotDataVisualizationInfoRepository.existsById(visualizationInfo.getId())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_version_conflict");
+        }
+        visualizationInfo.setVersion(3);
         visualizationInfo.setDeleteFlag(DataVisualizationConstants.DELETE_FLAG.AVAILABLE);
+        visualizationInfo.setDeleteTime(null);
+        visualizationInfo.setDeleteBy(null);
         visualizationInfo.setStatus(visualizationInfo.getStatus());
         visualizationInfo.setCreateBy(uid.toString());
         visualizationInfo.setUpdateBy(uid.toString());
-        visualizationInfo.setCreateTime(System.currentTimeMillis());
+        visualizationInfo.setCreateTime(createdAt);
         visualizationInfo.setUpdateTime(System.currentTimeMillis());
         visualizationInfo.setOrgId(oid);
         dataVisualizationInfoRepository.saveAndFlush(visualizationInfo);
-        communityCatalog.recordPersisted("dataV".equals(visualizationInfo.getType()) ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL,visualizationInfo.getId(),visualizationInfo.getPid(),visualizationInfo.getName(),"leaf".equals(visualizationInfo.getNodeType()),true);
+        communityCatalog.recordPersisted("dataV".equals(visualizationInfo.getType()) ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL,visualizationInfo.getId(),visualizationInfo.getPid(),visualizationInfo.getName(),"leaf".equals(visualizationInfo.getNodeType()),!copy);
         // 镜像文件插入
         SnapshotDataVisualizationInfo snapshotVisualizationInfo = new SnapshotDataVisualizationInfo();
         BeanUtils.copyBean(snapshotVisualizationInfo, visualizationInfo);
@@ -388,8 +415,12 @@ public class CoreVisualizationManage {
         QCoreOptRecent optRecent = QCoreOptRecent.coreOptRecent;
         QCoreStore store = QCoreStore.coreStore;
 
+        // For administrators, the registered-leaf predicate is the RBAC scope.
+        // Organization admins must still match their active organization; avoid
+        // loading its entire catalog and constructing redundant IN lists.
+        boolean explicitGrants = requiresExplicitWorkspaceGrants(actor);
         Map<BusiResourceEnum, Map<Long, PermissionValVO>> permissions = new EnumMap<>(BusiResourceEnum.class);
-        if (!actor.systemAdmin()) {
+        if (explicitGrants) {
             for (var kind : List.of(BusiResourceEnum.DATASET, BusiResourceEnum.DATASOURCE, BusiResourceEnum.PANEL, BusiResourceEnum.SCREEN)) {
                 if (type == null || kind.name().equalsIgnoreCase(type))
                     permissions.put(kind, communityCatalog.currentCatalogPermissions(kind));
@@ -506,7 +537,18 @@ public class CoreVisualizationManage {
                     optRecent.optType.ne(OptConstants.OPT_TYPE.DELETE)).exists());
         }
 
-        if (!actor.systemAdmin()) {
+        // Catalog registration is required for all identities, including global administrators.
+        // The business canvas and its registration must agree on ownership. System administrators
+        // still read all registered organizations without explicit grants.
+        Long organization = actor.systemAdmin() ? null : actor.organizationId();
+        datasetQuery.where(registeredLeaf(dataset.id, BusiResourceEnum.DATASET, null, organization));
+        datasourceQuery.where(registeredLeaf(datasource.id, BusiResourceEnum.DATASOURCE, null, organization));
+        visualizationQuery.where(visualization.type.eq("dashboard")
+                .and(registeredLeaf(visualization.id, BusiResourceEnum.PANEL, visualization.orgId, organization))
+                .or(visualization.type.eq("dataV")
+                        .and(registeredLeaf(visualization.id, BusiResourceEnum.SCREEN, visualization.orgId, organization))));
+
+        if (explicitGrants) {
             datasetQuery.where(readableIds(dataset.id, permissions.get(BusiResourceEnum.DATASET)));
             datasourceQuery.where(readableIds(datasource.id, permissions.get(BusiResourceEnum.DATASOURCE)));
             visualizationQuery.where(visualization.type.eq("dashboard")
@@ -528,10 +570,27 @@ public class CoreVisualizationManage {
         var page = WorkspacePageMerge.page(sources, pageable.getOffset(), pageSize, isAsc);
         for (var row : page.rows()) {
             var kind = BusiResourceEnum.valueOf(row.getType().toUpperCase(Locale.ROOT));
-            row.setWeight(actor.systemAdmin() ? AuthEnum.AUTH.getWeight()
+            row.setWeight(!explicitGrants ? AuthEnum.AUTH.getWeight()
                     : permissions.get(kind).get(row.getResourceId()).getWeight());
         }
         return new PageImpl<>(page.rows(), pageable, page.total());
+    }
+
+    static boolean requiresExplicitWorkspaceGrants(EnterpriseIdentityContext.Identity actor) {
+        return !actor.systemAdmin() && !actor.organizationAdmin();
+    }
+
+    static BooleanExpression registeredLeaf(NumberExpression<Long> id, BusiResourceEnum kind,
+                                            NumberExpression<Long> businessOrganization, Long organization) {
+        var registration = new PathBuilder<>(ResourceEntity.class, "workspaceRegistration");
+        var owner = registration.getNumber("organizationId", Long.class);
+        var predicate = registration.getString("resourceType").eq(kind.name().toLowerCase(Locale.ROOT))
+                .and(registration.getNumber("resourceId", Long.class).eq(id))
+                .and(registration.getBoolean("leaf").isTrue())
+                .and(owner.isNotNull());
+        if (businessOrganization != null) predicate = predicate.and(owner.eq(businessOrganization));
+        if (organization != null) predicate = predicate.and(owner.eq(organization));
+        return JPAExpressions.selectOne().from(registration).where(predicate).exists();
     }
 
     private static BooleanExpression readableIds(NumberExpression<Long> id, Map<Long, PermissionValVO> permissions) {
@@ -647,21 +706,4 @@ public class CoreVisualizationManage {
         BeanUtils.copyBean(vo, entity);
         return vo;
     }
-
-    public List<VisualizationReportFilterVO> queryReportFilter(Long dvId, Long taskId) {
-        // 1. 查询实体列表
-        List<VisualizationReportFilter> entities = reportFilterRepository
-                .findByResourceIdAndTaskId(dvId, taskId);
-        // 2. 转换为VO列表
-        return entities.stream()
-                .map(this::convertToVo)
-                .collect(Collectors.toList());
-    }
-
-    private VisualizationReportFilterVO convertToVo(VisualizationReportFilter entity) {
-        VisualizationReportFilterVO vo = new VisualizationReportFilterVO();
-        BeanUtils.copyBean(vo, entity);
-        return vo;
-    }
-
 }

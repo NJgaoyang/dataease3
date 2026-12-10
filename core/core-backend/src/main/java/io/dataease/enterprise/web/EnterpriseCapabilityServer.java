@@ -15,9 +15,18 @@ import java.util.Map;
 @RequestMapping("/community")
 public class EnterpriseCapabilityServer {
     private final io.dataease.enterprise.security.PasswordPolicy passwordPolicy;
+    private final io.dataease.enterprise.service.ExternalLoginService externalLogin;
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.batch.enabled:false}")
+    private boolean chartQueryBatch;
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.batch.progressive-enabled:true}")
+    private boolean chartQueryProgressive;
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.batch.stream-enabled:false}")
+    private boolean chartQueryStream;
 
-    public EnterpriseCapabilityServer(io.dataease.enterprise.security.PasswordPolicy passwordPolicy) {
+    public EnterpriseCapabilityServer(io.dataease.enterprise.security.PasswordPolicy passwordPolicy,
+                                      io.dataease.enterprise.service.ExternalLoginService externalLogin) {
         this.passwordPolicy = passwordPolicy;
+        this.externalLogin = externalLogin;
     }
 
     @GetMapping("/password-policy")
@@ -37,17 +46,27 @@ public class EnterpriseCapabilityServer {
         result.put("systemVariable", true);
         result.put("authentication", false);
         result.put("localAuthentication", true);
-        result.put("externalAuthentication", false);
+        result.put("externalAuthentication", externalLogin.isAvailable());
+        result.put("externalSso", externalLogin.isAvailable());
         result.put("shareVisitorPermission", true);
         result.put("audit", true);
         result.put("sessionManagement", true);
         result.put("smtp", true);
+        result.put("materialBundle", false);
+        result.put("embeddedIntegration", false);
+        result.put("thresholdWarning", false);
+        result.put("platformBinding", false);
+        result.put("proxyLogin", false);
+        result.put("dataFilling", false);
         result.put("plugin", false);
         result.put("lineage", true);
         result.put("webhook", false);
         result.put("scheduledReport", false);
         result.put("scheduledDataFilling", false);
         result.put("xpackDataSync", false);
+        result.put("chartQueryBatch", chartQueryBatch);
+        result.put("chartQueryProgressive", chartQueryBatch && chartQueryProgressive);
+        result.put("chartQueryStream",chartQueryBatch && chartQueryProgressive && chartQueryStream);
         return result;
     }
 }

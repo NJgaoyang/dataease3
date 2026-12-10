@@ -24,10 +24,23 @@ public final class JdbcQueryCancellation {
     private static final LinkedHashMap<Key,Long> CANCELLED = new LinkedHashMap<>();
     private record Key(Long user, Long org, String session, String request) {}
     private static Key key(String id) {
-        var actor = EnterpriseIdentityContext.get();
-        if (actor == null || actor.sessionId() == null || !actor.mfaVerified() || V3UserUtil.getLink() != null
-                || V3UserUtil.getProxy().isProxy() || id == null || !id.matches("[0-9a-f]{32}")) return null;
+        if (V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()) return null;
+        return key(EnterpriseIdentityContext.get(), id);
+    }
+
+    private static Key key(EnterpriseIdentityContext.Identity actor, String id) {
+        if (actor == null || actor.userId() == null || actor.organizationId() == null
+                || actor.sessionId() == null || !actor.mfaVerified()
+                || id == null || !id.matches("[0-9a-f]{32}")) return null;
         return new Key(actor.userId(), actor.organizationId(), actor.sessionId(), id);
+    }
+
+    private static String currentRequestId() {
+        var batch = ChartBatchContext.current();
+        if (batch != null) return batch.requestId();
+        var attrs = RequestContextHolder.getRequestAttributes();
+        return attrs instanceof ServletRequestAttributes http
+                ? http.getRequest().getHeader("X-DE-Request-ID") : null;
     }
 
     private static void expireMarkers(long now) {
@@ -39,9 +52,7 @@ public final class JdbcQueryCancellation {
     }
 
     public static Registration track(Statement statement) throws SQLException {
-        var attrs = RequestContextHolder.getRequestAttributes();
-        if (!(attrs instanceof ServletRequestAttributes http)) return () -> {};
-        Key key = key(http.getRequest().getHeader("X-DE-Request-ID"));
+        Key key = key(currentRequestId());
         if (key == null) return () -> {};
         Entry entry = new Entry(statement);
         synchronized (LOCK) {
@@ -68,9 +79,7 @@ public final class JdbcQueryCancellation {
 
     /** Cached/coalesced reads may not register their own JDBC statement. */
     public static void requireNotCancelled() {
-        var attrs = RequestContextHolder.getRequestAttributes();
-        if (!(attrs instanceof ServletRequestAttributes http)) return;
-        Key key = key(http.getRequest().getHeader("X-DE-Request-ID"));
+        Key key = key(currentRequestId());
         if (key == null) return;
         synchronized (LOCK) {
             expireMarkers(System.nanoTime());
@@ -82,7 +91,15 @@ public final class JdbcQueryCancellation {
     }
 
     public static void cancel(String id) throws SQLException {
-        Key key = key(id);
+        cancel(key(id));
+    }
+
+    /** Internal scheduler cleanup only; actor is captured by the authenticated batch coordinator. */
+    public static void cancelOwned(EnterpriseIdentityContext.Identity actor, String id) throws SQLException {
+        cancel(key(actor, id));
+    }
+
+    private static void cancel(Key key) throws SQLException {
         if (key == null) return;
         Entry entry;
         synchronized (LOCK) {
@@ -94,11 +111,22 @@ public final class JdbcQueryCancellation {
                 CANCELLED.remove(CANCELLED.keySet().iterator().next());
             }
             entry = ACTIVE.get(key);
+            // The logical cancellation remains recorded even when the driver has
+            // already completed the query. Do not cancel the same statement twice.
+            if (entry != null && entry.cancelled) return;
             if (entry != null) entry.cancelled = true;
         }
         // Never hold the global registry lock while calling a JDBC driver.
         if (entry != null) synchronized (entry) {
-            if (!entry.closed) entry.statement.cancel();
+            if (!entry.closed) {
+                try { entry.statement.cancel(); }
+                catch (SQLException failure) {
+                    // MySQL-compatible drivers report 1094 when the query/thread
+                    // completed before KILL reached the server. Other failures
+                    // remain visible to the caller; the logical marker stays set.
+                    if (failure.getErrorCode()!=1094 || !"HY000".equals(failure.getSQLState())) throw failure;
+                }
+            }
         }
     }
 

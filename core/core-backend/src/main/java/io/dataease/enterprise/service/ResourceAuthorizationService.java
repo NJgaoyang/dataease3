@@ -105,12 +105,51 @@ public class ResourceAuthorizationService {
     /** Compute the requested grants in one traversal; no cross-request authorization cache. */
     private EnumSet<AuthEnum> effectivePermissions(EnterpriseIdentityContext.Identity actor,BusiResourceEnum kind,
                                                     Long id,EnumSet<AuthEnum> wanted){
+        return effectivePermissions(actor, kind, id, wanted, null);
+    }
+
+    // Each menu response owns its own read cache. Never reuse grants across sessions or requests.
+    private final class MenuReadCache {
+        private final Map<Long, Optional<ResourceEntity>> catalog = new HashMap<>();
+        private final Map<Long, List<ResourceGrantEntity>> byResource = new HashMap<>();
+        private Set<Long> roleIds;
+
+        ResourceEntity resource(Long id) {
+            return catalog.computeIfAbsent(id, key -> resources.findByResourceTypeAndResourceId("menu", key)).orElse(null);
+        }
+
+        List<ResourceGrantEntity> grantsFor(Long id) {
+            return byResource.computeIfAbsent(id, key -> grants.findByResourceTypeAndResourceId("menu", key));
+        }
+
+        Set<Long> rolesFor(EnterpriseIdentityContext.Identity actor) {
+            if (roleIds == null) roleIds = new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId()));
+            return roleIds;
+        }
+    }
+
+    public Set<Long> currentReadableMenus(Collection<Long> ids) {
+        var actor = currentActor();
+        if (actor == null || ids == null || ids.isEmpty()) return Set.of();
+        var cache = new MenuReadCache();
+        Set<Long> allowed = new HashSet<>();
+        for (Long id : ids) {
+            if (effectivePermissions(actor, BusiResourceEnum.MENU, id, EnumSet.of(AuthEnum.READ), cache)
+                    .contains(AuthEnum.READ)) allowed.add(id);
+        }
+        return allowed;
+    }
+
+    private EnumSet<AuthEnum> effectivePermissions(EnterpriseIdentityContext.Identity actor,BusiResourceEnum kind,
+                                                    Long id,EnumSet<AuthEnum> wanted,MenuReadCache cache){
         var result=EnumSet.noneOf(AuthEnum.class);
         if(actor==null||id==null||id<=0||kind==null||kind==BusiResourceEnum.DATA_FILLING||isRetiredMenu(type(kind),id))return result;
         if(actor.systemAdmin()) {
             boolean exists = kind == BusiResourceEnum.MENU
                     ? (coreMenuRepository != null && coreMenuRepository.existsById(id))
-                    : resources.findByResourceTypeAndResourceId(type(kind),id).isPresent();
+                    : (wanted.equals(EnumSet.of(AuthEnum.READ)) && Objects.equals(actor,currentActor())
+                        ? ChartBatchContext.resourceMetadata(type(kind),id,()->resources.findByResourceTypeAndResourceId(type(kind),id))
+                        : resources.findByResourceTypeAndResourceId(type(kind),id)).isPresent();
             return exists ? EnumSet.copyOf(wanted) : result;
         }
         String key=type(kind);
@@ -127,10 +166,22 @@ public class ResourceAuthorizationService {
             }
             if (result.containsAll(wanted)) return result;
         }
+        if (cache != null && kind == BusiResourceEnum.MENU) {
+            return evaluateResource(actor, kind, id, wanted, result,
+                    cache::resource, cache::grantsFor, () -> cache.rolesFor(actor));
+        }
+        boolean readOnly = wanted.equals(EnumSet.of(AuthEnum.READ));
         return evaluateResource(actor, kind, id, wanted, result,
-                resourceId -> resources.findByResourceTypeAndResourceId(key, resourceId).orElse(null),
-                resourceId -> grants.findByResourceTypeAndResourceId(key, resourceId),
-                () -> new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId())));
+                resourceId -> (readOnly && Objects.equals(actor,currentActor())
+                        ? ChartBatchContext.resourceMetadata(key,resourceId,()->resources.findByResourceTypeAndResourceId(key,resourceId))
+                        : resources.findByResourceTypeAndResourceId(key,resourceId)).orElse(null),
+                resourceId -> readOnly && Objects.equals(actor,currentActor())
+                        ? ChartBatchContext.resourceGrants(key,resourceId,()->grants.findByResourceTypeAndResourceId(key,resourceId))
+                        : grants.findByResourceTypeAndResourceId(key,resourceId),
+                () -> readOnly ?
+                        io.dataease.enterprise.security.ChartBatchContext.readRoleIds(actor,
+                                () -> new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId()))) :
+                        new HashSet<>(memberships.roleIds(actor.userId(), actor.organizationId())));
     }
 
     /** Shared evaluator for individual checks and request-local batch checks. */
@@ -261,6 +312,7 @@ public class ResourceAuthorizationService {
         Set<Long> organizationBranches = Set.of(EnterpriseMenuBootstrap.ORG,EnterpriseMenuBootstrap.MEMBER,
                 EnterpriseMenuBootstrap.AUTH);
         Set<Long> global = Set.of(EnterpriseMenuBootstrap.USER,EnterpriseMenuBootstrap.VARIABLE,
+                EnterpriseMenuBootstrap.PERFORMANCE,
                 AuthResourceEnum.SYS_PARAM.getMenuId(),AuthResourceEnum.AI_CONFIG.getMenuId(),
                 AuthResourceEnum.AI_RECORDS.getMenuId(),AuthResourceEnum.EMBEDDED.getMenuId());
         Long current = id;
@@ -284,7 +336,8 @@ public class ResourceAuthorizationService {
 
     public void requireReferenceOrganization(BusiResourceEnum kind,Long id,Long organizationId){
         if(kind==null||kind==BusiResourceEnum.MENU||id==null||id<=0||organizationId==null)throw forbidden();
-        var resource=resources.findByResourceTypeAndResourceId(type(kind),id).orElseThrow(this::notFound);
+        var resource=ChartBatchContext.resourceMetadata(type(kind),id,()->resources.findByResourceTypeAndResourceId(type(kind),id))
+                .orElseThrow(this::notFound);
         if(!resource.isLeaf()||!Objects.equals(resource.getOrganizationId(),organizationId))throw forbidden();
     }
 
@@ -500,7 +553,7 @@ public class ResourceAuthorizationService {
         String key=type(kind);
         ResourceEntity root=resources.findByResourceTypeAndResourceId(key,rootId).orElseThrow(this::notFound);
         Long org=root.getOrganizationId();
-        if(org==null)throw forbidden();
+        requireWriteOrganization(kind, root, EnterpriseIdentityContext.requireVerifiedActor());
         record Entry(Long id,Long parent){}
         Deque<Entry> pending=new ArrayDeque<>();
         pending.add(new Entry(rootId,null));
@@ -610,9 +663,13 @@ public class ResourceAuthorizationService {
     }
 
     public boolean canDelete(Long resourceId){
-        return findByAnyType(resourceId).map(r->check(new BusiPerCheckDTO(resourceId,
-                BusiResourceEnum.valueOf(r.getResourceType().toUpperCase(Locale.ROOT)),AuthEnum.MANAGE))
-                && resources.findByResourceTypeAndParentResourceId(r.getResourceType(),resourceId).isEmpty()).orElse(false);
+        var actor = EnterpriseIdentityContext.verifiedActor();
+        return findByAnyType(resourceId).map(r->{
+            var kind=BusiResourceEnum.valueOf(r.getResourceType().toUpperCase(Locale.ROOT));
+            return writeOrganizationMatches(kind,r,actor)
+                    && check(new BusiPerCheckDTO(resourceId,kind,AuthEnum.MANAGE))
+                    && resources.findByResourceTypeAndParentResourceId(r.getResourceType(),resourceId).isEmpty();
+        }).orElse(false);
     }
 
     public List<ResourceVO> resourceTree(BusiResourceRequest request){
@@ -911,8 +968,24 @@ public class ResourceAuthorizationService {
         try { resourceType=BusiResourceEnum.valueOf(resource.getResourceType().toUpperCase(Locale.ROOT)); }
         catch(IllegalArgumentException | NullPointerException e){throw forbidden();}
         if(isRetiredMenu(type(resourceType),resource.getResourceId()))throw forbidden();
-        EnterpriseIdentityContext.requireVerifiedActor();
+        var actor=EnterpriseIdentityContext.requireVerifiedActor();
+        requireWriteOrganization(resourceType,resource,actor);
         require(new BusiPerCheckDTO(resource.getResourceId(),resourceType,AuthEnum.MANAGE));
+    }
+
+    /** Global administrator access is global for reads, but mutations of business
+     * rows run under their owning organization's session. A system administrator
+     * can switch to any organization without receiving a resource grant. */
+    private void requireWriteOrganization(BusiResourceEnum kind, ResourceEntity resource,
+                                          EnterpriseIdentityContext.Identity actor) {
+        if (!writeOrganizationMatches(kind, resource, actor)) throw forbidden();
+    }
+
+    private boolean writeOrganizationMatches(BusiResourceEnum kind, ResourceEntity resource,
+                                             EnterpriseIdentityContext.Identity actor) {
+        return actor != null && (kind == BusiResourceEnum.MENU
+                || resource.getOrganizationId() != null
+                && Objects.equals(resource.getOrganizationId(), actor.organizationId()));
     }
 
     private boolean canAuthorize(String type,Long resourceId){

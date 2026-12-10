@@ -14,7 +14,7 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
-class ResourceAuthorizationServiceTest {
+class ResourceAuthorizationServiceTest extends io.dataease.testutil.MessageSourceTestSupport {
     private ResourceRepository resources;
     private UserRepository users;
     private ResourceGrantRepository grants;
@@ -248,6 +248,27 @@ class ResourceAuthorizationServiceTest {
         var batch=service.currentBusinessPermissions(BusiResourceEnum.DATASET,List.of(200L,999L));
         assertThat(batch.get(200L).getWeight()).isEqualTo(service.currentPermission(BusiResourceEnum.DATASET,200L).getWeight());
         assertThat(batch.get(999L).getWeight()).isZero();
+    }
+
+    @Test
+    void systemAdministratorReadsGloballyButMutationsRequireTargetOrganizationSession() {
+        var foreign = resource(200L,null);
+        foreign.setOrganizationId(11L);
+        when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(foreign));
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,10L,true,false,"s",true));
+        assertThat(service.check(new BusiPerCheckDTO(200L,BusiResourceEnum.DATASET,AuthEnum.READ))).isTrue();
+        Assertions.assertThrows(io.dataease.exception.DEException.class, () ->
+                service.requireAvailableBusinessName(BusiResourceEnum.DATASET,200L,0L,"updated",true));
+        Assertions.assertThrows(io.dataease.exception.DEException.class, () ->
+                service.requireDeleteSubtree(BusiResourceEnum.DATASET,200L,id->List.of()));
+        // Simulate a verified session after switching organization. No grant is required.
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L,11L,true,false,"new-session",true));
+        Assertions.assertDoesNotThrow(() ->
+                service.requireAvailableBusinessName(BusiResourceEnum.DATASET,200L,0L,"updated",true));
+        Assertions.assertDoesNotThrow(() ->
+                service.requireDeleteSubtree(BusiResourceEnum.DATASET,200L,id->List.of()));
+        verifyNoInteractions(grants,memberships);
+        verify(resources,never()).delete(any());
     }
 
     @Test

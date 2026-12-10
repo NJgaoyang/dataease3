@@ -11,8 +11,13 @@ const setup = () => {
   const storage = new Map([['user.token', 'user-a'], ['user.uid', 'a'], ['user.oid', 'org-a']])
   const embedded = { baseUrl: '', token: '' }
   const link = { getLinkToken: '' }
+  const cacheImport = { useCache: () => ({ wsCache: { get: key => storage.get(key) } }) }
+  const auth = { exports: {}, require: () => cacheImport }
+  vm.runInNewContext(compile('src/utils/authSessionScope.ts'), auth)
   const context = { exports: {}, require: name => {
-    if (name.includes('useCache')) return { useCache: () => ({ wsCache: { get: key => storage.get(key) } }) }
+    if (name === 'axios') return { CanceledError: class extends Error {} }
+    if (name.includes('authSessionScope')) return auth.exports
+    if (name.includes('useCache')) return cacheImport
     if (name.includes('embedded')) return { useEmbedded: () => embedded }
     if (name.includes('link')) return { useLinkStoreWithOut: () => link }
     throw new Error(name)
@@ -20,7 +25,7 @@ const setup = () => {
   vm.runInNewContext(compile('src/utils/configRequestCache.ts'), context)
   const calls = []
   const cache = context.exports.createConfigRequestCache(() => new Promise((resolve, reject) => calls.push({ resolve, reject })))
-  return { ...context.exports, cache, calls, storage, embedded, link }
+  return { ...context.exports, auth: auth.exports, cache, calls, storage, embedded, link }
 }
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
 
@@ -86,16 +91,57 @@ test('old in-flight responses cannot overwrite refreshed configuration', async (
   assert.equal(await old, 'fresh')
   assert.equal(await ctx.cache.get(), 'fresh')
 })
-test('identity change during a request protects even callers that started under the old identity', async () => {
+test('identity change cancels old callers instead of attaching them to a new organization', async () => {
   const ctx = setup()
   const old = ctx.cache.get()
+  const cancelled = assert.rejects(old, /Obsolete configuration request/)
   await flush()
   ctx.storage.set('user.oid', 'org-b')
   ctx.calls[0].resolve('old-org')
+  await cancelled
+  assert.equal(ctx.calls.length, 1)
+  const fresh = ctx.cache.get()
+  await flush()
+  ctx.calls[1].resolve('new-org')
+  assert.equal(await fresh, 'new-org')
+})
+
+test('logout and same-account login invalidate requests before dispatch', async () => {
+  const ctx = setup()
+  const old = ctx.cache.get()
+  const cancelled = assert.rejects(old, /Obsolete configuration request/)
+  ctx.clearConfigRequestCaches()
+  await cancelled
+  assert.equal(ctx.calls.length, 0)
+})
+
+test('A to B to A identity changes never reuse a completed response or an old pending caller', async () => {
+  const ctx = setup()
+  const old = ctx.cache.get()
+  const cancelled = assert.rejects(old, /Obsolete configuration request/)
+  await flush()
+  ctx.auth.updateAuthSessionIdentity('a', 'b')
+  ctx.auth.updateAuthSessionIdentity('b', 'a')
+  ctx.calls[0].resolve('obsolete')
+  await cancelled
+  const fresh = ctx.cache.get()
   await flush()
   assert.equal(ctx.calls.length, 2)
-  ctx.calls[1].resolve('new-org')
-  assert.equal(await old, 'new-org')
+  ctx.calls[1].resolve('fresh')
+  assert.equal(await fresh, 'fresh')
+})
+
+test('share or embedded identity changes never rebind an earlier caller', async () => {
+  for (const change of [ctx => { ctx.link.getLinkToken = 'new-link' }, ctx => { ctx.embedded.token = 'new-embedded' }]) {
+    const ctx = setup()
+    const old = ctx.cache.get()
+    const cancelled = assert.rejects(old, /Obsolete configuration request/)
+    await flush()
+    change(ctx)
+    ctx.calls[0].reject(new Error('old request failed'))
+    await cancelled
+    assert.equal(ctx.calls.length, 1)
+  }
 })
 test('logout cleanup clears all configuration caches even when the same account signs back in', async () => {
   const ctx = setup()

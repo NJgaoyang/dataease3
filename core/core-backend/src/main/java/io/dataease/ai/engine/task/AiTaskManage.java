@@ -476,7 +476,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         live(attempt);
         var owner = decode(task.getOwnerJson(), AiAccess.Identity.class);
         access.verify(owner, false);
-        return new TaskIdentity(owner.actor(), owner.organization(), owner.proxy(), attempt.getId() + ":" + attempt.getFence());
+        return new TaskIdentity(owner.actor(), owner.organization(), owner.proxy(), attempt.getId() + ":" + attempt.getFence(), owner.sessionFamily());
     }
     @Override public void authorize(AiExecutionContext execution) {
         if (!execution.background()) throw AiErrors.error("forbidden");

@@ -75,7 +75,7 @@ public final class TaskNode {
         var repositories = new JpaRepositoryFactory(em); var settings = repositories.getRepository(CoreAiSettingRepository.class);
         var policies = repositories.getRepository(CoreAiOrgPolicyRepository.class);
         var beans = new StaticListableBeanFactory();
-        var mode = new AiDeploymentMode(null, null, null) {
+        var mode = new io.dataease.ai.security.identity.LegacyAiDeploymentModeFixture(null, null, null) {
             public State current() { return new State(Mode.LICENSED, "controlled-task-identity-v1"); }
         };
         var access = new SyntheticAccess(null, mode) {

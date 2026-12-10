@@ -75,6 +75,19 @@ export const useChartViewportLoad = (
       return
     }
     exportLoaders.set(target.value, loadForExport)
+    // Do not wait for the observer callback for a chart already in the viewport.
+    const rect = target.value.getBoundingClientRect()
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.bottom > 0 &&
+      rect.right > 0 &&
+      rect.top < window.innerHeight &&
+      rect.left < window.innerWidth
+    ) {
+      activate()
+      return
+    }
     observer = new IntersectionObserver(
       entries => {
         if (entries.some(entry => entry.isIntersecting)) activate()

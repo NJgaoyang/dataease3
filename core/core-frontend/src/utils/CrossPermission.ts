@@ -38,9 +38,14 @@ const showMsg = (msg: string, id: string) => {
     cancelButtonText: '取消',
     autofocus: false,
     showClose: false
-  }).then(() => {
-    window.close()
   })
+    .then(() => {
+      window.close()
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      window['cross-panel-' + id] = null
+    })
 }
 
 export const compareStorage = (oldVal?: string, newVal?: string) => {

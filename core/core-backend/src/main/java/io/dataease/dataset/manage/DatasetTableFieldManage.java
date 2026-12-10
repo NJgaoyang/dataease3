@@ -190,7 +190,8 @@ public class DatasetTableFieldManage {
     }
 
     public DatasetTableFieldDTO selectById(Long id) {
-        CoreDatasetTableField coreDatasetTableField = coreDatasetTableFieldRepository.findById(id).orElse(null);
+        CoreDatasetTableField coreDatasetTableField = io.dataease.enterprise.security.ChartBatchContext.fieldMetadata(id,
+                () -> coreDatasetTableFieldRepository.findById(id).orElse(null));
         if (coreDatasetTableField == null) return null;
         return transObj(coreDatasetTableField);
     }

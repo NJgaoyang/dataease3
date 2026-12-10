@@ -22,6 +22,13 @@ import java.util.List;
  * 将SQLMeta各个部分先构建完毕，然后在这个类中拼接
  */
 public class SQLProvider {
+    // Compile the static grammar once. ST instances remain request-local and mutable.
+    private static final STGroup PREVIEW = previewGroup();
+    private static STGroup previewGroup() {
+        STGroup group=new STGroupString(SqlTemplate.PREVIEW_SQL);
+        group.load();
+        return group;
+    }
 
     /**
      * @param sqlMeta sql作为table，首尾用'(',')'
@@ -41,7 +48,7 @@ public class SQLProvider {
         SQLObj tableObj = sqlMeta.getTable();
         List<SQLObj> xOrders = sqlMeta.getXOrders();
 
-        STGroup stg = new STGroupString(SqlTemplate.PREVIEW_SQL);
+        STGroup stg = PREVIEW;
         ST st_sql = stg.getInstanceOf("previewSql");
         st_sql.add("isGroup", isGroup);
         st_sql.add("distinct", distinct);
@@ -76,7 +83,11 @@ public class SQLProvider {
     }
 
     public static String createQuerySQL(SQLMeta sqlMeta, boolean isGroup, boolean needOrder, ChartViewDTO view) {
-        STGroup stg = new STGroupString(SqlTemplate.PREVIEW_SQL);
+        return createQuerySQL(sqlMeta,isGroup,needOrder,view,false);
+    }
+
+    public static String createQuerySQL(SQLMeta sqlMeta, boolean isGroup, boolean needOrder, ChartViewDTO view,boolean windowCount) {
+        STGroup stg = PREVIEW;
         ST st_sql = stg.getInstanceOf("previewSql");
 
         st_sql.add("isGroup", isGroup);
@@ -150,12 +161,13 @@ public class SQLProvider {
             }
         }
         if (ObjectUtils.isNotEmpty(orders)) st.add("orders", orders);
+        if(windowCount) st.add("windowCount",true);
 
         return sqlLimit(st.render(), view);
     }
 
     public static String createQuerySQLNoSort(SQLMeta sqlMeta, boolean isGroup, ChartViewDTO view) {
-        STGroup stg = new STGroupString(SqlTemplate.PREVIEW_SQL);
+        STGroup stg = PREVIEW;
         ST st_sql = stg.getInstanceOf("previewSql");
 
         st_sql.add("isGroup", isGroup);

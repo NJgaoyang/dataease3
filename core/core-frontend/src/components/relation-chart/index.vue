@@ -26,7 +26,7 @@ const getChartSize = () => {
 const consanguinity = ref()
 let resRef = null
 const invokeChartData = () => {
-  if (!appStore.getXpackValid || !consanguinity.value?.getChartData) {
+  if (!appStore.hasCommunityCapability('lineage') || !consanguinity.value?.getChartData) {
     return
   }
   consanguinity.value.getChartData({
@@ -67,7 +67,7 @@ const current = {
 const tableLoading = ref(false)
 const getChartData = obj => {
   Object.assign(current, obj || {})
-  if (!appStore.getXpackValid) {
+  if (!appStore.hasCommunityCapability('lineage')) {
     relationDrawer.value = true
     tableLoading.value = false
     return
@@ -105,7 +105,7 @@ defineExpose({
   >
     <div v-loading="tableLoading" class="relation-drawer_content">
       <Chart
-        v-if="appStore.getXpackValid"
+        v-if="appStore.hasCommunityCapability('lineage')"
         ref="consanguinity"
         :chart-size="chartSize"
         :current="current"

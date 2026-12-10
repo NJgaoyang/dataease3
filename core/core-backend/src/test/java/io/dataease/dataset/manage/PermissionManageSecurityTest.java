@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-class PermissionManageSecurityTest {
+class PermissionManageSecurityTest extends io.dataease.testutil.MessageSourceTestSupport {
     private DatasetTableFieldDTO field(long id,int kind,String origin){
         var field=new DatasetTableFieldDTO();
         field.setId(id);field.setDatasetGroupId(10L);field.setExtField(kind);
@@ -148,5 +148,29 @@ class PermissionManageSecurityTest {
         for(int i=3;i<=25;i++)
             fields.put(String.valueOf(i),field(i,ExtFieldConstant.EXT_CALC,"["+(i-1)+"]+["+(i-2)+"]"));
         assertFalse(PermissionManage.safeDerivedField(fields.get("25"),fields,new HashMap<>(),new HashSet<>()));
+    }
+
+    @Test void chartLocalCalculationInheritsAuthorizedDatasetScopeOnly() {
+        var visible=field(1L,ExtFieldConstant.EXT_NORMAL,"region");
+        var secret=field(2L,ExtFieldConstant.EXT_NORMAL,"secret");
+        var calc=field(3L,ExtFieldConstant.EXT_CALC,"LENGTH([1])");
+        calc.setDatasetGroupId(null); calc.setChartId(20L);
+        assertTrue(PermissionManage.safeDerivedField(calc,Map.of("1",visible),new HashMap<>(),new HashSet<>(),10L));
+        assertFalse(PermissionManage.safeDerivedField(calc,Map.of("1",visible),new HashMap<>(),new HashSet<>()));
+        assertFalse(PermissionManage.safeDerivedField(calc,Map.of("1",visible),new HashMap<>(),new HashSet<>(),11L));
+        calc.setOriginName("LENGTH([2])");
+        assertFalse(PermissionManage.safeDerivedField(calc,Map.of("1",visible),new HashMap<>(),new HashSet<>(),10L));
+        var masks=new HashMap<String,ColumnPermissionItem>();
+        masks.put("f2",new ColumnPermissionItem());
+        assertFalse(PermissionManage.safeDerivedField(calc,Map.of("2",secret),masks,new HashSet<>(),10L));
+        var intermediate=field(4L,ExtFieldConstant.EXT_CALC,"LENGTH([1])");
+        intermediate.setDatasetGroupId(null);intermediate.setChartId(20L);
+        calc.setOriginName("[4]+1");
+        var readable=Map.of("1",visible,"4",intermediate);
+        assertTrue(PermissionManage.safeDerivedField(calc,readable,new HashMap<>(),new HashSet<>(),10L));
+        intermediate.setChartId(21L);
+        assertFalse(PermissionManage.safeDerivedField(calc,readable,new HashMap<>(),new HashSet<>(),10L));
+        intermediate.setChartId(20L);intermediate.setDatasetGroupId(11L);
+        assertFalse(PermissionManage.safeDerivedField(calc,readable,new HashMap<>(),new HashSet<>(),10L));
     }
 }

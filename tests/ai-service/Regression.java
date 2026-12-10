@@ -149,7 +149,7 @@ public class Regression {
             keyring.initialize();
             AiSecrets keys = new AiSecrets(keyring, JSON);
             var permitted = new java.util.concurrent.atomic.AtomicBoolean(true);
-            AiDeploymentMode mode = new AiDeploymentMode(new StaticListableBeanFactory().getBeanProvider(io.dataease.license.manage.F2CLicManage.class),new StaticListableBeanFactory().getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class),new org.springframework.context.support.StaticApplicationContext()) {
+            AiDeploymentMode mode = new io.dataease.ai.security.identity.LegacyAiDeploymentModeFixture(new StaticListableBeanFactory().getBeanProvider(io.dataease.license.manage.F2CLicManage.class),new StaticListableBeanFactory().getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class),new org.springframework.context.support.StaticApplicationContext()) {
                 public State current() { return new State(Mode.LICENSED,"test-license-v1"); }
             };
             AiAccess access=new SyntheticAccess(new StaticListableBeanFactory().getBeanProvider(io.dataease.api.permissions.auth.api.InteractiveAuthApi.class), mode) {

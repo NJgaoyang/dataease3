@@ -13,7 +13,7 @@ const server = await createServer({
     name: 'threshold-tags-boundaries',
     enforce: 'pre',
     resolveId(id, importer) {
-      if ((importer?.endsWith('/ThresholdWarnForm.vue') || importer?.endsWith('/BatchReciDialog.vue')) && ['../../../menu/system/report/api', '../api'].includes(id)) return bridge
+      if ((importer?.endsWith('/ThresholdWarnForm.vue') || importer?.endsWith('/BatchReciDialog.vue')) && id === '../api') return bridge
     },
     load(id) { if (id.endsWith('.svg')) return 'export default { render() { return null } }' }
   }],

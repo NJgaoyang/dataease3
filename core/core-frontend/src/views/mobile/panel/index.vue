@@ -281,7 +281,10 @@ onBeforeUnmount(() => {
   <div class="panel-mobile">
     <de-preview-mobile v-if="panelInit"></de-preview-mobile>
   </div>
-  <Entrances v-if="appStore.getXpackValid" @initIframe="initIframe" />
+  <Entrances
+    v-if="appStore.hasCommunityCapability('embeddedIntegration')"
+    @initIframe="initIframe"
+  />
 </template>
 
 <style lang="less" scoped>

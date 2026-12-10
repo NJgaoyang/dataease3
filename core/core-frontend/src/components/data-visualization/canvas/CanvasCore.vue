@@ -15,11 +15,15 @@ import {
 import $ from 'jquery'
 import { _$ } from '@/utils/utils'
 import Area from './Area.vue'
+import CanvasOptBar from '@/components/visualization/CanvasOptBar.vue'
+import PopArea from '@/custom-component/pop-area/Component.vue'
+import UserViewEnlarge from '@/components/visualization/UserViewEnlarge.vue'
 import eventBus from '@/utils/eventBus'
 import type { Handler } from 'mitt'
 import { changeStyleWithScale } from '@/utils/translate'
 import {
   ref,
+  shallowRef,
   onMounted,
   computed,
   toRefs,
@@ -196,10 +200,6 @@ const Shape = defineAsyncComponent(() => import('./Shape.vue'))
 const DragInfo = defineAsyncComponent(
   () => import('@/components/visualization/common/DragInfo.vue')
 )
-const CanvasOptBar = defineAsyncComponent(
-  () => import('@/components/visualization/CanvasOptBar.vue')
-)
-const PopArea = defineAsyncComponent(() => import('@/custom-component/pop-area/Component.vue'))
 const DeGrid = defineAsyncComponent(() => import('@/components/data-visualization/DeGrid.vue'))
 const DeGridScreen = defineAsyncComponent(
   () => import('@/components/data-visualization/DeGridScreen.vue')
@@ -1507,19 +1507,17 @@ const handleDragOver = e => {
 const getMoveItem = () => {
   return infoBox.value.moveItem
 }
-const userViewEnlarge = ref()
+const userViewEnlarge = shallowRef()
 const userViewEnlargeOpen = (opt, item, runtime?) => {
-  import('@/components/visualization/UserViewEnlarge.vue').then(res => {
-    userViewEnlarge.value = res.default
-    nextTick(() => {
-      userViewEnlargeRef.value.dialogInit(
-        canvasStyleData.value,
-        canvasViewInfo.value[item.id],
-        item,
-        opt,
-        { scale: curBaseScale.value, runtime }
-      )
-    })
+  userViewEnlarge.value = UserViewEnlarge
+  nextTick(() => {
+    userViewEnlargeRef.value.dialogInit(
+      canvasStyleData.value,
+      canvasViewInfo.value[item.id],
+      item,
+      opt,
+      { scale: curBaseScale.value, runtime }
+    )
   })
 }
 

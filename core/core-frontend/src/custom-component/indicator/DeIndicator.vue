@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { getData } from '@/api/chart'
+import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { ref, reactive, shallowRef, computed, CSSProperties, toRefs, PropType } from 'vue'
@@ -17,7 +18,6 @@ import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { storeToRefs } from 'pinia'
 import { isDashboard, isTabCanvas, trackBarStyleCheck } from '@/utils/canvasUtils'
 import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
-import { hasNextDrillLevel } from '@/views/chart/components/views/util/drill'
 import { ElMessage } from 'element-plus-secondary'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 
@@ -408,8 +408,13 @@ const calcData = (view, callback) => {
     if (view.tableId || view['dataFrom'] === 'template') {
       state.loading = true
       isError.value = false
-      const v = JSON.parse(JSON.stringify(view))
-      return getData(v, request)
+      const v = rendererChartRequest(view)
+      return getData(
+        v,
+        request,
+        ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
+        true
+      )
         .then(res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {

@@ -19,7 +19,6 @@ import io.dataease.dao.auto.entity.QDataVisualizationInfo;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import io.dataease.result.PageResult;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.share.dao.auto.entity.QXpackShare;
 import io.dataease.share.dao.auto.entity.XpackShare;
@@ -53,7 +52,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -119,7 +118,19 @@ public class XpackShareManage {
         return xpackShare.getPwd();
     }
 
-    private final ConcurrentHashMap<String, Object> switcherLocks = new ConcurrentHashMap<>();
+    // Fixed stripes: concurrent requests for one key still share a lock,
+    // without retaining one object per historical user/resource pair.
+    private final Object[] switcherLocks = createSwitcherLocks();
+
+    private static Object[] createSwitcherLocks() {
+        Object[] locks = new Object[256];
+        Arrays.setAll(locks, index -> new Object());
+        return locks;
+    }
+
+    Object switcherLock(Long userId, Long resourceId) {
+        return switcherLocks[Math.floorMod(Objects.hash(userId, resourceId), switcherLocks.length)];
+    }
 
     /**
      * 开关切换入口：按 userId+resourceId 加 JVM 锁串行化并发请求，避免 check-then-act 竞态产生重复记录。
@@ -128,8 +139,7 @@ public class XpackShareManage {
     public void switcher(Long resourceId) {
         shareAuthorizationManage.requireManage(resourceId);
         Long userId = V3UserUtil.getUid();
-        String key = userId + ":" + resourceId;
-        Object lock = switcherLocks.computeIfAbsent(key, k -> new Object());
+        Object lock = switcherLock(userId, resourceId);
         synchronized (lock) {
             proxy().doSwitcher(resourceId);
         }
@@ -137,6 +147,7 @@ public class XpackShareManage {
 
     @Transactional
     public void doSwitcher(Long resourceId) {
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         Long oid = shareAuthorizationManage.requireManage(resourceId);
         Long userId = V3UserUtil.getUid();
@@ -177,6 +188,7 @@ public class XpackShareManage {
 
     @Transactional
     public String editUuid(XpackShareUuidEditor editor) {
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         Long resourceId = editor.getResourceId();
         shareAuthorizationManage.requireManage(resourceId);
@@ -215,6 +227,10 @@ public class XpackShareManage {
 
     @Transactional
     public void editExp(Long resourceId, Long exp) {
+        if (exp != null && exp < 0) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         shareAuthorizationManage.requireManage(resourceId);
         XpackShare originData = queryByResource(resourceId);
@@ -230,6 +246,7 @@ public class XpackShareManage {
 
     @Transactional
     public void editPwd(Long resourceId, String pwd, Boolean autoPwd) {
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         shareAuthorizationManage.requireManage(resourceId);
         XpackShare originData = queryByResource(resourceId);
@@ -344,7 +361,7 @@ public class XpackShareManage {
             vo.setShareDisable(true);
             return vo;
         }
-        boolean inIframeError = request.isInIframe() && !LicenseUtil.licenseValid();
+        boolean inIframeError = request.isInIframe();
         if (inIframeError) {
             return new XpackShareProxyVO();
         }
@@ -356,7 +373,7 @@ public class XpackShareManage {
         XpackShare xpackShare = xpackShareRepository.findOne(xpackShareSpec).orElse(null);
         if (ObjectUtils.isEmpty(xpackShare))
             return null;
-        shareAuthorizationManage.requireValidShare(xpackShare);
+        shareAuthorizationManage.requireShareScope(xpackShare);
         if (!peRequireValid(sharedBase, xpackShare)) {
             XpackShareProxyVO vo = new XpackShareProxyVO();
             vo.setPeRequireValid(false);
@@ -366,11 +383,19 @@ public class XpackShareManage {
         Integer type = xpackShare.getType();
         String typeText = (ObjectUtils.isNotEmpty(type) && type == 1) ? "dashboard" : "dataV";
         boolean linkExp = linkExp(xpackShare);
+        if (linkExp) {
+            // Return only an expiry challenge. Do not inspect passwords, consume
+            // first-access tickets or issue tokens for expired links.
+            return new XpackShareProxyVO(null, null, true, false, null, inIframeError,
+                    false, true, new TicketValidVO());
+        }
         boolean pwdValid = pwdValid(xpackShare, request.getCiphertext());
         TicketValidVO validVO = shareTicketManage.validateTicket(request.getTicket(), xpackShare, !linkExp && pwdValid);
 
         boolean authorized = !linkExp && pwdValid && validVO.isTicketValid() && !validVO.isTicketExp();
         if (authorized) {
+            // Expiry can pass while the password or Ticket is being checked.
+            shareAuthorizationManage.requireValidShare(xpackShare);
             generateLinkToken(xpackShare, request.getTicket());
         } else {
             // Challenge responses must not disclose resource/owner identifiers or Ticket arguments.
@@ -383,8 +408,7 @@ public class XpackShareManage {
     }
 
     private boolean linkExp(XpackShare xpackShare) {
-        if (ObjectUtils.isEmpty(xpackShare.getExp()) || xpackShare.getExp().equals(0L)) return false;
-        return System.currentTimeMillis() >= xpackShare.getExp();
+        return LinkTokenUtil.isExpired(xpackShare.getExp(), System.currentTimeMillis());
     }
 
     private boolean pwdValid(XpackShare xpackShare, String ciphertext) {
@@ -454,7 +478,7 @@ public class XpackShareManage {
         if (ObjectUtils.isEmpty(xpackShare)) {
             return new XpackShareSubVO(false, null, false, false);
         }
-        try{shareAuthorizationManage.requireValidShare(xpackShare);}
+        try{shareAuthorizationManage.requireShareScope(xpackShare);}
         catch(DEException e){return new XpackShareSubVO(false,null,false,false);}
         boolean expired = linkExp(xpackShare);
         boolean pwdRequired = StringUtils.isNotBlank(xpackShare.getPwd());

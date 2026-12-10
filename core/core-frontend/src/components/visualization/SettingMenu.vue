@@ -317,7 +317,8 @@ const linkageSetting = () => {
 
   // 获取当前仪表板当前图表联动信息
   const requestInfo = {
-    panelId: dvInfo.value.id,
+    dvId: dvInfo.value.id,
+    resourceTable: 'snapshot',
     sourceViewId: curComponent.value.propValue.viewId,
     targetViewIds: targetViewIds
   }

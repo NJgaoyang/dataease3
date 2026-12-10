@@ -6,16 +6,25 @@ import { getCachedDefaultSettings } from '@/api/common'
 import { useNProgress } from '@/hooks/web/useNProgress'
 import { usePermissionStoreWithOut, pathValid, getFirstAuthMenu } from '@/store/modules/permission'
 import { usePageLoading } from '@/hooks/web/usePageLoading'
-import { getRoleRouters } from '@/api/common'
 import { useCache } from '@/hooks/web/useCache'
 import { isMobile, checkPlatform, isLarkPlatform, isPlatformClient } from '@/utils/utils'
+import { isResponsiveReportEntry, useDesktopReportLayout } from '@/utils/mobileReportLayout'
+import { isMiniProgramEnvironment } from '@/utils/miniProgramNavigation'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useEmbedded } from '@/store/modules/embedded'
 import { useLoading } from '@/hooks/web/useLoading'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
+import { presentError } from '@/config/axios/errorPresenter'
 import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
+import {
+  preparePermissionBootstrap,
+  recoverColdPermissionSession,
+  readPermissionBootstrap,
+  readPermissionRevision,
+  type PermissionBootstrap
+} from '@/api/permissionBootstrap'
 const { wsCache } = useCache()
 const permissionStore = usePermissionStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
@@ -56,22 +65,11 @@ const invalidatePermissions = () => {
   clearPermissionState()
 }
 
-const readPermissionRevision = async () => {
-  const { service } = await import('@/config/axios/service')
-  const result = await service<{ data: { broad: string } }, { data: { broad: string } }>({
-    url: '/community/query-policy/scoped-revision',
-    method: 'post',
-    data: [],
-    timeout: 8000,
-    handleErrorLocally: true
-  })
-  const broad = result.data?.broad
-  if (typeof broad !== 'string' || !/^(0|[1-9][0-9]*)$/.test(broad))
-    throw new Error('Invalid permission revision')
-  return broad
-}
-
-const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean> => {
+const refreshPermissions = (
+  isDesktop: boolean,
+  force = false,
+  initialBootstrap?: PermissionBootstrap
+): Promise<boolean> => {
   if (!permissionScope?.()) {
     invalidatePermissions()
     permissionScope = captureAuthScope()
@@ -84,19 +82,21 @@ const refreshPermissions = (isDesktop: boolean, force = false): Promise<boolean>
   const isCurrent = () => generation === permissionGeneration && scope()
   const promise = (async () => {
     try {
-      const revision = await readPermissionRevision()
-      if (!isCurrent()) return false
-      if (permissionRevision === revision && permissionStore.getIsAddRouters) {
-        lastPermissionCheck = Date.now()
-        return true
+      if (permissionStore.getIsAddRouters) {
+        const revision = await readPermissionRevision()
+        if (!isCurrent()) return false
+        if (permissionRevision === revision) {
+          lastPermissionCheck = Date.now()
+          return true
+        }
       }
       clearPermissionState()
-      const [roleRouters] = await Promise.all([
-        getRoleRouters(),
-        userStore.refreshRoleFlags(isCurrent)
-      ])
+      const bootstrap = initialBootstrap ?? (await readPermissionBootstrap())
       if (!isCurrent()) return false
-      const routers = (roleRouters || []).filter(item => !isDesktop || item.name !== 'system')
+      const revision = bootstrap.broad
+      await userStore.refreshRoleFlags(isCurrent, bootstrap.user)
+      if (!isCurrent()) return false
+      const routers = bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
       routers.forEach(item => {
         item['top'] = true
       })
@@ -169,6 +169,16 @@ router.beforeEach(async (to, from, next) => {
   }
   start()
   loadStart()
+  // The public one-time ticket exchange must not initialize the old session or discard the hash.
+  if (to.path === '/authorization') {
+    if (!useDesktopReportLayout() || isMiniProgramEnvironment()) {
+      const base = window.location.pathname.replace(/index\.html$/, '').replace(/\/$/, '')
+      window.location.replace(base + '/mobile.html#' + to.fullPath)
+      return
+    }
+    next()
+    return
+  }
   // 分页组件内嵌的 tab（TabScreenPreview 的 iframe）会带 embeddedTab=true，
   // 标识当前 SPA 运行在分页组件的内嵌 iframe 中，用于导出等场景下的差异化处理
   if (to.query.embeddedTab === 'true') {
@@ -180,7 +190,11 @@ router.beforeEach(async (to, from, next) => {
     await appStore.setAppModel()
     isDesktop = appStore.getDesktop
   }
-  if (isMobile() && !['/chart-view'].includes(to.path)) {
+  const responsiveEntry = isResponsiveReportEntry(to.path)
+  const reportEntry = responsiveEntry
+    ? !useDesktopReportLayout() || isMiniProgramEnvironment()
+    : isMobile()
+  if (reportEntry && !['/chart-view'].includes(to.path)) {
     done()
     loadDone()
     if (to.name === 'link') {
@@ -208,8 +222,7 @@ router.beforeEach(async (to, from, next) => {
       isDesktop ||
       (!isPlatformClient() && !isLarkPlatform())
     ) {
-      let pathname = window.location.pathname
-      pathname = pathname.substring(0, pathname.length - 1)
+      const pathname = window.location.pathname.replace(/index\.html$/, '').replace(/\/$/, '')
       let url = window.origin + pathname + '/mobile.html#/index'
       if (location.hash?.startsWith('#/preview')) {
         url = window.origin + pathname + '/mobile.html' + location.hash
@@ -220,13 +233,15 @@ router.beforeEach(async (to, from, next) => {
         url = `${url.slice(0, hashIndex)}${window.location.search}${url.slice(hashIndex)}`
       }
       window.location.href = url
+      return
     }
   }
-  // 运行模式已确定；这些配置互不依赖，全部加载完成后再继续路由初始化。
-  const [, , , , defaultSort] = await Promise.all([
+  // The landing page and login do not render custom chart fonts. Keep font
+  // initialization on actual visual/editor routes to avoid changing canvas timing.
+  const needsFontList = !/^(\/workbranch(?:\/|$)|\/login$|\/admin-login$|\/401$)/.test(to.path)
+  const [, , , defaultSort] = await Promise.all([
     appearanceStore.setAppearance(),
-    appearanceStore.setFontList(),
-    appStore.setXpackValid(),
+    needsFontList ? appearanceStore.setFontList() : Promise.resolve(),
     appStore.setCommunityCapabilities(),
     getCachedDefaultSettings()
   ])
@@ -234,8 +249,44 @@ router.beforeEach(async (to, from, next) => {
   wsCache.set('open-backend', defaultSort['basic.defaultOpen'] ?? '0')
   wsCache.set('embeddedExportMode-backend', defaultSort['basic.embeddedExportMode'] ?? 'sync')
   if ((wsCache.get('user.token') || isDesktop) && !to.path.startsWith('/de-link/')) {
+    let initialBootstrap: PermissionBootstrap | undefined
     if (!userStore.getUid) {
-      await userStore.setUser()
+      const isCurrent = captureAuthScope()
+      try {
+        if (!isDesktop && to.path !== '/login') {
+          initialBootstrap = await preparePermissionBootstrap(isCurrent, user =>
+            userStore.setUser(user)
+          )
+          if (!initialBootstrap) {
+            done()
+            loadDone()
+            next(false)
+            return
+          }
+        } else if (!(await userStore.setUser())) {
+          done()
+          loadDone()
+          next(false)
+          return
+        }
+      } catch (error) {
+        done()
+        loadDone()
+        if (!isCurrent()) {
+          next(false)
+          return
+        }
+        if (
+          !from.matched.length &&
+          recoverColdPermissionSession(error, isCurrent, () => userStore.clear())
+        ) {
+          next({ path: '/login', query: { redirect: to.fullPath }, replace: true })
+          return
+        }
+        presentError(error)
+        next(false)
+        return
+      }
     }
     if (to.path === '/login') {
       next({ path: '/workbranch/index' })
@@ -243,7 +294,7 @@ router.beforeEach(async (to, from, next) => {
       permissionStore.setCurrentPath(to.path)
       const initialized = permissionStore.getIsAddRouters
       if (
-        !(await refreshPermissions(!!isDesktop)) &&
+        !(await refreshPermissions(!!isDesktop, false, initialBootstrap)) &&
         !(await refreshPermissions(!!isDesktop, true))
       ) {
         done()
@@ -319,7 +370,7 @@ router.beforeEach(async (to, from, next) => {
       whiteList.includes(to.path) ||
       to.path.startsWith('/de-link/')
     ) {
-      await appearanceStore.setFontList()
+      if (needsFontList) await appearanceStore.setFontList()
       permissionStore.setCurrentPath(to.path)
       next()
     } else {

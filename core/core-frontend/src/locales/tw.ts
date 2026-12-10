@@ -1059,6 +1059,8 @@ export default {
     supportVersions: '支援版本'
   },
   login: {
+    external_login_pending: '正在驗證免登入憑證…',
+    external_login_failed: '免登入失敗或憑證已失效，請重新取得存取網址或使用帳號密碼登入。',
     welcome: '歡迎使用',
     btn: '登入',
     username_format: "1-25位元字母數字或._-:{'@'}且以字母或數字開頭",
@@ -1498,7 +1500,6 @@ export default {
     search_one: '查找到一個使用者',
     search_no: '暫無結果，使用者可能不存在！ ',
     system_role: '系統內建角色',
-    custom_role: '自訂角色',
     system: '系統',
     user_search_placeholder: '搜尋名稱、帳號',
     manager: '管理員',

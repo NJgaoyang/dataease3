@@ -166,7 +166,7 @@
           >
 
           <EditBarHandler
-            v-if="appStore.getXpackValid"
+            v-if="appStore.hasCommunityCapability('thresholdWarning')"
             :chart="element"
             resource-table="snapshot"
             @close-item="closeItem"

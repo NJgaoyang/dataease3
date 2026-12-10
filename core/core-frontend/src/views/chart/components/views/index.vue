@@ -43,6 +43,15 @@ import { useFilter } from '@/hooks/web/useFilter'
 import { DynamicTimeError } from '@/custom-component/v-query/dynamic-default-time'
 import { FixedTimeError } from '@/custom-component/v-query/fixed-time-value'
 import { useChartViewportLoad } from '@/hooks/web/useChartViewportLoad'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
+import { useDelayedChartLoading } from '@/hooks/web/useDelayedChartLoading'
+import { chartClock, recordChartTiming, recordChartPaint } from '@/utils/chartPerformance'
+import { markChartRequestSnapshot } from '@/utils/chartRequestSnapshot'
+import {
+  beginChartPerformance,
+  cancelChartPerformance,
+  finishChartPerformance
+} from '@/utils/reportPerformance'
 import { useCache } from '@/hooks/web/useCache'
 
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -298,6 +307,7 @@ const hasDrillIcon = computed(() => {
 })
 
 const loading = ref(false)
+const loadingVisible = useDelayedChartLoading(loading)
 const chartRuntime = provideChartRuntimeCache(
   () => view.value as Chart,
   () => showPosition.value
@@ -305,9 +315,8 @@ const chartRuntime = provideChartRuntimeCache(
 const instanceSuffixId = computed(() => `${suffixId.value}-${chartRuntime.id}`)
 const chartAreaRef = ref<HTMLElement | null>(null)
 const viewportLoadEnabled = () =>
-  !isMobile() &&
-  !dvMainStore.inMobile &&
-  !dvMainStore.mobileInPc &&
+  ((!isMobile() && !dvMainStore.inMobile && !dvMainStore.mobileInPc) ||
+    (isMobileReportPreview() && dvMainStore.inMobile && showPosition.value === 'preview')) &&
   !view.value.isPlugin &&
   !view.value.plugin?.isPlugin &&
   dvInfo.value.type === 'dashboard' &&
@@ -689,7 +698,10 @@ const jumpClick = param => {
 }
 
 let chartQueryVersion = 0
+let activeMonitor: string | undefined
 const invalidateChartQuery = () => {
+  cancelChartPerformance(activeMonitor)
+  activeMonitor = undefined
   chartQueryVersion++
   if (!view.value.isPlugin) chartComponent.value?.invalidateQuery?.()
 }
@@ -727,8 +739,7 @@ const queryData = debounce((firstLoad = false, autoRefresh = false) => {
   if (showPosition.value.includes('viewDialog') || autoRefresh) {
     queryFilter = chartRuntime.request
   }
-  let params = cloneDeep(view.value)
-  params['chartExtRequest'] = queryFilter
+  const params = { ...view.value, chartExtRequest: queryFilter }
   chartExtRequest.value = queryFilter
   if (view.value.isPlugin && !loadPlugin.value) {
     view.value.chartExtRequest = queryFilter
@@ -748,18 +759,44 @@ const calcData = (params, autoRefresh = false) => {
   chartRuntime.request = cloneDeep(params.chartExtRequest)
   if (chartRuntime.publishToStore)
     dvMainStore.setLastViewRequestInfo(params.id, params.chartExtRequest)
-  const request = cloneDeep(params)
+  const snapshot = { ...params }
+  if (!view.value.isPlugin) delete snapshot.data
+  const request = markChartRequestSnapshot(cloneDeep(snapshot))
+  const queuedAt = chartClock()
+  const monitorQueuedAt = performance.now()
   viewportLoad.run(() => {
-    if (version === chartQueryVersion) performCalcData(request, autoRefresh)
+    if (version !== chartQueryVersion) return
+    recordChartTiming('viewport-wait', params.id, queuedAt)
+    performCalcData(request, autoRefresh, monitorQueuedAt)
   })
 }
 
-const performCalcData = (params, autoRefresh = false) => {
+const performCalcData = (params, autoRefresh = false, queuedAt = performance.now()) => {
   const version = chartQueryVersion
-  const complete = () => {
-    if (version === chartQueryVersion) loading.value = false
+  const started = chartClock()
+  const complete = (success = true) => {
+    if (version !== chartQueryVersion || !loading.value) return
+    finishChartPerformance(activeMonitor, () => version === chartQueryVersion, success)
+    activeMonitor = undefined
+    loading.value = false
+    recordChartTiming('query-to-render-ready', params.id, started)
+    recordChartPaint(params.id, started, () => version === chartQueryVersion)
   }
   if (chartComponent?.value) {
+    const rect = chartAreaRef.value?.getBoundingClientRect()
+    const visible =
+      !autoRefresh &&
+      !!rect &&
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.bottom > 0 &&
+      rect.right > 0 &&
+      rect.top < window.innerHeight &&
+      rect.left < window.innerWidth
+    if (!view.value.isPlugin) {
+      activeMonitor = beginChartPerformance(params.sceneId, params.id, queuedAt, visible)
+      params.monitorQueryId = activeMonitor
+    }
     isAutoRefreshing.value = autoRefresh
     loading.value = true
     if (view.value.isPlugin) {
@@ -768,7 +805,18 @@ const performCalcData = (params, autoRefresh = false) => {
         args: [params, complete]
       })
     } else {
-      chartComponent?.value?.calcData?.(params, complete, autoRefresh)
+      try {
+        const calc = chartComponent.value?.calcData
+        if (!calc) {
+          complete(false)
+          return
+        }
+        void Promise.resolve(calc.call(chartComponent.value, params, complete, autoRefresh)).catch(
+          () => complete(false)
+        )
+      } catch {
+        complete(false)
+      }
     }
   }
 }
@@ -912,6 +960,8 @@ onMounted(() => {
   if (!view.value.isPlugin) {
     state.drillClickDimensionList = view.value?.chartExtRequest?.drill ?? []
     queryData(!showPosition.value.includes('viewDialog'))
+    // A mounted renderer is ready; only later continuous filter changes need debounce.
+    queryData.flush()
   } else {
     const searched = queryScope
       ? queryScope.loadedCharts.has(element.value.id)
@@ -1114,7 +1164,7 @@ const loadingFlag = computed(() => {
     !isAutoRefreshing.value &&
     (canvasStyleData.value.refreshViewLoading ||
       (searchCount.value === 0 && innerSearchCount === 0)) &&
-    loading.value
+    loadingVisible.value
   )
 })
 
@@ -1547,9 +1597,9 @@ const clearG2Tooltip = () => {
       :drill-filters="state.drillFilters"
       @onDrillJump="drillJump"
     />
-    <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+    <OpenHandler v-if="appStore.hasCommunityCapability('embeddedIntegration')" ref="openHandler" />
     <ViewCategoryHandler
-      v-if="appStore.getXpackValid && !pluginLoaded && view.isPlugin"
+      v-if="appStore.hasCommunityCapability('plugin') && !pluginLoaded && view.isPlugin"
       @load-plugin-category="loadPluginCategory"
     >
     </ViewCategoryHandler>

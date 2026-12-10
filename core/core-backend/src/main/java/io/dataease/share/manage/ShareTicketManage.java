@@ -61,6 +61,7 @@ public class ShareTicketManage {
         if(creator==null||creator.getExp()!=null&&(creator.getExp()<0||creator.getExp()>Long.MAX_VALUE/60_000L)
                 ||creator.getTicket()!=null&&creator.getTicket().length()>255)
             throw new IllegalArgumentException("Invalid share Ticket");
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         String uuid = creator.getUuid();
         if (StringUtils.isBlank(uuid)) {
@@ -121,6 +122,7 @@ public class ShareTicketManage {
     @Transactional
     public void deleteTicket(TicketDelRequest request) {
         if(request==null)throw new IllegalArgumentException("Invalid share Ticket");
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         String ticket = request.getTicket();
         if (StringUtils.isBlank(ticket)) {
@@ -153,6 +155,7 @@ public class ShareTicketManage {
     public void switchRequire(TicketSwitchRequest request) {
         if(request==null||request.getRequire()==null||StringUtils.isBlank(request.getResourceId()))
             throw new IllegalArgumentException("Invalid share Ticket requirement");
+        shareAuthorizationManage.lockMutation();
         dataPolicyRevision.bump();
         String resourceId = request.getResourceId();
         shareAuthorizationManage.requireManage(Long.valueOf(resourceId));
@@ -220,6 +223,10 @@ public class ShareTicketManage {
     @Transactional
     public TicketValidVO validateTicket(String ticket, XpackShare share, boolean activate) {
         TicketValidVO vo = new TicketValidVO();
+        if (share == null || io.dataease.share.util.LinkTokenUtil.isExpired(share.getExp(), System.currentTimeMillis())) {
+            vo.setTicketValid(false);
+            return vo;
+        }
         if (StringUtils.isBlank(ticket)) {
             vo.setTicketValid(!Boolean.TRUE.equals(share.getTicketRequire()));
             return vo;
@@ -234,17 +241,39 @@ public class ShareTicketManage {
             vo.setTicketValid(false);
             return vo;
         }
-        vo.setTicketValid(true);
-        vo.setArgs(linkTicket.getArgs());
         Long accessTime = linkTicket.getAccessTime();
         long now = System.currentTimeMillis();
-        if (accessTime==null) {
-            if(!activate)return vo;
+        // The activation lock may have waited past the share expiry. Never start
+        // a ticket clock or expose its arguments after the link has expired.
+        if (io.dataease.share.util.LinkTokenUtil.isExpired(share.getExp(), now)) {
+            vo.setTicketValid(false);
+            return vo;
+        }
+        Long duration = linkTicket.getExp();
+        if (duration != null && (duration < 0 || duration > Long.MAX_VALUE / 60_000L)) {
+            vo.setTicketValid(false);
+            return vo;
+        }
+        vo.setTicketValid(true);
+        if (accessTime == null && !activate) return vo;
+        Long expiresAt;
+        try {
+            long start = accessTime == null ? now : accessTime;
+            expiresAt = duration == null || duration == 0L ? null
+                    : Math.addExact(start, Math.multiplyExact(duration, 60_000L));
+        } catch (ArithmeticException invalidExpiry) {
+            vo.setTicketValid(false);
+            return vo;
+        }
+        if (expiresAt != null && now >= expiresAt) {
+            vo.setTicketExp(true);
+            return vo;
+        }
+        if (accessTime == null) {
             linkTicket.setAccessTime(now);
             coreShareTicketRepository.saveAndFlush(linkTicket);
         }
-        Long expiresAt = ticketExpiresAt(linkTicket);
-        vo.setTicketExp(expiresAt != null && now >= expiresAt);
+        if (activate) vo.setArgs(linkTicket.getArgs());
         return vo;
     }
 

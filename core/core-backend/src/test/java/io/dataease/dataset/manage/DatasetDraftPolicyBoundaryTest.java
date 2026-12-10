@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-class DatasetDraftPolicyBoundaryTest {
+class DatasetDraftPolicyBoundaryTest extends io.dataease.testutil.MessageSourceTestSupport {
     private final DatasetDataManage manager = new DatasetDataManage();
     private final DatasetQueryManage queries = mock(DatasetQueryManage.class);
     private final PermissionManage policies = mock(PermissionManage.class);

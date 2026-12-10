@@ -1,6 +1,9 @@
 <template>
   <div
-    v-if="existLinkage && (!dvMainStore.mobileInPc || isMobile())"
+    v-if="
+      existLinkage &&
+      (!dvMainStore.mobileInPc || isMobile() || (isMobileReportPreview() && dvMainStore.inMobile))
+    "
     class="bar-main-right"
     :class="{
       'bar-main-preview-fixed': dvPreviewMode,
@@ -23,6 +26,7 @@ import { computed } from 'vue'
 import { isMainCanvas } from '@/utils/canvasUtils'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { isMobile } from '@/utils/utils'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { storeToRefs } from 'pinia'
 const dvMainStore = dvMainStoreWithOut()
 const { fullscreenFlag } = storeToRefs(dvMainStore)

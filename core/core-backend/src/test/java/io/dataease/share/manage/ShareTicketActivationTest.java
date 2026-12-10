@@ -32,6 +32,33 @@ class ShareTicketActivationTest {
         verify(repository,times(1)).saveAndFlush(ticket);
     }
 
+    @Test void expiredShareCannotConsumeTicketOrReadItsArguments() {
+        var manager = new ShareTicketManage();
+        var repository = mock(CoreShareTicketRepository.class);
+        ReflectionTestUtils.setField(manager, "coreShareTicketRepository", repository);
+        var share = new XpackShare();
+        share.setUuid("share");
+        share.setTicketRequire(true);
+        share.setExp(1L);
+        assertFalse(manager.validateTicket("ticket", share, true).isTicketValid());
+        verifyNoInteractions(repository);
+    }
+
+    @Test void invalidLegacyDurationCannotActivateTicket() {
+        var manager = new ShareTicketManage();
+        var repository = mock(CoreShareTicketRepository.class);
+        ReflectionTestUtils.setField(manager, "coreShareTicketRepository", repository);
+        var share = new XpackShare();
+        share.setUuid("share");
+        var ticket = new CoreShareTicket();
+        ticket.setUuid("share");
+        ticket.setExp(Long.MAX_VALUE);
+        when(repository.findForActivation("ticket")).thenReturn(Optional.of(ticket));
+        assertFalse(manager.validateTicket("ticket", share, true).isTicketValid());
+        assertNull(ticket.getAccessTime());
+        verify(repository, never()).saveAndFlush(any());
+    }
+
     @Test void overflowedLegacyExpiryFailsClosed(){
         var manager=new ShareTicketManage();
         var repository=mock(CoreShareTicketRepository.class);

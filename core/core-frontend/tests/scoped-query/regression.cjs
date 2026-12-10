@@ -37,6 +37,7 @@ function environment() {
       tryHideLoading: key => loading.push(['hide', key])
     },
     '@/store/modules/permission': { usePermissionStoreWithOut: () => permission },
+    '@/store/modules/user': { useUserStoreWithOut: () => ({ clear() {} }) },
     '@/store/modules/embedded': { useEmbedded: () => ({}) },
     '@/store/modules/link': { useLinkStoreWithOut: () => ({}) },
     '@/utils/utils': { isMobile: () => false, getLocale: () => 'en', isLink: () => false },
@@ -82,11 +83,19 @@ function environment() {
     const context = {
       exports,
       AbortController,
+      Blob,
+      FormData,
+      crypto: require('node:crypto').webcrypto,
       console,
       setTimeout,
       clearTimeout,
+      setInterval: () => 1,
+      clearInterval: () => undefined,
+      document: { hidden: false, addEventListener() {}, removeEventListener() {} },
       window: {
+        addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
         location: {
+          pathname: '/index.html', hash: '',
           reload() {
             return undefined
           }
@@ -116,6 +125,7 @@ function environment() {
         if (name === './hmacMessage') return { getHmacMessage: async () => '' }
         if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ts'))
         if (name.startsWith('@/config/axios/')) return load('src/' + name.slice(2) + '.ts')
+        if (['@/utils/errorToastDedupe', '@/utils/locale', '@/utils/miniProgramNavigation'].includes(name)) return load('src/' + name.slice(2) + '.ts')
         return require(name)
       }
     }
@@ -287,7 +297,15 @@ function chartHarness(file, scope) {
       return undefined
     },
     chartRenderVersion: 0,
+    retryCount: undefined,
+    inMobile: { value: false },
+    rendererChartRequest: environment().load('src/utils/chartRequestSnapshot.ts').rendererChartRequest,
+    // Scheduling itself has dedicated regression coverage; here preserve the
+    // current-generation check at the async boundary without real frame timers.
+    chartRenderFrame: async current => current(),
+    showPosition: { value: 'preview' },
     chartData: { value: 'initial' },
+    mobileTable: { value: null },
     isError: { value: false },
     errMsg: { value: '' },
     dynamicAreaId: { value: '' },
@@ -887,6 +905,82 @@ test('resource tree instances read their own returned snapshot and reject stale 
   scope.dispose()
 })
 
+test('report deep link opens the current permitted leaf without relying on DOM clicks', async () => {
+  const calls = [], highlights = [], ticks = []
+  const context = {
+    state: {resourceTree: [{id: 'folder', children: [{id: 101, leaf:true, weight:1, extraFlag1:1}]}]},
+    mounted: {value:false}, selectedNodeKey: {value:'101'}, returnMounted: {value:true},
+    expandedArray: {value:[]}, curCanvasType:{value:'dashboard'},
+    getDefaultExpandedKeys: () => ['folder'],
+    syncRequestedResource: () => false,
+    onInitReady: () => undefined, nextTick: fn => ticks.push(fn),
+    resourceListTree:{value:{setCurrentKey:id=>highlights.push(id)}},
+    applyFilter: () => undefined, filterText:{value:''},
+    defaultProps:{disabled:data=>data.extraFlag1===0 || !data.weight},
+    nodeClick:(data,node)=>calls.push([data.id,node.disabled])
+  }
+  const api=selectedMethods('src/views/common/DeResourceTree.vue',
+    ['findSelectedResource','afterTreeInit'],context)
+  // A permissions refresh must not consume a still-pending initial link.
+  api.afterTreeInit(true)
+  ticks.shift()()
+  assert.deepEqual(calls, [[101,false]])
+  assert.deepEqual(highlights,[101])
+  assert.equal(context.returnMounted.value,false)
+  api.afterTreeInit(true)
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  context.returnMounted.value=true
+  api.afterTreeInit(false,()=>false)
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  assert.equal(context.returnMounted.value,true)
+  context.state.resourceTree=[{id:101,leaf:true,weight:0,extraFlag1:1}]
+  api.afterTreeInit()
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  context.returnMounted.value=true
+  context.state.resourceTree=[{id:101,leaf:true,weight:7,extraFlag1:0}]
+  api.afterTreeInit()
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  context.returnMounted.value=true
+  context.state.resourceTree=[]
+  api.afterTreeInit()
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  assert.equal(context.returnMounted.value,true)
+})
+
+test('report URL selection survives delayed routing and retains exact Snowflake IDs', () => {
+  const first='1328403658492219392', second='1328403658492219393'
+  const context={
+    showPosition:{value:'preview'},curCanvasType:{value:'dashboard'},embeddedStore:{dvId:''},
+    window:{location:{hash:'#/workbranch/index'}},URLSearchParams,
+    lastRequestedResource:{value:null},selectedNodeKey:{value:null},returnMounted:{value:false}
+  }
+  const api=selectedMethods('src/views/common/DeResourceTree.vue',
+    ['requestedResourceId','syncRequestedResource'],context)
+  assert.equal(api.syncRequestedResource(),false)
+  context.window.location.hash='#/panel/index?dvId='+first
+  assert.equal(api.syncRequestedResource(),true)
+  assert.equal(context.selectedNodeKey.value,first)
+  assert.equal(api.syncRequestedResource(),false)
+  context.returnMounted.value=false
+  context.window.location.hash='#/panel/index?dvId='+second
+  assert.equal(api.syncRequestedResource(),true)
+  assert.equal(context.selectedNodeKey.value,second)
+  assert.equal(context.returnMounted.value,true)
+  context.window.location.hash='#/screen/index?dvId=999'
+  assert.equal(api.syncRequestedResource(),false)
+  context.window.location.hash='#/panel/index?dvId=abc'
+  assert.equal(api.syncRequestedResource(),false)
+  assert.equal(context.selectedNodeKey.value,second)
+  context.showPosition.value='multiplexing'
+  context.window.location.hash='#/panel/index?dvId='+first
+  assert.equal(api.syncRequestedResource(),false)
+})
+
 test('canvas metadata and linkage/jump follow-ups cannot write after another resource becomes current', async () => {
   const scope = environment().load('src/config/axios/queryScope.ts').createQueryScope()
   const owner = scope.createQuery('canvas-load'),
@@ -910,6 +1004,8 @@ test('canvas metadata and linkage/jump follow-ups cannot write after another res
     findById: read,
     findCopyResource: read,
     normalizeCanvasWatermark: value => value,
+    performance,
+    beginReportPerformance: () => () => undefined,
     historyAdaptor: () => undefined,
     useAppearanceStoreWithOut: () => ({ setCurrentFont: () => undefined }),
     document: { documentElement: { style: { setProperty: () => undefined } } },

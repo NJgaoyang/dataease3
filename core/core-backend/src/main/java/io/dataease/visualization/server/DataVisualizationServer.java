@@ -179,6 +179,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Resource
     private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
     @Resource
+    private io.dataease.enterprise.service.PerformanceMonitor performanceMonitor;
+    @Resource
     private DatasourceServer datasourceServer;
 
     @Resource
@@ -214,6 +216,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO findById(DataVisualizationBaseRequest request) {
+        if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        long canvasStarted=System.nanoTime();
+        var permissionSnapshot = queryPolicy.capturePermissions();
         Long dvId = request.getId();
         String busiFlag = request.getBusiFlag();
         String resourceTable = StringUtils.defaultIfBlank(request.getResourceTable(), CommonConstants.RESOURCE_TABLE.CORE)
@@ -236,7 +241,15 @@ public class DataVisualizationServer implements DataVisualizationApi {
         if (DataVisualizationConstants.QUERY_SOURCE.MAIN_EDIT.equals(request.getSource())) {
             visualizationDraftManage.initializeSnapshot(dvId);
         }
-        DataVisualizationVO result = coreVisualizationManage.findDvInfo(dvId, busiFlag, resourceTable);
+        long canvasAuthorized=System.nanoTime();
+        DataVisualizationVO result;
+        if(CommonConstants.RESOURCE_TABLE.CORE.equals(resourceTable)
+                && !DataVisualizationConstants.QUERY_SOURCE.MAIN_EDIT.equals(request.getSource())
+                && Boolean.FALSE.equals(visible.getDeleteFlag())) {
+            result=new DataVisualizationVO();
+            BeanUtils.copyBean(result,visible);
+        } else result=coreVisualizationManage.findDvInfo(dvId,busiFlag,resourceTable);
+        long canvasRead=System.nanoTime();
         if (result != null) {
             if (CommonConstants.RESOURCE_TABLE.CORE.equals(resourceTable)
                     && !Objects.equals(result.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
@@ -252,28 +265,22 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 result.setCreatorName(userName);
             }
             //获取图表信息
-            List<ChartViewDTO> chartViewDTOS = chartViewManege.listBySceneId(dvId, resourceTable);
+            Set<Long> viewIds = VisualizationUtils.canvasViewIds(result.getComponentData());
+            List<ChartViewDTO> chartViewDTOS = chartViewManege.listBySceneId(dvId, resourceTable, viewIds);
             if (!CollectionUtils.isEmpty(chartViewDTOS)) {
-                Set<Long> viewIds = VisualizationUtils.canvasViewIds(result.getComponentData());
                 Map<Long, ChartViewDTO> viewInfo = chartViewDTOS.stream()
                         .filter(item -> viewIds.contains(item.getId()))
                         .collect(Collectors.toMap(ChartViewDTO::getId, chartView -> chartView));
                 result.setCanvasViewInfo(viewInfo);
             }
+            long canvasCharts=System.nanoTime();
             VisualizationWatermark watermark = visualizationWatermarkRepository.findById("system_default").orElse(null);
             VisualizationWatermarkVO watermarkVO = new VisualizationWatermarkVO();
             BeanUtils.copyBean(watermarkVO, watermark);
             result.setWatermarkInfo(watermarkVO);
 
-            if (DataVisualizationConstants.QUERY_SOURCE.REPORT.equals(request.getSource()) && request.getTaskId() != null) {
-                //获取定时报告过自定义过滤组件信息
-
-                List<VisualizationReportFilterVO> filterVOS = coreVisualizationManage.queryReportFilter(dvId, request.getTaskId());
-                if (!CollectionUtils.isEmpty(filterVOS)) {
-                    Map<Long, VisualizationReportFilterVO> reportFilterInfo = filterVOS.stream().collect(Collectors.toMap(VisualizationReportFilterVO::getFilterId, filterVo -> filterVo));
-                    result.setReportFilterInfo(reportFilterInfo);
-                }
-            }
+            // Scheduled reports are retired. A caller-supplied task ID must not
+            // read legacy delivery filter settings through the normal canvas endpoint.
             if (ObjectUtils.isNotEmpty(request.getShowWatermark()) && !request.getShowWatermark()) {
                 VisualizationWatermarkVO watermarkInfo = result.getWatermarkInfo();
                 String settingContent = null;
@@ -291,6 +298,25 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     : Objects.equals(visible.getPid(), -1L) ? AuthEnum.MANAGE.getWeight()
                     : resourceAuthorization.currentPermission(destinationType(visible.getType()), dvId).getWeight();
             result.setWeight(weight);
+            long canvasDecorated=System.nanoTime();
+            queryPolicy.requireCurrent(permissionSnapshot);
+            long canvasFinished=System.nanoTime();
+            LogUtil.info("Canvas load id="+dvId+" auth_ms="+(canvasAuthorized-canvasStarted)/1_000_000
+                    +" read_ms="+(canvasRead-canvasAuthorized)/1_000_000
+                    +" charts_ms="+(canvasCharts-canvasRead)/1_000_000
+                    +" decorate_ms="+(canvasDecorated-canvasCharts)/1_000_000
+                    +" recheck_ms="+(canvasFinished-canvasDecorated)/1_000_000);
+            if(performanceMonitor!=null) {
+                var attrs=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+                String trace=attrs instanceof org.springframework.web.context.request.ServletRequestAttributes http
+                        ? http.getRequest().getHeader("X-DE-Monitor-Trace"):null;
+                performanceMonitor.canvasServer(dvId,trace,(canvasFinished-canvasStarted)/1_000_000,Map.of(
+                        "canvasAuth",(canvasAuthorized-canvasStarted)/1_000_000,
+                        "canvasRead",(canvasRead-canvasAuthorized)/1_000_000,
+                        "canvasCharts",(canvasCharts-canvasRead)/1_000_000,
+                        "canvasDecorate",(canvasDecorated-canvasCharts)/1_000_000,
+                        "canvasRecheck",(canvasFinished-canvasDecorated)/1_000_000));
+            }
             return result;
         } else {
             DEException.throwException(Translator.get("i18n_resource_not_exists"));
@@ -354,8 +380,14 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
+        resourceAuthorization.lockBusinessMutation();
         if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         checkSaveDestination(request);
+        if (!DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())
+                && request.getAppData() == null) {
+            request.setId(resourceGuard.initialTemplateCanvasId(request.getId(),
+                    VisualizationUtils.canvasViewIds(request.getComponentData()), request.getCanvasViewInfo()));
+        }
         resourceGuard.checkInitialCanvas(request.getId(), request.getType(),
                 DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType()),
                 request.getId() != null && snapshotDataVisualizationInfoRepository.existsById(request.getId()));
@@ -541,15 +573,15 @@ public class DataVisualizationServer implements DataVisualizationApi {
         } else {
             visualizationInfo.setSelfWatermarkStatus(false);
         }
-        if (DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())) {
-            // 复制更新 新建权限插入
-            dataVisualizationInfoRepository.deleteById(request.getId());
-            snapshotDataVisualizationInfoRepository.deleteById(request.getId());
+        boolean finalizeCopy = DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType());
+        if (finalizeCopy) {
+            // The private copy already owns a catalog row. Finalize its existing identity.
             visualizationInfo.setNodeType(DataVisualizationConstants.NODE_TYPE.LEAF);
         }
         // 文件夹走默认发布 非文件夹默认未发布
         visualizationInfo.setStatus(DataVisualizationConstants.NODE_TYPE.FOLDER.equals(visualizationInfo.getNodeType()) ? CommonConstants.DV_STATUS.PUBLISHED : CommonConstants.DV_STATUS.UNPUBLISHED);
-        Long newDvId = coreVisualizationManage.innerSave(visualizationInfo);
+        Long newDvId = finalizeCopy ? coreVisualizationManage.finalizeCopy(visualizationInfo)
+                : coreVisualizationManage.innerSave(visualizationInfo);
         request.setId(newDvId);
         // 还原ID信息
         Map<Long, ChartViewDTO> canvasViews = request.getCanvasViewInfo();
@@ -689,6 +721,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public DataVisualizationVO updateCanvas(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         requireVisualizationDraftAccess(request.getId());
         DataVisualizationInfo saved = visualizationDraftManage.lockAndCheck(request);
         request.setType(saved.getType());
@@ -738,6 +771,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void updatePublishStatus(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if(request==null)throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         var stored=requireVisualizationDraftAccess(request.getId());
         if (request == null || request.getId() == null || StringUtils.isBlank(request.getName())
@@ -773,6 +807,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void recoverToPublished(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         requireVisualizationDraftAccess(request.getId());
         DataVisualizationInfo current = visualizationDraftManage.lockAndCheck(request);
         if (!Objects.equals(current.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
@@ -797,6 +832,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Transactional
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void updateBase(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         requireVisualizationDraftAccess(request.getId());
         if (request.getId() != null) {
             var saved=visualizationDraftManage.lock(request.getId());
@@ -822,6 +858,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void deleteLogic(ResourceDeleteRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if (request==null||request.getId()==null||Boolean.TRUE.equals(request.getRootOrgNode())) throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         var stored=requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
         resourceAuthorization.requireDeleteSubtree(resourceGuard.type(stored),stored.getId(),dataVisualizationInfoRepository::queryChildrenId);
@@ -896,6 +933,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public void move(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if (request == null || request.getId() == null || request.getPid() == null || request.getPid() < 0)
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DataVisualizationInfo resource = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
@@ -953,6 +991,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String copy(DataVisualizationBaseRequest request) {
+        resourceAuthorization.lockBusinessMutation();
         if(request==null||StringUtils.isBlank(request.getName()))
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         DataVisualizationInfo original = requireVisualizationPermission(request.getId(), AuthEnum.MANAGE);
@@ -1011,12 +1050,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public String findDvType(Long dvId) {
-        requireVisualizationPermission(dvId, AuthEnum.READ);
-        DataVisualizationInfo dataVisualizationInfo = dataVisualizationInfoRepository.findById(dvId).orElse(null);
-        if (dataVisualizationInfo == null) {
-            DEException.throwException(Translator.get("i18n_resource_not_exists"));
-        }
-        return dataVisualizationInfo.getType();
+        return requireVisualizationPermission(dvId, AuthEnum.READ).getType();
 
     }
 

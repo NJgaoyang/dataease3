@@ -1325,6 +1325,7 @@ const autoStyle = computed(() => {
   }
 
   &.horizontal {
+    padding-top: 6px;
     line-height: 1.5;
     color: rgba(0, 0, 0, 0.87);
     align-items: center;
@@ -1351,7 +1352,7 @@ const autoStyle = computed(() => {
           .label-wrapper-tooltip {
             position: absolute;
             right: 0;
-            top: -21px;
+            top: -10px;
             z-index: 11;
             padding: 4px 8px;
             height: 26px;

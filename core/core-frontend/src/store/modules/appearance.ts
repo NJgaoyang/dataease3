@@ -167,7 +167,7 @@ export const useAppearanceStore = defineStore('appearanceStore', {
           fontStyleElement.setAttribute('id', `de-custom_font${name}`)
           document.querySelector('head').appendChild(fontStyleElement)
         }
-        fontStyleElement.innerHTML = `@font-face {
+        const fontRule = `@font-face {
             font-family: '${name}';
             src: url(${
               embeddedStore.baseUrl
@@ -177,6 +177,7 @@ export const useAppearanceStore = defineStore('appearanceStore', {
             font-weight: normal;
             font-style: normal;
             }`
+        if (fontStyleElement.innerHTML !== fontRule) fontStyleElement.innerHTML = fontRule
       }
     },
     setMobileLoginBg(data: string) {

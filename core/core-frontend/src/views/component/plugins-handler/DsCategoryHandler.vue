@@ -3,16 +3,10 @@
 </template>
 
 <script lang="ts" setup>
-import request from '@/config/axios'
+import { onMounted } from 'vue'
 
 const emits = defineEmits(['loadDsPlugin'])
-const loadDsCategory = () => {
-  request.get({ url: '/xpackComponent/dsPlugins' }).then(res => {
-    emits('loadDsPlugin', res.data)
-  })
-}
-loadDsCategory()
-
+onMounted(() => emits('loadDsPlugin', []))
 </script>
 
 <style lang="less" scoped>

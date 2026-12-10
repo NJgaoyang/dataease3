@@ -65,9 +65,21 @@ dataease:
       max-lifetime-ms: 1800000
   # Opt in only after the isolated StarRocks and multi-user regression passes.
   query:
+    identity-join: ${DATAEASE_QUERY_IDENTITY_JOIN:true}
+    compiler:
+      warmup: ${DATAEASE_QUERY_COMPILER_WARMUP:true}
+      version-cache: ${DATAEASE_QUERY_COMPILER_VERSION_CACHE:false}
+    batch:
+      enabled: ${DATAEASE_QUERY_BATCH_ENABLED:true}
+      progressive-enabled: ${DATAEASE_QUERY_BATCH_PROGRESSIVE_ENABLED:true}
+      stream-enabled: ${DATAEASE_QUERY_BATCH_STREAM_ENABLED:false}
+      timeout-seconds: ${DATAEASE_QUERY_BATCH_TIMEOUT_SECONDS:90}
+    starrocks:
+      window-count: ${DATAEASE_QUERY_STARROCKS_WINDOW_COUNT:false}
+      async-count: ${DATAEASE_QUERY_STARROCKS_ASYNC_COUNT:false}
     reuse:
-      enabled: false
-      ttl-ms: 0 # 0 = concurrent reuse only; maximum 3000 ms
+      enabled: ${DATAEASE_QUERY_REUSE_ENABLED:false}
+      ttl-ms: ${DATAEASE_QUERY_REUSE_TTL_MS:0} # 0 = concurrent reuse only; maximum 3000 ms
   sqlbot:
     encrypt: false
     log: false
@@ -78,6 +90,14 @@ dataease:
   version: ${DATAEASE_VERSION:unknown}
   bootstrap:
     admin-password: ${DATAEASE_BOOTSTRAP_ADMIN_PASSWORD:DataEase@123456}
+  sso:
+    enabled: ${DATAEASE_SSO_ENABLED:true}
+    app-id: ${DATAEASE_SSO_APP_ID:external-system}
+    secret: ${DATAEASE_SSO_SECRET:8c8d5ebc8f725b357f2ec02bafff0aa581933ee40dc7e5c9dc398b9f08054b2b}
+    web-base-url: ${DATAEASE_SSO_WEB_BASE_URL:}
+    # Full signed protocol only; three-field URL protocol uses a fixed 60-second window.
+    timestamp-tolerance-seconds: 300
+    ticket-expire-seconds: 60
   security:
     jwt-secret: ${DATAEASE_SECURITY_JWT_SECRET:}
     encryption-secret: ${DATAEASE_SECURITY_ENCRYPTION_SECRET:${DATAEASE_SECURITY_JWT_SECRET:}}

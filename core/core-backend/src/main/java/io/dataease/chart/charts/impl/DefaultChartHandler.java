@@ -21,7 +21,6 @@ import io.dataease.extensions.datasource.dto.TableFieldWithValue;
 import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
-import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.chart.manage.ChartFilterTreeService;
 import io.dataease.engine.trans.CustomWhere2Str;
 import io.dataease.extensions.view.dto.*;
@@ -30,7 +29,6 @@ import io.dataease.extensions.view.filter.FilterTreeObj;
 import io.dataease.extensions.view.plugin.AbstractChartPlugin;
 import io.dataease.extensions.view.util.ChartDataUtil;
 import io.dataease.extensions.view.util.FieldUtil;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
@@ -133,13 +131,20 @@ public class DefaultChartHandler extends AbstractChartPlugin {
         var xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
         var yAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
         var allFields = (List<ChartViewFieldDTO>) filterResult.getContext().get("allFields");
-        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
-        Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
+        long sqlStarted = System.nanoTime();
+        var originFields = FieldUtil.transFields(allFields);
+        var fieldParams = Utils.getParams(originFields);
+        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
         String querySql = SQLProvider.createQuerySQL(sqlMeta, true, needOrder, view);
         querySql = provider.rebuildSQL(querySql, sqlMeta, crossDs, dsMap);
         datasourceRequest.setQuery(querySql);
-        logger.debug("calcite chart sql: " + querySql);
+        logger.debug("calcite chart sql: {}", querySql);
+        long sqlBuilt = System.nanoTime();
         List<String[]> data = (List<String[]>) provider.fetchResultField(datasourceRequest).get("data");
+        long fetched = System.nanoTime();
+        io.dataease.enterprise.service.PerformanceMonitor.stage("finalSql",sqlBuilt-sqlStarted);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("fetch",fetched-sqlBuilt);
         //自定义排序
         data = ChartDataUtil.resultCustomSort(xAxis, yAxis, view.getSortPriority(), data);
         //快速计算
@@ -153,6 +158,7 @@ public class DefaultChartHandler extends AbstractChartPlugin {
         calcResult.setContext(filterResult.getContext());
         calcResult.setQuerySql(querySql);
         calcResult.setOriginData(data);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("postProcess",System.nanoTime()-fetched);
         return calcResult;
     }
 
@@ -416,17 +422,7 @@ public class DefaultChartHandler extends AbstractChartPlugin {
             prefix = datasourceType.getPrefix();
             suffix = datasourceType.getSuffix();
         } else {
-            if (LicenseUtil.licenseValid()) {
-                List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-                List<XpackPluginsDatasourceVO> list = xpackPluginsDatasourceVOS.stream().filter(ele -> StringUtils.equals(ele.getType(), dsType)).toList();
-                if (ObjectUtils.isNotEmpty(list)) {
-                    XpackPluginsDatasourceVO first = list.getFirst();
-                    prefix = first.getPrefix();
-                    suffix = first.getSuffix();
-                } else {
-                    DEException.throwException("当前数据源插件不存在");
-                }
-            }
+            DEException.throwException("Datasource type not supported in community runtime.");
         }
 
         List<String> fieldList = new ArrayList<>();
@@ -455,17 +451,7 @@ public class DefaultChartHandler extends AbstractChartPlugin {
             prefix = datasourceType.getPrefix();
             suffix = datasourceType.getSuffix();
         } else {
-            if (LicenseUtil.licenseValid()) {
-                List<XpackPluginsDatasourceVO> xpackPluginsDatasourceVOS = pluginManage.queryPluginDs();
-                List<XpackPluginsDatasourceVO> list = xpackPluginsDatasourceVOS.stream().filter(ele -> StringUtils.equals(ele.getType(), dsType)).toList();
-                if (ObjectUtils.isNotEmpty(list)) {
-                    XpackPluginsDatasourceVO first = list.getFirst();
-                    prefix = first.getPrefix();
-                    suffix = first.getSuffix();
-                } else {
-                    DEException.throwException("当前数据源插件不存在");
-                }
-            }
+            DEException.throwException("Datasource type not supported in community runtime.");
         }
 
         List<String> fieldList = new ArrayList<>();

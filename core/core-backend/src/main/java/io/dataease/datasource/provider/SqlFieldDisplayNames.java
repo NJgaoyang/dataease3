@@ -47,7 +47,10 @@ final class SqlFieldDisplayNames {
         // First verify the entire result shape. Do not partially apply a wrong star expansion.
         for (int i = 0; i < result.size(); i++) {
             String name = projected.get(i).name();
-            if (name != null && !same(name, result.get(i).getOriginName())) return;
+            // JDBC preview metadata may expose the physical name separately from
+            // the SELECT label. Both are captured before changing display names.
+            if (name != null && !same(name, result.get(i).getName())
+                    && !same(name, result.get(i).getOriginName())) return;
         }
         for (int i = 0; i < result.size(); i++) {
             String comment = projected.get(i).comment();

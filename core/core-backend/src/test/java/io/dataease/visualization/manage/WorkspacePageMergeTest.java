@@ -31,6 +31,15 @@ class WorkspacePageMergeTest {
         assertTrue(WorkspacePageMerge.page(sources, 4, 2, false).rows().isEmpty());
     }
 
+    @Test void onlyCustomRolesRequireExplicitWorkspaceGrants() {
+        var system = new io.dataease.enterprise.security.EnterpriseIdentityContext.Identity(1L, 1L, true, false, "system", true);
+        var organization = new io.dataease.enterprise.security.EnterpriseIdentityContext.Identity(2L, 2L, false, true, "org", true);
+        var custom = new io.dataease.enterprise.security.EnterpriseIdentityContext.Identity(3L, 2L, false, false, "custom", true);
+        assertFalse(CoreVisualizationManage.requiresExplicitWorkspaceGrants(system));
+        assertFalse(CoreVisualizationManage.requiresExplicitWorkspaceGrants(organization));
+        assertTrue(CoreVisualizationManage.requiresExplicitWorkspaceGrants(custom));
+    }
+
     @Test void singleKindUsesDatabaseOffsetDirectly() {
         var offset = new AtomicLong(-1);
         var source = new WorkspacePageMerge.Source(10000, (start,size) -> {

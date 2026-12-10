@@ -3,7 +3,6 @@ import { createHmac } from 'node:crypto'
 
 const secret = 'synthetic+/HMAC密钥=fixture'
 test.beforeEach(async ({ page }) => {
-  await page.route('**/xpackModel', route => route.fulfill({ json: { code: 0, data: true } }))
   await page.goto('/')
   await page.waitForFunction(() => window.hmacFixture)
 })
@@ -66,13 +65,20 @@ test('disabled HMAC needs no exchange or Web Crypto', async ({ page }) => {
   expect((await sign(page)).Authorization).toBeUndefined()
 })
 
-test('community capability skips absent enterprise endpoints', async ({ page }) => {
-  await page.unroute('**/xpackModel')
-  await page.route('**/xpackModel', route => route.fulfill({ json: { code: 0, data: null } }))
-  let enterpriseRequests = 0
-  await page.route('**/perSetting/hmac/**', route => { enterpriseRequests++; return route.abort() })
+test('community reads its own HMAC status without querying XPack', async ({ page }) => {
+  let modelRequests = 0
+  let statusRequests = 0
+  let exchangeRequests = 0
+  await page.route('**/xpackModel', route => { modelRequests++; return route.abort() })
+  await page.route('**/perSetting/hmac/info', route => {
+    statusRequests++
+    return route.fulfill({ json: { code: 0, data: { version: 2, enabled: false } } })
+  })
+  await page.route('**/perSetting/hmac/exchange', route => { exchangeRequests++; return route.abort() })
   expect((await sign(page)).Authorization).toBeUndefined()
-  expect(enterpriseRequests).toBe(0)
+  expect(modelRequests).toBe(0)
+  expect(statusRequests).toBe(1)
+  expect(exchangeRequests).toBe(0)
 })
 
 for (const mode of ['requestId', 'ciphertext', 'version', 'tag', 'enabled']) {

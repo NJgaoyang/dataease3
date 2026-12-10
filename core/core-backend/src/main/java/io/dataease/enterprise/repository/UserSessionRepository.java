@@ -17,7 +17,9 @@ public interface UserSessionRepository extends JpaRepository<UserSessionEntity, 
     org.springframework.data.domain.Page<UserSessionEntity> visible(@Param("uid") Long userId,@Param("orgs") java.util.Collection<Long> orgs,org.springframework.data.domain.Pageable page);
     @Query("select count(s) from UserSessionEntity s where s.userId=:uid or s.organizationId in :orgs")
     long countVisible(@Param("uid") Long userId,@Param("orgs") java.util.Collection<Long> orgs);
-    long deleteByExpiresAtLessThan(long timestamp);
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true)
+    @org.springframework.data.jpa.repository.Query("delete from UserSessionEntity e where e.expiresAt < :timestamp")
+    int deleteByExpiresAtLessThan(@org.springframework.data.repository.query.Param("timestamp") long timestamp);
     @Modifying(flushAutomatically = true)
     @Query("update UserSessionEntity s set s.revokedAt=:now where s.id=:id and s.userId=:uid and s.organizationId=:oid and s.revokedAt is null and s.expiresAt>:now")
     int consumeActive(@Param("id") String id,@Param("uid") Long userId,@Param("oid") Long organizationId,@Param("now") long timestamp);

@@ -1,3 +1,4 @@
+import { reportTrace } from '@/utils/reportPerformance'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import request from '@/config/axios'
 import type { BusiTreeRequest } from '@/models/tree/TreeNode'
@@ -40,14 +41,16 @@ export const findById = async (
   attachInfo = { source: 'main', taskId: null },
   queryRequest?: QueryRequest
 ): Promise<IResponse> => {
-  let busiFlagResult = busiFlag
-  if (!busiFlagResult) {
-    await findDvType(dvId, queryRequest?.fork('canvas-type')).then(res => {
-      busiFlagResult = res.data
-    })
-  }
-  const data = { id: dvId, busiFlag: busiFlagResult, ...attachInfo }
-  return request.post({ url: '/dataVisualization/findById', data, queryRequest })
+  // findById derives the resource type from the authorized canvas on the server.
+  // Avoid a serial findDvType request for direct report links.
+  const data = { id: dvId, busiFlag, ...attachInfo }
+  const trace = reportTrace(dvId)
+  return request.post({
+    url: '/dataVisualization/findById',
+    data,
+    queryRequest,
+    headers: trace ? { 'X-DE-Monitor-Trace': trace } : undefined
+  })
 }
 
 export const updateCheckVersion = dvId =>

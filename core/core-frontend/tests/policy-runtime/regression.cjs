@@ -27,7 +27,7 @@ const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
     setInterval: () => ++intervals,
     clearInterval: () => cleared++,
     require: name => {
-      if (name === './service') return {service}
+      if (name === './policyService') return {getPolicyService: async () => service}
       if (name === '@/hooks/web/useCache') return {useCache:()=>({wsCache:{get:key=>storage.get(key)}})}
       if (name === '@/utils/preserveEditorDraft') return {preserveEditorDraft:()=>Promise.resolve(true)}
       throw new Error(name)

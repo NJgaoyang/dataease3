@@ -4,6 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const ts = require('typescript')
 const source = fs.readFileSync(
   path.join(__dirname, '../../src/views/chart/components/views/index.vue'),
   'utf8'
@@ -21,11 +22,21 @@ const setup = (plugin = false) => {
     chartRuntime: { publishToStore: true },
     dvMainStore: { setLastViewRequestInfo: (...args) => saved.push(args) },
     cloneDeep: value => structuredClone(value),
+    markChartRequestSnapshot: value => value,
     viewportLoad: { run: task => tasks.splice(0, tasks.length, task) },
     viewportLoadEnabled: () => true,
     view: { value: { isPlugin: plugin } },
     loadPlugin: { value: false },
     loading: { value: false },
+    chartClock: () => 0,
+    performance: { now: () => 0 },
+    chartAreaRef: { value: null },
+    window: { innerHeight: 900, innerWidth: 1600 },
+    beginChartPerformance: () => undefined,
+    cancelChartPerformance: () => undefined,
+    finishChartPerformance: () => undefined,
+    recordChartTiming: () => undefined,
+    recordChartPaint: () => undefined,
     isAutoRefreshing: { value: false },
     chartComponent: {
       value: { calcData: (...args) => calls.push(args), invokeMethod: data => calls.push(data) }
@@ -36,7 +47,7 @@ const setup = (plugin = false) => {
     source.indexOf('const queryDataFromSelect = ')
   )
   vm.runInNewContext(
-    invalidation + methods + ';this.calcData=calcData;this.invalidate=invalidateChartQuery',
+    ts.transpileModule(invalidation + methods + ';this.calcData=calcData;this.invalidate=invalidateChartQuery', { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText,
     context
   )
   return { ...context, calls, saved, activate: () => tasks.pop()?.() }
@@ -74,13 +85,14 @@ test('定时刷新保留刷新来源和原生回调', () => {
   assert.equal(state.calls[0][2], true)
 })
 
-test('插件、移动端、大屏和编辑态不启用桌面原生图表懒加载', () => {
+test('仅桌面预览及独立移动报表预览启用原生图表懒加载', () => {
   const enabledSource = source.slice(
     source.indexOf('const viewportLoadEnabled ='),
     source.indexOf('const viewportLoad =')
   )
   const state = {
     isMobile: () => false,
+    isMobileReportPreview: () => false,
     dvMainStore: { inMobile: false, mobileInPc: false },
     dvInfo: { value: { type: 'dashboard' } },
     view: { value: {} },
@@ -101,6 +113,10 @@ test('插件、移动端、大屏和编辑态不启用桌面原生图表懒加�
   state.showPosition.value = 'preview'
   state.dvMainStore.inMobile = true
   assert.equal(state.enabled(), false)
+  state.isMobileReportPreview = () => true
+  assert.equal(state.enabled(), true)
+  state.showPosition.value = 'canvas'
+  assert.equal(state.enabled(), false)
 })
 
 const templateExportSource = fs.readFileSync(
@@ -111,7 +127,6 @@ const templateExportMethod = templateExportSource.slice(
   templateExportSource.indexOf('export async function download2AppTemplate'),
   templateExportSource.indexOf('export function downloadCanvas(')
 )
-const ts = require('typescript')
 const templateExportJS = ts.transpileModule(templateExportMethod.replace('export async', 'async'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 }
 }).outputText
@@ -131,7 +146,7 @@ test('模板导出先补齐屏外数据，再校验并生成快照和数据包',
     prePareTemplateBaseData: (_, callback) =>
       callback({ canvasDataResult: '[]', canvasStyleResult: '{}' }),
     dvInfo: { value: { id: 'dashboard', type: 'dashboard' } },
-    useAppStoreWithOut: () => ({ getXpackValid: false }),
+    useAppStoreWithOut: () => ({ hasCommunityCapability: () => false }),
     findStaticSource: async (style, components) => {
       assert.equal(typeof style, 'object')
       assert.ok(Array.isArray(components))

@@ -3,7 +3,7 @@
 在仓库根目录使用 Java 21 和 Python 3 执行：
 
 ```sh
-mvn -B -pl sdk/extensions/extensions-sync -am -DskipTests compile
+mvn -B -pl sdk/extensions/extensions-datasource -am -DskipTests compile
 python3 tests/jdbc-driver-policy/run.py
 ```
 

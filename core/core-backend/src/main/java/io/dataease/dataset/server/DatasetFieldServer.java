@@ -35,6 +35,10 @@ public class DatasetFieldServer implements DatasetTableApi {
     private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
     @Resource
     private io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository fieldRepository;
+    @Resource
+    private io.dataease.enterprise.service.ResourceAuthorizationService resourceAuthorization;
+    @Resource
+    private io.dataease.enterprise.security.DataPolicyRevision dataPolicyRevision;
 
     private io.dataease.dao.auto.entity.CoreDatasetTableField existing(Long id) {
         if(id==null)throw denied();
@@ -53,8 +57,10 @@ public class DatasetFieldServer implements DatasetTableApi {
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
     public DatasetTableFieldDTO save(DatasetTableFieldDTO datasetTableFieldDTO) throws Exception {
         if(datasetTableFieldDTO==null||datasetTableFieldDTO.getId()==null||datasetTableFieldDTO.getChartId()==null)throw denied();
+        resourceAuthorization.lockBusinessMutation();
         var chart=guard.editableChart(datasetTableFieldDTO.getChartId());
         if(chart.tableId()!=null)dataset(chart.tableId(),io.dataease.constant.AuthEnum.READ);
         var old=fieldRepository.findById(datasetTableFieldDTO.getId());
@@ -63,39 +69,56 @@ public class DatasetFieldServer implements DatasetTableApi {
             authorizeField(old.get(),true);
         }
         if(datasetTableFieldDTO.getDatasetGroupId()!=null&&!java.util.Objects.equals(chart.tableId(),datasetTableFieldDTO.getDatasetGroupId()))throw denied();
+        dataPolicyRevision.bumpBusiness();
         return datasetTableFieldManage.chartFieldSave(datasetTableFieldDTO);
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public DatasetTableFieldDTO get(Long id) {
+        var snapshot=queryPolicy.capture();
         var field=existing(id);
         authorizeField(field,false);
         if(field.getDatasetGroupId()!=null)dataset(field.getDatasetGroupId(),io.dataease.constant.AuthEnum.MANAGE);
-        return datasetTableFieldManage.selectById(id);
+        var result=datasetTableFieldManage.selectById(id);
+        queryPolicy.requireCurrent(snapshot,field.getDatasetGroupId());
+        return result;
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public List<DatasetTableFieldDTO> listByDatasetGroup(Long id) {
+        var snapshot=queryPolicy.capture();
         dataset(id,io.dataease.constant.AuthEnum.MANAGE);
         List<DatasetTableFieldDTO> datasetTableFieldDTOS = datasetTableFieldManage.selectByDatasetGroupId(id);
         DatasetUtils.listEncode(datasetTableFieldDTOS);
+        queryPolicy.requireCurrent(snapshot,id);
         return datasetTableFieldDTOS;
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public Map<String, List<DatasetTableFieldDTO>> listByDsIds(List<Long> ids) {
-        if(ids==null||ids.size()>200)throw denied();
-        ids.forEach(id->dataset(id,io.dataease.constant.AuthEnum.MANAGE));
-        return datasetTableFieldManage.selectByDatasetGroupIds(ids);
+        if(ids==null||ids.size()>200||ids.stream().anyMatch(id->id==null||id<=0))throw denied();
+        var snapshot=queryPolicy.capture();
+        ids.stream().distinct().forEach(id->dataset(id,io.dataease.constant.AuthEnum.MANAGE));
+        var result=datasetTableFieldManage.selectByDatasetGroupIds(ids);
+        queryPolicy.requireCurrentScoped(snapshot,ids.stream().distinct().toList());
+        return result;
     }
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
     public void delete(Long id) {
-        authorizeField(existing(id),true);
+        resourceAuthorization.lockBusinessMutation();
+        var field=existing(id);
+        authorizeField(field,true);
+        if(field.getDatasetGroupId()!=null){
+            resourceAuthorization.requireReferenceOrganization(io.dataease.constant.BusiResourceEnum.DATASET,
+                    field.getDatasetGroupId(),io.dataease.enterprise.security.EnterpriseIdentityContext.requireVerifiedActor().organizationId());
+            dataPolicyRevision.bumpDataset(field.getDatasetGroupId());
+        }else dataPolicyRevision.bumpBusiness();
         datasetTableFieldManage.deleteById(id);
     }
 
@@ -164,8 +187,11 @@ public class DatasetFieldServer implements DatasetTableApi {
 
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
     public void deleteByChartId(Long id) {
+        resourceAuthorization.lockBusinessMutation();
         guard.editableChart(id);
+        dataPolicyRevision.bumpBusiness();
         datasetTableFieldManage.deleteByChartId(id);
     }
 }

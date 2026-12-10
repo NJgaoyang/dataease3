@@ -141,11 +141,11 @@ public class EnterpriseAccessService {
     }
 
     public void requireSystemAdmin() {
-        if (!EnterpriseIdentityContext.require().systemAdmin()) throw forbidden();
+        if (!EnterpriseIdentityContext.requireVerifiedActor().systemAdmin()) throw forbidden();
     }
 
     public void requireOrganizationAccess(Long orgId, boolean write) {
-        EnterpriseIdentityContext.Identity actor = EnterpriseIdentityContext.require();
+        EnterpriseIdentityContext.Identity actor = EnterpriseIdentityContext.requireVerifiedActor();
         if (actor.systemAdmin()) return;
         if (!hasOrganization(actor.userId(), orgId) || !isDescendantOrSelf(orgId, actor.organizationId())) throw forbidden();
         if (write && (!actor.organizationAdmin() || !Objects.equals(actor.organizationId(),orgId))) throw forbidden();

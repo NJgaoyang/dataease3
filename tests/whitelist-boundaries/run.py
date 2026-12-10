@@ -41,7 +41,6 @@ interfaces = {
     '/typeface': 'font/api/FontApi.java',
     '/share': 'xpack/share/XpackShareApi.java',
     '/exportCenter': 'exportCenter/ExportCenterApi.java',
-    '/xpackComponent': 'xpack/component/XpackComponentApi.java',
 }
 routes = []
 for prefix, filename in interfaces.items():

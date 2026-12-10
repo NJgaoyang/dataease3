@@ -79,10 +79,5 @@ export interface PlatformCategory {
 
 export const platformOptions = [
   { value: 1, name: t('threshold.email'), flag: 'email' },
-  { value: 2, name: t('threshold.wecom'), flag: 'wecom' },
-  { value: 3, name: t('threshold.dingtalk'), flag: 'dingtalk' },
-  { value: 4, name: t('threshold.lark'), flag: 'lark' },
-  { value: 5, name: t('user.international_feishu'), flag: 'larksuite' },
 ]
-export const quotaTemplate = '`<span id="changeText-${row.id}" style="background: #00D6B933; color: #04b49c;"><span class="mceNonEditable" contenteditable="false" data-mce-content="[${row.name}]">[${row.name}]</span></span>`'
-export const contentTemplate = '`<p><span style="font-family: \'PingFang SC\'; font-size: 14px; background-color: #ffffff;">' + t("cron.to") + ' <span id="changeText-0" style="background: #3370FF33; color: #2b5fd9;"><span class="mceNonEditable" contenteditable="false" data-mce-content="[检测时间]">[检测时间]</span></span><span id="attachValue">&nbsp;</span>, ' + t('threshold.attention_quota_tip') + ' ( ${quota} ) , ' + t('threshold.trigger_alarm') + '： <span id="changeText-1" style="background: #3370FF33; color: #2b5fd9;"><span class="mceNonEditable" contenteditable="false" data-mce-content="[触发告警]">[触发告警]</span></span><span id="attachValue">&nbsp;</span>' + t('threshold.pay_attention_in_time') + '</span></p><p><span id="changeText-2" style="background: #3370FF33; color: #2b5fd9;"><span class="mceNonEditable" contenteditable="false" data-mce-content="[告警数据]">[告警数据]</span></span></p>`'
+export { renderQuotaTemplate, renderContentTemplate } from './messageTemplate'

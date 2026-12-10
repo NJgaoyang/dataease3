@@ -35,6 +35,7 @@ import EmptyBackground from '../../empty-background/src/EmptyBackground.vue'
 import LinkOptBar from '@/components/data-visualization/canvas/LinkOptBar.vue'
 import { isDesktop } from '@/utils/ModelUtil'
 import { isMobile } from '@/utils/utils'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAppStoreWithOut } from '@/store/modules/app'
 const OpenHandler = defineAsyncComponent(
@@ -182,12 +183,15 @@ const isReport = computed(() => {
   return !!router.currentRoute.value.query?.report
 })
 
+// Match the selected canvas layout, not the tablet's sometimes phone-like user agent.
+const showMobileOnlyComponents = () => (isMobileReportPreview() ? inMobile.value : isMobile())
+
 const popComponentData = computed(() =>
   componentData.value.filter(
     ele =>
       ele.category &&
       ele.category === 'hidden' &&
-      (!ele?.dashboardHidden || (ele?.dashboardHidden && isMobile()))
+      (!ele?.dashboardHidden || (ele?.dashboardHidden && showMobileOnlyComponents()))
   )
 )
 
@@ -196,7 +200,7 @@ const baseComponentData = computed(() =>
     ele =>
       ele?.category !== 'hidden' &&
       ele.component !== 'GroupArea' &&
-      (!ele?.dashboardHidden || (ele?.dashboardHidden && isMobile())) &&
+      (!ele?.dashboardHidden || (ele?.dashboardHidden && showMobileOnlyComponents())) &&
       ele.isShow
   )
 )
@@ -671,7 +675,10 @@ defineExpose({
     <empty-background v-if="!state.initState" description="参数不能为空" img-type="noneWhite" />
     <de-fullscreen ref="fullScreeRef"></de-fullscreen>
     <dataset-params-component ref="customDatasetParamsRef"></dataset-params-component>
-    <OpenHandler v-if="appStore.getXpackValid" ref="openHandler"></OpenHandler>
+    <OpenHandler
+      v-if="appStore.hasCommunityCapability('embeddedIntegration')"
+      ref="openHandler"
+    ></OpenHandler>
     <link-opt-bar
       v-if="linkOptBarShow"
       ref="link-opt-bar"

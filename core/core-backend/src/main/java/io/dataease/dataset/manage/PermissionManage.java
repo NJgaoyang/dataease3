@@ -70,16 +70,31 @@ public class PermissionManage {
      * Never reuse a permission snapshot across requests or background tasks.
      */
     private final ThreadLocal<QueryReadState> queryReads = new ThreadLocal<>();
+    private final ThreadLocal<BatchReadState> batchReads = new ThreadLocal<>();
 
     private record SubjectKey(DataPolicySubject subject,
                               io.dataease.enterprise.security.EnterpriseIdentityContext.Identity actor,
                               io.dataease.permission.model.LinkIdentity link) {}
     private record DatasetKey(SubjectKey subject, Long dataset) {}
+    /** Batch lifetime only. Share immutable membership and exemption decisions, never
+     * mutable row/column rules, DTOs, or persistence entities between workers. */
+    public static final class BatchReadState {
+        private final Map<DatasetKey,Boolean> exemptions = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<SubjectKey,List<Long>> roles = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<SubjectKey,List<Long>> organizations = new java.util.concurrent.ConcurrentHashMap<>();
+    }
     private static final class QueryReadState {
-        final Map<DatasetKey,Boolean> exemptions = new HashMap<>();
+        final Map<DatasetKey,Boolean> exemptions;
+        final Map<Long,CoreDatasetTableField> policyFields = new HashMap<>();
         final Map<DatasetKey,List<DataSetColumnPermissionsDTO>> columns = new HashMap<>();
-        final Map<SubjectKey,List<Long>> roles = new HashMap<>();
-        final Map<SubjectKey,List<Long>> organizations = new HashMap<>();
+        final Map<SubjectKey,List<Long>> roles;
+        final Map<SubjectKey,List<Long>> organizations;
+
+        QueryReadState(BatchReadState batch) {
+            exemptions = batch == null ? new HashMap<>() : batch.exemptions;
+            roles = batch == null ? new HashMap<>() : batch.roles;
+            organizations = batch == null ? new HashMap<>() : batch.organizations;
+        }
     }
 
     @FunctionalInterface
@@ -87,9 +102,16 @@ public class PermissionManage {
         @Override void close();
     }
 
+    public QueryReadScope openBatchReadScope(BatchReadState state) {
+        if (state == null || batchReads.get() != null || queryReads.get() != null)
+            throw new IllegalStateException("Invalid batch permission scope");
+        batchReads.set(state);
+        return batchReads::remove;
+    }
+
     public QueryReadScope openQueryReadScope() {
         QueryReadState previous = queryReads.get();
-        queryReads.set(new QueryReadState());
+        queryReads.set(new QueryReadState(batchReads.get()));
         return () -> {
             if (previous == null) queryReads.remove();
             else queryReads.set(previous);
@@ -119,7 +141,7 @@ public class PermissionManage {
         var scope = queryReads.get();
         if (scope == null) return organizationAncestors(subject.organizationId());
         return scope.organizations.computeIfAbsent(subjectKey(subject),
-                key -> organizationAncestors(subject.organizationId()));
+                key -> List.copyOf(organizationAncestors(subject.organizationId())));
     }
 
     private RowPermissionsApi getRowPermissionsApi() {
@@ -187,7 +209,7 @@ public class PermissionManage {
         if(restricted) {
             // Only the verified grammar is accepted under column restrictions.
             // Every recursive dependency must remain readable and unmasked (except direct copies).
-            result.removeIf(field -> !safeDerivedField(field,readableFields,desensitizationList,new HashSet<>()));
+            result.removeIf(field -> !safeDerivedField(field,readableFields,desensitizationList,new HashSet<>(),datasetTableId));
         }
         return result;
     }
@@ -214,15 +236,30 @@ public class PermissionManage {
     static boolean safeDerivedField(DatasetTableFieldDTO field,
                                     Map<String,DatasetTableFieldDTO> readable,
                                     Map<String,ColumnPermissionItem> masks,Set<Long> visiting) {
-        return safeDerivedField(field,readable,masks,visiting,new int[]{0});
+        return safeDerivedField(field,readable,masks,visiting,null);
+    }
+
+    // Chart-local calculated fields intentionally have no persisted datasetGroupId.
+    // Resolve that absence only against the already authorized dataset scope; do
+    // not treat arbitrary null groups as interchangeable with a real dataset.
+    static boolean safeDerivedField(DatasetTableFieldDTO field,
+                                    Map<String,DatasetTableFieldDTO> readable,
+                                    Map<String,ColumnPermissionItem> masks,Set<Long> visiting,Long datasetId) {
+        return safeDerivedField(field,readable,masks,visiting,datasetId,new int[]{0});
+    }
+
+    private static Long effectiveDataset(DatasetTableFieldDTO field,Long datasetId) {
+        return field.getDatasetGroupId()==null && field.getChartId()!=null
+                ? datasetId : field.getDatasetGroupId();
     }
 
     private static boolean safeDerivedField(DatasetTableFieldDTO field,
                                             Map<String,DatasetTableFieldDTO> readable,
-                                            Map<String,ColumnPermissionItem> masks,Set<Long> visiting,int[] budget) {
+                                            Map<String,ColumnPermissionItem> masks,Set<Long> visiting,Long datasetId,int[] budget) {
         // Bound the entire traversal, not just depth: a DAG can repeat the same
         // dependencies exponentially even when there is no cycle.
         if(field==null||++budget[0]>4096)return false;
+        if(datasetId!=null&&!Objects.equals(datasetId,effectiveDataset(field,datasetId)))return false;
         Integer kind=field.getExtField();
         if(kind==null||Objects.equals(kind,ExtFieldConstant.EXT_NORMAL))return true;
         if(field.getId()==null||visiting.size()>=100||!visiting.add(field.getId()))return false;
@@ -239,9 +276,9 @@ public class PermissionManage {
             }else return false;
             for(Long reference:references){
                 DatasetTableFieldDTO source=readable.get(reference.toString());
-                if(source==null||!Objects.equals(source.getDatasetGroupId(),field.getDatasetGroupId())
+                if(source==null||!Objects.equals(effectiveDataset(source,datasetId),effectiveDataset(field,datasetId))
                         ||(source.getChartId()!=null&&!Objects.equals(source.getChartId(),field.getChartId()))
-                        ||!safeDerivedField(source,readable,masks,visiting,budget))return false;
+                        ||!safeDerivedField(source,readable,masks,visiting,datasetId,budget))return false;
                 ColumnPermissionItem mask=masks.get(source.getDataeaseName());
                 if(mask!=null){
                     if(!direct)return false; // transformations of masked values may reveal the original
@@ -654,7 +691,17 @@ public class PermissionManage {
         if (id == null) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), "数据权限规则缺少字段");
         }
-        CoreDatasetTableField ele = coreDatasetTableFieldRepository.findById(id).orElse(null);
+        // Reuse only the stored metadata during this guarded request. Every caller
+        // still gets a new DTO and validates dataset ownership and dependencies.
+        var scope = queryReads.get();
+        CoreDatasetTableField ele = scope != null
+                ? scope.policyFields.get(id) : null;
+        if (ele == null) {
+            ele = coreDatasetTableFieldRepository.findById(id).orElse(null);
+            if (scope != null && ele != null && scope.policyFields.size() < 4096) {
+                scope.policyFields.put(id, ele);
+            }
+        }
         if (ele == null) {
             // A stale row-permission rule must fail closed. Returning null here causes
             // WhereTree2Str to silently omit the predicate and may broaden data access.

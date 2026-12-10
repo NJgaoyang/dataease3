@@ -36,6 +36,18 @@ final class JdbcConnectionRecovery {
         pool.setValidationQueryTimeout(5);
     }
 
+    /** Bound StarRocks idle capacity independently of the active connection limit.
+     * Reuse the ordinary burst of dashboard connections without retaining all 100
+     * default connections as idle, and never contradict a configured minimum. */
+    static void configureStarRocksCapacity(BasicDataSource pool, int initial, int minimum, int maximum) {
+        if (maximum < 1 || minimum < 0 || initial < 0 || minimum > maximum || initial > maximum)
+            throw new IllegalArgumentException("Invalid StarRocks connection pool limits");
+        pool.setMaxTotal(maximum);
+        pool.setMinIdle(minimum);
+        pool.setInitialSize(initial);
+        pool.setMaxIdle(Math.min(maximum, Math.max(8, Math.max(initial, minimum))));
+    }
+
     enum Failure { CONNECTION, TIMEOUT, CANCELLED, AUTHENTICATION, SQL, OTHER }
 
     static Failure category(Throwable error) {

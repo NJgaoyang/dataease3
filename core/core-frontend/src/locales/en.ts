@@ -1135,6 +1135,9 @@ export default {
     supportVersions: 'Supported version'
   },
   login: {
+    external_login_pending: 'Verifying your sign-in ticket…',
+    external_login_failed:
+      'Sign-in failed or the ticket expired. Request a new link or sign in with your password.',
     welcome: 'Welcome to use',
     btn: 'Login',
     username_format: "1-25 alphanumeric characters or ._-:{'@'} and start with a letter or number",
@@ -1607,7 +1610,6 @@ export default {
     search_one: 'Find a user',
     search_no: 'No results yet, the user may not exist! ',
     system_role: 'System built-in role',
-    custom_role: 'Custom role',
     system: 'System',
     user_search_placeholder: 'Search by name, account',
     manager: 'Administrator',

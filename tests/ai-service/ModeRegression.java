@@ -53,7 +53,7 @@ public final class ModeRegression {
                 }
             });
             var beans = new StaticListableBeanFactory(Map.of("source",source,"authorization",api));
-            mode = new AiDeploymentMode(beans.getBeanProvider(F2CLicManage.class),beans.getBeanProvider(InteractiveAuthApi.class),new StaticApplicationContext());
+            mode = new io.dataease.ai.security.identity.LegacyAiDeploymentModeFixture(beans.getBeanProvider(F2CLicManage.class),beans.getBeanProvider(InteractiveAuthApi.class),new StaticApplicationContext());
             access = new AiAccess(beans.getBeanProvider(InteractiveAuthApi.class),mode);
         }
     }
@@ -191,7 +191,7 @@ f.access.verify(freshLicensed,true);require(f.menus.get()>0,"licensed matrix ret
         f.race.set(true);denied(f.mode::current,"record changed during validation");
         f.enabled.set(false);denied(f.access::configuration,"disabled account rejected");
         var empty=new StaticListableBeanFactory();var local=new StaticApplicationContext();local.getBeanFactory().registerSingleton("substituleLoginServer",new Object());
-        var substitute=new AiDeploymentMode(empty.getBeanProvider(F2CLicManage.class),empty.getBeanProvider(InteractiveAuthApi.class),local);
+        var substitute=new io.dataease.ai.security.identity.LegacyAiDeploymentModeFixture(empty.getBeanProvider(F2CLicManage.class),empty.getBeanProvider(InteractiveAuthApi.class),local);
         var substituteAccess=new AiAccess(empty.getBeanProvider(InteractiveAuthApi.class),substitute);substituteAccess.configuration();
         local.getBeanFactory().registerSingleton("userServer",new Object());denied(substitute::current,"broken extension cannot use substitute fallback");
         V3UserUtil.clear();V3UserUtil.setUid(1L);

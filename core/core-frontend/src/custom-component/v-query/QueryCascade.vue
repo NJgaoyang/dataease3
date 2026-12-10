@@ -207,7 +207,7 @@ defineExpose({
     @mousedown.stop
     @mousedup.stop
   >
-    <template #title>
+    <template #header>
       <div class="title">
         {{ t('v_query.condition_cascade_configuration')
         }}<span style="margin-left: 8px" class="tip">{{ t('v_query.not_reverse_cascade') }}</span>

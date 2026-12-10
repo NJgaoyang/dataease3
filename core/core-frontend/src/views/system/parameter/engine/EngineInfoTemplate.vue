@@ -50,14 +50,14 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 const { t } = useI18n()
 const appStore = useAppStoreWithOut()
 const userStore = useUserStoreWithOut()
-const canManage = ref(!appStore.getXpackValid)
+const canManage = ref(false)
 const typeMap = dsTypes.reduce((pre, next) => {
   pre[next.type] = next.name
   return pre
 }, {})
 typeMap['h2'] = 'H2'
 const loadDsPlugin = () => {
-  if (!appStore.getXpackValid) return Promise.resolve()
+  if (!appStore.hasCommunityCapability('plugin')) return Promise.resolve()
   return request.get({ url: '/xpackComponent/dsPlugins' }).then(res => {
     ;(res?.data || []).forEach(item => {
       typeMap[item.type] = item.name
@@ -71,7 +71,7 @@ const infoTemplateTime = ref()
 const templateList = ref<SettingRecord[]>([])
 const templateListTime = ref<SettingRecord[]>([])
 const loadManagePermission = async () => {
-  if (!appStore.getXpackValid || userStore.uid === '1') {
+  if (userStore.getSystemAdmin) {
     canManage.value = true
     return
   }
@@ -83,9 +83,7 @@ const loadManagePermission = async () => {
       system: true
     })
     const permissions = res?.data?.permissions || []
-    canManage.value = permissions.some(
-      item => String(item.id) === '16' && (item.weight === 9 || item.weight >= 1)
-    )
+    canManage.value = permissions.some(item => String(item.id) === '16' && item.weight >= 7)
   } catch (e) {
     canManage.value = false
   }

@@ -2,7 +2,6 @@ package io.dataease.share.manage;
 
 import io.dataease.constant.AuthConstant;
 import io.dataease.exception.DEException;
-import io.dataease.i18n.Translator;
 import io.dataease.share.dao.auto.entity.XpackShare;
 import io.dataease.share.dao.auto.mapper.XpackShareRepository;
 import io.dataease.utils.ServletUtils;
@@ -73,7 +72,7 @@ public class ShareVisitorPermissionManage {
 
     public void require(int permission) {
         if ((currentPermissions() & permission) != permission) {
-            DEException.throwException(Translator.get("i18n_share_operation_denied"));
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_share_operation_denied");
         }
     }
 }

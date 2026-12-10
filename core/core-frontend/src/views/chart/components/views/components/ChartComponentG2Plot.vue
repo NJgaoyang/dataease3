@@ -16,6 +16,9 @@ import {
   toRefs
 } from 'vue'
 import { getData } from '@/api/chart'
+import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
+import { chartRenderFrame } from '@/utils/chartRenderFrame'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { ChartLibraryType } from '@/views/chart/components/js/panel/types'
@@ -532,7 +535,7 @@ const checkSelected = param => {
 
 /**
  * 查询图表数据并传递刷新来源，开发模拟仅在显式开启时修改响应副本
- * autoRefresh 只标记定时刷新，手动查询仍使用完整绘制流程
+ * autoRefresh 标记定时刷新；已完成查询也可尝试经配置校验的局部更新
  */
 
 const dataQuery = useLatestQuery('chart-data')
@@ -549,19 +552,27 @@ const calcData = async (view, callback, autoRefresh = false) => {
   invalidateQuery()
   const request = dataQuery.start()
   try {
-    const complete = () => {
-      if (request.isCurrent()) callback?.()
+    const complete = (success = true) => {
+      if (request.isCurrent()) callback?.(success)
     }
     if (view.tableId || view['dataFrom'] === 'template') {
       isError.value = false
-      const v = JSON.parse(JSON.stringify(view))
-      return getData(v, request)
+      const v = rendererChartRequest(view)
+      return getData(
+        v,
+        request,
+        ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
+        true
+      )
         .then(async res => {
+          if (!request.isCurrent()) return
+          if (showPosition.value === 'preview' && !(await chartRenderFrame(request.isCurrent)))
+            return
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
             isError.value = true
             errMsg.value = res.msg
-            complete()
+            complete(false)
           } else {
             if (mockRefreshResponse) {
               res = mockRefreshResponse(res, view, autoRefresh)
@@ -610,7 +621,7 @@ const calcData = async (view, callback, autoRefresh = false) => {
           }
         })
         .catch(() => {
-          complete()
+          complete(false)
         })
         .finally(request.finish)
     } else {
@@ -631,16 +642,17 @@ let curView
  */
 const renderChart = async (view, callback?, autoRefresh = false, dataReady = false) => {
   if (!view) {
+    callback?.(false)
     return
   }
   curView = view
   // view 为引用对象 需要存库 view.data 直接赋值会导致保存不必要的数据
   // 与默认图表对象合并，方便增加配置项
-  const chart = deepCopy({
-    ...defaultsDeep(view, cloneDeep(BASE_VIEW_CONFIG)),
-    data: chartData.value,
+  const chart = {
+    ...defaultsDeep(deepCopy({ ...view, data: undefined }), cloneDeep(BASE_VIEW_CONFIG)),
+    data: deepCopy(chartData.value),
     ...(props.fontFamily && props.fontFamily !== 'inherit' ? { fontFamily: props.fontFamily } : {})
-  })
+  }
   const chartView = chartViewManager.getChartView(view.render, view.type)
   recursionTransObj(customAttrTrans, chart.customAttr, scale.value, terminal.value)
   recursionTransObj(customStyleTrans, chart.customStyle, scale.value, terminal.value)
@@ -648,23 +660,24 @@ const renderChart = async (view, callback?, autoRefresh = false, dataReady = fal
     case ChartLibraryType.L7_PLOT:
       clearTimeout(g2Timer)
       finishG2Schedule?.()
-      await renderL7Plot(chart, chartView as L7PlotChartView<any, any>, callback)
+      await renderL7Plot(chart, chartView as L7PlotChartView<any, any>, callback, dataReady)
       break
     case ChartLibraryType.L7:
       clearTimeout(g2Timer)
       finishG2Schedule?.()
-      await renderL7(chart, chartView as L7ChartView<any, any>, callback)
+      await renderL7(chart, chartView as L7ChartView<any, any>, callback, dataReady)
       break
     case ChartLibraryType.G2: {
       clearTimeout(mapTimer)
       clearTimeout(mapL7Timer)
       const renderTask = renderG2(chart, chartView as G2ChartView<any, any>, autoRefresh, dataReady)
       const version = chartRenderVersion
-      await renderTask
-      if (!chartComponentUnmounted && version === chartRenderVersion) callback?.()
+      const rendered = await renderTask
+      if (!chartComponentUnmounted && version === chartRenderVersion) callback?.(rendered)
       break
     }
     default:
+      callback?.(false)
       break
   }
 }
@@ -754,8 +767,9 @@ const renderG2 = async (
   const version = ++chartRenderVersion
   g2Timer && clearTimeout(g2Timer)
   finishG2Schedule?.()
-  return new Promise<void>(resolve => {
-    finishG2Schedule = resolve
+  return new Promise<boolean>(resolve => {
+    finishG2Schedule = () => resolve(false)
+    let rendered = true
     g2Timer = setTimeout(
       () => {
         finishG2Schedule = undefined
@@ -789,7 +803,8 @@ const renderG2 = async (
                 quadrantDefaultBaseline
               }
               if (
-                autoRefresh &&
+                (autoRefresh || dataReady) &&
+                instanceLibrary === ChartLibraryType.G2 &&
                 myChart &&
                 (await chartView.updateData(drawOptions, () => {
                   assistLineCleanup?.()
@@ -808,6 +823,7 @@ const renderG2 = async (
               clearG2SliderAdapter()
               clearG2LegendPaginationAdapter()
               unbindMapTooltipPosition(chartContainer.value)
+              const firstInstance = !myChart
               myChart?.destroy()
               myChart = null
               const chartInstance = await chartView.drawChart(drawOptions)
@@ -833,6 +849,15 @@ const renderG2 = async (
               // 在这里统一应用性能策略，可以避免大数据首次进入页面时创建海量标签并执行昂贵动画
               // 优化后的 options 会保留在当前实例中，刷新和容器调整触发 forceFit 时也会直接复用
               chartView.optimizeLargeData(chartInstance)
+              if (
+                firstInstance &&
+                dataReady &&
+                (['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value) ||
+                  (isMobileReportPreview() && dvMainStore.inMobile) ||
+                  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+              ) {
+                chartView.optimizeInitialAnimation(chartInstance)
+              }
               const legendContainer = document.getElementById(containerId)
               chartInstance.options(
                 applyG2TiledLegend(
@@ -871,10 +896,11 @@ const renderG2 = async (
                 replayLinkageActive()
               }
             } catch (e) {
+              rendered = false
               console.error('renderG2Plot error', e)
             }
           })
-          .finally(resolve)
+          .finally(() => resolve(rendered))
       },
       dataReady ? 0 : 300
     )
@@ -888,7 +914,12 @@ let gadmName
 const chartContainer = ref<HTMLElement>(null)
 let scope
 let mapTimer: number
-const renderL7Plot = async (chart: ChartObj, chartView: L7PlotChartView<any, any>, callback) => {
+const renderL7Plot = async (
+  chart: ChartObj,
+  chartView: L7PlotChartView<any, any>,
+  callback,
+  dataReady = false
+) => {
   const map = parseJson(chart.customAttr).map
   let areaId = map.id
   country.value = areaId.slice(0, 3)
@@ -903,98 +934,109 @@ const renderL7Plot = async (chart: ChartObj, chartView: L7PlotChartView<any, any
   }
   const renderVersion = ++chartRenderVersion
   mapTimer && clearTimeout(mapTimer)
-  mapTimer = setTimeout(() => {
-    chartRenderQueue = chartRenderQueue
-      .then(async () => {
-        if (chartComponentUnmounted || renderVersion !== chartRenderVersion) return
-        const containerElement = chartContainer.value
-        try {
-          prepareChartInstance(ChartLibraryType.L7_PLOT)
-          clearG2SliderAdapter()
-          clearG2LegendPaginationAdapter()
-          unbindMapTooltipPosition(chartContainer.value)
-          myChart?.destroy()
-          // 重建时不把已销毁实例传入新图表，避免配置闭包串联历史地图
-          myChart = null
-          if (chartContainer.value) {
-            chartContainer.value.textContent = ''
+  mapTimer = setTimeout(
+    () => {
+      chartRenderQueue = chartRenderQueue
+        .then(async () => {
+          if (chartComponentUnmounted || renderVersion !== chartRenderVersion) return
+          const containerElement = chartContainer.value
+          try {
+            prepareChartInstance(ChartLibraryType.L7_PLOT)
+            clearG2SliderAdapter()
+            clearG2LegendPaginationAdapter()
+            unbindMapTooltipPosition(chartContainer.value)
+            myChart?.destroy()
+            // 重建时不把已销毁实例传入新图表，避免配置闭包串联历史地图
+            myChart = null
+            if (chartContainer.value) {
+              chartContainer.value.textContent = ''
+            }
+            const chartInstance = await chartView.drawChart({
+              chartObj: myChart,
+              container: containerId,
+              chart,
+              areaId,
+              action,
+              scope,
+              gadmName
+            })
+            if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
+              chartInstance?.destroy()
+              return
+            }
+            myChart = chartInstance
+            instanceLibrary = ChartLibraryType.L7_PLOT
+            if (renderVersion === chartRenderVersion) callback?.()
+          } catch (e) {
+            console.error('renderL7Plot error', e)
+            if (renderVersion === chartRenderVersion) callback?.(false)
+          } finally {
+            if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
+              unbindMapTooltipPosition(containerElement)
+            }
+            if (renderVersion === chartRenderVersion) emit('resetLoading')
           }
-          const chartInstance = await chartView.drawChart({
-            chartObj: myChart,
-            container: containerId,
-            chart,
-            areaId,
-            action,
-            scope,
-            gadmName
-          })
-          if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
-            chartInstance?.destroy()
-            return
-          }
-          myChart = chartInstance
-          instanceLibrary = ChartLibraryType.L7_PLOT
-          if (renderVersion === chartRenderVersion) callback?.()
-        } catch (e) {
-          console.error('renderL7Plot error', e)
-          if (renderVersion === chartRenderVersion) callback?.()
-        } finally {
-          if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
-            unbindMapTooltipPosition(containerElement)
-          }
-          if (renderVersion === chartRenderVersion) emit('resetLoading')
-        }
-      })
-      .catch(e => {
-        console.error('renderMap task error', e)
-      })
-  }, 500)
+        })
+        .catch(e => {
+          console.error('renderMap task error', e)
+        })
+    },
+    dataReady ? 0 : 500
+  )
 }
 
 let mapL7Timer: number
-const renderL7 = async (chart: ChartObj, chartView: L7ChartView<any, any>, callback) => {
+const renderL7 = async (
+  chart: ChartObj,
+  chartView: L7ChartView<any, any>,
+  callback,
+  dataReady = false
+) => {
   const renderVersion = ++chartRenderVersion
   mapL7Timer && clearTimeout(mapL7Timer)
-  mapL7Timer = setTimeout(() => {
-    chartRenderQueue = chartRenderQueue
-      .then(async () => {
-        if (chartComponentUnmounted || renderVersion !== chartRenderVersion) return
-        const containerElement = chartContainer.value
-        try {
-          prepareChartInstance(ChartLibraryType.L7)
-          unbindMapTooltipPosition(containerElement)
-          const previousChart = myChart
-          const chartInstance = await chartView.drawChart({
-            chartObj: myChart,
-            container: containerId,
-            chart: chart,
-            action
-          })
-          if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
-            // 卸载钩子已销毁复用实例，新建实例仍需在异步返回后回收
-            if (!chartComponentUnmounted || chartInstance !== previousChart)
-              chartInstance?.destroy()
-            myChart = null
-            return
-          }
-          myChart = chartInstance
-          instanceLibrary = ChartLibraryType.L7
-          myChart?.render()
-          if (renderVersion === chartRenderVersion) callback?.()
-        } catch (e) {
-          console.error('renderL7 error', e)
-          if (renderVersion === chartRenderVersion) callback?.()
-        } finally {
-          if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
+  mapL7Timer = setTimeout(
+    () => {
+      chartRenderQueue = chartRenderQueue
+        .then(async () => {
+          if (chartComponentUnmounted || renderVersion !== chartRenderVersion) return
+          const containerElement = chartContainer.value
+          try {
+            prepareChartInstance(ChartLibraryType.L7)
             unbindMapTooltipPosition(containerElement)
+            const previousChart = myChart
+            const chartInstance = await chartView.drawChart({
+              chartObj: myChart,
+              container: containerId,
+              chart: chart,
+              action
+            })
+            if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
+              // 卸载钩子已销毁复用实例，新建实例仍需在异步返回后回收
+              if (!chartComponentUnmounted || chartInstance !== previousChart)
+                chartInstance?.destroy()
+              myChart = null
+              return
+            }
+            myChart = chartInstance
+            instanceLibrary = ChartLibraryType.L7
+            myChart?.render()
+            if (renderVersion === chartRenderVersion) callback?.()
+          } catch (e) {
+            console.error('renderL7 error', e)
+            if (renderVersion === chartRenderVersion) callback?.(false)
+          } finally {
+            if (chartComponentUnmounted || renderVersion !== chartRenderVersion) {
+              unbindMapTooltipPosition(containerElement)
+            }
+            if (renderVersion === chartRenderVersion) emit('resetLoading')
           }
-          if (renderVersion === chartRenderVersion) emit('resetLoading')
-        }
-      })
-      .catch(e => {
-        console.error('renderMap task error', e)
-      })
-  }, 500)
+        })
+        .catch(e => {
+          console.error('renderMap task error', e)
+        })
+    },
+    dataReady ? 0 : 500
+  )
 }
 
 const pointClickTrans = () => {

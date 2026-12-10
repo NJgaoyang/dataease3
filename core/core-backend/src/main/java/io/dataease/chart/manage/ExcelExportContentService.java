@@ -163,9 +163,12 @@ public class ExcelExportContentService {
                 }
             }
 
-            Map<String, Object> customAttr = viewInfo.getCustomAttr();
-            Map<String, Object> tableHeaderMap = (Map<String, Object>) customAttr.get("tableHeader");
-            if (tableHeaderMap.get("headerGroup") != null && Boolean.parseBoolean(tableHeaderMap.get("headerGroup").toString())) {
+            Map<String, Object> customAttr = Optional.ofNullable(viewInfo.getCustomAttr()).orElse(Collections.emptyMap());
+            boolean rawDataset = "dataset".equalsIgnoreCase(viewInfo.getDownloadType());
+            // Chart header grouping is optional and must not affect raw dataset exports.
+            Object headerConfig = customAttr.get("tableHeader");
+            if (!rawDataset && headerConfig instanceof Map<?, ?> tableHeaderMap
+                    && Boolean.parseBoolean(Objects.toString(tableHeaderMap.get("headerGroup"), "false"))) {
                 var tmpHeader = JsonUtil.parseObject((String) JsonUtil.toJSONString(customAttr.get("tableHeader")), TableHeader.class);
                 // 校验字段数量和顺序
                 var allAxis = new ArrayList<>(exportFields);
@@ -179,8 +182,9 @@ public class ExcelExportContentService {
                     }
                 }
             }
-            if (!"dataset".equalsIgnoreCase(viewInfo.getDownloadType())) {
-                Map<String, Object> tableCell = (Map<String, Object>) viewInfo.getCustomAttr().get("tableCell");
+            if (!rawDataset) {
+                Map<String, Object> tableCell = customAttr.get("tableCell") instanceof Map<?, ?>
+                        ? (Map<String, Object>) customAttr.get("tableCell") : null;
                 Boolean mergeCells = tableCell == null ? false : (Boolean) tableCell.get("mergeCells");
                 if (mergeCells != null && mergeCells) {
                     // 使用实际导出列顺序，兼容隐藏字段和汇总表的指标列。
@@ -346,9 +350,9 @@ public class ExcelExportContentService {
                             }
                         } else {
                             if (!viewInfo.getType().equalsIgnoreCase("circle-packing")) {
-                                Map<String, Object> senior = viewInfo.getSenior();
-                                viewInfo.getCustomAttr().get("");
-                                ChartSeniorFunctionCfgDTO functionCfgDTO = JsonUtil.parseObject((String) JsonUtil.toJSONString(senior.get("functionCfg")), ChartSeniorFunctionCfgDTO.class);
+                                Map<String, Object> senior = Optional.ofNullable(viewInfo.getSenior()).orElse(Collections.emptyMap());
+                                ChartSeniorFunctionCfgDTO functionCfgDTO = senior.get("functionCfg") == null ? null
+                                        : JsonUtil.parseObject((String) JsonUtil.toJSONString(senior.get("functionCfg")), ChartSeniorFunctionCfgDTO.class);
                                 if (functionCfgDTO != null && StringUtils.isNotEmpty(functionCfgDTO.getEmptyDataStrategy()) && functionCfgDTO.getEmptyDataStrategy().equalsIgnoreCase("setZero")) {
                                     if ((viewInfo.getType().equalsIgnoreCase("table-normal") || viewInfo.getType().equalsIgnoreCase("table-info"))) {
                                         if (j < exportFields.size() && functionCfgDTO.getEmptyDataFieldCtrl().contains(exportFields.get(j).getDataeaseName())) {
@@ -494,7 +498,7 @@ public class ExcelExportContentService {
     }
 
     private boolean validateHeaderGroup(TableHeader header, List<ChartViewFieldDTO> fields) {
-        if (header == null) {
+        if (header == null || header.getHeaderGroupConfig() == null) {
             return false;
         }
         var columns = header.getHeaderGroupConfig().getColumns();

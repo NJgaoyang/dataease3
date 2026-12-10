@@ -1,226 +1,249 @@
-<script lang="ts" setup>
-import { ref, computed, onMounted, reactive, watch } from 'vue'
-import { interactiveStoreWithOut } from '@/store/modules/interactive'
-import { useI18n } from '@/hooks/web/useI18n'
-import { shortcutOption } from '@/views/workbranch/ShortcutOption'
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router_2'
+import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
+import { useUserStoreWithOut } from '@/store/modules/user'
 import { useCache } from '@/hooks/web/useCache'
-import Workbranch from '@/views/mobile/components/Workbranch.vue'
-import request from '@/config/axios'
-import nothingNone from '@/assets/img/none.png'
-import VanTabs from 'vant/es/tabs'
-import VanNavBar from 'vant/es/nav-bar'
-import VanTab from 'vant/es/tab'
-import VanSticky from 'vant/es/sticky'
-import 'vant/es/sticky/style'
-import 'vant/es/tab/style'
-import 'vant/es/nav-bar/style'
-import 'vant/es/tabs/style'
-import { cloneDeep, map } from 'lodash-es'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { listMobileDashboards, type MobileDashboard } from '@/api/mobile/report'
+import { openMiniProgramDashboard, showMiniProgramExpired } from '@/utils/miniProgramNavigation'
+import ReportCard from '../components/ReportCard.vue'
+
 const router = useRouter()
-const { t } = useI18n()
-const { wsCache } = useCache('sessionStorage')
-
-const activeTab = ref('store')
-const emptyTips = ref('')
-const state = reactive({
-  tableData: [],
-  curTypeList: []
+const appearance = useAppearanceStoreWithOut()
+const user = useUserStoreWithOut()
+const { wsCache } = useCache()
+const brand = computed(() => {
+  const name = appearance.getName?.trim()
+  return name && name !== 'DataEase' ? name : '宜租乐BI'
 })
-const interactiveStore = interactiveStoreWithOut()
+const reports = ref<MobileDashboard[]>([])
+const loading = ref(true)
+const error = ref('')
+const opening = ref(false)
+const scrollArea = ref<HTMLElement>()
+const positionKey = () => 'de-mobile-report-scroll:' + user.getUid + ':' + wsCache.get('user.oid')
+let generation = 0
+let lastScope: (() => boolean) | undefined
 
-const emits = defineEmits(['setLoading'])
-const loadTableData = () => {
-  emits('setLoading', true)
-  shortcutOption
-    .loadData({ type: 'panel', keyword: '', asc: false })
-    .then(res => {
-      state.tableData = (res.data || []).filter(ele => ele.extFlag === 1)
-    })
-    .finally(() => {
-      emits('setLoading', false)
-      setEmptyTips()
-    })
-}
-
-const loadShareTableData = () => {
-  emits('setLoading', true)
-  request
-    .post({
-      url: '/share/query',
-      data: { type: 'panel', keyword: '', asc: false }
-    })
-    .then(res => {
-      state.tableData = (res.data || []).filter(ele => ele.extFlag === 1)
-    })
-    .finally(() => {
-      emits('setLoading', false)
-      setEmptyTips()
-    })
-}
-
-const baseTablePaneList = ref([
-  { title: '我的收藏', name: 'store', disabled: false },
-  { title: t('work_branch.recent'), name: 'recent', disabled: false },
-  { title: t('visualization.share_out'), name: 'share', disabled: false }
-])
-
-const computedBaseTablePaneNameList = computed(() => {
-  return map(baseTablePaneList.value, l => l.name)
-})
-
-const tablePaneList = computed(() => {
-  const list = cloneDeep(!!busiAuthList.length ? baseTablePaneList.value : [])
-  return list
-})
-
-const busiDataMap = computed(() => interactiveStore.getData)
-
-const getBusiListWithPermission = () => {
-  const baseFlagList = ['panel', 'screen', 'dataset', 'datasource']
-  const busiFlagList: string[] = []
-  for (const key in busiDataMap.value) {
-    if (busiDataMap.value[key].menuAuth) {
-      busiFlagList.push(baseFlagList[parseInt(key)])
+const load = async (background = false) => {
+  if (lastScope && !lastScope()) {
+    window.location.reload()
+    return
+  }
+  const current = ++generation
+  // Never leave stale metadata on screen while rechecking a changed identity or grant.
+  const position = reports.value.length
+    ? scrollArea.value?.scrollTop || 0
+    : Number(sessionStorage.getItem(positionKey()) || 0)
+  if (!background) reports.value = []
+  error.value = ''
+  loading.value = true
+  if (!wsCache.get('user.token')) {
+    loading.value = false
+    if (!showMiniProgramExpired()) await router.replace('/login')
+    return
+  }
+  const scope = captureAuthScope()
+  lastScope = scope
+  try {
+    const result = await listMobileDashboards()
+    if (current !== generation || !scope()) return
+    if (
+      !Array.isArray(result.data) ||
+      result.data.some(
+        report =>
+          typeof report?.id !== 'string' ||
+          !/^[1-9][0-9]{0,18}$/.test(report.id) ||
+          typeof report.name !== 'string'
+      )
+    )
+      throw new Error('Invalid dashboard list')
+    reports.value = result.data
+    await nextTick()
+    if (current === generation && scope() && scrollArea.value)
+      scrollArea.value.scrollTop = Math.max(0, position)
+  } catch {
+    if (current === generation && scope()) {
+      reports.value = []
+      error.value = '加载失败，点击重试'
     }
+  } finally {
+    if (current === generation) loading.value = false
   }
-  baseTablePaneList.value[0].disabled = !busiFlagList?.length
-  baseTablePaneList.value[1].disabled =
-    !busiFlagList.includes('panel') && !busiFlagList.includes('screen')
-  return busiFlagList
 }
 
-const busiAuthList = getBusiListWithPermission()
-
-const shortName = {
-  recent: '数据',
-  store: '收藏',
-  share: '分享'
-}
-
-const setEmptyTips = () => {
-  emptyTips.value = state.tableData.length ? '' : `暂无${shortName[activeTab.value]}`
-}
-
-const firstChangeActiveName = ref(false)
-
-watch(
-  () => tablePaneList.value.length,
-  (v1, v2) => {
-    if (tablePaneList.value.length > 0 && !firstChangeActiveName.value) {
-      firstChangeActiveName.value = true
-      activeTab.value = tablePaneList.value[0].name
+const open = async (report: MobileDashboard) => {
+  if (opening.value || loading.value || !lastScope?.()) return
+  opening.value = true
+  error.value = ''
+  sessionStorage.setItem(positionKey(), String(scrollArea.value?.scrollTop || 0))
+  const scope = lastScope
+  let checkingNative = true
+  try {
+    const opened = await openMiniProgramDashboard(report.id)
+    checkingNative = false
+    if (!opened && scope?.()) {
+      await router.push({ path: '/panel/mobile', query: { dvId: report.id } })
     }
-  }
-)
-
-const handleClick = ({ name, disabled }) => {
-  if (disabled) return
-  if (name === 'recent' || name === 'store') {
-    emits('setLoading', true)
-    shortcutOption.setBusiFlag(name)
-    loadTableData()
-  } else if (name === 'share') {
-    loadShareTableData()
-  } else {
-    emptyTips.value = undefined
+  } catch {
+    if (scope?.())
+      error.value = checkingNative
+        ? '小程序预览跳转失败，请检查微信环境或预览页配置'
+        : '无法打开仪表板，请重试'
+  } finally {
+    opening.value = false
   }
 }
+
+const revalidate = () => {
+  if (document.hidden) {
+    if (reports.value.length)
+      sessionStorage.setItem(positionKey(), String(scrollArea.value?.scrollTop || 0))
+    reports.value = []
+    generation++
+    loading.value = true
+    return
+  }
+  if (lastScope && !lastScope()) {
+    window.location.reload()
+    return
+  }
+  void load()
+}
+const invalidate = () => {
+  reports.value = []
+  generation++
+  loading.value = false
+  error.value = '权限或会话需要重新验证，点击重试'
+}
+const onStorage = (event: StorageEvent) => {
+  if (
+    event.key === null ||
+    event.key.includes('user.token') ||
+    event.key.includes('user.uid') ||
+    event.key.includes('user.oid')
+  ) {
+    if (lastScope?.()) return
+    reports.value = []
+    generation++
+    // Reload the actual identity rather than reuse a stale Pinia user from another WebView.
+    if (!document.hidden && !lastScope?.()) window.location.reload()
+  }
+}
+const onPageShow = (event: PageTransitionEvent) => {
+  if (event.persisted) revalidate()
+}
+let timer: ReturnType<typeof setInterval>
 onMounted(() => {
-  activeTab.value = wsCache.get('activeTab') || 'store'
-  wsCache.set('activeTab', '')
-  !!busiAuthList.length &&
-    handleClick({
-      name: activeTab.value,
-      disabled: false
-    })
+  void load()
+  timer = setInterval(() => {
+    if (!document.hidden && !loading.value && !opening.value) void load(true)
+  }, 15000)
+  document.addEventListener('visibilitychange', revalidate)
+  window.addEventListener('pageshow', onPageShow)
+  window.addEventListener('de-permission-invalidated', invalidate)
+  window.addEventListener('storage', onStorage)
 })
-
-const handleCellClick = ele => {
-  if (ele.extFlag1 === 0) return
-  wsCache.set('activeTab', activeTab.value)
-  router.push({
-    path: '/panel/mobile',
-    query: {
-      dvId: ele.resourceId
-    }
-  })
-}
-
-const formatterTime = val => {
-  return new Date(val).toLocaleString()
-}
+onBeforeUnmount(() => {
+  generation++
+  clearInterval(timer)
+  document.removeEventListener('visibilitychange', revalidate)
+  window.removeEventListener('pageshow', onPageShow)
+  window.removeEventListener('de-permission-invalidated', invalidate)
+  window.removeEventListener('storage', onStorage)
+})
 </script>
 
 <template>
-  <div class="mobile-panel-list">
-    <van-sticky>
-      <van-nav-bar safe-area-inset-top title="工作台" />
-      <van-tabs @click-tab="handleClick" v-model:active="activeTab">
-        <van-tab
-          v-for="item in tablePaneList"
-          :key="item.name"
-          :disabled="item.disabled"
-          :name="item.name"
-          :title="item.title"
-        ></van-tab>
-      </van-tabs>
-    </van-sticky>
-    <div class="workbranch-cell-group">
-      <template v-if="computedBaseTablePaneNameList.includes(activeTab)">
-        <Workbranch
-          @click="handleCellClick(ele)"
-          v-for="ele in state.tableData"
-          :key="ele.id"
-          :style="{ color: ele.extFlag1 === 0 ? '#bbbfc4' : '#1f2329' }"
-          size="large"
-          :label="ele.name"
-          :time="formatterTime(ele.lastEditTime || ele.time)"
+  <main class="mobile-report-page">
+    <header class="report-brand">{{ brand }}</header>
+    <div ref="scrollArea" class="report-scroll">
+      <div v-if="loading && !reports.length" class="report-state" role="status">加载中…</div>
+      <div v-else-if="!reports.length && !error" class="report-state" role="status">
+        暂无可查看的仪表板
+      </div>
+      <div v-if="error" class="report-state" role="alert">
+        <button type="button" class="report-retry" @click="load()">{{ error }}</button>
+      </div>
+      <div v-if="reports.length" class="report-grid">
+        <ReportCard
+          v-for="report in reports"
+          :key="report.id"
+          :report="report"
+          :disabled="opening"
+          @open="open(report)"
         />
-      </template>
-    </div>
-    <div class="empty-img-mobile" v-if="!!emptyTips">
-      <img width="125" height="125" :src="nothingNone" alt="" />
-      <div class="empty-tips">
-        {{ emptyTips }}
       </div>
     </div>
-  </div>
+  </main>
 </template>
 
-<style lang="less" scoped>
-.mobile-panel-list {
-  background: #f5f6f7;
-
-  .workbranch-cell-group {
-    overflow-y: auto;
-    height: calc(100vh - 142px);
-    margin-top: 8px;
+<style scoped>
+.mobile-report-page {
+  height: 100vh;
+  height: 100dvh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #f3f4f6;
+  overflow: hidden;
+}
+.report-brand {
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(110deg, #1677f5, #579af5);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 600;
+  padding: 0 12px;
+  overflow-wrap: anywhere;
+}
+.report-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  max-width: 1200px;
+  margin-inline: auto;
+}
+@media (min-width: 600px) {
+  .report-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-
-  .empty-img-mobile {
-    position: absolute;
-    top: 33%;
-    left: 0;
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-    font-size: 14px;
-    font-weight: 400;
-    line-height: 22px;
-
-    .empty-tips {
-      color: #646a73;
-      font-size: 14px;
-      font-weight: 400;
-      line-height: 22px;
-    }
-
-    img {
-      margin-bottom: 8px;
-    }
+}
+@media (min-width: 768px) {
+  .report-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
+}
+@media (min-width: 1024px) {
+  .report-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+.report-state {
+  color: #646a73;
+  font-size: 14px;
+  padding: 40px 12px;
+  text-align: center;
+}
+.report-retry {
+  border: 0;
+  background: transparent;
+  color: #1677ff;
+  font: inherit;
+  padding: 12px;
 }
 </style>

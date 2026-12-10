@@ -32,6 +32,30 @@ assert_absent "Removed Redis implementation is still referenced by Java sources"
 assert_absent "Removed external identity persistence is still referenced" -n -E 'UserIdentityEntity|UserIdentityRepository|core_user_identity' -- ':(glob)**/src/main/**/*.java'
 # Keep removed spreadsheet functionality out without rejecting ordinary Excel import/export.
 assert_absent "Removed spreadsheet implementation is still referenced" -n -E 'CommunitySpreadsheet(Content)?(Entity|Repository|Service|Server)|@univerjs/|/community/spreadsheet|views/menu/spreadsheet|preview-sheet-tab' -- '*.java' '*.ts' '*.vue' '*.js' '*.mjs' '*.cjs' ':(glob)**/package.json' ':(glob)**/package-lock.json'
+# Retired source trees must stay absent even if individual filenames change.
+retired_paths=(
+  sdk/api/api-sync
+  sdk/extensions/extensions-sync
+  sdk/extensions/extensions-datafilling
+  core/core-frontend/src/views/menu/system/report
+  core/core-frontend/src/views/pages/menu/system/report
+  core/core-frontend/src/views/menu/data/data-filling
+  core/core-frontend/src/views/pages/menu/data/data-filling
+  core/core-frontend/src/views/component/data-filling
+  core/core-frontend/src/views/menu/spreadsheet
+  core/core-frontend/src/views/pages/menu/spreadsheet
+  core/core-frontend/src/views/menu/setting/plugin
+  core/core-frontend/src/views/pages/menu/setting/plugin
+)
+for path in "${retired_paths[@]}"; do
+  if [[ -n "$(git ls-files -- "$path")" ]]; then
+    echo "Retired source tree is still tracked: $path" >&2
+    exit 1
+  fi
+done
+# Imports into deleted report modules used to survive lint because legacy
+# component/menu directories are excluded. Reject them before the Vite build.
+assert_absent "Removed scheduled report module is still referenced by frontend source" -n -E "['\"][^'\"]*menu/system/report/[^'\"]+['\"]" -- 'core/core-frontend/src'
 # Field-level lineage was retired; preserve SQL authorization and resource-level lineage.
 assert_absent "Removed field lineage implementation is still referenced" -n -E 'ChartFieldLineage|ExcelFormulaLineageService|ExcelFormulaReferences|ExcelWorkbookLineage|PhysicalLineageService|SqlFieldLineageService|SqlProjectionIndex|SqlProjectionLineage|LineageProjectionIndexEntity|StarRocksColumnCatalog|core_lineage_projection_index' -- '*.java' '*.ts' '*.vue' '*.sql' 'scripts/test-standalone-lineage.sh'
 # Reject fixed legacy roots in production sources and runtime configuration.

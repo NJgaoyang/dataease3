@@ -2,6 +2,7 @@ package io.dataease.enterprise.security;
 
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.constant.AuthEnum;
+import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dao.auto.entity.CoreChartView;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.enterprise.service.ResourceAuthorizationService;
@@ -62,6 +63,26 @@ class TemplatePreviewAuthorizationTest {
         V3UserUtil.clear();
     }
 
+    @Test void firstSaveReusesPreviewIdentityAndRejectsForeignOrMixedCharts() {
+        login(2L, 1L, "owner", false);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        guard.registerTemplatePreview(11L, Set.of(21L));
+        var view = new io.dataease.extensions.view.dto.ChartViewDTO();
+        view.setId(20L);
+        view.setSceneId(10L);
+        view.setDataFrom("template");
+        assertEquals(10L, guard.initialTemplateCanvasId(null, Set.of(20L), java.util.Map.of(20L, view)));
+        assertEquals(10L, guard.initialTemplateCanvasId(10L, Set.of(20L), java.util.Map.of(20L, view)));
+        assertThrows(DEException.class, () -> guard.initialTemplateCanvasId(99L, Set.of(20L), java.util.Map.of(20L, view)));
+        var other = new io.dataease.extensions.view.dto.ChartViewDTO();
+        other.setId(21L);
+        other.setSceneId(11L);
+        other.setDataFrom("template");
+        assertThrows(DEException.class, () -> guard.initialTemplateCanvasId(null, Set.of(20L,21L), java.util.Map.of(20L,view,21L,other)));
+        login(3L, 1L, "foreign", false);
+        assertThrows(DEException.class, () -> guard.initialTemplateCanvasId(null, Set.of(20L), java.util.Map.of(20L,view)));
+    }
+
     @Test void creatorCanPreviewBeforeCanvasIsSaved() {
         login(1L, 1L, "admin", true);
         guard.registerTemplatePreview(10L, Set.of(20L));
@@ -101,6 +122,18 @@ class TemplatePreviewAuthorizationTest {
         assertThrows(SecurityException.class, () -> guard.checkChartInput(20L, 10L, 30L, false));
         verify(guard).dataset(30L, AuthEnum.READ);
         assertThrows(DEException.class, () -> guard.checkChartInput(20L, 10L, 30L, true));
+    }
+
+    @Test void templatePreviewCannotReferenceAnotherOrganizationEvenForSystemAdministrator() {
+        login(1L, 1L, "admin", true);
+        guard.registerTemplatePreview(10L, Set.of(20L));
+        doThrow(DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden"))
+                .when(authorization).requireReferenceOrganization(BusiResourceEnum.DATASET, 31L, 1L);
+        assertThrows(DEException.class, () -> guard.checkChartInput(20L, 10L, 31L, false));
+        assertThrows(DEException.class, () -> guard.authorizeFieldLookup(20L, 10L, 31L));
+        assertDoesNotThrow(() -> guard.checkChartInput(20L, 10L, 30L, false));
+        assertNull(guard.authorizeFieldLookup(20L, 10L, 30L));
+        verify(authorization, times(2)).requireReferenceOrganization(BusiResourceEnum.DATASET, 30L, 1L);
     }
 
     @Test void initialSaveCannotOverwriteExistingCanvasOrOrphanedDraft() {

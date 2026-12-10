@@ -50,7 +50,6 @@ import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
 import io.dataease.extensions.view.dto.DatasetRowPermissionsTreeObj;
 import io.dataease.i18n.Translator;
-import io.dataease.license.utils.LicenseUtil;
 import io.dataease.log.DeLog;
 import io.dataease.model.ExportTaskDTO;
 import io.dataease.permission.util.V3UserUtil;
@@ -312,7 +311,6 @@ public class ExportCenterDownLoadManage {
                 }
                 IPUtils.set(clientIp);
                 coreExportTaskRepository.saveAndFlush(exportTask);
-                LicenseUtil.validate();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(exportFrom).orElse(null);
                 if (coreDatasetGroup == null) {
@@ -561,7 +559,6 @@ public class ExportCenterDownLoadManage {
                 }
                 IPUtils.set(clientIp);
                 coreExportTaskRepository.saveAndFlush(exportTask);
-                LicenseUtil.validate();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 Workbook wb = new SXSSFWorkbook();
                 CellStyle cellStyle = wb.createCellStyle();

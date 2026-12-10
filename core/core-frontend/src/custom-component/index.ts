@@ -1,10 +1,11 @@
 import type { App } from 'vue'
+import CircleShape from './circle-shape/Component.vue'
+import { defineAsyncComponent } from 'vue'
 
-const components = ['circle-shape']
-
-export const setupCustomComponent = (app: App<Element>) => {
-  components.forEach(key => {
-    app.component(key, () => import(`@/custom-component/${key}/Component.vue`))
-    app.component(key + '-attr', () => import(`@/custom-component/${key}/Attr.vue`))
-  })
+export const setupCustomComponent = (app: App) => {
+  app.component('circle-shape', CircleShape)
+  app.component(
+    'circle-shape-attr',
+    defineAsyncComponent(() => import('./circle-shape/Attr.vue'))
+  )
 }

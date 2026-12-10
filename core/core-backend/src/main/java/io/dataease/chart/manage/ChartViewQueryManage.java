@@ -124,7 +124,9 @@ public class ChartViewQueryManage {
 
     public Map<String, List<ChartViewFieldDTO>> listByDQ(Long id, Long chartId, ChartViewDTO chartViewDTO) {
         // 历史实例引用的数据集已删除时，不生成孤立的系统记录数字段。
-        if (!coreDatasetGroupRepository.existsById(id)) {
+        if (!io.dataease.enterprise.security.ChartBatchContext.datasetExists(id,
+                () -> coreDatasetGroupRepository.existsById(id),
+                () -> coreDatasetGroupRepository.findById(id).orElse(null))) {
             return Map.of("dimensionList", List.of(), "quotaList", List.of());
         }
         TypeReference<List<CalParam>> typeToken = new TypeReference<>() {
@@ -138,7 +140,8 @@ public class ChartViewQueryManage {
             predicates.add(cb.isNull(root.get("chartId")));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
-        List<CoreDatasetTableField> fields = coreDatasetTableFieldRepository.findAll(spec);
+        List<CoreDatasetTableField> fields = io.dataease.enterprise.security.ChartBatchContext.checkedDatasetFields(id,
+                () -> coreDatasetTableFieldRepository.findAll(spec));
         List<DatasetTableFieldDTO> collect = fields.stream().map(ele -> {
             DatasetTableFieldDTO dto = new DatasetTableFieldDTO();
             BeanUtils.copyBean(dto, ele);

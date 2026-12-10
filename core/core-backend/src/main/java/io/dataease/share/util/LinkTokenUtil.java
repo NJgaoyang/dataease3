@@ -18,8 +18,14 @@ public class LinkTokenUtil {
     private static final int TOKEN_VERSION = 4;
     private static final long TOKEN_LIFETIME = 8 * 60 * 60 * 1000L;
 
+    /** Null and zero are the only unlimited legacy values. */
+    public static boolean isExpired(Long expiresAt, long now) {
+        return expiresAt != null && expiresAt != 0L && expiresAt <= now;
+    }
+
     public static String generate(XpackShare share, String serverSecret, Long ticketId, Long ticketExpiresAt) {
         long now = System.currentTimeMillis();
+        if (isExpired(share.getExp(), now)) throw new IllegalArgumentException("Share expired");
         long expires = now + TOKEN_LIFETIME;
         if (share.getExp() != null && share.getExp() > 0) expires = Math.min(expires, share.getExp());
         if (ticketExpiresAt != null) expires = Math.min(expires, ticketExpiresAt);
@@ -45,7 +51,7 @@ public class LinkTokenUtil {
                 || jwt.getIssuedAt().after(new Date())
                 || jwt.getExpiresAt().getTime() - jwt.getIssuedAt().getTime() > TOKEN_LIFETIME
                 || !Objects.equals(jwt.getClaim("oid").asLong(), share.getOid())
-                || (share.getExp() != null && share.getExp() > 0 && share.getExp() <= System.currentTimeMillis())) {
+                || isExpired(share.getExp(), System.currentTimeMillis())) {
             throw new IllegalArgumentException("Invalid link token");
         }
         return jwt;

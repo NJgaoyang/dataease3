@@ -48,7 +48,8 @@ public class DatasetQueryManage {
      * Full union/field metadata is loaded separately by the authorized SQL compiler. */
     public DatasetGroupInfoDTO getQueryDatasetInfo(Long id) {
         if (id == null || id <= 0) return null;
-        var row = coreDatasetGroupRepository.findById(id).orElse(null);
+        var row = io.dataease.enterprise.security.ChartBatchContext.datasetMetadata(id,
+                () -> coreDatasetGroupRepository.findById(id).orElse(null));
         if (row == null || !"dataset".equalsIgnoreCase(row.getNodeType())) return null;
         var dto = new DatasetGroupInfoDTO();
         BeanUtils.copyBean(dto,row);
@@ -57,7 +58,8 @@ public class DatasetQueryManage {
     }
 
     public DatasetGroupInfoDTO getForCount(Long id) throws Exception {
-        CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(id).orElse(null);
+        CoreDatasetGroup coreDatasetGroup = io.dataease.enterprise.security.ChartBatchContext.datasetMetadata(id,
+                () -> coreDatasetGroupRepository.findById(id).orElse(null));
         if (coreDatasetGroup == null) {
             return null;
         }
@@ -117,6 +119,14 @@ public class DatasetQueryManage {
     }
 
     public List<SqlVariableDetails> getSqlParams(List<Long> ids) {
+        return getSqlParams(ids,true);
+    }
+
+    public List<SqlVariableDetails> getChartSqlParams(Long id) {
+        return getSqlParams(Collections.singletonList(id),false);
+    }
+
+    private List<SqlVariableDetails> getSqlParams(List<Long> ids,boolean displayPath) {
         List<SqlVariableDetails> list = new ArrayList<>();
         if (org.apache.commons.lang3.ObjectUtils.isEmpty(ids)) {
             return list;
@@ -124,19 +134,24 @@ public class DatasetQueryManage {
         TypeReference<List<SqlVariableDetails>> listTypeReference = new TypeReference<List<SqlVariableDetails>>() {
         };
         for (Long id : ids) {
-            List<CoreDatasetTable> datasetTables = datasetTableManage.selectByDatasetGroupId(id);
+            String fullPath=null;
+            List<CoreDatasetTable> datasetTables = io.dataease.enterprise.security.ChartBatchContext.datasetTables(id,
+                    () -> datasetTableManage.selectByDatasetGroupId(id));
             for (CoreDatasetTable datasetTable : datasetTables) {
                 if (StringUtils.isNotEmpty(datasetTable.getSqlVariableDetails())) {
                     List<SqlVariableDetails> defaultsSqlVariableDetails = JsonUtil.parseList(datasetTable.getSqlVariableDetails(), listTypeReference);
                     if (CollectionUtils.isNotEmpty(defaultsSqlVariableDetails)) {
-                        List<String> fullName = new ArrayList<>();
-                        geFullName(id, fullName);
-                        Collections.reverse(fullName);
-                        List<String> finalFullName = fullName;
+                        if(displayPath && fullPath==null) {
+                            List<String> fullName = new ArrayList<>();
+                            geFullName(id, fullName);
+                            Collections.reverse(fullName);
+                            fullPath=String.join("/",fullName);
+                        }
+                        String finalFullName=fullPath;
                         defaultsSqlVariableDetails.forEach(sqlVariableDetails -> {
                             sqlVariableDetails.setDatasetGroupId(id);
                             sqlVariableDetails.setDatasetTableId(datasetTable.getId());
-                            sqlVariableDetails.setDatasetFullName(String.join("/", finalFullName));
+                            if(displayPath)sqlVariableDetails.setDatasetFullName(finalFullName);
                         });
                     }
 
@@ -159,7 +174,8 @@ public class DatasetQueryManage {
             predicates.add(cb.isNull(root.get("chartId")));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
-        return coreDatasetTableFieldRepository.findAll(spec).stream().map(ele -> {
+        return io.dataease.enterprise.security.ChartBatchContext.checkedDatasetFields(id,
+                () -> coreDatasetTableFieldRepository.findAll(spec)).stream().map(ele -> {
             DatasetTableFieldDTO dto = new DatasetTableFieldDTO();
             BeanUtils.copyBean(dto, ele);
             if (StringUtils.isNotEmpty(ele.getParams())) {
@@ -177,7 +193,8 @@ public class DatasetQueryManage {
     }
 
     public void geFullName(Long pid, List<String> fullName) {
-        CoreDatasetGroup parent = coreDatasetGroupRepository.findById(pid).orElse(null);// 查找父级folder
+        CoreDatasetGroup parent = io.dataease.enterprise.security.ChartBatchContext.datasetMetadata(pid,
+                () -> coreDatasetGroupRepository.findById(pid).orElse(null));// 查找父级folder
         if (parent == null) {
             return;
         }

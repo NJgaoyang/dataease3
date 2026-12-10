@@ -69,6 +69,17 @@ public class EnterpriseJwtService {
         return new IssuedToken(token, sid, expiresAt);
     }
 
+    /** Cryptographic validation only; never grants access. QueryIdentityReader
+     * must subsequently check the committed session and account in one SQL. */
+    Claims signedClaims(String token) {
+        var signed=verifier.verify(token);
+        Long uid=signed.getClaim("uid").asLong(),oid=signed.getClaim("oid").asLong();
+        if(uid==null||oid==null||signed.getId()==null||signed.getExpiresAt()==null)
+            throw new SecurityException("invalid signed identity");
+        return new Claims(uid,oid,signed.getId(),signed.getExpiresAt().getTime(),
+                Boolean.TRUE.equals(signed.getClaim("mfa").asBoolean()));
+    }
+
     public Claims verify(String token) {
         var jwt = verifier.verify(token);
         UserSessionEntity session = sessions.findById(jwt.getId()).orElseThrow(SecurityException::new);

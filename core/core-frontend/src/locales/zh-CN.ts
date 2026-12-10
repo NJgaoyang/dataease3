@@ -1059,6 +1059,8 @@ export default {
     supportVersions: '支持版本'
   },
   login: {
+    external_login_pending: '正在验证免登录凭证…',
+    external_login_failed: '免登录失败或凭证已失效，请重新获取访问地址或使用账号密码登录。',
     welcome: '欢迎使用',
     btn: '登录',
     username_format: "1-25位字母数字或者._-:{'@'}且以字母或数字开头",
@@ -1512,7 +1514,6 @@ export default {
     search_one: '查找到一个用户',
     search_no: '暂无结果，用户可能不存在！',
     system_role: '系统内置角色',
-    custom_role: '自定义角色',
     system: '系统',
     user_search_placeholder: '搜索姓名、账号',
     manager: '管理员',

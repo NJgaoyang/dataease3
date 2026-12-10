@@ -183,23 +183,45 @@ const identity = (row: RefreshRow) =>
  * 数值加入图元 key，使改值和新增元素进入入场分支，重排不改变身份
  */
 export function createRefreshData(rows: RefreshRow[], previous?: RefreshDataState) {
-  const groups = new Map<string, Set<RefreshDataState['items'][number]>>()
+  type Item = RefreshDataState['items'][number]
+  type Bucket = { items: Item[]; cursor: number }
+  type Group = { remaining: Set<Item>; byValue: Map<number, Bucket> }
+  const groups = new Map<string, Group>()
   for (const item of previous?.items || []) {
     const key = identity(item.row)
-    if (!groups.has(key)) groups.set(key, new Set())
-    groups.get(key).add(item)
+    let group = groups.get(key)
+    if (!group) {
+      group = { remaining: new Set(), byValue: new Map() }
+      groups.set(key, group)
+    }
+    group.remaining.add(item)
+    const value = item.row.value
+    if (Number.isNaN(value)) continue
+    let bucket = group.byValue.get(value)
+    if (!bucket) {
+      bucket = { items: [], cursor: 0 }
+      group.byValue.set(value, bucket)
+    }
+    bucket.items.push(item)
   }
-  const matches = rows.map(row => {
-    const available = groups.get(identity(row))
-    const match = available && [...available].find(item => item.row.value === row.value)
-    if (match) available.delete(match)
+  // Index equal values once. Searching a copied Set for every row is quadratic
+  // for a chart containing many repeated dimension/series identities.
+  const keys = rows.map(identity)
+  const matches = rows.map((row, index) => {
+    const group = groups.get(keys[index])
+    const bucket = group?.byValue.get(row.value)
+    const match = bucket?.items[bucket.cursor]
+    if (match && bucket) {
+      bucket.cursor++
+      group?.remaining.delete(match)
+    }
     return match
   })
   let nextId = previous?.nextId || 0
   const items = rows.map((row, index) => {
-    const available = groups.get(identity(row))
-    const match = matches[index] || available?.values().next().value
-    if (match) available.delete(match)
+    const remaining = groups.get(keys[index])?.remaining
+    const match = matches[index] || remaining?.values().next().value
+    if (match) remaining?.delete(match)
     return { row: cloneDeep(row), id: match?.id ?? nextId++ }
   })
   return {

@@ -795,7 +795,7 @@ export abstract class G2ChartView<
   }
 
   /**
-   * 仅定时刷新调用，未适配组合返回 false，由调用方执行完整绘制
+   * 定时刷新和查询完成后调用，未适配组合或配置变化返回 false
    * 数据未变化时直接返回 true，变化时复用实例并同步样式和轮播状态
    * prepareOptions 在提交新配置后、绘制前重装依赖本轮数据的交互
    */
@@ -812,7 +812,11 @@ export abstract class G2ChartView<
       previous.chart.type !== chart.type
     )
       return false
-    if (isEqual(previous.chart.data, chart.data)) return true
+    // Only data may change. Unknown configuration changes must rebuild the spec.
+    const { data: previousData, ...previousConfig } = previous.chart
+    const { data: nextData, ...nextConfig } = chart
+    if (!isEqual(previousConfig, nextConfig)) return false
+    if (isEqual(previousData, nextData)) return true
     const options = chartObj.options()
     if (!matchesRefreshMarks(options, adapter)) return false
     const { data, state } = createRefreshData(chart.data.data, previous.data)
@@ -832,6 +836,12 @@ export abstract class G2ChartView<
       carousel?.finishDataUpdate(refreshed ? chart.data.data : previous.chart.data.data)
     }
     return true
+  }
+
+  /** Avoid expensive mark entrance animation for mobile/reduced-motion first paint. */
+  public optimizeInitialAnimation(chart: P): void {
+    if (!getChartRefreshAdapter(this.name)) return
+    chart.options(optimizeLargeDataSpec(chart.options() as LargeDataSpec, false))
   }
 
   /** 在首次渲染前统一应用视图主题字体 */

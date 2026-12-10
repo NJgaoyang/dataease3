@@ -51,6 +51,27 @@ public class VisualizationResourceGuard {
         templatePreviews.requireChart(sceneId, chartId);
     }
 
+    /**
+     * The create editor has no persisted canvas ID yet. Reuse its registered
+     * preview ID rather than allocating a second scene and orphaning sample data.
+     * Every active template chart must belong to this login's same preview.
+     */
+    public Long initialTemplateCanvasId(Long requestedId, Set<Long> activeIds,
+            java.util.Map<Long, io.dataease.extensions.view.dto.ChartViewDTO> views) {
+        if (views == null || views.isEmpty()) return requestedId;
+        Long sceneId = requestedId;
+        for (var view : views.values()) {
+            if (view == null || !activeIds.contains(view.getId())
+                    || !CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(view.getDataFrom())) continue;
+            Long previewId = view.getSceneId();
+            if (previewId == null || previewId <= 0
+                    || (sceneId != null && !Objects.equals(sceneId, previewId))) throw denied();
+            requireTemplatePreview(previewId, view.getId());
+            sceneId = previewId;
+        }
+        return sceneId;
+    }
+
     /** Static template data must match a server-issued preview or a stored template chart. */
     public void checkTemplateChartInput(Long id, Long sceneId, Long tableId) {
         if (id == null || id <= 0 || sceneId == null || sceneId <= 0) throw denied();
@@ -78,14 +99,17 @@ public class VisualizationResourceGuard {
         } else {
             throw denied();
         }
-        if (tableId != null && tableId > 0) dataset(tableId, AuthEnum.READ);
+        if (tableId != null && tableId > 0) {
+            dataset(tableId, AuthEnum.READ);
+            requireCanvasDatasetReference(resource.get(), tableId);
+        }
     }
 
     /** Initial creation must never overwrite a normal resource. A copy is finalized
      * only from its server-created, private pid=-1 placeholder. */
     public void checkInitialCanvas(Long id, String type, boolean copy, boolean snapshotExists) {
         if (V3UserUtil.getLink() != null) throw denied();
-        var actor = EnterpriseIdentityContext.require();
+        var actor = EnterpriseIdentityContext.requireVerifiedActor();
         if (id == null) {
             if (copy || snapshotExists) throw denied();
             return;
@@ -108,7 +132,14 @@ public class VisualizationResourceGuard {
 
     public DataVisualizationInfo canvas(Long id, AuthEnum permission) {
         if (id == null || id <= 0) throw denied();
-        DataVisualizationInfo resource = canvases.findById(id).filter(r -> !Boolean.TRUE.equals(r.getDeleteFlag())).orElseThrow(VisualizationResourceGuard::denied);
+        var resource = permission == AuthEnum.READ
+                ? ChartBatchContext.canvasMetadata(id, () -> canvases.findById(id).orElse(null))
+                : canvases.findById(id).orElse(null);
+        return authorizeCanvas(resource,id,permission);
+    }
+
+    private DataVisualizationInfo authorizeCanvas(DataVisualizationInfo resource,Long id,AuthEnum permission) {
+        if(resource==null || Boolean.TRUE.equals(resource.getDeleteFlag()))throw denied();
         BusiResourceEnum type = type(resource);
         var link = V3UserUtil.getLink();
         if (link != null) {
@@ -116,7 +147,7 @@ public class VisualizationResourceGuard {
                     || resource.getStatus() == null || resource.getStatus() == 0
                     || !authorization.checkFor(link.creator(), link.orgId(), new BusiPerCheckDTO(id, type, permission))) throw denied();
         } else {
-            var actor = EnterpriseIdentityContext.require();
+            var actor = EnterpriseIdentityContext.requireVerifiedActor();
             if (Objects.equals(resource.getPid(), -1L)) {
                 if (!Objects.equals(resource.getCreateBy(), String.valueOf(actor.userId()))
                         || !Objects.equals(resource.getOrgId(), actor.organizationId())) throw denied();
@@ -169,6 +200,12 @@ public class VisualizationResourceGuard {
         var chartIds = VisualizationUtils.canvasViewIds(resource.getComponentData());
         if (charts.findBySceneId(link.resourceId()).stream().noneMatch(c -> chartIds.contains(c.getId()) && Objects.equals(c.getTableId(), id))
                 || !authorization.checkFor(link.creator(), link.orgId(), new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, permission))) throw denied();
+        requireCanvasDatasetReference(resource, id);
+    }
+
+    private void requireCanvasDatasetReference(DataVisualizationInfo canvas, Long datasetId) {
+        if (canvas == null) throw denied();
+        authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, datasetId, canvas.getOrgId());
     }
 
     /**
@@ -185,15 +222,20 @@ public class VisualizationResourceGuard {
             return id;
         }
         if (id == null || id <= 0) {
-            if (sceneId != null && sceneId > 0) canvas(sceneId, AuthEnum.READ);
+            if (sceneId != null && sceneId > 0) {
+                requireCanvasDatasetReference(canvas(sceneId, AuthEnum.READ), tableId);
+            }
             return null;
         }
         var core = charts.findById(id);
         var draft = drafts.findById(id);
         if (core.isEmpty() && draft.isEmpty()) {
             if (sceneId != null && sceneId > 0) {
-                if (canvases.findById(sceneId).isEmpty()) requireTemplatePreview(sceneId, id);
-                else canvas(sceneId, AuthEnum.MANAGE);
+                if (canvases.findById(sceneId).isEmpty()) {
+                    requireTemplatePreview(sceneId, id);
+                    authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, tableId,
+                            EnterpriseIdentityContext.requireVerifiedActor().organizationId());
+                } else requireCanvasDatasetReference(canvas(sceneId, AuthEnum.MANAGE), tableId);
             }
             return null;
         }
@@ -201,26 +243,34 @@ public class VisualizationResourceGuard {
         Long storedTable = core.isPresent() ? core.get().getTableId() : draft.get().getTableId();
         if ((sceneId != null && !Objects.equals(storedScene, sceneId))
                 || (draft.isPresent() && !Objects.equals(draft.get().getSceneId(), storedScene))) throw denied();
-        canvas(storedScene, core.isEmpty() || !Objects.equals(storedTable, tableId)
+        var resource = canvas(storedScene, core.isEmpty() || !Objects.equals(storedTable, tableId)
                 ? AuthEnum.MANAGE : AuthEnum.READ);
+        requireCanvasDatasetReference(resource, tableId);
         return id;
     }
 
     public void checkChartInput(Long id, Long sceneId, Long tableId, boolean write) {
         var link = V3UserUtil.getLink();
+        DataVisualizationInfo canvas = null;
         if (link != null) {
             if (write) throw denied();
             ChartIdentity stored = chart(id, "core", AuthEnum.READ);
             if (!Objects.equals(stored.sceneId(), sceneId) || !Objects.equals(stored.tableId(), tableId)) throw denied();
+            canvas = canvas(sceneId, AuthEnum.READ);
         } else {
             // Switching an unsaved template chart to a real dataset still requires
             // authenticated preview ownership AND normal dataset/row/column authorization.
-            if (!write && sceneId != null && sceneId > 0 && canvases.findById(sceneId).isEmpty()) {
+            DataVisualizationInfo storedCanvas = !write && sceneId != null && sceneId > 0
+                    ? ChartBatchContext.canvasMetadata(sceneId, () -> canvases.findById(sceneId).orElse(null)) : null;
+            if (!write && sceneId != null && sceneId > 0 && storedCanvas == null) {
                 requireTemplatePreview(sceneId, id);
                 dataset(tableId, AuthEnum.READ);
+                authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, tableId,
+                        EnterpriseIdentityContext.requireVerifiedActor().organizationId());
                 return;
             }
-            if (sceneId != null && sceneId > 0) canvas(sceneId, write ? AuthEnum.MANAGE : AuthEnum.READ);
+            if (sceneId != null && sceneId > 0)
+                canvas = write ? canvas(sceneId,AuthEnum.MANAGE) : authorizeCanvas(storedCanvas,sceneId,AuthEnum.READ);
             if (id != null && id > 0) {
                 var draft = drafts.findById(id);
                 var core = charts.findById(id);
@@ -228,7 +278,9 @@ public class VisualizationResourceGuard {
                     Long storedScene = core.isPresent() ? core.get().getSceneId() : draft.get().getSceneId();
                     Long storedTable = core.isPresent() ? core.get().getTableId() : draft.get().getTableId();
                     if (!Objects.equals(storedScene, sceneId)) throw denied();
-                    canvas(storedScene, write || core.isEmpty() || !Objects.equals(storedTable, tableId) ? AuthEnum.MANAGE : AuthEnum.READ);
+                    boolean manage = write || core.isEmpty() || !Objects.equals(storedTable, tableId);
+                    if (canvas == null || (manage && !write))
+                        canvas = canvas(storedScene, manage ? AuthEnum.MANAGE : AuthEnum.READ);
                     if (draft.isPresent() && !Objects.equals(draft.get().getSceneId(), sceneId)) throw denied();
                 } else if (sceneId != null && sceneId > 0) {
                     canvas(sceneId, AuthEnum.MANAGE);
@@ -236,7 +288,10 @@ public class VisualizationResourceGuard {
             }
             if (write && (id == null || id <= 0 || sceneId == null || sceneId <= 0)) throw denied();
         }
-        if (tableId != null && tableId > 0) dataset(tableId, AuthEnum.READ);
+        if (tableId != null && tableId > 0) {
+            dataset(tableId, AuthEnum.READ);
+            if (canvas != null) authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, tableId, canvas.getOrgId());
+        }
     }
 
     public void requireChartExport(io.dataease.api.chart.request.ChartExcelRequest request){
@@ -247,6 +302,7 @@ public class VisualizationResourceGuard {
         if(!matchesExportIdentity(request,stored.getId(),stored.getSceneId(),stored.getTableId()))throw denied();
         var resource=canvas(stored.getSceneId(),AuthEnum.READ);
         if(resource.getStatus()==null||resource.getStatus()==0||!VisualizationUtils.canvasViewIds(resource.getComponentData()).contains(stored.getId()))throw denied();
+        authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,stored.getTableId(),resource.getOrgId());
         boolean detail="dataset".equalsIgnoreCase(request.getDownloadType());
         AuthEnum mode=detail?AuthEnum.EXPORT_DETAIL:AuthEnum.EXPORT_VIEW;
         var link=V3UserUtil.getLink();

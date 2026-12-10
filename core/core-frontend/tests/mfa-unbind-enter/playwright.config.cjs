@@ -4,7 +4,7 @@ const frontend = path.resolve(__dirname, '../..')
 
 module.exports = {
   testDir: __dirname,
-  testMatch: 'regression.cjs',
+  testMatch: 'browser.cjs',
   workers: 1,
   reporter: 'dot',
   outputDir: path.join(os.tmpdir(), 'dataease-mfa-unbind-enter-results'),

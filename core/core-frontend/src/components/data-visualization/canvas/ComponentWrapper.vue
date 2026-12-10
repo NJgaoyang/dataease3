@@ -631,7 +631,10 @@ onBeforeUnmount(() => {
         :name="commonBackgroundSvgInner"
       ></Board>
     </div>
-    <OpenHandler v-if="appStore.getXpackValid" ref="openHandler"></OpenHandler>
+    <OpenHandler
+      v-if="appStore.hasCommunityCapability('embeddedIntegration')"
+      ref="openHandler"
+    ></OpenHandler>
     <DePreviewPopDialog ref="dePreviewPopDialogRef"></DePreviewPopDialog>
   </div>
 </template>

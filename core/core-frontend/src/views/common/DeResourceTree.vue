@@ -25,6 +25,7 @@ import icon_operationAnalysis_outlined from '@/assets/svg/icon_operation-analysi
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import {
   onMounted,
+  onBeforeUnmount,
   reactive,
   ref,
   toRefs,
@@ -230,11 +231,42 @@ const menuListWithCopy = [
 ]
 
 const infoId = wsCache.get(curCanvasType.value === 'dashboard' ? 'db-info-id' : 'dv-info-id')
-const routerDvId = router.currentRoute.value.query.dvId
-const dvId = embeddedStore.dvId || infoId || routerDvId
 wsCache.delete(curCanvasType.value === 'dashboard' ? 'db-info-id' : 'dv-info-id')
-if (dvId && showPosition.value === 'preview') {
-  selectedNodeKey.value = dvId
+const lastRequestedResource = ref<string | null>(null)
+
+const requestedResourceId = (): string | null => {
+  if (showPosition.value !== 'preview') return null
+  const normalize = value =>
+    typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value) ? value : null
+  const embeddedId = normalize(embeddedStore.dvId)
+  if (embeddedId) return embeddedId
+  // Hash navigation and dynamically registered routes can complete after setup.
+  // Preserve the exact decimal ID; converting a Snowflake ID to Number loses precision.
+  const hash = window.location.hash.slice(1)
+  const queryIndex = hash.indexOf('?')
+  const path = queryIndex < 0 ? hash : hash.slice(0, queryIndex)
+  const reportPaths =
+    curCanvasType.value === 'dashboard'
+      ? ['/panel/index', '/dashboardPreview']
+      : ['/screen/index', '/previewShow']
+  if (!reportPaths.includes(path)) return null
+  if (queryIndex >= 0) {
+    return normalize(new URLSearchParams(hash.slice(queryIndex + 1)).get('dvId'))
+  }
+  return null
+}
+
+const syncRequestedResource = (): boolean => {
+  const requested = requestedResourceId()
+  if (!requested || requested === lastRequestedResource.value) return false
+  lastRequestedResource.value = requested
+  selectedNodeKey.value = requested
+  returnMounted.value = true
+  return true
+}
+
+if (!syncRequestedResource() && infoId && showPosition.value === 'preview') {
+  selectedNodeKey.value = infoId
   returnMounted.value = true
 }
 const nodeExpand = data => {
@@ -271,11 +303,13 @@ const nodeClick = (data: BusiTreeNode, node) => {
     })
   } else {
     selectedNodeKey.value = data.id
+    returnMounted.value = false
     if (data.leaf) {
       if (!embeddedStore.baseUrl) {
         let url = window.location.href
         const paramName = 'dvId'
         const paramValue = data.id
+        lastRequestedResource.value = String(data.id)
         // 检查是否已经有查询参数（在哈希部分）
         if (url.includes('?')) {
           const regex = new RegExp(`([?&])${paramName}=[^&]*`)
@@ -363,20 +397,28 @@ function flatTree(tree: BusiTreeNode[]) {
 
 const afterTreeInit = (notOpen = false, isCurrent = () => true) => {
   mounted.value = true
-  if (selectedNodeKey.value && returnMounted.value) {
+  syncRequestedResource()
+  const initialSelection = returnMounted.value
+  const selected = selectedNodeKey.value
+  if (selected && initialSelection) {
     expandedArray.value = getDefaultExpandedKeys()
-    returnMounted.value = false
   }
   onInitReady({ type: curCanvasType.value }, 'resource_tree_init_ready')
   nextTick(() => {
-    if (!isCurrent()) return
-    resourceListTree.value.setCurrentKey(selectedNodeKey.value)
+    if (!isCurrent() || !resourceListTree.value) return
+    // Re-read the link after the route and tree rendering have settled.
+    if (syncRequestedResource()) expandedArray.value = getDefaultExpandedKeys()
+    const key = selectedNodeKey.value
+    // Resolve against the latest authorized tree, never a stale DOM highlight.
+    const target = findSelectedResource(state.resourceTree, key)
+    resourceListTree.value.setCurrentKey(target?.id ?? null)
     applyFilter(filterText.value)
-    if (notOpen) return
-    nextTick(() => {
-      if (!isCurrent()) return
-      resourceListTree.value?.$el.querySelector('.is-current')?.firstChild?.click()
-    })
+    if ((notOpen && !returnMounted.value) || !target) return
+    if (!returnMounted.value && String(key) !== String(selected)) return
+    if (target.leaf && !defaultProps.disabled(target)) {
+      returnMounted.value = false
+      nodeClick(target, { disabled: false })
+    }
   })
 }
 
@@ -568,9 +610,18 @@ const resourceCreateFinish = templateData => {
   initOpenHandler(newWindow)
 }
 
+const findSelectedResource = (tree: BusiTreeNode[], key): BusiTreeNode | undefined => {
+  if (key === null || key === undefined || key === '') return
+  for (const item of tree) {
+    if (String(item.id) === String(key)) return item
+    const child = findSelectedResource(item.children || [], key)
+    if (child) return child
+  }
+}
+
 const getParentKeys = (tree, targetKey, parentKeys = []) => {
   for (const node of tree) {
-    if (node.id === targetKey) {
+    if (String(node.id) === String(targetKey)) {
       return parentKeys
     }
     if (node.children) {
@@ -677,11 +728,21 @@ watch(
     if (ready && mounted.value) void getTree(true)
   }
 )
+const onReportRouteChanged = () => {
+  if (syncRequestedResource() && mounted.value && permissionStore.getIsAddRouters) {
+    // Revalidate the resource tree rather than reopening a previously cached node.
+    void getTree()
+  }
+}
+watch(() => router.currentRoute.value.fullPath, onReportRouteChanged, { flush: 'post' })
 onMounted(() => {
   loadInit()
+  syncRequestedResource()
+  window.addEventListener('hashchange', onReportRouteChanged)
   getTree()
   loadShareBase()
 })
+onBeforeUnmount(() => window.removeEventListener('hashchange', onReportRouteChanged))
 
 defineExpose({
   rootManage,
@@ -913,7 +974,7 @@ defineExpose({
       ></de-resource-create-opt-v2>
     </el-scrollbar>
   </div>
-  <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+  <OpenHandler v-if="appStore.hasCommunityCapability('embeddedIntegration')" ref="openHandler" />
 </template>
 <style lang="less" scoped>
 .filter-icon-span {

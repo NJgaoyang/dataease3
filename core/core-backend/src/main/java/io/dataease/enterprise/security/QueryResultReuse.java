@@ -99,7 +99,7 @@ public class QueryResultReuse {
         if (flight == null) return load.get();
         if (!leader) {
             try {
-                byte[] bytes = flight.get(2, TimeUnit.SECONDS);
+                byte[] bytes = waitForFlight(flight);
                 if (bytes != null) {
                     var result = decode(bytes);
                     JdbcQueryCancellation.requireNotCancelled();
@@ -118,6 +118,9 @@ public class QueryResultReuse {
             var result = load.get();
             JdbcQueryCancellation.requireNotCancelled();
             byte[] bytes = encode(result);
+            // Serialization can take time for large results. Do not publish a
+            // canceled leader's completed payload to waiting callers or cache.
+            JdbcQueryCancellation.requireNotCancelled();
             if (bytes != null && ttlNanos > 0) synchronized (lock) {
                 expire(System.nanoTime());
                 Cached old = cache.put(key, new Cached(System.nanoTime(), bytes));
@@ -134,6 +137,24 @@ public class QueryResultReuse {
         } finally {
             flight.complete(null);
             synchronized (lock) { flights.remove(key, flight); }
+        }
+    }
+
+    // Waiting for a coalesced query must not delay cancellation until the leader ends.
+    // Preserve the existing total two-second wait and independent fallback semantics.
+    private byte[] waitForFlight(CompletableFuture<byte[]> flight)
+            throws InterruptedException, java.util.concurrent.ExecutionException,
+            java.util.concurrent.TimeoutException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        for (;;) {
+            JdbcQueryCancellation.requireNotCancelled();
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) throw new java.util.concurrent.TimeoutException();
+            try {
+                return flight.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(50)), TimeUnit.NANOSECONDS);
+            } catch (java.util.concurrent.TimeoutException ignored) {
+                // Recheck this caller's cancellation marker before waiting again.
+            }
         }
     }
 

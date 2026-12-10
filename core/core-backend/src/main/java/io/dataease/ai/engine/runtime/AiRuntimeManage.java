@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
 @Component
 public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     private record Context(String executionId, String feature, Long actorId, Long organizationId, boolean background,
-            long deadline, RequestAttributes request, String proxyBinding, String taskId, String taskVersion, AiDataScope scope, AiDeploymentMode.State deployment, String usageRevision, ExecutionSnapshot snapshot) implements AiExecutionContext {
+            long deadline, RequestAttributes request, String proxyBinding, String taskId, String taskVersion, AiDataScope scope, AiDeploymentMode.State deployment, String usageRevision, ExecutionSnapshot snapshot, String sessionFamily) implements AiExecutionContext {
         public Long proxyOrganizationId() { return proxyBinding != null && !proxyBinding.endsWith(":none") ? organizationId : null; }
     }
     private record ExecutionSnapshot(CoreAiSetting settings, CoreAiModel model, AiAccess.AcceptedUsage usage) { }
@@ -60,7 +60,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         Long org = identity.organization();
         return new Context(UUID.randomUUID().toString(), feature, actor, org, false,
                 System.currentTimeMillis() + configuration.setting().getRequestTimeoutSeconds() * 1000L,
-                RequestContextHolder.getRequestAttributes(), binding(), null, null, scope, identity.deployment(), usageRevision(identity), null);
+                RequestContextHolder.getRequestAttributes(), binding(), null, null, scope, identity.deployment(), usageRevision(identity), null, identity.sessionFamily());
     }
     /** A foreground question accepts policy once; later boundaries still reauthorize identity and resources. */
     public AiExecutionContext currentConversation(String feature, AiDataScope scope) {
@@ -75,7 +75,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         Context context = new Context(UUID.randomUUID().toString(), feature, identity.actor(), identity.organization(), false,
                 System.currentTimeMillis() + settings.getRequestTimeoutSeconds() * 1000L,
                 RequestContextHolder.getRequestAttributes(), binding(), null, null, scope, identity.deployment(), null,
-                new ExecutionSnapshot(settings, model, usage));
+                new ExecutionSnapshot(settings, model, usage), identity.sessionFamily());
         resolve(context, settings);
         return context;
     }
@@ -88,10 +88,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         AiFeature.TaskIdentity identity = feature(feature).taskIdentity(taskId);
         if (identity == null || identity.actorId() == null || identity.identityVersion() == null) throw AiErrors.error("forbidden");
         AiDeploymentMode.State deployment = access.mode();
-        access.verify(new AiAccess.Identity(identity.actorId(), identity.organizationId(), identity.proxyOrganizationId(), deployment), false);
+        access.verify(new AiAccess.Identity(identity.actorId(), identity.organizationId(), identity.proxyOrganizationId(), deployment, identity.sessionFamily()), false);
         return new Context(UUID.randomUUID().toString(), feature, identity.actorId(), identity.organizationId(), true,
                 Math.min(deadline, System.currentTimeMillis() + configuration.setting().getRequestTimeoutSeconds() * 1000L),
-                null, identity.actorId() + ":" + (identity.proxyOrganizationId() == null ? "none" : identity.proxyOrganizationId()), taskId, identity.identityVersion(), scope, deployment, usageRevision(new AiAccess.Identity(identity.actorId(), identity.organizationId(), identity.proxyOrganizationId(), deployment)), null);
+                null, identity.actorId() + ":" + (identity.proxyOrganizationId() == null ? "none" : identity.proxyOrganizationId()), taskId, identity.identityVersion(), scope, deployment, usageRevision(new AiAccess.Identity(identity.actorId(), identity.organizationId(), identity.proxyOrganizationId(), deployment, identity.sessionFamily())), null, identity.sessionFamily());
     }
     @Override public ChatModel current(AiExecutionContext value) {
         if (!(value instanceof Context context)) throw AiErrors.error("forbidden");
@@ -189,7 +189,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     private Context boundedTask(String feature, String taskId, AiDataScope scope, long deadline) {
         Context c = (Context) task(feature, taskId, scope);
         return new Context(c.executionId(), c.feature(), c.actorId(), c.organizationId(), c.background(), Math.min(c.deadline(), deadline),
-                c.request(), c.proxyBinding(), c.taskId(), c.taskVersion(), c.scope(), c.deployment(), c.usageRevision(), c.snapshot());
+                c.request(), c.proxyBinding(), c.taskId(), c.taskVersion(), c.scope(), c.deployment(), c.usageRevision(), c.snapshot(), c.sessionFamily());
     }
     private Streaming stream(Context request, Prompt input) {
         String feature = request.feature(); AiDataScope scope = request.scope();
@@ -203,7 +203,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         inspect(request, prompt);
         // Detached immutable authorization coordinates; never copy RequestAttributes into a worker.
         Context detached = new Context(request.executionId(), request.feature(), request.actorId(), request.organizationId(), request.background(),
-                request.deadline(), null, request.proxyBinding(), request.taskId(), request.taskVersion(), request.scope(), request.deployment(), request.usageRevision(), request.snapshot());
+                request.deadline(), null, request.proxyBinding(), request.taskId(), request.taskVersion(), request.scope(), request.deployment(), request.usageRevision(), request.snapshot(), request.sessionFamily());
         var settings = json.convertValue(original, CoreAiSetting.class);
         var modelId = model.getId();
         var configRevision = model.getConfigRevision(); var credentialRevision = model.getCredentialRevision();
@@ -318,7 +318,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (scope.inputFingerprint() == null || !scope.inputFingerprint().equals(AiToolProtocol.fingerprint(input))) throw AiErrors.error("scope_changed");
         var original = settings(request); var model = resolve(request, original); toolFeature.authorizeToolInput(request, input);
         Context detached = new Context(request.executionId(), request.feature(), request.actorId(), request.organizationId(), request.background(),
-                request.deadline(), null, request.proxyBinding(), request.taskId(), request.taskVersion(), request.scope(), request.deployment(), request.usageRevision(), request.snapshot());
+                request.deadline(), null, request.proxyBinding(), request.taskId(), request.taskVersion(), request.scope(), request.deployment(), request.usageRevision(), request.snapshot(), request.sessionFamily());
         return new ToolStreaming(detached, json.convertValue(original, CoreAiSetting.class), model, limit);
     }
     private void inspect(Context context, Prompt prompt) {
@@ -355,10 +355,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (c.background()) {
             AiFeature.TaskIdentity now = feature.taskIdentity(c.taskId());
             if (now == null || !Objects.equals(now.actorId(), c.actorId()) || !Objects.equals(now.organizationId(), c.organizationId())
-                    || !Objects.equals(now.identityVersion(), c.taskVersion()) || !Objects.equals(now.proxyOrganizationId(), c.proxyOrganizationId())) throw AiErrors.error("forbidden");
+                    || !Objects.equals(now.identityVersion(), c.taskVersion()) || !Objects.equals(now.proxyOrganizationId(), c.proxyOrganizationId()) || !Objects.equals(now.sessionFamily(), c.sessionFamily())) throw AiErrors.error("forbidden");
         }
         Long proxy = c.proxyOrganizationId();
-        access.verify(new AiAccess.Identity(c.actorId(), c.organizationId(), proxy, c.deployment()), false);
+        access.verify(new AiAccess.Identity(c.actorId(), c.organizationId(), proxy, c.deployment(), c.sessionFamily()), false);
         feature.authorize(c);
         if (!Boolean.TRUE.equals(s.getEnabled())) throw AiErrors.error("disabled");
         if (c.scope().samples()) {

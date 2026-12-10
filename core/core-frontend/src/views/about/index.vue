@@ -1,158 +1,37 @@
 <script lang="ts" setup>
 import logo from '@/assets/svg/logo.svg'
 import aboutBg from '@/assets/img/about-bg.png'
-import { ref, reactive, onMounted } from 'vue'
-import { useUserStoreWithOut } from '@/store/modules/user'
-import { useAppStoreWithOut } from '@/store/modules/app'
-import { F2CLicense } from './index'
-import { validateApi, buildVersionApi, updateInfoApi, revertApi } from '@/api/about'
-import { ElMessage, ElMessageBox } from 'element-plus-secondary'
+import { ref } from 'vue'
+import { buildVersionApi } from '@/api/about'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useEmitt } from '@/hooks/web/useEmitt'
-import { useCache } from '@/hooks/web/useCache'
-import { logoutApi } from '@/api/login'
-import { logoutHandler } from '@/utils/logout'
-const dialogVisible = ref(false)
-const { wsCache } = useCache('localStorage')
+import { useAppStoreWithOut } from '@/store/modules/app'
+
 const { t } = useI18n()
-const userStore = useUserStoreWithOut()
 const appStore = useAppStoreWithOut()
-const license: F2CLicense = reactive({
-  status: '',
-  corporation: '',
-  expired: '',
-  count: 0,
-  version: '',
-  edition: '',
-  serialNo: '',
-  remark: '',
-  isv: ''
-})
-const tipsSuffix = ref('')
+const dialogVisible = ref(false)
 const build = ref('')
-const isAdmin = ref(false)
-const fileList = reactive([])
-const dynamicCardClass = ref('')
-const loading = ref(false)
-onMounted(() => {
-  isAdmin.value = userStore.getUid === '1'
-  initVersion()
-  getLicenseInfo()
-  useEmitt({
-    name: 'open-about-dialog',
-    callback: function () {
-      dialogVisible.value = true
-    }
-  })
+let versionFlight: Promise<void> | undefined
+
+const loadVersion = () => {
+  if (build.value || versionFlight) return
+  versionFlight = buildVersionApi()
+    .then(res => {
+      build.value = res.data
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      versionFlight = undefined
+    })
+}
+
+useEmitt({
+  name: 'open-about-dialog',
+  callback: () => {
+    dialogVisible.value = true
+    loadVersion()
+  }
 })
-
-const initVersion = () => {
-  buildVersionApi().then(res => {
-    build.value = res.data
-  })
-}
-const beforeUpload = file => {
-  importLic(file)
-  return false
-}
-
-const support = () => {
-  const url = 'https://support.fit2cloud.com/'
-  const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
-  window.open(url, openType)
-}
-const back2Community = () => {
-  ElMessageBox.confirm(t('about.confirm_tips'), {
-    confirmButtonType: 'danger',
-    type: 'warning',
-    confirmButtonText: t('common.sure'),
-    cancelButtonText: t('dataset.cancel'),
-    autofocus: false,
-    showClose: false
-  })
-    .then(() => {
-      revertApi().then(() => {
-        ElMessage.success(t('about.update_success'))
-        logout()
-      })
-    })
-    .catch(e => {
-      console.error(e)
-    })
-}
-const logout = async () => {
-  await logoutApi()
-  logoutHandler()
-}
-const getLicenseInfo = () => {
-  validateHandler({}, res => {
-    const info = getLicense(res.data)
-    setLicense(info)
-  })
-}
-const setLicense = lic => {
-  for (const key in license) {
-    if (Object.prototype.hasOwnProperty.call(license, key)) {
-      license[key] = lic[key]
-    }
-  }
-  if (license?.serialNo && license?.remark) {
-    dynamicCardClass.value = 'about-card-max'
-  } else if (!license?.serialNo && !license?.remark) {
-    dynamicCardClass.value = ''
-  } else {
-    dynamicCardClass.value = 'about-card-medium'
-  }
-}
-const removeDistributeModule = () => {
-  const key = 'xpack-model-distributed'
-  localStorage.removeItem(key)
-}
-const importLic = file => {
-  removeDistributeModule()
-  const reader = new FileReader()
-  reader.onload = function (e) {
-    const licKey = e.target.result
-    validateHandler({ license: licKey }, () => {
-      update(licKey)
-    })
-  }.bind(this)
-  reader.readAsText(file)
-}
-const validateHandler = (param, success) => {
-  validateApi(param).then(success)
-}
-const getLicense = result => {
-  if (result.status === 'valid') {
-    tipsSuffix.value = t('about.set_of')
-  }
-  return {
-    status: result.status,
-    corporation: result.license ? result.license.corporation : '',
-    expired: result.license ? result.license.expired : '',
-    count: result.license ? result.license.count : 0,
-    version: result.license ? result.license.version : '',
-    edition: result.license ? result.license.edition : '',
-    serialNo: result.license ? result.license.serialNo : '',
-    remark: result.license ? result.license.remark : '',
-    isv: result.license ? result.license.isv : ''
-  }
-}
-const update = (licKey: string) => {
-  const param = { license: licKey }
-  loading.value = true
-  updateInfoApi(param).then(response => {
-    loading.value = false
-    if (response.data.status === 'valid') {
-      ElMessage.success(t('about.update_success'))
-      appStore.refreshXpackValid()
-      const info = getLicense(response.data)
-      setLicense(info)
-    } else {
-      ElMessage.warning(response.data.message)
-    }
-  })
-}
 </script>
 
 <template>
@@ -170,68 +49,14 @@ const update = (licKey: string) => {
     </el-icon>
     <div class="content">
       <div class="item">
-        <div class="label">{{ $t('about.auth_to') }}</div>
-        <div class="value">{{ license.corporation }}</div>
-      </div>
-      <div class="item" v-if="license.isv">
-        <div class="label">ISV</div>
-        <div class="value">{{ license.isv }}</div>
-      </div>
-      <div class="item">
-        <div class="label">{{ $t('about.expiration_time') }}</div>
-        <div class="value" :class="{ 'expired-mark': license.status === 'expired' }">
-          {{ license.expired }}
-        </div>
-      </div>
-      <div class="item">
-        <div class="label">{{ $t('about.auth_num') }}</div>
+        <div class="label">{{ t('about.version') }}</div>
         <div class="value">
-          {{ license.status === 'valid' ? `${license.count} ${tipsSuffix}` : '' }}
+          {{ appStore.getCommunityEnterprise ? 'DataEase3 · Community+' : t('about.standard') }}
         </div>
       </div>
       <div class="item">
-        <div class="label">{{ $t('about.version') }}</div>
-        <div class="value">
-          {{
-            !license?.edition
-              ? $t('about.standard')
-              : license.edition === 'Embedded'
-              ? $t('about.Embedded')
-              : license.edition === 'Professional'
-              ? $t('about.Professional')
-              : $t('about.enterprise')
-          }}
-        </div>
-      </div>
-      <div class="item">
-        <div class="label">{{ $t('about.version_num') }}</div>
-        <div class="value">{{ build }}</div>
-      </div>
-      <div class="item">
-        <div class="label">{{ $t('about.serial_no') }}</div>
-        <div class="value">{{ license.serialNo || '-' }}</div>
-      </div>
-      <div class="item">
-        <div class="label">{{ $t('about.remark') }}</div>
-        <div class="value ellipsis">{{ license.remark || '-' }}</div>
-      </div>
-
-      <div v-if="isAdmin" style="margin-top: 24px" class="lic_rooter">
-        <el-upload
-          action=""
-          :multiple="false"
-          :show-file-list="false"
-          :file-list="fileList"
-          accept=".key"
-          name="file"
-          :before-upload="beforeUpload"
-        >
-          <el-button plain> {{ $t('about.update_license') }} </el-button>
-        </el-upload>
-        <el-button plain @click="support"> {{ $t('about.support') }} </el-button>
-        <el-button v-if="license.status === 'expired'" plain @click="back2Community">
-          {{ $t('about.back_community') }}
-        </el-button>
+        <div class="label">{{ t('about.version_num') }}</div>
+        <div class="value">{{ build || '-' }}</div>
       </div>
     </div>
   </el-dialog>

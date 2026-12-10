@@ -44,6 +44,11 @@ import java.util.stream.Collectors;
 public class TableNormalHandler extends DefaultChartHandler {
     @Getter
     private final String type = "table-normal";
+    // Opt-in until the real StarRocks workload has been benchmarked.
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.starrocks.window-count:false}")
+    private boolean windowCountEnabled;
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.starrocks.async-count:false}")
+    private boolean asyncCountEnabled;
 
     @Override
     public <T extends CustomFilterResult> T customFilter(ChartViewDTO view, List<ChartExtFilterDTO> filterList, AxisFormatResult formatResult) {
@@ -74,9 +79,8 @@ public class TableNormalHandler extends DefaultChartHandler {
             }
         }
         var yAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
-        String originFilterJson = (String) JsonUtil.toJSONString(filterList);
-        List<ChartExtFilterDTO> originFilter = JsonUtil.parseList(originFilterJson, new TypeReference<>() {
-        });
+        List<ChartExtFilterDTO> originFilter = CollectionUtils.isEmpty(filterList) ? new ArrayList<>() :
+                JsonUtil.parseList(JsonUtil.toJSONString(filterList).toString(), new TypeReference<>() {});
         // 检查仪表板外部过滤组件条件
         boolean yoyFiltered = checkYoyFilter(originFilter, yAxis);
         if (yoyFiltered) {
@@ -97,6 +101,7 @@ public class TableNormalHandler extends DefaultChartHandler {
 
     @Override
     public <T extends ChartCalcDataResult> T calcChartResult(ChartViewDTO view, AxisFormatResult formatResult, CustomFilterResult filterResult, Map<String, Object> sqlMap, SQLMeta sqlMeta, Provider provider) {
+        long buildStarted=System.nanoTime();
         var chartExtRequest = view.getChartExtRequest();
         var dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         List<String> dsList = new ArrayList<>();
@@ -119,8 +124,10 @@ public class TableNormalHandler extends DefaultChartHandler {
         } else {
             pageInfo.setPageSize(chartExtRequest.getPageSize());
         }
-        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
-        Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
+        var originFields=FieldUtil.transFields(allFields);
+        var fieldParams=Utils.getParams(originFields);
+        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
+        Quota2SQLObj.quota2sqlObj(sqlMeta, yAxis, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
         String originSql = SQLProvider.createQuerySQL(sqlMeta, true, !StringUtils.equalsIgnoreCase(dsMap.values().iterator().next().getType(), "es"), view);// 分页强制加排序
         var tablePageMode = (String) filterResult.getContext().get("tablePageMode");
         // 原逻辑先按页查询再执行 quickCalc，跨月或跨年的对比行可能不在当前页，无法匹配时结果会被置空
@@ -132,26 +139,71 @@ public class TableNormalHandler extends DefaultChartHandler {
         String limit = ((pageInfo.getGoPage() != null && pageInfo.getPageSize() != null && !periodComparePaged) ? " LIMIT " + pageInfo.getPageSize() + " OFFSET " + (pageInfo.getGoPage() - 1) * chartExtRequest.getPageSize() : "");
         var querySql = originSql + limit;
 
-        var totalPageSql = "SELECT COUNT(*) FROM (" + SQLProvider.createQuerySQLNoSort(sqlMeta, true, view) + ") COUNT_TEMP";
-        if (StringUtils.isNotEmpty(totalPageSql) && StringUtils.equalsIgnoreCase(tablePageMode, "page")) {
-            totalPageSql = provider.rebuildSQL(totalPageSql, sqlMeta, crossDs, dsMap);
-            datasourceRequest.setQuery(totalPageSql);
-            datasourceRequest.setTotalPageFlag(true);
-            logger.debug("calcite total sql: " + totalPageSql);
-            List<String[]> tmpData = (List<String[]>) provider.fetchResultField(datasourceRequest).get("data");
-            var totalItems = ObjectUtils.isEmpty(tmpData) ? 0 : Long.valueOf(tmpData.get(0)[0]);
-            if (StringUtils.equalsIgnoreCase(view.getResultMode(), "custom")) {
-                totalItems = totalItems <= view.getResultCount() ? totalItems : view.getResultCount();
-            }
-            var totalPage = (totalItems / pageInfo.getPageSize()) + (totalItems % pageInfo.getPageSize() > 0 ? 1 : 0);
-            view.setTotalItems(totalItems);
-            view.setTotalPage(totalPage);
+        boolean paged=StringUtils.equalsIgnoreCase(tablePageMode,"page");
+        boolean pageFirst=paged && !crossDs && dsMap.size()==1
+                && "StarRocks".equals(dsMap.values().iterator().next().getType())
+                && !periodComparePaged && filterResult.getContext().get("yoyFiltered")==null
+                && !Boolean.TRUE.equals(view.getIsExcelExport())
+                && Long.valueOf(1).equals(pageInfo.getGoPage()) && pageInfo.getPageSize()!=null
+                && pageInfo.getPageSize()>0 && pageInfo.getPageSize()<=10000;
+        Long customLimit=StringUtils.equalsIgnoreCase(view.getResultMode(),"custom") ? view.getResultCount().longValue():null;
+        var mode=view.getPaginationCountMode();
+        boolean countOnly="only".equals(mode);
+        boolean deferred=asyncCountEnabled && pageFirst && "defer".equals(mode)
+                && io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor()!=null;
+        boolean windowCount=windowCountEnabled && pageFirst && !countOnly;
+        view.setPaginationCountPending(null);
+        if(countOnly) {
+            if(!asyncCountEnabled || !pageFirst
+                    || io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor()==null)
+                throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            io.dataease.enterprise.service.PerformanceMonitor.stage("tableBuild",System.nanoTime()-buildStarted);
+            countPage(view,pageInfo,sqlMeta,crossDs,dsMap,provider,datasourceRequest);
+            view.setPaginationCountPending(false);
+            io.dataease.enterprise.service.PerformanceMonitor.counter("countOnly",1);
+            // The caller skips chart conversion and auxiliary data queries.
+            T countResult=(T)new ChartCalcDataResult();
+            countResult.setContext(new HashMap<>(Map.of("countOnly",true)));
+            return countResult;
         }
+        if(windowCount)querySql=SQLProvider.createQuerySQL(sqlMeta,true,true,view,true)
+                +" LIMIT "+pageInfo.getPageSize()+" OFFSET 0";
+        else if(pageFirst)querySql=originSql+" LIMIT "+firstPageFetchSize(pageInfo.getPageSize(),customLimit)+" OFFSET 0";
+        io.dataease.enterprise.service.PerformanceMonitor.stage("tableBuild",System.nanoTime()-buildStarted);
+        if(paged && !pageFirst) countPage(view,pageInfo,sqlMeta,crossDs,dsMap,provider,datasourceRequest);
 
+        long pageStarted=System.nanoTime();
         querySql = provider.rebuildSQL(querySql, sqlMeta, crossDs, dsMap);
         datasourceRequest.setQuery(querySql);
-        logger.debug("calcite chart sql: " + querySql);
+        datasourceRequest.setTotalPageFlag(false);
+        logger.debug("calcite chart sql: {}", querySql);
+        long pageBuilt=System.nanoTime();
         List<String[]> data = (List<String[]>) provider.fetchResultField(datasourceRequest).get("data");
+        long pageFetched=System.nanoTime();
+        io.dataease.enterprise.service.PerformanceMonitor.stage("pageSql",pageBuilt-pageStarted);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("pageFetch",pageFetched-pageBuilt);
+        if(windowCount) {
+            var counted=extractWindowCount(data);
+            data=counted.rows();
+            setPageTotal(view,pageInfo,counted.total());
+            io.dataease.enterprise.service.PerformanceMonitor.counter("countMerged",1);
+        } else if(pageFirst) {
+            var total=exactFirstPageTotal(pageInfo.getPageSize(),data.size(),customLimit);
+            if(data.size()>pageInfo.getPageSize())
+                data=new ArrayList<>(data.subList(0,Math.toIntExact(pageInfo.getPageSize())));
+            if(total!=null) {
+                setPageTotal(view,pageInfo,total);
+                io.dataease.enterprise.service.PerformanceMonitor.counter("countSkipped",1);
+            } else if(deferred) {
+                // The total is unknown, not zero and not an estimate. A capable
+                // renderer must explicitly display the pending state.
+                view.setTotalItems(0L);
+                view.setTotalPage(0L);
+                view.setPaginationCountPending(true);
+                io.dataease.enterprise.service.PerformanceMonitor.counter("countDeferred",1);
+            } else countPage(view,pageInfo,sqlMeta,crossDs,dsMap,provider,datasourceRequest);
+        }
+        long postStarted=System.nanoTime();
         //自定义排序
         data = ChartDataUtil.resultCustomSort(xAxis, yAxis, view.getSortPriority(), data);
 
@@ -165,11 +217,11 @@ public class TableNormalHandler extends DefaultChartHandler {
 
             var expandedFilter = (List<ChartExtFilterDTO>) filterResult.getContext().get("expandedFilter");
             if (expandedFilter != null) {
-                ExtWhere2Str.extWhere2sqlOjb(sqlMeta, expandedFilter, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
+                ExtWhere2Str.extWhere2sqlOjb(sqlMeta, expandedFilter, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
             }
             var expandedCustomFilter = (FilterTreeObj) filterResult.getContext().get("expandedCustomFilter");
             if (expandedCustomFilter != null) {
-                CustomWhere2Str.customWhere2sqlObj(sqlMeta, expandedCustomFilter, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
+                CustomWhere2Str.customWhere2sqlObj(sqlMeta, expandedCustomFilter, originFields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
             }
             var expandedSql = SQLProvider.createQuerySQL(sqlMeta, true, !StringUtils.equalsIgnoreCase(dsMap.values().iterator().next().getType(), "es"), view);
             expandedSql = provider.rebuildSQL(expandedSql, sqlMeta, crossDs, dsMap);
@@ -256,6 +308,8 @@ public class TableNormalHandler extends DefaultChartHandler {
         calcResult.setContext(filterResult.getContext());
         calcResult.setQuerySql(querySql);
         calcResult.setOriginData(data);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("tablePost",System.nanoTime()-postStarted);
+        long assistStarted=System.nanoTime();
         try {
             var dynamicAssistFields = getDynamicThresholdFields(view);
             var assistFields = getAssistFields(dynamicAssistFields, yAxis, xAxis);
@@ -345,6 +399,55 @@ public class TableNormalHandler extends DefaultChartHandler {
                 }
             }
         }
+        io.dataease.enterprise.service.PerformanceMonitor.stage("tableExtras",System.nanoTime()-assistStarted);
         return calcResult;
+    }
+    record CountedPage(List<String[]> rows,long total) {}
+    static CountedPage extractWindowCount(List<String[]> rows) {
+        long total=0;
+        var output=new ArrayList<String[]>(rows.size());
+        for(var row:rows) {
+            if(row==null||row.length<2)throw new IllegalStateException("Missing page count");
+            long current=Long.parseLong(row[row.length-1]);
+            if(current<rows.size() || (!output.isEmpty()&&total!=current))
+                throw new IllegalStateException("Inconsistent page count");
+            total=current;
+            output.add(Arrays.copyOf(row,row.length-1));
+        }
+        return new CountedPage(output,total);
+    }
+
+    /** Request at most one lookahead row, never beyond an explicit result cap. */
+    static long firstPageFetchSize(long pageSize,Long customLimit) {
+        return customLimit!=null && customLimit<=pageSize ? pageSize : pageSize+1;
+    }
+    static Long exactFirstPageTotal(long pageSize,int returned,Long customLimit) {
+        if(pageSize<=0 || returned<0 || returned>pageSize)return null;
+        // No lookahead row means the first page contains all available rows,
+        // or the configured cap has been reached. No estimated total is returned.
+        return (long)returned;
+    }
+
+    private void setPageTotal(ChartViewDTO view,PageInfo pageInfo,long total) {
+        if(StringUtils.equalsIgnoreCase(view.getResultMode(),"custom"))
+            total=Math.min(total,view.getResultCount().longValue());
+        long pageSize=pageInfo.getPageSize();
+        view.setTotalItems(total);
+        view.setTotalPage(total/pageSize+(total%pageSize>0?1:0));
+    }
+
+    private void countPage(ChartViewDTO view,PageInfo pageInfo,SQLMeta sqlMeta,boolean crossDs,
+                           Map<Long,DatasourceSchemaDTO> dsMap,Provider provider,DatasourceRequest request) {
+        long started=System.nanoTime();
+        String sql=provider.rebuildSQL("SELECT COUNT(*) FROM ("+
+                SQLProvider.createQuerySQLNoSort(sqlMeta,true,view)+") COUNT_TEMP",sqlMeta,crossDs,dsMap);
+        long built=System.nanoTime();
+        request.setQuery(sql);
+        request.setTotalPageFlag(true);
+        logger.debug("calcite total sql: {}",sql);
+        List<String[]> rows=(List<String[]>)provider.fetchResultField(request).get("data");
+        io.dataease.enterprise.service.PerformanceMonitor.stage("countSql",built-started);
+        io.dataease.enterprise.service.PerformanceMonitor.stage("countFetch",System.nanoTime()-built);
+        setPageTotal(view,pageInfo,ObjectUtils.isEmpty(rows)?0L:Long.parseLong(rows.getFirst()[0]));
     }
 }

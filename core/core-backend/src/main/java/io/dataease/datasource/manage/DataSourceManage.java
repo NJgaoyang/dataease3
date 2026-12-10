@@ -15,7 +15,6 @@ import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.i18n.Translator;
-import io.dataease.license.config.XpackInteract;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.operation.manage.CoreOptRecentManage;
@@ -134,7 +133,6 @@ public class DataSourceManage {
                 dto.getPid(), dto.getName(), leaf);
     }
 
-    @XpackInteract(value = "larkManage", replace = true)
     public String getTenantAccessToken() {
         return null;
     }
@@ -188,12 +186,12 @@ public class DataSourceManage {
     }
 
     public CoreDatasource getCoreDatasource(Long id) {
-        CoreDatasource coreDatasource = new CoreDatasource();
-        if (id == -1L) {
-            coreDatasource = engineConfigManage.getDeEngine();
-        } else {
-            coreDatasource = coreDatasourceRepository.findById(id).orElse(null);
-        }
+        if (id == null) return null;
+        // Decrypt on a detached copy only, never mutate a persistence entity or
+        // share the decrypted connection configuration with another chart worker.
+        CoreDatasource coreDatasource = io.dataease.enterprise.security.ChartBatchContext.datasourceMetadata(id,
+                () -> id == -1L ? engineConfigManage.getDeEngine()
+                        : coreDatasourceRepository.findById(id).orElse(null));
         if (coreDatasource == null) {
             return null;
         }

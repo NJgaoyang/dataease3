@@ -122,18 +122,22 @@ const setupAll = async (
   const appRes = await import('@/store/modules/app')
   const appStore = appRes.useAppStoreWithOut()
   appStore.setIsDataEaseBi(true)
-  await appStore.setXpackValid()
-  const appearanceRes = await import('@/store/modules/appearance')
+  const [appearanceRes, common, encryption] = await Promise.all([
+    import('@/store/modules/appearance'),
+    import('@/api/common'),
+    import('@/utils/encryption')
+  ])
   const appearanceStore = appearanceRes.useAppearanceStoreWithOut()
-  appearanceStore.setAppearance(true)
-  const getDefaultSort = await import('@/api/common')
-  const defaultSort = await getDefaultSort.getDefaultSettings()
+  const [, , defaultSort] = await Promise.all([
+    appStore.setCommunityCapabilities(),
+    appearanceStore.setAppearance(true),
+    common.getDefaultSettings(),
+    encryption.ensureDekey()
+  ])
   const { wsCache } = useCache()
   wsCache.set('TreeSort-backend', defaultSort['basic.defaultSort'] ?? '1')
   wsCache.set('open-backend', defaultSort['basic.defaultOpen'] ?? '0')
   wsCache.set('embeddedExportMode-backend', defaultSort['basic.embeddedExportMode'] ?? 'sync')
-  const { ensureDekey } = await import('@/utils/encryption')
-  await ensureDekey()
   app.mount(dom)
   return app
 }

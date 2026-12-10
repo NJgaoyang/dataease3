@@ -15,6 +15,8 @@ import {
   toRefs
 } from 'vue'
 import { getData } from '@/api/chart'
+import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
+import { chartRenderFrame } from '@/utils/chartRenderFrame'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import {
@@ -22,6 +24,7 @@ import {
   TABLE_IMAGE_PLACEHOLDER
 } from '@/views/chart/components/js/panel/common/tableImage'
 import chartViewManager from '@/views/chart/components/js/panel'
+import { handleTableEmptyStrategy } from '@/views/chart/components/js/panel/common/common_table'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
@@ -29,7 +32,7 @@ import { storeToRefs } from 'pinia'
 import { S2ChartView } from '@/views/chart/components/js/panel/types/impl/s2'
 import { ElMessage, ElPagination } from 'element-plus-secondary'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
-import { defaultsDeep, cloneDeep, debounce } from 'lodash-es'
+import { defaultsDeep, cloneDeep, debounce, isEqual } from 'lodash-es'
 import { BASE_VIEW_CONFIG } from '../../editor/util/chart'
 import { customAttrTrans, customStyleTrans, recursionTransObj } from '@/utils/canvasStyle'
 import { deepCopy, isISOMobile, isMobile } from '@/utils/utils'
@@ -37,6 +40,15 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { isDashboard, trackBarStyleCheck } from '@/utils/canvasUtils'
 import { S2Event, type S2CellType, type SpreadSheet } from '@antv/s2'
 import { parseJson } from '../../js/util'
+import {
+  resolveMobileTable,
+  type MobileTableModel,
+  type MobileField
+} from '@/utils/mobileTablePresentation'
+import { isMobileReportPreview } from '@/utils/mobileReportLayout'
+import { canUpdateTableRows } from '@/utils/s2RowReuse'
+import { createSerialRenderQueue } from '@/utils/serialRenderQueue'
+import { formatterItem, valueFormatter } from '../../js/formatter'
 
 const dvMainStore = dvMainStoreWithOut()
 const {
@@ -132,6 +144,8 @@ const state = reactive({
     currentPage: 1
   },
   totalItems: 0,
+  countPending: false,
+  countFailed: false,
   showPage: false,
   pageStyle: 'simple',
   currentPageSize: 0,
@@ -148,6 +162,43 @@ const normalizeChartData = (data?: Partial<Chart['data']> | null): Partial<Chart
 })
 // 图表数据不用全响应式
 let chartData = shallowRef<Partial<Chart['data']>>(normalizeChartData())
+const mobileTable = shallowRef<MobileTableModel | null>(null)
+const cardMode = computed(() => mobileTable.value && mobileTable.value.mode !== 'table')
+const formatCardValue = (row, field: MobileField) => {
+  const value = row[field.key]
+  if (value === null || value === undefined) return '—'
+  if (!field.measure || value === '') return String(value)
+  const number = Number(value)
+  if (!Number.isFinite(number)) return String(value)
+  return String(valueFormatter(number, cloneDeep(field.formatter || formatterItem)))
+}
+const cardClick = (event: MouseEvent, row, field: MobileField) => {
+  if (!field || !mobileTable.value) return
+  const { dimensions, measures, rank } = mobileTable.value
+  const fields = [...dimensions, ...measures, ...(rank ? [rank] : [])]
+  const rect = (event.currentTarget as HTMLElement).closest('.canvas-area')?.getBoundingClientRect()
+  action({
+    x: event.clientX - (rect?.left || 0),
+    y: event.clientY - (rect?.top || 0),
+    data: {
+      name: field.id,
+      dimensionList: fields.map(item => ({ id: item.id, value: row[item.key] })),
+      quotaList: [],
+      sourceType: actualChart.type
+    }
+  })
+}
+const rankMaximum = computed(() => {
+  const field = mobileTable.value?.measures[0]
+  return field
+    ? (mobileTable.value?.rows || []).reduce(
+        (max, row) => Math.max(max, Math.abs(Number(row[field.key])) || 0),
+        1
+      )
+    : 1
+})
+const rankWidth = (row, field: MobileField) =>
+  Math.min(100, ((Math.abs(Number(row[field.key])) || 0) / rankMaximum.value) * 100) + '%'
 
 const chartRuntime = provideChartRuntimeCache(
   () => props.view as Chart,
@@ -168,8 +219,13 @@ const viewTrack = ref(null)
 const dataQuery = useLatestQuery('chart-data')
 let chartRenderVersion = 0
 let pendingQueryCallback: (() => void) | undefined
+let retryCount: (() => void) | undefined
 const invalidateQuery = () => {
   dataQuery.invalidate()
+  state.countPending = false
+  state.countFailed = false
+  retryCount = undefined
+  mobileTable.value = null
   pendingQueryCallback = undefined
   chartRenderVersion++
   debounceRender.cancel()
@@ -194,15 +250,27 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
     }
     if (viewInfo.tableId || viewInfo['dataFrom'] === 'template') {
       isError.value = false
-      const v = JSON.parse(JSON.stringify(viewInfo))
-      return getData(v, request)
+      const v = rendererChartRequest(viewInfo)
+      const deferred =
+        v.type === 'table-normal' && showPosition.value === 'preview' && !inMobile.value
+      return getData(
+        deferred ? { ...v, paginationCountMode: 'defer' } : v,
+        request,
+        ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
+        true
+      )
         .then(async res => {
+          if (!request.isCurrent()) return
+          if (showPosition.value === 'preview' && !(await chartRenderFrame(request.isCurrent)))
+            return
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
             isError.value = true
             errMsg.value = res.msg
           } else {
             chartData.value = normalizeChartData(res?.data as Partial<Chart['data']> | null)
+            state.countPending = res?.paginationCountPending === true
+            state.countFailed = false
             state.totalItems = res?.totalItems
             chartRuntime.setDetails(res)
             if (chartRuntime.publishToStore) dvMainStore.setViewDataDetails(viewInfo.id, res)
@@ -213,16 +281,62 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
             }
             emit('onDrillFilters', res?.drillFilters)
             await renderChart(res as unknown as Chart, resetPageInfo, true)
+            if (request.isCurrent() && state.countPending) {
+              const resolveTotal = async () => {
+                if (!request.isCurrent() || !state.countPending) return
+                state.countFailed = false
+                const countRequest = request.fork('chart-page-count')
+                try {
+                  const count = await getData(
+                    {
+                      ...v,
+                      monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
+                        b.toString(16).padStart(2, '0')
+                      ).join(''),
+                      paginationCountMode: 'only'
+                    },
+                    countRequest,
+                    true,
+                    true
+                  )
+                  if (!request.isCurrent()) return
+                  if (
+                    (count.code && count.code !== 0) ||
+                    count.paginationCountPending !== false ||
+                    !Number.isSafeInteger(count.totalItems) ||
+                    count.totalItems < 0
+                  )
+                    throw new Error('Invalid page total')
+                  state.totalItems = count.totalItems
+                  state.countPending = false
+                  retryCount = undefined
+                  res.totalItems = count.totalItems
+                  res.totalPage = count.totalPage
+                  delete res.paginationCountPending
+                  chartRuntime.setDetails(res)
+                  if (chartRuntime.publishToStore) dvMainStore.setViewDataDetails(viewInfo.id, res)
+                  if (!res.drill && chartRuntime.publishToStore)
+                    dvMainStore.setPureCanvasViewDataInfo(viewInfo.id, res)
+                  if (actualChart) setupPage(actualChart, false)
+                } catch {
+                  if (request.isCurrent()) state.countFailed = true
+                } finally {
+                  countRequest.finish()
+                }
+              }
+              retryCount = () => void resolveTotal()
+              void resolveTotal()
+            }
           }
           if (request.isCurrent()) {
             pendingQueryCallback = undefined
-            complete?.()
+            complete?.(!isError.value)
           }
         })
         .catch(() => {
           if (request.isCurrent()) {
             pendingQueryCallback = undefined
-            complete?.()
+            complete?.(false)
           }
         })
         .finally(request.finish)
@@ -242,6 +356,10 @@ let myChart: SpreadSheet = null
 let chartComponentUnmounted = false
 // 实际渲染的图表信息，适应缩放
 let actualChart: ChartObj
+let lastRenderedChart: ChartObj | undefined
+let lastRenderedPageInfo: typeof state.pageInfo | undefined
+let sheetRenderPending = false
+const sheetRenderQueue = createSerialRenderQueue()
 let renderChartResolvers: Array<() => void> = []
 const resolveRenderChart = () => {
   const resolvers = renderChartResolvers
@@ -332,11 +450,11 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
   }
   handleDefaultVal(viewInfo)
   // view 为引用对象 需要存库 view.data 直接赋值会导致保存不必要的数据
-  actualChart = deepCopy({
-    ...defaultsDeep(viewInfo, cloneDeep(BASE_VIEW_CONFIG)),
-    data: chartData.value,
+  actualChart = {
+    ...defaultsDeep(deepCopy({ ...viewInfo, data: undefined }), cloneDeep(BASE_VIEW_CONFIG)),
+    data: deepCopy(chartData.value),
     fontFamily: props.fontFamily
-  } as ChartObj)
+  } as ChartObj
 
   // 在样式转换前恢复，确保表格按当前下钻层级构造列
   restoreDrillState(actualChart)
@@ -344,6 +462,53 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
   recursionTransObj(customStyleTrans, actualChart.customStyle, scale.value, terminal.value)
 
   setupPage(actualChart, resetPageInfo)
+  mobileTable.value =
+    isMobileReportPreview() && inMobile.value && ['preview', 'canvas'].includes(showPosition.value)
+      ? resolveMobileTable(
+          {
+            ...actualChart,
+            data: {
+              ...actualChart.data,
+              tableRow: handleTableEmptyStrategy(actualChart) as Chart['data']['tableRow']
+            }
+          },
+          state.totalItems
+        )
+      : null
+  // Mobile report cards have their own DOM and interaction; non-pivot exports
+  // use authorized result data. Do not render an invisible S2 canvas as well.
+  if (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore) {
+    const version = ++chartRenderVersion
+    debounceRender.cancel()
+    resolveRenderChart()
+    chartRuntime.instance = undefined
+    lastRenderedChart = undefined
+    lastRenderedPageInfo = undefined
+    // A previous asynchronous sheet render must settle before destroying its instance.
+    void sheetRenderQueue
+      .run(async () => {
+        if (chartComponentUnmounted || version !== chartRenderVersion) return
+        myChart?.facet?.timer?.stop()
+        myChart?.facet?.cancelScrollFrame()
+        myChart?.destroy()
+        myChart = null
+        sheetRenderPending = false
+      })
+      .catch(error => console.warn('S2 cleanup failed', error))
+    return nextTick()
+  }
+  // Identical authorized results and presentation can keep the existing sheet.
+  // Changed rows use the conservative adapter below; complex tables rebuild.
+  if (
+    dataReady &&
+    myChart?.facet &&
+    chartRuntime.instance === myChart &&
+    !sheetRenderPending &&
+    isEqual(lastRenderedChart, actualChart) &&
+    isEqual(lastRenderedPageInfo, state.pageInfo)
+  ) {
+    return Promise.resolve()
+  }
   return new Promise<void>(resolve => {
     renderChartResolvers.push(resolve)
     const version = ++chartRenderVersion
@@ -368,54 +533,122 @@ const markSvgCellBackground = (cell: S2CellType) => {
 }
 
 const debounceRender = debounce(() => {
-  try {
-    if (chartComponentUnmounted) {
-      return
-    }
-    myChart?.facet?.timer?.stop()
-    myChart?.facet?.cancelScrollFrame()
-    myChart?.destroy()
-    myChart?.getCanvasElement()?.remove()
-    const chartView = chartViewManager.getChartView(
-      actualChart.render,
-      actualChart.type
-    ) as S2ChartView<any>
-    myChart = chartView.drawChart({
-      container: containerId,
-      chart: toRaw(actualChart),
-      chartObj: myChart,
-      pageInfo: state.pageInfo,
-      action,
-      resizeAction,
-      touchAction
-    })
-    if (useSvgCrispBackground.value && myChart) {
-      const sheet = myChart
-      const createMergedCell = sheet.options.mergedCell
-      if (createMergedCell) {
-        // S2 批量创建合并格不触发单元格渲染事件，需在创建时标记背景。
-        sheet.setOptions({
-          mergedCell: (spreadsheet, cells, meta) => {
-            const cell = createMergedCell(spreadsheet, cells, meta)
-            markSvgCellBackground(cell)
-            return cell
+  const version = chartRenderVersion
+  const resolvers = renderChartResolvers
+  renderChartResolvers = []
+  const current = () => !chartComponentUnmounted && version === chartRenderVersion
+  return sheetRenderQueue.run(async () => {
+    try {
+      if (
+        !current() ||
+        !actualChart ||
+        (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
+      ) {
+        return
+      }
+      if (
+        !sheetRenderPending &&
+        myChart?.facet &&
+        chartRuntime.instance === myChart &&
+        lastRenderedChart &&
+        isEqual(lastRenderedPageInfo, state.pageInfo) &&
+        canUpdateTableRows(lastRenderedChart, actualChart, isEqual)
+      ) {
+        const sheet = myChart
+        lastRenderedChart = undefined
+        sheetRenderPending = true
+        try {
+          sheet.facet?.timer?.stop()
+          sheet.facet?.cancelScrollFrame()
+          sheet.hideTooltip()
+          sheet.setDataCfg({ ...sheet.dataCfg, data: handleTableEmptyStrategy(actualChart) }, true)
+          await sheet.render()
+          if (current() && sheet === myChart) {
+            lastRenderedChart = actualChart
+            lastRenderedPageInfo = cloneDeep(state.pageInfo)
+            initScroll()
           }
-        })
+          return
+        } catch {
+          if (!current()) return
+          // A failed update falls back to a new sheet with the current data.
+        } finally {
+          if (sheet === myChart) sheetRenderPending = false
+        }
       }
-      // 普通数据格使用独立的批量渲染事件，滚动后新生成的背景也需要标记。
-      const markDataCellBackgrounds = () => {
-        sheet.facet.getDataCells().forEach(markSvgCellBackground)
+      if (!current()) return
+      lastRenderedChart = undefined
+      lastRenderedPageInfo = undefined
+      const previousSheet = myChart
+      chartRuntime.instance = undefined
+      if (
+        previousSheet &&
+        chartRuntime.publishToStore &&
+        toRaw(dvMainStore.getViewInstanceInfo(actualChart.id)) === toRaw(previousSheet)
+      )
+        dvMainStore.setViewInstanceInfo(actualChart.id, undefined)
+      previousSheet?.facet?.timer?.stop()
+      previousSheet?.facet?.cancelScrollFrame()
+      previousSheet?.destroy()
+      previousSheet?.getCanvasElement()?.remove()
+      myChart = null
+      const chartView = chartViewManager.getChartView(
+        actualChart.render,
+        actualChart.type
+      ) as S2ChartView<any>
+      myChart = chartView.drawChart({
+        container: containerId,
+        chart: toRaw(actualChart),
+        chartObj: myChart,
+        pageInfo: state.pageInfo,
+        action,
+        resizeAction,
+        touchAction
+      })
+      if (useSvgCrispBackground.value && myChart) {
+        const sheet = myChart
+        const createMergedCell = sheet.options.mergedCell
+        if (createMergedCell) {
+          // S2 批量创建合并格不触发单元格渲染事件，需在创建时标记背景。
+          sheet.setOptions({
+            mergedCell: (spreadsheet, cells, meta) => {
+              const cell = createMergedCell(spreadsheet, cells, meta)
+              markSvgCellBackground(cell)
+              return cell
+            }
+          })
+        }
+        // 普通数据格使用独立的批量渲染事件，滚动后新生成的背景也需要标记。
+        const markDataCellBackgrounds = () => {
+          sheet.facet.getDataCells().forEach(markSvgCellBackground)
+        }
+        sheet.on(S2Event.LAYOUT_CELL_RENDER, markSvgCellBackground)
+        sheet.on(S2Event.LAYOUT_AFTER_REAL_DATA_CELL_RENDER, markDataCellBackgrounds)
       }
-      sheet.on(S2Event.LAYOUT_CELL_RENDER, markSvgCellBackground)
-      sheet.on(S2Event.LAYOUT_AFTER_REAL_DATA_CELL_RENDER, markDataCellBackgrounds)
+      const sheet = myChart
+      const renderedChart = actualChart
+      const renderedPage = cloneDeep(state.pageInfo)
+      sheetRenderPending = true
+      try {
+        await sheet?.render()
+        if (current() && sheet && sheet === myChart) {
+          chartRuntime.instance = sheet
+          if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(renderedChart.id, sheet)
+          lastRenderedChart = renderedChart
+          lastRenderedPageInfo = renderedPage
+          if (!cardMode.value) initScroll()
+        }
+      } catch (error) {
+        if (current()) console.warn('S2 render failed', error)
+      } finally {
+        if (sheet === myChart) sheetRenderPending = false
+      }
+    } catch (error) {
+      if (current()) console.warn('S2 render failed', error)
+    } finally {
+      resolvers.forEach(resolve => resolve())
     }
-    myChart?.render()
-    chartRuntime.instance = myChart
-    if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, myChart)
-    initScroll()
-  } finally {
-    resolveRenderChart()
-  }
+  })
 }, 500)
 
 const setupPage = (chart: ChartObj, resetPageInfo?: boolean) => {
@@ -429,7 +662,11 @@ const setupPage = (chart: ChartObj, resetPageInfo?: boolean) => {
   if (state.pageStyle !== 'general') {
     pageInfo.pageSize = customAttr.basicStyle.tablePageSize ?? 20
   }
-  if (state.totalItems > state.pageInfo.pageSize || state.pageStyle === 'general') {
+  if (
+    state.countPending ||
+    state.totalItems > state.pageInfo.pageSize ||
+    state.pageStyle === 'general'
+  ) {
     pageInfo.total = state.totalItems
     state.showPage = true
   } else {
@@ -542,6 +779,7 @@ const showPage = computed(() => {
 })
 
 const handleCurrentChange = pageNum => {
+  if (state.countPending) return
   let extReq = { goPage: pageNum }
   if (chartExtRequest.value) {
     extReq = { ...extReq, ...chartExtRequest.value }
@@ -551,6 +789,7 @@ const handleCurrentChange = pageNum => {
 }
 
 const handlePageSizeChange = pageSize => {
+  if (state.countPending) return
   if (state.pageStyle === 'general') {
     state.currentPageSize = pageSize
     emitter.emit('set-page-size', pageSize)
@@ -841,30 +1080,69 @@ defineExpose({
 })
 
 let timer
+let resizeGeneration = 0
 const resize = (width, height) => {
+  const resizeVersion = ++resizeGeneration
   if (timer) {
     clearTimeout(timer)
     timer = null
   }
   // 全屏切换会将原编辑画布短暂隐藏，零尺寸不能写入 S2 实例
-  if (chartComponentUnmounted || width <= 1 || height <= 1) {
+  if (
+    chartComponentUnmounted ||
+    (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore) ||
+    width <= 1 ||
+    height <= 1
+  ) {
     return
   }
   timer = setTimeout(() => {
     timer = null
-    if (chartComponentUnmounted) {
+    if (
+      chartComponentUnmounted ||
+      (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
+    ) {
       return
     }
-    if (!myChart?.facet) {
-      debounceRender()
-    } else {
-      myChart?.facet?.timer?.stop()
-      myChart?.changeSheetSize(width, height)
-      myChart?.render()
-      chartRuntime.instance = myChart
-      if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, myChart)
-    }
-    initScroll()
+    const version = chartRenderVersion
+    void sheetRenderQueue
+      .run(async () => {
+        if (
+          chartComponentUnmounted ||
+          version !== chartRenderVersion ||
+          resizeVersion !== resizeGeneration ||
+          (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore)
+        ) {
+          return
+        }
+        const sheet = myChart
+        if (!sheet?.facet) {
+          debounceRender()
+          return
+        }
+        sheetRenderPending = true
+        try {
+          sheet.facet?.timer?.stop()
+          sheet.changeSheetSize(width, height)
+          await sheet.render()
+          if (
+            chartComponentUnmounted ||
+            version !== chartRenderVersion ||
+            resizeVersion !== resizeGeneration ||
+            sheet !== myChart
+          )
+            return
+          chartRuntime.instance = sheet
+          if (chartRuntime.publishToStore) dvMainStore.setViewInstanceInfo(actualChart.id, sheet)
+          initScroll()
+        } finally {
+          if (sheet === myChart) sheetRenderPending = false
+        }
+      })
+      .catch(error => {
+        if (!chartComponentUnmounted && version === chartRenderVersion)
+          console.warn('S2 resize failed', error)
+      })
   }, 500)
 }
 const preSize = [0, 0]
@@ -898,11 +1176,26 @@ onBeforeUnmount(() => {
     scrollTimer && clearTimeout(scrollTimer)
     debounceRender.cancel()
     resolveRenderChart()
-    myChart?.facet?.timer?.stop()
-    myChart?.facet?.cancelScrollFrame()
-    myChart?.destroy()
+    const sheet = myChart
     myChart = null
+    chartRuntime.instance = undefined
+    if (
+      sheet &&
+      actualChart &&
+      chartRuntime.publishToStore &&
+      toRaw(dvMainStore.getViewInstanceInfo(actualChart.id)) === toRaw(sheet)
+    )
+      dvMainStore.setViewInstanceInfo(actualChart.id, undefined)
     resizeObserver?.disconnect()
+    // Do not destroy the sheet while its asynchronous render or resize is in
+    // progress. Detach it immediately, then serialize physical cleanup.
+    void sheetRenderQueue
+      .run(async () => {
+        sheet?.facet?.timer?.stop()
+        sheet?.facet?.cancelScrollFrame()
+        sheet?.destroy()
+      })
+      .catch(error => console.warn('S2 unmount cleanup failed', error))
   } catch (e) {
     console.warn(e)
   }
@@ -963,7 +1256,77 @@ const tablePageClass = computed(() => {
       class="canvas-content"
       :class="{ 's2-svg-crisp-background': useSvgCrispBackground }"
     >
+      <div v-if="cardMode" class="mobile-table-cards">
+        <template v-if="mobileTable.mode === 'kpi-grid'">
+          <div v-if="mobileTable.dimensions.length" class="mobile-entity-title">
+            {{
+              mobileTable.dimensions
+                .map(field => field.label + '：' + formatCardValue(mobileTable.rows[0], field))
+                .join(' · ')
+            }}
+          </div>
+          <div class="mobile-metric-grid">
+            <button
+              v-for="field in mobileTable.measures"
+              :key="field.key"
+              class="mobile-metric-card"
+              type="button"
+              @click="cardClick($event, mobileTable.rows[0], field)"
+            >
+              <strong>{{ formatCardValue(mobileTable.rows[0], field) }}</strong>
+              <span>{{ field.label }}</span>
+            </button>
+          </div>
+        </template>
+        <template v-else-if="mobileTable.mode === 'ranking-list'">
+          <button
+            v-for="(row, index) in mobileTable.rows"
+            :key="index"
+            type="button"
+            class="mobile-ranking-card"
+            @click="cardClick($event, row, mobileTable.dimensions[0] || mobileTable.rank)"
+          >
+            <span>{{ formatCardValue(row, mobileTable.rank) }}</span>
+            <span class="mobile-ranking-title">{{
+              mobileTable.dimensions[0] ? formatCardValue(row, mobileTable.dimensions[0]) : ''
+            }}</span>
+            <strong>{{ formatCardValue(row, mobileTable.measures[0]) }}</strong>
+            <span class="mobile-ranking-track"
+              ><span :style="{ width: rankWidth(row, mobileTable.measures[0]) }"
+            /></span>
+          </button>
+        </template>
+        <template v-else>
+          <section v-for="(row, index) in mobileTable.rows" :key="index" class="mobile-entity-card">
+            <button
+              type="button"
+              class="mobile-entity-title"
+              @click="cardClick($event, row, mobileTable.dimensions[0])"
+            >
+              {{
+                mobileTable.dimensions
+                  .map(field => field.label + '：' + formatCardValue(row, field))
+                  .join(' · ')
+              }}
+            </button>
+            <div class="mobile-metric-grid">
+              <button
+                v-for="field in mobileTable.measures"
+                :key="field.key"
+                class="mobile-metric-card"
+                type="button"
+                @click="cardClick($event, row, field)"
+              >
+                <strong>{{ formatCardValue(row, field) }}</strong>
+                <span>{{ field.label }}</span>
+              </button>
+            </div>
+          </section>
+        </template>
+      </div>
       <div
+        :class="{ 'mobile-table-s2-hidden': cardMode }"
+        :aria-hidden="cardMode ? true : undefined"
         :id="containerId"
         style="position: relative; height: 100%"
         @mousemove="mouseMove"
@@ -978,9 +1341,15 @@ const tablePageClass = computed(() => {
         @keydown.stop
         @keyup.stop
       >
-        <div style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
+        <div v-if="state.countPending" style="white-space: nowrap">
+          {{ state.countFailed ? '总记录数获取失败' : '正在统计总记录数…' }}
+          <el-button v-if="state.countFailed" text type="primary" @click="retryCount?.()"
+            >重试</el-button
+          >
+        </div>
+        <div v-else style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
         <el-pagination
-          v-if="state.pageStyle !== 'general'"
+          v-if="!state.countPending && state.pageStyle !== 'general'"
           class="table-page-content"
           layout="prev, pager, next"
           v-model:page-size="state.pageInfo.pageSize"
@@ -990,7 +1359,7 @@ const tablePageClass = computed(() => {
           @update:current-page="handleCurrentChange"
         />
         <el-pagination
-          v-else
+          v-else-if="!state.countPending"
           class="table-page-content"
           layout="prev, pager, next, sizes, jumper"
           v-model:page-size="state.pageInfo.pageSize"
@@ -1041,6 +1410,105 @@ const tablePageClass = computed(() => {
     flex: 1;
     width: 100%;
     overflow: hidden;
+    position: relative;
+  }
+}
+
+.mobile-table-s2-hidden {
+  position: absolute !important;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+// Card content stays within the configured chart area; the original chart
+// container remains mounted for resize observation and switching back to S2.
+.mobile-table-cards {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 8px;
+  overscroll-behavior: contain;
+  color: #1f2329;
+  container-type: inline-size;
+  .mobile-metric-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  button {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .mobile-metric-card {
+    min-width: 0;
+    min-height: 68px;
+    border: 1px solid #e7e9ed;
+    border-radius: 8px;
+    background: #fff;
+    padding: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    strong {
+      font-size: 18px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    span {
+      font-size: 12px;
+      color: #646a73;
+      overflow-wrap: anywhere;
+    }
+  }
+  .mobile-entity-card {
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #e7e9ed;
+  }
+  .mobile-entity-title {
+    display: block;
+    width: 100%;
+    margin-bottom: 8px;
+    border: 0;
+    background: transparent;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .mobile-ranking-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 8px;
+    border: 1px solid #e7e9ed;
+    border-radius: 8px;
+    background: white;
+  }
+  .mobile-ranking-title {
+    overflow-wrap: anywhere;
+  }
+  .mobile-ranking-track {
+    grid-column: 2 / -1;
+    height: 4px;
+    background: #edf0f3;
+    border-radius: 2px;
+    > span {
+      display: block;
+      background: #3370ff;
+      height: 100%;
+      border-radius: inherit;
+    }
+  }
+}
+@container (max-width: 339px) {
+  .mobile-table-cards .mobile-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

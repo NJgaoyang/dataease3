@@ -30,17 +30,19 @@ import {
 } from '@/utils/canvasUtils'
 import DeCanvas from '@/views/canvas/DeCanvas.vue'
 import ViewEditor from '@/views/chart/components/editor/index.vue'
-import { check, compareStorage } from '@/utils/CrossPermission'
+import { check } from '@/utils/CrossPermission'
+import { probeEditorAccess, watchEditorAccess } from '@/utils/editorResourcePermission'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { ElMessage } from 'element-plus-secondary'
 import { useCache } from '@/hooks/web/useCache'
 import { cloneDeep } from 'lodash-es'
 import { useEmbedded } from '@/store/modules/embedded'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
-import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { watermarkFind } from '@/api/watermark'
 import { Base64 } from 'js-base64'
 import { deepCopy } from '@/utils/utils'
 import { getCanvasDraft } from '@/utils/canvasDraftCache'
-const interactiveStore = interactiveStoreWithOut()
+import { isCanvasDraft } from '@/utils/canvasEditSession'
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import eventBus from '@/utils/eventBus'
@@ -61,18 +63,7 @@ const { wsCache } = useCache()
 const canvasCacheOutRef = ref(null)
 const canvasCacheOutRefShow = ref(false)
 const deCanvasRef = ref(null)
-const eventCheck = async e => {
-  if (e.key === 'panel-weight' && !compareStorage(e.oldValue, e.newValue)) {
-    const { resourceId, opt } = state
-    if (resourceId) {
-      const allowed =
-        opt === 'copy'
-          ? await checkPer(resourceId, opt)
-          : check(wsCache.get('panel-weight') || {}, resourceId, 7)
-      if (!allowed) revokeEditorAccess()
-    }
-  }
-}
+let stopEditorPermissionWatch: (() => void) | undefined
 const dvMainStore = dvMainStoreWithOut()
 const snapshotStore = snapshotStoreWithOut()
 const requestStore = useRequestStoreWithOut()
@@ -169,19 +160,20 @@ const viewEditorShow = computed(() => {
       !hiddenListStatus.value
   )
 })
-const checkPer = async (resourceId, opt) => {
-  if (!resourceId) {
-    return opt === 'create'
-  }
+const checkPer = async (resourceId, opt, targetCurrent = () => true) => {
+  if (!resourceId) return opt === 'create'
+  const isCurrent = captureAuthScope()
   try {
     if (opt === 'copy') {
-      // 临时副本不在资源树中，由后端校验创建者后才允许恢复本地草稿。
+      // Private copy ownership is verified on the server.
       const response = await findCopyResource(resourceId, 'dashboard')
-      return !!response.data
+      return targetCurrent() && isCurrent() && !editorAccessRevoked && !!response.data
     }
-    const request = { busiFlag: 'dashboard', resourceTable: 'core' }
-    await interactiveStore.setInteractive(request, undefined, () => !editorAccessRevoked)
-    return check(wsCache.get('panel-weight') || {}, resourceId, 7)
+    const access = await probeEditorAccess(String(resourceId))
+    if (!targetCurrent() || !isCurrent() || editorAccessRevoked) return false
+    if (access === 'denied') return check({}, resourceId, 7)
+    if (access === 'unavailable') ElMessage.error('暂时无法验证编辑权限，请重新打开仪表板。')
+    return access === 'allowed'
   } catch (error) {
     console.error(error)
     return false
@@ -213,6 +205,8 @@ let editorAccessRevoked = false
 const revokeEditorAccess = () => {
   pendingCanvasDraft = undefined
   editorAccessRevoked = true
+  editorSession.fail()
+  stopEditorPermissionWatch?.()
   loadFinish.value = false
   canvasCacheOutRefShow.value = false
   canvasQuery.invalidate()
@@ -240,9 +234,14 @@ let pendingCanvasDraft:
 const isCurrentDraftResource = resourceId =>
   loadFinish.value && !editorAccessRevoked && String(state.resourceId) === String(resourceId)
 
-const prepareCanvasDraft = async resourceId => {
+const prepareCanvasDraft = async (resourceId, stillCurrent = () => true) => {
   const draft = await getCanvasDraft(resourceId)
-  if (!isCurrentDraftResource(resourceId) || !draft) return
+  if (
+    !stillCurrent() ||
+    !isCurrentDraftResource(resourceId) ||
+    !isCanvasDraft(draft, resourceId, 'dashboard')
+  )
+    return
   let draftOutdated = !draft.dvInfo?.contentId
   if (state.opt !== 'copy' && !draftOutdated) {
     const response = await checkCanvasChange({
@@ -250,7 +249,7 @@ const prepareCanvasDraft = async resourceId => {
       contentId: draft.dvInfo.contentId,
       type: 'dashboard'
     })
-    if (!isCurrentDraftResource(resourceId)) return
+    if (!stillCurrent() || !isCurrentDraftResource(resourceId)) return
     if (response?.data !== 'Success' && response?.data !== 'Repeat') return
     draftOutdated = response.data === 'Repeat'
   }
@@ -258,9 +257,14 @@ const prepareCanvasDraft = async resourceId => {
   return { canvasType: 'dashboard', resourceId, draftOutdated }
 }
 
-const doUseCache = async flag => {
+const doUseCache = async (flag, resourceId) => {
   const pending = pendingCanvasDraft
-  if (!pending || !isCurrentDraftResource(pending.resourceId)) return
+  if (
+    !pending ||
+    String(resourceId) !== String(pending.resourceId) ||
+    !isCurrentDraftResource(pending.resourceId)
+  )
+    return
   pendingCanvasDraft = undefined
   const load = editorSession.begin()
   if (flag && pending.data) {
@@ -276,7 +280,7 @@ const doUseCache = async flag => {
     }, 1500)
   } else {
     await snapshotStore.clearCanvasDraft(pending.resourceId)
-    if (!isCurrentDraftResource(pending.resourceId)) return
+    if (!load.isCurrent() || !isCurrentDraftResource(pending.resourceId)) return
     await initLocalCanvasData()
   }
 }
@@ -307,6 +311,7 @@ const initLocalCanvasData = async (callBack?: () => void, awaitRelations = false
           dvInfo.value.optType = 'copy'
           dvInfo.value.pid = sourcePid
           setTimeout(() => {
+            if (!load.isCurrent()) return
             snapshotStore.recordSnapshotCache('initLocalCanvasData')
           }, 1500)
         }
@@ -315,32 +320,34 @@ const initLocalCanvasData = async (callBack?: () => void, awaitRelations = false
       }
     )
   } catch (error) {
-    if (!queryRequest.isCurrent()) return
+    if (!queryRequest.isCurrent() || !load.isCurrent()) return
     load.fail()
     revokeEditorAccess()
     console.error(error)
   }
 }
-onMounted(async () => {
-  document.body.style.overflow = 'hidden'
-  dvMainStore.setCurComponent({ component: null, index: null })
-  dvMainStore.setHiddenListStatus(false)
+let editorMounted = false
+let editorInitialization = 0
+const initializeEditor = async () => {
+  const initialization = ++editorInitialization
+  const auth = captureAuthScope()
+  const location = editorLocation()
+  const stillCurrent = () =>
+    initialization === editorInitialization &&
+    auth() &&
+    JSON.stringify(editorLocation()) === JSON.stringify(location)
+  editorSession.fail()
+  canvasQuery.invalidate()
+  stopEditorPermissionWatch?.()
+  pendingCanvasDraft = undefined
+  canvasCacheOutRef.value?.close?.()
+  loadFinish.value = false
+  editorAccessRevoked = false
+  templateLoadError.value = false
   snapshotStore.initSnapShot()
-  contextmenuStore.hideContextMenu()
-  if (window.location.hash.includes('#/dashboard')) {
-    newWindowFromDiv.value = true
-  }
-  if (appStore.getXpackValid) {
-    await xpackReadyPromise
-  }
-  useEmitt({
-    name: 'mobileConfig',
-    callback: () => {
-      onMobileConfig()
-    }
-  })
-  window.addEventListener('storage', eventCheck)
-  window.addEventListener('message', winMsgHandle)
+  mobileConfig.value = false
+  canvasCacheOutRefShow.value = false
+  dataInitState.value = false
   const resourceId = embeddedStore.resourceId || router.currentRoute.value.query.resourceId
   const pid = embeddedStore.pid || router.currentRoute.value.query.pid
   const opt = embeddedStore.opt || router.currentRoute.value.query.opt
@@ -350,24 +357,35 @@ onMounted(async () => {
   state.sourcePid = pid
   state.opt = opt
   state.resourceId = resourceId
-  const checkResult = await checkPer(resourceId, opt)
-  if (!checkResult || editorAccessRevoked) {
+  const checkResult = await checkPer(resourceId, opt, stillCurrent)
+  if (!checkResult || !stillCurrent() || editorAccessRevoked) {
     return
   }
   loadFinish.value = true
+  stopEditorPermissionWatch = watchEditorAccess(
+    'panel-weight',
+    () =>
+      loadFinish.value && !editorAccessRevoked && state.resourceId
+        ? { id: String(state.resourceId), opt: state.opt }
+        : undefined,
+    id => {
+      revokeEditorAccess()
+      check({}, id, 7)
+    }
+  )
   await nextTick()
-  if (editorAccessRevoked) return
+  if (!stillCurrent() || editorAccessRevoked) return
   initDataset()
   if (resourceId) {
     dataInitState.value = false
     let draftInfo
     try {
-      draftInfo = await prepareCanvasDraft(resourceId)
+      draftInfo = await prepareCanvasDraft(resourceId, stillCurrent)
     } catch (error) {
       // 校验失败时保留本地草稿，先加载服务器版本，避免未经确认恢复旧内容。
       console.error(error)
     }
-    if (!isCurrentDraftResource(resourceId)) return
+    if (!stillCurrent() || !isCurrentDraftResource(resourceId)) return
     if (draftInfo) {
       canvasCacheOutRefShow.value = true
       canvasCacheOutRef.value?.dialogInit(draftInfo)
@@ -388,6 +406,7 @@ onMounted(async () => {
     } catch (e) {
       console.error('can not find watermark info')
     }
+    if (!stillCurrent() || !load.isCurrent()) return
     let deTemplateData
     let preName
     if (createType === 'template') {
@@ -395,16 +414,24 @@ onMounted(async () => {
         const templateParamsApply = JSON.parse(
           Base64.decode(decodeURIComponent(templateParams + ''))
         )
-        await decompressionPre(templateParamsApply, result => {
-          deTemplateData = result
-          preName = deTemplateData.baseInfo?.preName
-        })
+        await decompressionPre(
+          templateParamsApply,
+          result => {
+            deTemplateData = result
+            preName = deTemplateData.baseInfo?.preName
+          },
+          () => stillCurrent() && load.isCurrent()
+        )
       } catch {
-        templateLoadError.value = true
+        if (stillCurrent() && load.isCurrent()) {
+          load.fail()
+          templateLoadError.value = true
+        }
         return
       }
     }
-    nextTick(() => {
+    await nextTick(() => {
+      if (!stillCurrent() || !load.isCurrent()) return
       dvMainStore.createInit('dashboard', null, pid, watermarkBaseInfo, preName)
       if (!load.ready()) return
       // 从模板新建
@@ -414,9 +441,11 @@ onMounted(async () => {
         dvMainStore.setCanvasStyle(deTemplateData['canvasStyleData'])
         dvMainStore.setCanvasViewInfo(deTemplateData['canvasViewInfo'])
         dvMainStore.setAppDataInfo(deTemplateData['appData'])
+        dvInfo.value.templatePreviewId = deTemplateData.templatePreviewId
         dvInfo.value.materialBundle = deTemplateData.materialBundle
         dvInfo.value.materialSourceTemplateId = deTemplateData.materialSourceTemplateId
         setTimeout(() => {
+          if (!load.isCurrent()) return
           snapshotStore.recordSnapshotCache('template')
         }, 1500)
         if (dvMainStore.getAppDataInfo()) {
@@ -431,6 +460,31 @@ onMounted(async () => {
     let url = '#/panel/index'
     window.open(url, '_self')
   }
+}
+
+onMounted(async () => {
+  document.body.style.overflow = 'hidden'
+  dvMainStore.setCurComponent({ component: null, index: null })
+  dvMainStore.setHiddenListStatus(false)
+  snapshotStore.initSnapShot()
+  contextmenuStore.hideContextMenu()
+  if (window.location.hash.includes('#/dashboard')) {
+    newWindowFromDiv.value = true
+  }
+  if (appStore.hasCommunityCapability('embeddedIntegration')) {
+    await xpackReadyPromise
+    if (editorAccessRevoked) return
+  }
+  useEmitt({
+    name: 'mobileConfig',
+    callback: () => {
+      onMobileConfig()
+    }
+  })
+  window.addEventListener('message', winMsgHandle)
+
+  editorMounted = true
+  await initializeEditor()
 })
 
 // 目标校验： 需要校验targetSourceId 是否是当前可视化资源ID
@@ -481,10 +535,29 @@ const doRecoverToPublished = async () => {
   }, true)
 }
 
+watch(
+  editorLocation,
+  (location, previous) => {
+    if (!editorMounted || JSON.stringify(location) === JSON.stringify(previous)) return
+    if (!location.type) {
+      editorInitialization++
+      canvasQuery.invalidate()
+      editorSession.fail()
+      stopEditorPermissionWatch?.()
+      return
+    }
+    if (editorSession.capture()?.isCurrent()) return
+    void initializeEditor()
+  },
+  { flush: 'sync' }
+)
+
 onUnmounted(() => {
+  editorMounted = false
+  editorInitialization++
   revokeEditorAccess()
   document.body.style.overflow = ''
-  window.removeEventListener('storage', eventCheck)
+  stopEditorPermissionWatch?.()
   window.removeEventListener('message', winMsgHandle)
 })
 </script>
@@ -576,12 +649,15 @@ onUnmounted(() => {
     v-else-if="loadFinish && mobileConfig && !templateLoadError"
   ></MobileConfigPanel>
   <NewWindowHandler
-    v-if="appStore.getXpackValid"
+    v-if="appStore.hasCommunityCapability('embeddedIntegration')"
     @loaded="XpackLoaded"
     @load-fail="XpackLoaded"
   ></NewWindowHandler>
-  <ThresholdDialog v-if="loadFinish && appStore.getXpackValid"></ThresholdDialog>
+  <ThresholdDialog
+    v-if="loadFinish && appStore.hasCommunityCapability('thresholdWarning')"
+  ></ThresholdDialog>
   <canvas-cache-dialog
+    :key="String(state.resourceId)"
     v-if="loadFinish"
     v-show="canvasCacheOutRefShow"
     ref="canvasCacheOutRef"

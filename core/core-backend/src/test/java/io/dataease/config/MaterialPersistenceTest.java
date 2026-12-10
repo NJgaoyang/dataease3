@@ -137,6 +137,8 @@ class MaterialPersistenceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(access, "snapshots", snapshots);
         var resource = resource();
         resource.setType("dataV");
+        resource.setNodeType("leaf");
+        resource.setDeleteFlag(false);
         when(resources.findById(101L)).thenReturn(Optional.of(resource));
         var context = new io.dataease.api.material.dto.MaterialContext();
         context.setResourceId(101L);
