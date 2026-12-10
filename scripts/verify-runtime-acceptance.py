@@ -52,9 +52,32 @@ def assertion(label,ok):
     results.append(bool(ok))
     print('PASS' if ok else 'FAIL',label,flush=True)
     return bool(ok)
+def active_chart_ids(canvas):
+    """Mirror VisualizationUtils.activeChartIds, including nested groups/tabs/screens."""
+    raw=canvas.get('componentData')
+    components=json.loads(raw) if isinstance(raw,str) else raw
+    if not isinstance(components,list):
+        raise ValueError('Canvas componentData must be an array')
+    ids=set()
+    def walk(items):
+        for item in items or []:
+            if not isinstance(item,dict):continue
+            kind=item.get('component')
+            if kind=='UserView' and item.get('innerType')!='VQuery':
+                if item.get('id') is not None:ids.add(str(item['id']))
+            elif kind=='Group':
+                walk(item.get('propValue'))
+            elif kind in ('DeTabs','DeScreen'):
+                for tab in item.get('propValue') or []:
+                    if isinstance(tab,dict):walk(tab.get('componentData'))
+    walk(components)
+    return ids
 def template_samples(canvas,label):
+    active=active_chart_ids(canvas)
     views=[c for c in (canvas.get('canvasViewInfo') or {}).values()
-           if isinstance(c,dict) and c.get('dataFrom')=='template' and c.get('type')!='VQuery']
+           if isinstance(c,dict) and str(c.get('id')) in active and c.get('dataFrom')=='template' and c.get('type')!='VQuery']
+    available={str(c.get('id')) for c in (canvas.get('canvasViewInfo') or {}).values() if isinstance(c,dict)}
+    if not assertion(label+' active chart references present',active <= available):return None
     if not views:
         print('SKIP',label,'no template sample charts')
         return None
@@ -96,6 +119,7 @@ def publish(ident,kind,draft,name):
          'mobileLayout':bool(draft.get('mobileLayout')),'checkHistory':True,'expectedContentId':draft.get('contentId'),
          'activeViewIds':list((draft.get('canvasViewInfo') or {}).keys())},name='publish '+kind+' '+str(ident))[0]
 def copy_template(kind,source,samples):
+    start=len(results)
     name='__DE_ACCEPTANCE_COPY_'+uuid.uuid4().hex[:12]
     ok,ident=call('dataVisualization/copy',{'id':source['id'],'type':kind,'nodeType':'leaf','name':name,'pid':0},name='template copy '+kind)
     if not ok or not isinstance(ident,(str,int)):return
@@ -127,9 +151,11 @@ def copy_template(kind,source,samples):
             ok,original=read_canvas(source['id'],kind)
             if ok and isinstance(original,dict):
                 got=template_samples(original,'original after copy')
-                return assertion('source report unchanged after copy',got is not None and got==samples)
+                assertion('source report unchanged after copy',got is not None and got==samples)
+                return all(results[start:])
     return False
 def write_template(kind,template):
+    start=len(results)
     params={'type':kind}
     if template.get('source')=='market':
         params.update(newFrom='new_market_template',resourceName=template['id'],templateUrl=(template.get('metas') or {}).get('theme_repo'))
@@ -162,7 +188,7 @@ def write_template(kind,template):
             if assertion('published sample data equals preview',got is not None and got==samples):
                 if not copy_template(kind,published,got):
                     incomplete.append(kind+' copy lifecycle')
-                return True
+                return all(results[start:])
     return False
 for path in ('model','community/capabilities','sysParameter/defaultLogin','sysParameter/requestTimeOut'):
     call(path,auth=False)

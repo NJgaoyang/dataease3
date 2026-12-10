@@ -573,15 +573,15 @@ public class DataVisualizationServer implements DataVisualizationApi {
         } else {
             visualizationInfo.setSelfWatermarkStatus(false);
         }
-        if (DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())) {
-            // 复制更新 新建权限插入
-            dataVisualizationInfoRepository.deleteById(request.getId());
-            snapshotDataVisualizationInfoRepository.deleteById(request.getId());
+        boolean finalizeCopy = DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType());
+        if (finalizeCopy) {
+            // The private copy already owns a catalog row. Finalize its existing identity.
             visualizationInfo.setNodeType(DataVisualizationConstants.NODE_TYPE.LEAF);
         }
         // 文件夹走默认发布 非文件夹默认未发布
         visualizationInfo.setStatus(DataVisualizationConstants.NODE_TYPE.FOLDER.equals(visualizationInfo.getNodeType()) ? CommonConstants.DV_STATUS.PUBLISHED : CommonConstants.DV_STATUS.UNPUBLISHED);
-        Long newDvId = coreVisualizationManage.innerSave(visualizationInfo);
+        Long newDvId = finalizeCopy ? coreVisualizationManage.finalizeCopy(visualizationInfo)
+                : coreVisualizationManage.innerSave(visualizationInfo);
         request.setId(newDvId);
         // 还原ID信息
         Map<Long, ChartViewDTO> canvasViews = request.getCanvasViewInfo();

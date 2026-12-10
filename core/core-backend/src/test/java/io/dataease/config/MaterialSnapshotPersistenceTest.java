@@ -461,15 +461,19 @@ class MaterialSnapshotPersistenceTest {
             ordered.verify(lifecycle).reconcile("core", Long.toString(copyId), Set.of(501L));
             ordered.verify(lifecycle).reconcile("snapshot", Long.toString(copyId), Set.of(501L));
 
+            // Model the real catalog contract: creating an existing ACL row must fail.
+            doThrow(DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_version_conflict"))
+                    .when(communityCatalog).recordPersisted(eq(permission.getBusiEnum()), eq(copyId),
+                            eq(10L), anyString(), eq(true), eq(true));
             request.setId(copyId);
             request.setOptType(DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY);
             assertEquals(Long.toString(copyId), server.saveCanvas(request));
             assertSavedMaterials(copyId, MATERIAL_STYLE);
             verify(communityCatalog).recordPersisted(permission.getBusiEnum(), copyId, 10L,
-                    request.getName(), true, true);
+                    request.getName(), true, false);
             ordered.verify(lifecycle).inherit(eq(Set.of(501L)), any(Runnable.class));
-            ordered.verify(lifecycle).release("core", Long.toString(copyId));
-            ordered.verify(lifecycle).release("snapshot", Long.toString(copyId));
+            verify(lifecycle, never()).release("core", Long.toString(copyId));
+            verify(lifecycle, never()).release("snapshot", Long.toString(copyId));
             ordered.verify(lifecycle).reconcile("core", Long.toString(copyId), Set.of(501L));
             ordered.verify(lifecycle).reconcile("snapshot", Long.toString(copyId), Set.of(501L));
         }

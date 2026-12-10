@@ -223,6 +223,15 @@ public class CoreVisualizationManage {
     }
 
     public Long preInnerSave(DataVisualizationInfo visualizationInfo) {
+        return persistInitialCanvas(visualizationInfo, false);
+    }
+
+    /** Finalize only a private copy already allocated and registered by copy(). */
+    public Long finalizeCopy(DataVisualizationInfo visualizationInfo) {
+        return persistInitialCanvas(visualizationInfo, true);
+    }
+
+    private Long persistInitialCanvas(DataVisualizationInfo visualizationInfo, boolean copy) {
         if (visualizationInfo == null || Boolean.TRUE.equals(visualizationInfo.getOrgRoot())
                 || !("dashboard".equals(visualizationInfo.getType()) || "dataV".equals(visualizationInfo.getType()))
                 || !("leaf".equals(visualizationInfo.getNodeType()) || "folder".equals(visualizationInfo.getNodeType())))
@@ -235,18 +244,39 @@ public class CoreVisualizationManage {
         var actor = EnterpriseIdentityContext.requireVerifiedActor();
         Long uid = actor.userId();
         Long oid = actor.organizationId();
-        if (dataVisualizationInfoRepository.existsById(visualizationInfo.getId())
-                || snapshotDataVisualizationInfoRepository.existsById(visualizationInfo.getId()))
+        Long createdAt = System.currentTimeMillis();
+        if (copy) {
+            var stored = dataVisualizationInfoRepository.lockForSave(visualizationInfo.getId())
+                    .orElseThrow(CoreVisualizationManage::missingResource);
+            var draft = snapshotDataVisualizationInfoRepository.findById(visualizationInfo.getId())
+                    .orElseThrow(CoreVisualizationManage::missingResource);
+            if (!Objects.equals(stored.getPid(), -1L) || !Objects.equals(draft.getPid(), -1L)
+                    || !Objects.equals(stored.getType(), visualizationInfo.getType())
+                    || !Objects.equals(draft.getType(), stored.getType())
+                    || !Objects.equals(stored.getOrgId(), oid) || !Objects.equals(draft.getOrgId(), oid)
+                    || !Objects.equals(stored.getCreateBy(), uid.toString())
+                    || !Objects.equals(draft.getCreateBy(), uid.toString())
+                    || Boolean.TRUE.equals(stored.getDeleteFlag()) || Boolean.TRUE.equals(draft.getDeleteFlag())
+                    || visualizationInfo.getPid() == null || visualizationInfo.getPid() < 0
+                    || !"leaf".equals(visualizationInfo.getNodeType()))
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            createdAt = stored.getCreateTime();
+        } else if (dataVisualizationInfoRepository.existsById(visualizationInfo.getId())
+                || snapshotDataVisualizationInfoRepository.existsById(visualizationInfo.getId())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_version_conflict");
+        }
+        visualizationInfo.setVersion(3);
         visualizationInfo.setDeleteFlag(DataVisualizationConstants.DELETE_FLAG.AVAILABLE);
+        visualizationInfo.setDeleteTime(null);
+        visualizationInfo.setDeleteBy(null);
         visualizationInfo.setStatus(visualizationInfo.getStatus());
         visualizationInfo.setCreateBy(uid.toString());
         visualizationInfo.setUpdateBy(uid.toString());
-        visualizationInfo.setCreateTime(System.currentTimeMillis());
+        visualizationInfo.setCreateTime(createdAt);
         visualizationInfo.setUpdateTime(System.currentTimeMillis());
         visualizationInfo.setOrgId(oid);
         dataVisualizationInfoRepository.saveAndFlush(visualizationInfo);
-        communityCatalog.recordPersisted("dataV".equals(visualizationInfo.getType()) ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL,visualizationInfo.getId(),visualizationInfo.getPid(),visualizationInfo.getName(),"leaf".equals(visualizationInfo.getNodeType()),true);
+        communityCatalog.recordPersisted("dataV".equals(visualizationInfo.getType()) ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL,visualizationInfo.getId(),visualizationInfo.getPid(),visualizationInfo.getName(),"leaf".equals(visualizationInfo.getNodeType()),!copy);
         // 镜像文件插入
         SnapshotDataVisualizationInfo snapshotVisualizationInfo = new SnapshotDataVisualizationInfo();
         BeanUtils.copyBean(snapshotVisualizationInfo, visualizationInfo);
