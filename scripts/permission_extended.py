@@ -406,12 +406,14 @@ class Suite:
             self.grant('PANEL',self.canvas,2,0)
             return
         task_id=str(task['id'])
-        uri=self.must('issue export download ticket','exportCenter/generateDownloadUri/'+task_id,token=self.custom)
-        # Never follow an arbitrary server-supplied remote URL with a credential.
-        parts=urllib.parse.urlsplit(uri)
-        if parts.scheme or parts.netloc or parts.path!='/exportCenter/download/'+task_id or not parts.query:
-            raise ValueError('unexpected download path')
-        download=uri.lstrip('/')
+        def issue_ticket(label):
+            uri=self.must(label,'exportCenter/generateDownloadUri/'+task_id,token=self.custom)
+            # Never follow an arbitrary server-supplied remote URL with a credential.
+            parts=urllib.parse.urlsplit(uri)
+            if parts.scheme or parts.netloc or parts.path!='/exportCenter/download/'+task_id or not parts.query:
+                raise ValueError('unexpected download path')
+            return uri.lstrip('/')
+        download=issue_ticket('issue export download ticket')
         r=self.a.request(download,token=self.custom,binary=True)
         self.a.record('XLSX binary response',r.status==200 and r.raw.startswith(b'PK'))
         if r.status==200 and r.raw.startswith(b'PK'):
@@ -419,11 +421,19 @@ class Suite:
             self.a.record('XLSX exact header and permitted row',len(rows)==2
                           and len(rows[0])==2 and len(rows[1])==2
                           and dict(zip(rows[0],rows[1]))=={self.region['name']:'A',self.group['name']:'G'})
+        # A successful download consumes its ticket. Use a fresh, unconsumed
+        # ticket so the following check proves policy invalidation, not replay denial.
+        unused=issue_ticket('issue unused ticket before revoke')
         self.grant('PANEL',self.canvas,2,0)
         self.a.check('revoked export submission denied',path,body,self.custom,expect='deny')
-        r=self.a.request(download,token=self.custom,binary=True)
-        self.a.record('old export ticket unusable after revoke',r.status in (401,403)
-                      and not r.raw.startswith(b'PK'),'HTTP='+str(r.status))
+        r=self.a.request(unused,token=self.custom,binary=True)
+        def policy_rejected(response):
+            return (response.status,response.code) in ((401,20001),(403,70001),(409,50005))
+        self.a.record('unused export ticket unusable after revoke',policy_rejected(r)
+                      and not r.raw.startswith(b'PK'),'HTTP='+str(r.status)+' code='+str(r.code))
+        r=self.a.request('exportCenter/generateDownloadUri/'+task_id,token=self.custom)
+        self.a.record('revoked export cannot issue new ticket',policy_rejected(r),
+                      'HTTP='+str(r.status)+' code='+str(r.code))
         self.query(self.custom,label='chart remains readable after export revoke')
 
     def csv(self):

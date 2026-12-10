@@ -19,7 +19,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * 导出内容准备服务：为导出执行器逐页准备图表/明细数据。
@@ -44,8 +43,7 @@ public class ExportContentService {
             if(viewDTO.getChartExtRequest()==null)viewDTO.setChartExtRequest(new io.dataease.extensions.view.dto.ChartExtRequest());
             viewDTO.getChartExtRequest().setUser(io.dataease.permission.util.V3UserUtil.getUid());
             viewDTO.setIsExcelExport(true);
-            String[] dsHeader = null;
-            Integer[] dsTypes = null;
+            viewDTO.setDownloadType(request.getDownloadType());
             //downloadType = dataset 为下载原始名字 这里做数据转换模拟 table-info类型图表导出
             if ("dataset".equals(request.getDownloadType())) {
                 viewDTO.setExportDatasetOriginData(true);
@@ -55,15 +53,15 @@ public class ExportContentService {
                 // 要走明细表的逻辑
                 viewDTO.setIsPlugin(false);
                 List<DatasetTableFieldDTO> sourceFields = datasetTableFieldManage.selectByDatasetGroupId(viewDTO.getTableId());
+                // Evaluate dependencies in their stored expression form, before transport encoding.
+                sourceFields = permissionManage.filterColumnPermissions(sourceFields, new HashMap<>(), viewDTO.getTableId(), null);
                 DatasetUtils.listEncode(sourceFields);
-                List<String> fileNames = permissionManage.filterColumnPermissions(sourceFields, new HashMap<>(), viewDTO.getTableId(), null).stream().map(DatasetTableFieldDTO::getDataeaseName).collect(Collectors.toList());
-                sourceFields = sourceFields.stream().filter(datasetTableFieldDTO -> fileNames.contains(datasetTableFieldDTO.getDataeaseName())).collect(Collectors.toList());
-                dsHeader = sourceFields.stream().map(DatasetTableFieldDTO::getName).toArray(String[]::new);
-                dsTypes = sourceFields.stream().map(DatasetTableFieldDTO::getDeType).toArray(Integer[]::new);
                 TypeReference<List<ChartViewFieldDTO>> listTypeReference = new TypeReference<List<ChartViewFieldDTO>>() {
                 };
                 viewDTO.setXAxis(JsonUtil.parseList(JsonUtil.toJSONString(sourceFields).toString(), listTypeReference));
                 viewDTO.getXAxis().forEach(x -> {
+                    x.setHide(false);
+                    x.setChartShowName(null);
                     if (x.getOrderChecked() != null && x.getOrderChecked()) {
                         x.setSort("asc");
                     }
@@ -77,8 +75,7 @@ public class ExportContentService {
             }
             List<Object[]> tableRow = (List) chartViewInfo.getData().get("sourceData");
             if ("dataset".equals(request.getDownloadType())) {
-                request.setHeader(dsHeader);
-                request.setExcelTypes(dsTypes);
+                applyDatasetProjection(request, chartViewInfo, tableRow);
             }
             viewDTO.setData(chartViewInfo.getData());
             request.setDetails(tableRow);
@@ -87,6 +84,23 @@ public class ExportContentService {
             throw new RuntimeException(e);
         }
         return chartViewInfo;
+    }
+
+    // Use exactly the final authorized SQL projection, never the pre-query field
+    // list or a client-supplied header. Reject mismatched rows rather than writing
+    // values under the wrong column, including on a policy change between checks.
+    static void applyDatasetProjection(ChartExcelRequest request, ChartViewDTO result, List<Object[]> rows) {
+        Object metadata = result.getData().get("fields");
+        if (!(metadata instanceof List<?> fields) || fields.isEmpty()
+                || fields.stream().anyMatch(field -> !(field instanceof ChartViewFieldDTO))
+                || rows == null || rows.stream().anyMatch(row -> row == null || row.length != fields.size())) {
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.CONFLICT,
+                    "i18n_error_version_conflict");
+        }
+        var projected = fields.stream().map(ChartViewFieldDTO.class::cast).toList();
+        request.setHeader(projected.stream().map(ChartViewFieldDTO::getName).toArray(String[]::new));
+        request.setExcelTypes(projected.stream().map(ChartViewFieldDTO::getDeType).toArray(Integer[]::new));
+        request.setDetailFields(null);
     }
 
     private int getExcelExportLimit(String downloadType) {
