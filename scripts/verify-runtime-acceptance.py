@@ -60,14 +60,30 @@ def template_samples(canvas,label):
         return None
     samples=collections.Counter()
     good=True
+    populated=0
+    empty=0
     for c in views:
         ok,d=chart_query(c,label+' chart '+str(c.get('id')))
         if ok:
-            ok=assertion(label+' sample payload '+str(c.get('id')),isinstance(d,dict) and d.get('data') is not None)
+            ok=assertion(label+' chart identity '+str(c.get('id')),
+                         isinstance(d,dict) and str(d.get('id'))==str(c.get('id'))
+                         and str(d.get('sceneId'))==str(c.get('sceneId'))
+                         and d.get('dataFrom')=='template')
         if ok:
-            digest=hashlib.sha256(json.dumps(d['data'],sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+            # A template can legitimately contain a component with no sample rows.
+            # Preserve null in the baseline instead of treating it as a failure.
+            # Any populated -> null (or null -> populated) change remains detectable.
+            data=d.get('data')
+            if data is None:empty+=1
+            else:populated+=1
+            digest=hashlib.sha256(json.dumps([c.get('type'),c.get('title'),data],
+                  sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
             samples[digest]+=1
         else:good=False
+    print('  ',label,'populated',populated,'null baseline',empty,flush=True)
+    if not populated:
+        print('SKIP',label,'all samples null; cannot establish a meaningful populated-data baseline')
+        return None
     return samples if good else None
 def save_body(canvas,kind,name,revision,**extra):
     body={k:canvas.get(k) for k in ('canvasStyleData','componentData','canvasViewInfo','materialBundle','materialSourceTemplateId')}
@@ -111,7 +127,8 @@ def copy_template(kind,source,samples):
             ok,original=read_canvas(source['id'],kind)
             if ok and isinstance(original,dict):
                 got=template_samples(original,'original after copy')
-                assertion('source report unchanged after copy',got is not None and got==samples)
+                return assertion('source report unchanged after copy',got is not None and got==samples)
+    return False
 def write_template(kind,template):
     params={'type':kind}
     if template.get('source')=='market':
@@ -143,7 +160,8 @@ def write_template(kind,template):
         if ok and isinstance(published,dict):
             got=template_samples(published,'published template')
             if assertion('published sample data equals preview',got is not None and got==samples):
-                copy_template(kind,published,got)
+                if not copy_template(kind,published,got):
+                    incomplete.append(kind+' copy lifecycle')
                 return True
     return False
 for path in ('model','community/capabilities','sysParameter/defaultLogin','sysParameter/requestTimeOut'):
@@ -196,7 +214,9 @@ try:
             if args.write_tests:incomplete.append(kind+' new template')
             print('SKIP: no style template returned for',kind)
         if args.write_tests and not tested:
-            if healthy_source:copy_template(kind,*healthy_source)
+            incomplete.append(kind+' new template lifecycle')
+            if healthy_source:
+                if not copy_template(kind,*healthy_source):incomplete.append(kind+' copy lifecycle')
             else:
                 incomplete.append(kind+' copy source')
                 print('SKIP: no verified healthy template copy source for',kind)
