@@ -905,6 +905,52 @@ test('resource tree instances read their own returned snapshot and reject stale 
   scope.dispose()
 })
 
+test('report deep link opens the current permitted leaf without relying on DOM clicks', async () => {
+  const calls = [], highlights = [], ticks = []
+  const context = {
+    state: {resourceTree: [{id: 'folder', children: [{id: 101, leaf:true, weight:1, extraFlag1:1}]}]},
+    mounted: {value:false}, selectedNodeKey: {value:'101'}, returnMounted: {value:true},
+    expandedArray: {value:[]}, curCanvasType:{value:'dashboard'},
+    getDefaultExpandedKeys: () => ['folder'],
+    onInitReady: () => undefined, nextTick: fn => ticks.push(fn),
+    resourceListTree:{value:{setCurrentKey:id=>highlights.push(id)}},
+    applyFilter: () => undefined, filterText:{value:''},
+    defaultProps:{disabled:data=>data.extraFlag1===0 || !data.weight},
+    nodeClick:(data,node)=>calls.push([data.id,node.disabled])
+  }
+  const api=selectedMethods('src/views/common/DeResourceTree.vue',
+    ['findSelectedResource','afterTreeInit'],context)
+  // A permissions refresh must not consume a still-pending initial link.
+  api.afterTreeInit(true)
+  ticks.shift()()
+  assert.deepEqual(calls, [[101,false]])
+  assert.deepEqual(highlights,[101])
+  assert.equal(context.returnMounted.value,false)
+  api.afterTreeInit(true)
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  context.returnMounted.value=true
+  api.afterTreeInit(false,()=>false)
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  assert.equal(context.returnMounted.value,true)
+  context.state.resourceTree=[{id:101,leaf:true,weight:0,extraFlag1:1}]
+  api.afterTreeInit()
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  context.returnMounted.value=true
+  context.state.resourceTree=[{id:101,leaf:true,weight:7,extraFlag1:0}]
+  api.afterTreeInit()
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  context.returnMounted.value=true
+  context.state.resourceTree=[]
+  api.afterTreeInit()
+  ticks.shift()()
+  assert.equal(calls.length,1)
+  assert.equal(context.returnMounted.value,true)
+})
+
 test('canvas metadata and linkage/jump follow-ups cannot write after another resource becomes current', async () => {
   const scope = environment().load('src/config/axios/queryScope.ts').createQueryScope()
   const owner = scope.createQuery('canvas-load'),

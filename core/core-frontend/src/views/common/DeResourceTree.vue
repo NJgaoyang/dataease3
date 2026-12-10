@@ -231,7 +231,7 @@ const menuListWithCopy = [
 
 const infoId = wsCache.get(curCanvasType.value === 'dashboard' ? 'db-info-id' : 'dv-info-id')
 const routerDvId = router.currentRoute.value.query.dvId
-const dvId = embeddedStore.dvId || infoId || routerDvId
+const dvId = embeddedStore.dvId || routerDvId || infoId
 wsCache.delete(curCanvasType.value === 'dashboard' ? 'db-info-id' : 'dv-info-id')
 if (dvId && showPosition.value === 'preview') {
   selectedNodeKey.value = dvId
@@ -271,6 +271,7 @@ const nodeClick = (data: BusiTreeNode, node) => {
     })
   } else {
     selectedNodeKey.value = data.id
+    returnMounted.value = false
     if (data.leaf) {
       if (!embeddedStore.baseUrl) {
         let url = window.location.href
@@ -363,20 +364,25 @@ function flatTree(tree: BusiTreeNode[]) {
 
 const afterTreeInit = (notOpen = false, isCurrent = () => true) => {
   mounted.value = true
-  if (selectedNodeKey.value && returnMounted.value) {
+  const initialSelection = returnMounted.value
+  const selected = selectedNodeKey.value
+  if (selected && initialSelection) {
     expandedArray.value = getDefaultExpandedKeys()
-    returnMounted.value = false
   }
   onInitReady({ type: curCanvasType.value }, 'resource_tree_init_ready')
   nextTick(() => {
-    if (!isCurrent()) return
-    resourceListTree.value.setCurrentKey(selectedNodeKey.value)
+    if (!isCurrent() || !resourceListTree.value) return
+    // IDs can be strings in the route and numbers in tree data. Resolve
+    // against the latest authorized tree, never a stale DOM highlight.
+    const target = findSelectedResource(state.resourceTree, selected)
+    resourceListTree.value.setCurrentKey(target?.id ?? null)
     applyFilter(filterText.value)
-    if (notOpen) return
-    nextTick(() => {
-      if (!isCurrent()) return
-      resourceListTree.value?.$el.querySelector('.is-current')?.firstChild?.click()
-    })
+    if ((notOpen && !initialSelection) || !target) return
+    if (String(selectedNodeKey.value) !== String(selected)) return
+    returnMounted.value = false
+    if (target.leaf && !defaultProps.disabled(target)) {
+      nodeClick(target, { disabled: false })
+    }
   })
 }
 
@@ -568,9 +574,18 @@ const resourceCreateFinish = templateData => {
   initOpenHandler(newWindow)
 }
 
+const findSelectedResource = (tree: BusiTreeNode[], key): BusiTreeNode | undefined => {
+  if (key === null || key === undefined || key === '') return
+  for (const item of tree) {
+    if (String(item.id) === String(key)) return item
+    const child = findSelectedResource(item.children || [], key)
+    if (child) return child
+  }
+}
+
 const getParentKeys = (tree, targetKey, parentKeys = []) => {
   for (const node of tree) {
-    if (node.id === targetKey) {
+    if (String(node.id) === String(targetKey)) {
       return parentKeys
     }
     if (node.children) {
