@@ -223,6 +223,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         State source = null;
         long sourceHistory = 0;
         if (request.previousSessionId() != null) {
+            if (!scene.streamUnverifiedText()) throw AiErrors.error("unsupported");
             if (single || request.previousSessionId().isBlank() || request.previousSessionId().length() > 100) throw AiErrors.error("invalid");
             source = owned(request.previousSessionId());
             synchronized (source) {
@@ -427,6 +428,12 @@ public class AiConversationManage implements AiToolConversationFeature {
             String text = response.getResult().getOutput().getText();
             if (text == null || text.isBlank()) throw AiErrors.error("response_invalid");
             if (state.retired) throw AiErrors.error("scope_changed");
+            var currentScene=scene(state.view.scene());
+            if(!currentScene.streamUnverifiedText()){
+                String unverified=text;
+                text=authorized(state,()->currentScene.result(state.context,unverified,List.of(),
+                        state.view.editorId(),state.view.draftVersion())).text();
+            }
             state.history.add(new UserMessage(request.text())); state.history.add(new AssistantMessage(text)); state.turns++; state.historyVersion++;
             if (scene(state.view.scene()).editorConversation()) {
                 state.selectedSuggestion = selection(state, request);
@@ -741,7 +748,9 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!"RUNNING".equals(run.status)) return;
             progress(run);
             if (run.events.size() >= 20000 || run.text.length() + text.length() > 262144) throw AiErrors.error("response_invalid");
-            run.text.append(text); run.events.add(new Event(++run.sequence, "TEXT", text, null));
+            run.text.append(text);
+            if(scene(run.state.view.scene()).streamUnverifiedText())
+                run.events.add(new Event(++run.sequence, "TEXT", text, null));
         }
     }
     private void complete(Run run) { complete(run, false, null); }
@@ -752,6 +761,16 @@ public class AiConversationManage implements AiToolConversationFeature {
                 authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
                 progress(run);
                 if (!terminalToolResult && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
+                var target = run.state.view;
+                var scene = scene(target.scene());
+                Result verifiedResult=null;
+                if(!scene.streamUnverifiedText()){
+                    // Project before history mutation. Never retain unverified prose as an assistant answer.
+                    if(run.stream instanceof AiRuntimeManage.ToolStreaming)throw AiErrors.error("unsupported");
+                    verifiedResult=authorized(run.state,()->scene.result(run.state.context,run.text.toString(),run.resultTools,target.editorId(),target.draftVersion()));
+                    run.text=new StringBuilder(verifiedResult.text());
+                    finalText=verifiedResult.text();
+                }
                 boolean editorRetry = run.sourceAttemptId != null && scene(run.state.view.scene()).editorConversation();
                 boolean recordHistory = !run.state.single && (run.state.retired ? editorRetry : run.task.historyVersion == run.state.historyVersion);
                 if (run.state.single || recordHistory) {
@@ -785,10 +804,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.task.historyVersion = ++run.state.historyVersion;
                 }
                 run.state.turns++;
-                var target = run.state.view;
-                var scene = scene(target.scene());
                 String answer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
-                run.result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
+                run.result = verifiedResult!=null?verifiedResult:scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
                 terminate(run, "COMPLETED", null);
             } catch (RuntimeException failure) { fail(run, failure); }
         }
@@ -929,6 +946,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private List<AiToolProtocol.Definition> availableTools(State state) {
         var scene = scene(state.view.scene());
+        if(!scene.streamUnverifiedText())return List.of();
         var business = scene.tools(state.context);
         if (state.single || !scene.editorConversation() || business.isEmpty() && state.stepHistory.size() == 0) return business;
         var tools = new ArrayList<>(business);

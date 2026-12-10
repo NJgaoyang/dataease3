@@ -124,6 +124,7 @@ function environment() {
         if (name === './hmacError') return { getHmacFailure: () => null }
         if (name === './hmacMessage') return { getHmacMessage: async () => '' }
         if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ts'))
+        if (name === '@/config/axios') return load('src/config/axios/index.ts')
         if (name.startsWith('@/config/axios/')) return load('src/' + name.slice(2) + '.ts')
         if (['@/utils/errorToastDedupe', '@/utils/locale', '@/utils/miniProgramNavigation'].includes(name)) return load('src/' + name.slice(2) + '.ts')
         return require(name)
@@ -1215,4 +1216,40 @@ test('nested canvas keeps root query context while DOM exports retain nested can
   assert.equal(getCanvasRuntime({ dataset: { canvasRuntime: nestedId } }), nestedCanvas)
   app.unmount()
   assert.equal(getCanvasRuntime({ dataset: { canvasRuntime: nestedId } }), undefined)
+})
+
+test('AI report reads use native request-scoped cancellation and never cancel report saves', async () => {
+  const ctx = environment()
+  const { service } = ctx.load('src/config/axios/service.ts')
+  const ai = ctx.load('src/api/aiConversation.ts')
+  const calls = []
+  service.defaults.adapter = config => {
+    const call = deferred()
+    calls.push({ ...call, config })
+    return call.promise
+  }
+  const controller = new AbortController()
+  const read = ai.previewAiReport({},0,controller.signal).catch(error=>error)
+  const other = ai.compareAiReport({}, {},false,{},new AbortController().signal)
+  await flush()
+  const preview = calls.find(call=>call.config.url==='/ai/report/preview')
+  const comparison = calls.find(call=>call.config.url==='/ai/report/compare')
+  assert.ok(preview.config.queryRequest)
+  assert.ok(comparison.config.queryRequest)
+  const id=preview.config.headers.get('X-DE-Request-ID')
+  controller.abort()
+  await flush()
+  const cancel=calls.find(call=>call.config.url==='/community/query-policy/cancel?requestId='+id)
+  assert.ok(cancel)
+  assert.equal(comparison.config.signal.aborted,false)
+  for(const call of calls)call.resolve({config:call.config,headers:{},data:{code:0,data:'ok'}})
+  assert.equal(axios.isCancel(await read),true)
+  assert.equal(await other,'ok')
+  assert.equal(calls.filter(call=>call.config.url.includes('query-policy/cancel')).length,1)
+  const save=ai.createAiReportDraft({})
+  await flush()
+  const write=calls.find(call=>call.config.url==='/ai/report/drafts')
+  assert.equal(write.config.queryRequest,undefined)
+  write.resolve({config:write.config,headers:{},data:{code:0,data:'700'}})
+  assert.equal(await save,'700')
 })

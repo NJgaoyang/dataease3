@@ -155,6 +155,7 @@ public class AiReportServer {
         drafts.verify(request.query().proposal());
         if(!revision.equals(scene.evidenceRevision(dataset))||!owner.equals(access.capture()))
             throw AiErrors.error("scope_changed");
+        io.dataease.enterprise.security.JdbcQueryCancellation.requireNotCancelled();
         return new AnalysisReference(analysis.register(owner,dataset,revision,evidence),dataset);
     }
 }

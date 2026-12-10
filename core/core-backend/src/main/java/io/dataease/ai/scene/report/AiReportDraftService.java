@@ -19,6 +19,7 @@ import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.enterprise.security.JdbcQueryCancellation;
 import io.dataease.enterprise.security.VisualizationResourceGuard;
 import io.dataease.enterprise.service.ResourceAuthorizationService;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
@@ -140,8 +141,10 @@ public class AiReportDraftService {
         request.setDatasetId(field.getDatasetGroupId());request.setChartId(field.getChartId());
         request.setOriginName(DatasetUtils.getEncode(field.getOriginName()));
         request.setParams(List.of());
+        JdbcQueryCancellation.requireNotCancelled();
         try{charts.validateCalcField(request);}
         catch(Exception failure){throw AiErrors.error("invalid");}
+        JdbcQueryCancellation.requireNotCancelled();
     }
     /** Metadata/SQL compilation only. Never persist temporary fields to provide a preview. */
     public void validateCalculation(AiReportPreviewService.Request input) throws Exception {
@@ -154,6 +157,7 @@ public class AiReportDraftService {
             if(generated.isEmpty())throw AiErrors.error("invalid");
             for(var field:generated)validateNativeFormula(field);
             verify(input.proposal());
+            JdbcQueryCancellation.requireNotCancelled();
         }
     }
 

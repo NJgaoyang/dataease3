@@ -4,6 +4,7 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.api.chart.ChartDataApi;
 import io.dataease.enterprise.security.QueryPolicyGuard;
+import io.dataease.enterprise.security.JdbcQueryCancellation;
 import io.dataease.extensions.view.dto.ChartExtRequest;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
@@ -47,6 +48,7 @@ public class AiReportPreviewService {
             policy.requireCurrent(snapshot,view.getTableId());
             drafts.verify(request.proposal());
             policy.requireCurrent(snapshot,view.getTableId());
+            JdbcQueryCancellation.requireNotCancelled();
             return projected;
         }
     }
@@ -66,7 +68,9 @@ public class AiReportPreviewService {
         expected.addAll(view.getYAxis());
         // Native chart API expects Base64 expression transport even for saved calculated fields.
         io.dataease.dataset.utils.DatasetUtils.viewEncode(view);
+        JdbcQueryCancellation.requireNotCancelled();
         var result=charts.getData(view);
+        JdbcQueryCancellation.requireNotCancelled();
         return project(view.getTitle(),view.getType(),expected,result);
     }
 

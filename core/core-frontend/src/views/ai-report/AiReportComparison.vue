@@ -130,6 +130,11 @@ const run = async () => {
     if (current === epoch) busy.value = false
   }
 }
+const stop = () => {
+  query?.abort()
+  result.value = undefined
+  error.value = '已取消本次指标对比，不返回部分或迟到结果。'
+}
 const label = (id: string) => props.datasets.find(item => item.id === id)?.name ?? id
 const aggregations = [
   { value: 'sum', label: '求和' },
@@ -227,6 +232,7 @@ onBeforeUnmount(() => {
       @click="run"
       >查询并对比</el-button
     >
+    <el-button v-if="busy" @click="stop">取消查询</el-button>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div v-if="result" class="result">
       <div v-for="(value, index) in [result.current, result.baseline]" :key="index" class="operand">

@@ -1,0 +1,91 @@
+package io.dataease.ai.scene.report;
+
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.*;
+
+/** Model chooses facts, not assertions. All displayed numbers and labels are computed from the
+ * immutable, permission-checked evidence projection. No raw model prose reaches the user. */
+final class AiReportVerifiedNarrative {
+    private AiReportVerifiedNarrative(){}
+    private static final ObjectMapper JSON=new ObjectMapper()
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    record Fact(String id,String text){}
+    record Catalog(String coverage,List<Fact> facts){}
+    private static String label(String value){
+        if(value==null)return "（空）";
+        // Keep database labels in a single quoted cell; do not turn them into narrative structure.
+        String safe=value.replaceAll("[\\p{C}\\p{Zl}\\p{Zp}]"," ").replace("「","〔").replace("」","〕");
+        return "「"+safe.substring(0,Math.min(100,safe.length()))+"」";
+    }
+    static Catalog catalog(AiReportPreviewService.Preview preview){
+        String coverage="数据范围：本次授权查询返回的"+preview.rows().size()+"行汇总样本"+
+                (preview.limitReached()?"（已截断，只能描述这些返回行）。":"（仅描述本次结果）。");
+        var facts=new ArrayList<Fact>();
+        int metric=-1,dimension=-1;
+        for(int i=0;i<preview.columns().size();i++){
+            if(preview.columns().get(i).metric()){
+                if(metric>=0)return new Catalog(coverage,List.of());
+                metric=i;
+            }else{
+                if(dimension>=0)return new Catalog(coverage,List.of());
+                dimension=i;
+            }
+        }
+        if(metric<0)return new Catalog(coverage,List.of());
+        var column=preview.columns().get(metric);
+        String name=label(column.name());
+        boolean fraction=column.aggregation()!=null&&column.aggregation().endsWith("(fraction)");
+        String unit=fraction?"（原生增长率小数比率，0.1 表示 10%）":"";
+        var stats=AiReportNumbers.facts(preview);
+        if(stats!=null){
+            facts.add(new Fact("counts","有效数值 "+stats.numericRows()+" 行，缺失 "+stats.missingRows()+" 行；缺失值不计为零。"));
+            if(stats.numericRows()>0){
+                facts.add(new Fact("minimum",name+"在返回行中的最小值为 "+stats.minimum()+unit+"。"));
+                facts.add(new Fact("maximum",name+"在返回行中的最大值为 "+stats.maximum()+unit+"。"));
+            }
+        }
+        for(int i=0;i<Math.min(preview.rows().size(),20);i++){
+            var row=preview.rows().get(i);
+            if(row.size()!=preview.columns().size())continue;
+            var number=AiReportNumbers.number(row.get(metric));
+            if(number==null)continue;
+            String group=dimension<0?"":label(row.get(dimension))+"：";
+            facts.add(new Fact("row_"+i,group+name+" = "+AiReportNumbers.text(number)+unit+"。"));
+        }
+        return new Catalog(coverage,List.copyOf(facts));
+    }
+    static String render(Catalog catalog,String response){
+        var available=new LinkedHashMap<String,Fact>();
+        catalog.facts().forEach(f->available.put(f.id(),f));
+        var selected=new LinkedHashSet<String>();
+        boolean valid=false;
+        if(response!=null&&response.length()<=1024){
+            try{
+                var root=JSON.readTree(response);
+                if(root!=null&&root.isObject()&&root.size()==1&&root.path("facts").isArray()&&root.path("facts").size()<=6){
+                    valid=true;
+                    for(var node:root.path("facts")){
+                        if(!node.isTextual()||!available.containsKey(node.asText())||!selected.add(node.asText())){
+                            valid=false;break;
+                        }
+                    }
+                    if(selected.isEmpty()&&!available.isEmpty())valid=false;
+                }
+            }catch(Exception malformed){valid=false;}
+        }
+        if(!valid){
+            selected.clear();
+            for(String id:List.of("counts","minimum","maximum"))if(available.containsKey(id))selected.add(id);
+            if(selected.isEmpty())available.keySet().stream().limit(3).forEach(selected::add);
+        }
+        var out=new StringBuilder(catalog.coverage());
+        out.append(valid?"\n已核验事实（AI 选择，服务端生成）：":"\n基础事实摘要（模型选择未通过校验，服务端回退）：");
+        if(selected.isEmpty())out.append("\n没有可验证的数值事实。");
+        for(String id:selected)out.append("\n- ").append(available.get(id).text());
+        out.append("\n以上仅为所示查询结果，不推断原因、总体、预测或未提供的统计口径。");
+        return out.toString();
+    }
+}

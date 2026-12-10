@@ -511,6 +511,12 @@ const previewChart = async (index: number) => {
     if (current(epoch)) previewing.value = false
   }
 }
+const stopPreview = () => {
+  previewReader?.abort()
+  previews.value = {}
+  validatedCalculations.value = []
+  error.value = '已取消预览；数据库取消为尽力执行，迟到结果不会显示。'
+}
 const analyze = async (index: number) => {
   if (busy.value || saving.value || previewing.value || analyzing.value) return
   const epoch = generation
@@ -518,7 +524,7 @@ const analyze = async (index: number) => {
   const consentPlan = suggestion.value
   try {
     await ElMessageBox.confirm(
-      '系统将重新查询当前授权数据，并把最多20行汇总结果（包含分组名称）发送给已配置的大模型。不会发送明细表、SQL或数据库凭据；模型服务及现有AI审计可能保留输入输出。是否继续？',
+      '系统将重新查询当前授权数据，并把最多20行汇总结果生成的事实目录（包含分组名称）发送给已配置的大模型。不会发送明细表、SQL或数据库凭据；模型服务及现有AI审计可能保留输入输出。是否继续？',
       '确认 AI 数据解读',
       { type: 'warning', confirmButtonText: '确认发送', cancelButtonText: '取消' }
     )
@@ -559,7 +565,7 @@ const analyze = async (index: number) => {
     const run = await startConversationExecution(
       owned.sessionId,
       owned.contextVersion,
-      '请解读已提供的真实汇总结果，指出主要发现和数据范围，不要编造原因或未提供的数值。',
+      '从服务端已核验的事实目录中选择最相关的事实编号，仅返回指定 JSON。',
       editorId()
     )
     if (!current(epoch) || signal.aborted) {
@@ -587,11 +593,18 @@ const analyze = async (index: number) => {
           throw new Error('scope changed')
         for (const event of page.events) {
           if (event.sequence <= cursor) continue
-          if (event.type === 'TEXT') analysisText.value += event.text ?? ''
+          // Ignore unverified text; only the final server-projected result may be displayed.
           cursor = event.sequence
         }
         cursor = Math.max(cursor, page.cursor)
-        if (page.status === 'COMPLETED' && page.result?.text) analysisText.value = page.result.text
+        if (page.status === 'COMPLETED') {
+          if (page.result?.type !== 'VERIFIED_ANALYSIS' || !page.result.text) {
+            analysisText.value = ''
+            error.value = '服务端未返回已核验的分析结论。'
+            return
+          }
+          analysisText.value = page.result.text
+        }
         if (page.status === 'FAILED' || page.status === 'CANCELLED') {
           analysisText.value = ''
           error.value = '数据解读未完成。'
@@ -1185,6 +1198,9 @@ const apply = async () => {
                 chart.metrics.some(metric => metric.calculation) ? '校验计算指标' : '查询预览'
               }}</el-button
             >
+            <el-button v-if="previewing" size="small" text @click="stopPreview"
+              >取消查询预览</el-button
+            >
             <el-button
               v-if="previews[index] && chart.metrics.length"
               text
@@ -1194,7 +1210,7 @@ const apply = async () => {
               >AI 解读汇总结果</el-button
             >
             <div v-if="analysisIndex === index && (analyzing || analysisText)" class="message">
-              <strong>AI 数据解读</strong>
+              <strong>AI 数据解读（服务端核验事实）</strong>
               <div>{{ analysisText || '正在生成解读…' }}</div>
               <el-button v-if="analyzing" size="small" @click="stopAnalysis">停止解读</el-button>
             </div>

@@ -46,6 +46,8 @@ public interface AiConversationScene {
     default int toolBatchOrder(String tool) { return 0; }
     /** A formal editor presents and retains each answer and its author-visible process. */
     default boolean editorConversation() { return false; }
+    /** A verified-result scene must not expose unvalidated model text in streaming events or history. */
+    default boolean streamUnverifiedText(){return true;}
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,
                           String result, String error) {

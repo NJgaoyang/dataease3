@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import { createQueryScope, type QueryRequest } from '@/config/axios/queryScope'
 
 export interface AiConversationResource {
   id: string
@@ -279,6 +280,25 @@ export const getAiReportComparisonFields = (datasetId: string, signal?: AbortSig
       handleErrorLocally: true
     })
   )
+// Reuse native query cancellation (authenticated request ID + JDBC cancellation marker).
+// Only these read/validation operations use this scope; report saves are never cancelled here.
+const scopedReportRead = async <T>(
+  purpose: string,
+  signal: AbortSignal | undefined,
+  run: (query: QueryRequest) => Promise<T>
+): Promise<T> => {
+  const scope = createQueryScope()
+  const query = scope.createQuery(purpose).start()
+  const abort = () => scope.dispose()
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    if (signal?.aborted) abort()
+    return await run(query)
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    scope.dispose()
+  }
+}
 export const compareAiReport = (
   current: AiReportOperand,
   baseline: AiReportOperand,
@@ -286,14 +306,17 @@ export const compareAiReport = (
   appearance: AiReportDraftRequest['appearances'][number],
   signal?: AbortSignal
 ) =>
-  data<AiReportComparison>(
-    request.post({
-      url: '/ai/report/compare',
-      data: { current, baseline, comparable, appearance },
-      signal,
-      handleErrorLocally: true
-    })
+  scopedReportRead('ai-report-compare', signal, queryRequest =>
+    data<AiReportComparison>(
+      request.post({
+        url: '/ai/report/compare',
+        data: { current, baseline, comparable, appearance },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
   )
+
 export interface AiReportPreview {
   title: string
   type: string
@@ -307,27 +330,33 @@ export const previewAiReport = (
   chartIndex: number,
   signal?: AbortSignal
 ) =>
-  data<AiReportPreview>(
-    request.post({
-      url: '/ai/report/preview',
-      data: { proposal, chartIndex },
-      signal,
-      handleErrorLocally: true
-    })
+  scopedReportRead('ai-report-preview', signal, queryRequest =>
+    data<AiReportPreview>(
+      request.post({
+        url: '/ai/report/preview',
+        data: { proposal, chartIndex },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
   )
+
 export const validateAiReportCalculation = (
   proposal: AiReportDraftRequest,
   chartIndex: number,
   signal?: AbortSignal
 ) =>
-  data<{ status: 'SQL_VALIDATED' }>(
-    request.post({
-      url: '/ai/report/validate-calculation',
-      data: { proposal, chartIndex },
-      signal,
-      handleErrorLocally: true
-    })
+  scopedReportRead('ai-report-validate-calculation', signal, queryRequest =>
+    data<{ status: 'SQL_VALIDATED' }>(
+      request.post({
+        url: '/ai/report/validate-calculation',
+        data: { proposal, chartIndex },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
   )
+
 export interface AiReportEditorPatch {
   componentData: string
   canvasViewInfo: Record<string, any>
@@ -365,14 +394,17 @@ export const openAiReportAnalysis = (
   chartIndex: number,
   signal?: AbortSignal
 ) =>
-  data<{ key: string; datasetId: string }>(
-    request.post({
-      url: '/ai/report/analysis',
-      data: { query: { proposal, chartIndex }, consent: true },
-      signal,
-      handleErrorLocally: true
-    })
+  scopedReportRead('ai-report-analysis-evidence', signal, queryRequest =>
+    data<{ key: string; datasetId: string }>(
+      request.post({
+        url: '/ai/report/analysis',
+        data: { query: { proposal, chartIndex }, consent: true },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
   )
+
 export interface AiReportHistorySummary {
   id: string
   createdAt: number
@@ -404,7 +436,12 @@ export interface AiAssistanceResult {
   reportPlan?: AiReportPlan | null
   evidence?: AiSqlTableEvidence[] | null
   calcField?: AiCalcFieldSuggestion
-  type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION' | 'REPORT_SUGGESTION'
+  type:
+    | 'EXPLANATION'
+    | 'SQL_SUGGESTION'
+    | 'CALC_FIELD_SUGGESTION'
+    | 'REPORT_SUGGESTION'
+    | 'VERIFIED_ANALYSIS'
   text: string
   sql: string | null
   resourceId: string
