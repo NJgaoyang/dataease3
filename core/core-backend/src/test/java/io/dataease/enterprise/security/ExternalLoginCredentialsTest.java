@@ -1,5 +1,6 @@
 package io.dataease.enterprise.security;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.exception.DEException;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,7 +11,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-class ExternalLoginCredentialsTest {
+class ExternalLoginCredentialsTest extends MessageSourceTestSupport {
     @Test void simpleSignatureReplayIsPersistentCaseInsensitiveAndAtomic() throws Exception {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1","sa","");
         var jdbc=new JdbcTemplate(ds);

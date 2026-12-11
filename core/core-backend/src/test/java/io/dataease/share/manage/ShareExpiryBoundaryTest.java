@@ -1,12 +1,13 @@
 package io.dataease.share.manage;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.share.dao.auto.entity.XpackShare;
 import io.dataease.share.util.LinkTokenUtil;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class ShareExpiryBoundaryTest {
+class ShareExpiryBoundaryTest extends MessageSourceTestSupport {
     @Test void onlyNullAndZeroAreUnlimitedAndExactExpiryIsDenied() {
         long now = 1000L;
         assertFalse(LinkTokenUtil.isExpired(null, now));

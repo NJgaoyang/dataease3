@@ -3,12 +3,14 @@ package io.dataease.ai.scene.report;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.api.ai.conversation.AiReportPlan;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.testutil.MessageSourceTestSupport;
+import io.dataease.ai.support.AiErrors;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.*;
 
-class AiReportPlanTest {
+class AiReportPlanTest extends MessageSourceTestSupport {
     private static final String SALES="1328420982603517952";
     private static final String REGION="1328420982603517953";
     private static final Long DATASET=19L;
@@ -389,13 +391,13 @@ class AiReportPlanTest {
         assertEquals(original.getId(),patch.additions().getFirst().getChartId());
         assertEquals(1,original.getYAxis().size());
         original.setType("line");
-        assertThrows(io.dataease.ai.support.AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate));
+        assertEquals("unsupported",assertThrows(AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate)).safeCode());
         original.setType("bar");original.setExtStack(List.of(original.getXAxis().getFirst()));
-        assertThrows(io.dataease.ai.support.AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate));
+        assertEquals("unsupported",assertThrows(AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate)).safeCode());
         original.setExtStack(List.of());
         var different=new io.dataease.extensions.view.dto.ChartViewFieldDTO();
         org.springframework.beans.BeanUtils.copyProperties(original.getYAxis().getFirst(),different);
         different.setSummary("avg");original.setYAxis(List.of(different));
-        assertThrows(io.dataease.ai.support.AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate));
+        assertEquals("scope_changed",assertThrows(AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate)).safeCode());
     }
 }

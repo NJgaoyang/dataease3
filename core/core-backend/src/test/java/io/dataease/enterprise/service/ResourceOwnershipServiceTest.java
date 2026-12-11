@@ -1,5 +1,6 @@
 package io.dataease.enterprise.service;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.enterprise.domain.*;
 import io.dataease.enterprise.repository.*;
 import io.dataease.enterprise.security.*;
@@ -8,7 +9,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class ResourceOwnershipServiceTest {
+class ResourceOwnershipServiceTest extends MessageSourceTestSupport {
     private ResourceRepository resources;
     private UserRepository users;
     private EnterpriseAccessService access;

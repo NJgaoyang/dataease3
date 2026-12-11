@@ -1,5 +1,6 @@
 package io.dataease.enterprise.security;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
@@ -20,7 +21,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class TemplatePreviewAuthorizationTest {
+class TemplatePreviewAuthorizationTest extends MessageSourceTestSupport {
     private final DataVisualizationInfoRepository canvases = mock(DataVisualizationInfoRepository.class);
     private final CoreChartViewRepository charts = mock(CoreChartViewRepository.class);
     private final SnapshotCoreChartViewRepository drafts = mock(SnapshotCoreChartViewRepository.class);

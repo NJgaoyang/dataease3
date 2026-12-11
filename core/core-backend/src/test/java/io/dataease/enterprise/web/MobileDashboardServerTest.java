@@ -1,5 +1,6 @@
 package io.dataease.enterprise.web;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.enterprise.security.EnterpriseApiAuthorizationInterceptor;
 import io.dataease.enterprise.security.EnterpriseIdentityContext;
 import io.dataease.enterprise.service.MobileDashboardService;
@@ -15,7 +16,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-class MobileDashboardServerTest {
+class MobileDashboardServerTest extends MessageSourceTestSupport {
     @Test void sessionRequiredAndLongIdsRemainStrings() throws Exception {
         var service=mock(MobileDashboardService.class);
         var item=new MobileDashboardService.Dashboard("7534457799065997312","报表");

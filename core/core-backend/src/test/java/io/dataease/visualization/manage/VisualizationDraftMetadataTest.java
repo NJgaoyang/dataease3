@@ -1,12 +1,13 @@
 package io.dataease.visualization.manage;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.visualization.dao.auto.entity.SnapshotDataVisualizationInfo;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class VisualizationDraftMetadataTest {
+class VisualizationDraftMetadataTest extends MessageSourceTestSupport {
     @Test
     void rejectsInvalidCanvasTypeBeforePersistence(){
         var manager = new CoreVisualizationManage();

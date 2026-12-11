@@ -1,5 +1,6 @@
 package io.dataease.enterprise.web;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
@@ -15,7 +16,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class InteractiveDestinationTest {
+class InteractiveDestinationTest extends MessageSourceTestSupport {
     private final ResourceRepository resources = mock(ResourceRepository.class);
     private final ResourceAuthorizationService authorization = mock(ResourceAuthorizationService.class);
     private final EnterpriseAccessService access = mock(EnterpriseAccessService.class);

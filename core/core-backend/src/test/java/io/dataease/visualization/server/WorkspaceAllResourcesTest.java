@@ -1,5 +1,6 @@
 package io.dataease.visualization.server;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.api.visualization.request.VisualizationWorkbranchQueryRequest;
 import io.dataease.api.visualization.vo.VisualizationResourceVO;
 import io.dataease.enterprise.security.EnterpriseIdentityContext;
@@ -17,7 +18,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class WorkspaceAllResourcesTest {
+class WorkspaceAllResourcesTest extends MessageSourceTestSupport {
     private final CoreVisualizationManage manage = mock(CoreVisualizationManage.class);
     private final QueryPolicyGuard policy = mock(QueryPolicyGuard.class);
     private final DataVisualizationServer server = new DataVisualizationServer();

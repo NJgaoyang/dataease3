@@ -1,5 +1,6 @@
 package io.dataease.visualization.manage;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.template.dao.auto.entity.VisualizationTemplateExtendData;
@@ -11,7 +12,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class TemplateCacheScopeTest {
+class TemplateCacheScopeTest extends MessageSourceTestSupport {
     @Test void cacheLookupRequiresExactCanvasAndChartPair() {
         var repository = mock(VisualizationTemplateExtendDataRepository.class);
         var manage = new VisualizationTemplateExtendDataManage();

@@ -12,11 +12,10 @@ import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.license.manage.F2CLicManage;
 import io.dataease.permission.model.V3BaseUser;
 import io.dataease.permission.util.V3UserUtil;
-import io.dataease.i18n.Translator;
+import io.dataease.testutil.MessageSourceTestSupport;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.context.support.StaticApplicationContext;
-import org.springframework.context.support.StaticMessageSource;
 
 import java.util.Optional;
 
@@ -24,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
-class CommunityAiIdentityTest {
+class CommunityAiIdentityTest extends MessageSourceTestSupport {
     private final EnterpriseAccessService enterprise = mock(EnterpriseAccessService.class);
     private final UserSessionRepository sessions = mock(UserSessionRepository.class);
     private final UserSecurityRepository security = mock(UserSecurityRepository.class);
@@ -35,7 +34,6 @@ class CommunityAiIdentityTest {
     private UserEntity user;
 
     @BeforeEach void setup() {
-        new Translator().setMessageSource(new StaticMessageSource());
         beans.getBeanFactory().registerSingleton("communityAiIdentity", new CommunityAiIdentity(enterprise, sessions, security));
         beans.refresh();
         var license = mock(F2CLicManage.class);

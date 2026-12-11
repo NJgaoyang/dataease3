@@ -1,5 +1,6 @@
 package io.dataease.enterprise.web;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.api.permissions.user.vo.CurUserVO;
 import io.dataease.enterprise.security.DataPolicyRevision;
 import io.dataease.enterprise.security.EnterpriseIdentityContext;
@@ -18,7 +19,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class QueryPolicyBootstrapTest {
+class QueryPolicyBootstrapTest extends MessageSourceTestSupport {
     private final QueryPolicyGuard guard = mock(QueryPolicyGuard.class);
     private final MenuManage menus = mock(MenuManage.class);
     private final UserService users = mock(UserService.class);
