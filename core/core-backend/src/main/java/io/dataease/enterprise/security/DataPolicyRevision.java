@@ -72,8 +72,19 @@ public class DataPolicyRevision {
                 (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
     }
 
+    // Only for a mutation that already holds lockCurrent(): read its own
+    // transactional changes rather than a separate committed snapshot.
+    @Transactional(propagation=Propagation.MANDATORY)
+    public long securityCurrentInMutation(){
+        return readSecurity();
+    }
+
     @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
     public long securityCurrent(){
+        return readSecurity();
+    }
+
+    private long readSecurity(){
         return jdbc.query("SELECT revision FROM core_data_policy_revision WHERE id=2",
                 (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
     }

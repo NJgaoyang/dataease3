@@ -72,7 +72,7 @@ const query = async (key?: string) => {
     error.value = '分享访客不支持组合指标查询。'
     return
   }
-  releasePolicy ??= retainPolicyRuntime(reset)
+  releasePolicy ??= retainPolicyRuntime(reset, () => !draft.value)
   if (policyRuntimeBlocked()) return
   const priorKeys = keys.value
   reset()

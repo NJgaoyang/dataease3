@@ -4,7 +4,11 @@ import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
 import { captureAuthScope } from '@/utils/authSessionScope'
-import { beginPublicationRecovery, revalidateAfterPublication } from '@/config/axios/policyRuntime'
+import {
+  beginPublicationRecovery,
+  policyRuntimeBlocked,
+  revalidateAfterPublication
+} from '@/config/axios/policyRuntime'
 import {
   clearCanvasLinkageFilters,
   clearCanvasViewLinkageFilters,
@@ -997,7 +1001,9 @@ export async function changeCanvasPublishStatus(
       ElMessage.success(
         t(status ? 'visualization.published_success' : 'visualization.cancel_publish_tips')
       )
-      if (ownsRecovery) reloading = await revalidateAfterPublication(isCurrent)
+      if (ownsRecovery && (result.canvasPolicyUnchanged !== true || policyRuntimeBlocked())) {
+        reloading = await revalidateAfterPublication(isCurrent)
+      }
     }
   } finally {
     endRecovery?.(reloading)

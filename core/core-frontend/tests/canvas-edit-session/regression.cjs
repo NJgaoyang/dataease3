@@ -906,7 +906,7 @@ test('publish recovery only reloads the same existing authenticated editor after
   const start = source.indexOf('export async function changeCanvasPublishStatus(')
   const end = source.indexOf('export async function recoverPublishedCanvas()',start)
   const code = source.slice(start,end).replace('export async function','async function')
-  for (const scenario of ['dashboard','dataV','failed','other','changed','copy','no-ack','auth-change']) {
+  for (const scenario of ['dashboard','dataV','failed','other','changed','copy','no-ack','auth-change','unchanged','unchanged-blocked']) {
     const type = scenario === 'dataV' ? 'dataV' : 'dashboard'
     const route = type === 'dataV' ? '#/dvCanvas?dvId=a' : '#/dashboard?resourceId=a'
     let current = true, auth = true, recovered = 0
@@ -921,15 +921,16 @@ test('publish recovery only reloads the same existing authenticated editor after
         if(scenario==='failed') throw Error('denied')
         if(scenario==='changed') current=false
         if(scenario==='auth-change') auth=false
-        return {code:scenario==='no-ack'?50002:0}
+        return {code:scenario==='no-ack'?50002:0,canvasPolicyUnchanged:scenario.startsWith('unchanged')}
       },
       beginPublicationRecovery:()=>()=>{},
+      policyRuntimeBlocked:()=>scenario==='unchanged-blocked',
       revalidateAfterPublication:async check=>{assert.equal(check(),true);recovered++;return true}
     }
     vm.runInNewContext(transpile(code)+';this.publish=changeCanvasPublishStatus;',c)
     const call=c.publish(1,{id:'a',contentId:'v',type})
     if(scenario==='failed') await assert.rejects(call,/denied/)
     else await call
-    assert.equal(recovered,['dashboard','dataV'].includes(scenario)?1:0,scenario)
+    assert.equal(recovered,['dashboard','dataV','unchanged-blocked'].includes(scenario)?1:0,scenario)
   }
 })

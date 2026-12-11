@@ -649,6 +649,10 @@ public class CoreVisualizationManage {
         visualizationResourceStore.restoreDraft(dvId);
     }
 
+    public boolean publicationContentUnchanged(Long dvId, Boolean mobileLayout) {
+        return visualizationResourceStore.publicationContentUnchanged(dvId, mobileLayout);
+    }
+
     public Set<Long> dvRestore(Long dvId) {
         return visualizationResourceStore.publishDraft(dvId);
     }

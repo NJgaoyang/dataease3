@@ -81,9 +81,9 @@ const executeVersionHandler=()=>{}
 const result_code=0
 const rejectBusinessResponse=r=>Promise.reject(Error('business '+r.data.code))
 ${response}
-const reply = (url,body={code:0,data:null},revision=serverRevision) => intercept({
+const reply = (url,body={code:0,data:null},revision=serverRevision,extra={}) => intercept({
  config:{method:'post',url,shareRoute:null,headers:{'X-DE-TOKEN':'fixture-session'}},
- headers:{'x-de-data-policy-revision':revision},status:200,data:body
+ headers:{'x-de-data-policy-revision':revision,...extra},status:200,data:body
 })
 const curDvInfo={value:state}
 const dvMainStore={updateDvInfoCall(status){state.status=status;trace('status-'+status)}}
@@ -101,7 +101,7 @@ const updatePublishStatus=async ()=>{
  if(opts.switchEditor) editorCurrent=false
  if(opts.switchAccount) auth=false
  if(opts.failPublish) return reply('/dataVisualization/updatePublishStatus',{code:70001})
- return reply('/dataVisualization/updatePublishStatus')
+ return reply('/dataVisualization/updatePublishStatus',{code:0,data:null},serverRevision,opts.unchanged?{'x-de-canvas-policy-impact':'unchanged'}:{})
 }
 ${publish}
 const observer = new MutationObserver(()=>{
@@ -109,12 +109,13 @@ const observer = new MutationObserver(()=>{
  if(heading) trace('security-notice')
 })
 observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true})
-const release=retainPolicyRuntime(()=>{trace('clear');document.getElementById('chart').textContent='cleared'})
+const release=retainPolicyRuntime(()=>{trace('clear');document.getElementById('chart').textContent='cleared'},opts.viewer?()=>true:undefined)
+if(opts.otherRuntime) retainPolicyRuntime(()=>trace('other-clear'))
 observePolicyRevision(serverRevision)
 window.fixture={
  publish:async status=>{try{await exports.changeCanvasPublishStatus(status,{...state});trace('publish-return')}catch(e){trace('publish-rejected')}},
  save:()=>reply('/dataVisualization/updateCanvas',{code:0,data:{status:2}}),
- revoke:()=>{serverRevision='8';window.dispatchEvent(new Event('focus'))},
+ revoke:(version='8')=>{serverRevision=version;window.dispatchEvent(new Event('focus'))},
  blocked:policyRuntimeBlocked,
  oldResponse:()=>reply('/chartData/getData',{code:0,data:{rows:['old']}},'7').then(()=>true,()=>false),
  releaseDraft:()=>flush?.(),
@@ -128,6 +129,7 @@ window.fixture={
 document.getElementById('publish').onclick=()=>window.fixture.publish(opts.status ?? 1)
 document.getElementById('save').onclick=()=>window.fixture.save()
 document.getElementById('ready').textContent='ready '+(previous+1)
+if(previous && opts.deniedAfterReload)document.getElementById('chart').textContent='access denied'
 `
 
 async function open(page, opts = {}) {
@@ -135,7 +137,7 @@ async function open(page, opts = {}) {
     ? route.fulfill({contentType:'application/javascript; charset=utf-8',body:script})
     : route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html><body><main id="app"><p id="ready"></p><p id="chart">authorized data</p><button id="save">保存</button><button id="publish">发布</button></main><script src="/fixture.js"></script></body></html>'}))
   await page.addInitScript(o=>{sessionStorage.setItem('fixture-options',JSON.stringify(o))},opts)
-  await page.goto(origin+(opts.type==='dataV'?'#/dvCanvas?dvId=41':'#/dashboard?resourceId=41'))
+  await page.goto(origin+(opts.route || (opts.type==='dataV'?'#/dvCanvas?dvId=41':'#/dashboard?resourceId=41')))
   await expect(page.locator('#ready')).toHaveText('ready 1')
 }
 const trace = page=>page.evaluate(()=>window.fixture.trace())
@@ -191,5 +193,70 @@ for(const opts of [{failPublish:true},{switchEditor:true},{switchAccount:true}])
   await expect.poll(()=>trace(page)).toContain(opts.failPublish||opts.switchAccount?'publish-rejected':'publish-return')
   expect(await page.evaluate(()=>sessionStorage.getItem('loads'))).toBe('1')
   expect(await trace(page)).not.toContain('success')
+ })
+}
+
+test('unchanged publication does not clear or reload either the editor or an older report URL',async({page,context})=>{
+  const viewer=await context.newPage()
+  await open(viewer,{viewer:true,route:'#/preview?dvId=42'})
+  await open(page,{unchanged:true})
+  for(let i=0;i<3;i++){
+    await page.getByRole('button',{name:'保存',exact:true}).click()
+    await page.getByRole('button',{name:'发布',exact:true}).click()
+    await expect.poll(async()=>(await trace(page)).filter(v=>v==='publish-return').length).toBe(i+1)
+    // The mocked server's committed security generation is unchanged.
+    await viewer.evaluate(()=>window.fixture.revoke('7'))
+    await expect(viewer.locator('#chart')).toHaveText('authorized data')
+  }
+  for(const p of [page,viewer]){
+    await expect(p.locator('#ready')).toHaveText('ready 1')
+    await expect(p.locator('#chart')).toHaveText('authorized data')
+    expect(await trace(p)).not.toContain('clear')
+    expect(await trace(p)).not.toContain('security-notice')
+  }
+})
+
+for(const route of ['#/preview?dvId=41','#/panel/index?dvId=41','#/screen/index?dvId=41','#/panel/mobile?dvId=41','#/de-link/fixture']){
+ test('old read-only link reauthorizes exactly the same URL '+route,async({page})=>{
+   await open(page,{viewer:true,route})
+   const url=page.url()
+   await page.evaluate(()=>window.fixture.revoke())
+   await expect(page.locator('#ready')).toHaveText('ready 2')
+   expect(page.url()).toBe(url)
+   const events=await trace(page)
+   expect(events).toContain('clear')
+   expect(events).not.toContain('security-notice')
+   await expect(page.locator('#chart')).toHaveText('authorized data')
+ })
+}
+
+test('fresh viewer load after policy change cannot retain a previously authorized chart',async({page})=>{
+  await open(page,{viewer:true,route:'#/preview?dvId=41',deniedAfterReload:true})
+  await page.evaluate(()=>window.fixture.revoke())
+  await expect(page.locator('#ready')).toHaveText('ready 2')
+  await expect(page.locator('#chart')).toHaveText('access denied')
+  expect(await page.evaluate(()=>window.fixture.oldResponse())).toBe(false)
+})
+
+for(const opts of [
+ {viewer:true,route:'#/preview?dvId=41&editPreview=true'},
+ {viewer:true,route:'#/panel/index?dvId=41',otherRuntime:true},
+ {viewer:true,route:'#/preview?dvId=41',openDialog:true},
+ {viewer:true,route:'#/preview?dvId=41',repeatMarker:true}
+]){
+ test('no automatic navigation when preview recovery is unsafe '+JSON.stringify(opts),async({page})=>{
+  await open(page,opts)
+  if(opts.openDialog) await page.evaluate(()=>{
+    const dialog=document.createElement('div')
+    dialog.setAttribute('role','dialog');dialog.textContent='unsent configuration'
+    document.body.append(dialog)
+  })
+  if(opts.repeatMarker) await page.evaluate(()=>{
+    sessionStorage.setItem('de-policy-preview-recovery',JSON.stringify(['#/preview','41','11','21','8']))
+  })
+  await page.evaluate(()=>window.fixture.revoke())
+  await expect(page.getByRole('heading',{name:'权限与会话验证'})).toBeVisible()
+  await expect(page.locator('#chart')).toBeHidden()
+  expect(await page.evaluate(()=>sessionStorage.getItem('loads'))).toBe('1')
  })
 }

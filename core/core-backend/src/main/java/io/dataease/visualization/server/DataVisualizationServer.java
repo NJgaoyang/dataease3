@@ -184,6 +184,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private io.dataease.dataset.manage.DatasetTableFieldManage datasetTableFieldManage;
     @Resource
     private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.DataPolicyRevision publicationPolicyRevision;
     @Resource
     private io.dataease.enterprise.service.PerformanceMonitor performanceMonitor;
     @Resource
@@ -816,17 +818,31 @@ public class DataVisualizationServer implements DataVisualizationApi {
             throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
         }
 
+        long previousSecurity = publicationPolicyRevision.securityCurrentInMutation();
+        boolean unchanged = status == CommonConstants.DV_STATUS.PUBLISHED
+                && coreVisualizationManage.publicationContentUnchanged(dvId, request.getMobileLayout());
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         visualizationInfo.setMobileLayout(request.getMobileLayout());
         visualizationInfo.setId(dvId);
         visualizationInfo.setName(request.getName());
         visualizationInfo.setStatus(status);
-        coreVisualizationManage.innerEdit(visualizationInfo);
+        if (unchanged) coreVisualizationManage.innerEditDraft(visualizationInfo);
+        else coreVisualizationManage.innerEdit(visualizationInfo);
         if (status == CommonConstants.DV_STATUS.PUBLISHED) {
             Set<Long> activeViewIds = coreVisualizationManage.dvRestore(dvId);
             chartViewManege.publishThreshold(dvId, new ArrayList<>(activeViewIds));
         } else if (status == CommonConstants.DV_STATUS.UNPUBLISHED) {
             chartViewManege.publishThreshold(dvId, List.of());
+        }
+        // The response is usable only after transaction success. Do not infer
+        // unchanged authorization from the client request or snapshot alone:
+        // the catalog update may itself have advanced the security generation.
+        if (unchanged && previousSecurity == publicationPolicyRevision.securityCurrentInMutation()) {
+            var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            if (attributes instanceof org.springframework.web.context.request.ServletRequestAttributes http
+                    && http.getResponse() != null) {
+                http.getResponse().setHeader("X-DE-Canvas-Policy-Impact", "unchanged");
+            }
         }
     }
 
@@ -847,7 +863,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         visualizationInfo.setName(current.getName());
         visualizationInfo.setContentId(UUID.randomUUID().toString());
         visualizationInfo.setStatus(CommonConstants.DV_STATUS.PUBLISHED);
-        coreVisualizationManage.innerEdit(visualizationInfo);
+        coreVisualizationManage.innerEditDraft(visualizationInfo);
     }
 
     /**

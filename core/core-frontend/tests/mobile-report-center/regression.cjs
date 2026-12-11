@@ -137,7 +137,7 @@ test('preview checks published dashboard first and retains original canvas, no s
   assert.match(preview,/setInMobile\(!selectedDesktop\)/)
   assert.match(preview,/setInMobile\(false\)/)
   assert.match(read('components/data-visualization/canvas/DePreview.vue'),/isMobileReportPreview\(\) \? inMobile.value : isMobile\(\)/)
-  assert.match(preview,/retainPolicyRuntime\(invalidate\)/)
+  assert.match(preview,/retainPolicyRuntime\(invalidate, \(\) => true\)/)
   assert.match(preview,/<de-preview/)
   assert.match(preview,/<canvas-opt-bar/)
   assert.doesNotMatch(preview,/van-nav-bar|storeApi|storeStatusApi|top-nav_refresh|left-arrow/)

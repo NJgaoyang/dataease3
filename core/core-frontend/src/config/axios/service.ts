@@ -368,6 +368,12 @@ service.interceptors.response.use(
         return rejectBusinessResponse({ ...response, data: body })
       })
     } else if (response.data.code === result_code || response.data.code === 50002) {
+      if (publicationAck) {
+        return {
+          ...response.data,
+          canvasPolicyUnchanged: response.headers['x-de-canvas-policy-impact'] === 'unchanged'
+        }
+      }
       return response.data
     } else if (response.config.url.match(/^\/map|geo\/\d{3}\/\d+\.json$/)) {
       //   TODO 处理静态文件

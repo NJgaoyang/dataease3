@@ -135,7 +135,7 @@ onMounted(() => {
     desktopLayout.value = desktop
     if (!accessInvalidated) void load()
   })
-  releasePolicy = retainPolicyRuntime(invalidate)
+  releasePolicy = retainPolicyRuntime(invalidate, () => true)
   window.addEventListener('de-permission-invalidated', invalidate)
   window.addEventListener('storage', onStorage)
   document.addEventListener('visibilitychange', onVisible)

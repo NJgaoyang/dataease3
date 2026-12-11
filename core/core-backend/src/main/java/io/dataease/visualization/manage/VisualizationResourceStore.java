@@ -25,6 +25,12 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.HashMap;
+import java.util.Map;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Set;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
@@ -55,6 +61,63 @@ class VisualizationResourceStore {
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    private static final ObjectMapper PUBLICATION_COMPARE = new ObjectMapper();
+
+    // A repeat publication is not a permission change only when the entire
+    // data-bearing snapshot (including chart and association rows) is unchanged.
+    // Never infer equivalence merely from chart IDs or dataset IDs.
+    boolean publicationContentUnchanged(Long resourceId, Boolean mobileLayout) {
+        DataVisualizationInfo published = requireResource(resourceId);
+        SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
+        if (!samePublishedCanvas(published, draft, mobileLayout)) return false;
+        Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
+        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(activeChartIds));
+        if (!sameRows(readRows(resourceId, charts.target()), charts.rows(), true)) return false;
+        for (Relation<?, ?> relation : RELATIONS) {
+            var transfer = loadTransfer(resourceId, relation, false);
+            if (!sameRows(readRows(resourceId, transfer.target()), transfer.rows(), false)) return false;
+        }
+        return true;
+    }
+
+    private List<?> readRows(long resourceId, ResourceTable<?> table) {
+        return queryFactory.selectFrom(table.entity()).where(table.scope().apply(resourceId)).fetch();
+    }
+
+    static boolean samePublishedCanvas(DataVisualizationInfo published, SnapshotDataVisualizationInfo draft, Boolean mobileLayout) {
+        if (published == null || draft == null || Boolean.TRUE.equals(published.getDeleteFlag())
+                || Boolean.TRUE.equals(draft.getDeleteFlag()) || !Objects.equals(published.getId(), draft.getId())
+                || !Objects.equals(published.getOrgId(), draft.getOrgId())
+                || !Objects.equals(published.getPid(), draft.getPid())
+                || !Objects.equals(published.getType(), draft.getType())
+                || !Objects.equals(published.getNodeType(), draft.getNodeType())
+                || !Objects.equals(published.getCreateBy(), draft.getCreateBy())
+                || !Objects.equals(published.getName(), draft.getName())
+                || !(Objects.equals(published.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
+                    || Objects.equals(published.getStatus(), CommonConstants.DV_STATUS.SAVED_UNPUBLISHED))) return false;
+        return StringUtils.isNotBlank(draft.getComponentData())
+                && Objects.equals(published.getComponentData(), draft.getComponentData())
+                && Objects.equals(published.getCanvasStyleData(), draft.getCanvasStyleData())
+                && Objects.equals(published.getMobileLayout(), mobileLayout != null ? mobileLayout : draft.getMobileLayout())
+                && Objects.equals(published.getSelfWatermarkStatus(), draft.getSelfWatermarkStatus())
+                && Objects.equals(published.getCheckVersion(), draft.getCheckVersion());
+    }
+
+    static boolean sameRows(List<?> published, List<?> next, boolean chartRows) {
+        if (published.size() != next.size()) return false;
+        return rowCounts(published, chartRows).equals(rowCounts(next, chartRows));
+    }
+
+    private static Map<JsonNode, Integer> rowCounts(List<?> rows, boolean chartRows) {
+        Map<JsonNode, Integer> counts = new HashMap<>();
+        for (Object row : rows) {
+            JsonNode node = PUBLICATION_COMPARE.valueToTree(row);
+            if (chartRows && node instanceof ObjectNode object) object.remove("updateTime");
+            counts.merge(node, 1, Integer::sum);
+        }
+        return counts;
+    }
 
     Set<Long> publishDraft(Long resourceId) {
         requireResource(resourceId);

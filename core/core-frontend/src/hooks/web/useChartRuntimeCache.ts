@@ -90,7 +90,7 @@ export const provideChartRuntimeCache = (
     cache.instance = undefined
     cache.pageInfo = undefined
   }
-  const releasePolicy = retainPolicyRuntime(reset)
+  const releasePolicy = retainPolicyRuntime(reset, () => getPosition() === 'preview')
   watch(() => getView()?.id, reset, { flush: 'sync' })
   onBeforeUnmount(() => {
     releasePolicy()

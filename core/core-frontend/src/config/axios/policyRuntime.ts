@@ -3,6 +3,7 @@ import { getPolicyService } from './policyService'
 
 // Shared by mounted built-in chart runtimes, not by persisted draft data.
 const listeners = new Set<() => void>()
+const previewRecovery = new Map<() => void, () => boolean>()
 let revision: string | undefined
 let broadRevision: string | undefined
 let unscoped = false
@@ -199,8 +200,70 @@ export const beginPublicationRecovery = (current: () => boolean) => {
   }
 }
 
-const invalidate = (reason = 'unknown', persist = true) => {
+// A previously opened read-only URL may safely reload and authorize from
+// scratch. Never adopt the new generation or expose data from the old one.
+const reservePreviewRecovery = (value: string | undefined) => {
+  if (!validRevision(value) || !window.location?.hash || !listeners.size) return false
+  try {
+    if (![...listeners].every(clear => previewRecovery.get(clear)?.())) return false
+    // Do not discard unsent AI text, an open configuration dialog or an
+    // embedded caller's in-memory state when navigating an older report.
+    if (
+      window.top !== window ||
+      [...document.querySelectorAll('[role="dialog"]')].some(
+        element => element.getClientRects().length > 0
+      )
+    )
+      return false
+  } catch {
+    return false
+  }
+  const hash = window.location.hash
+  const [path, query] = hash.split('?')
+  const params = new URLSearchParams(query)
+  const share = /^#\/(?:pc\/)?de-link\/[^/]+$/.test(path)
+  const published =
+    [
+      '#/preview',
+      '#/panel/mobile',
+      '#/panel/index',
+      '#/screen/index',
+      '#/dashboardPreview',
+      '#/previewShow'
+    ].includes(path) &&
+    /^[1-9][0-9]{0,18}$/.test(params.get('dvId') || '') &&
+    params.get('editPreview') !== 'true'
+  if (!share && !published) return false
+  const current = identity()
+  if (
+    current[2]
+      ? !sameIdentity(runtimeIdentity, current)
+      : !share || !runtimeIdentity?.every((entry, index) => entry === current[index])
+  )
+    return false
+  try {
+    // At most one automatic navigation for the same route and security revision.
+    // No token or share credential is copied into the recovery marker.
+    const storage = window.sessionStorage
+    const key = 'de-policy-preview-recovery'
+    const marker = JSON.stringify([
+      share ? 'share' : path,
+      share ? '' : params.get('dvId'),
+      current[0],
+      current[1],
+      value
+    ])
+    if (storage.getItem(key) === marker) return false
+    storage.setItem(key, marker)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const invalidate = (reason = 'unknown', persist = true, observedRevision?: string) => {
   if (blocked) return
+  const reloadPreview = publicationVersionChange(reason) && reservePreviewRecovery(observedRevision)
   blocked = true
   blockedReason = reason
   console.warn('[DataEase policy] verification blocked:', reason)
@@ -214,6 +277,13 @@ const invalidate = (reason = 'unknown', persist = true) => {
   }
   hideRenderedData()
   if (retryButton) retryButton.hidden = true
+  if (reloadPreview) {
+    if (noticeTitle) noticeTitle.textContent = '正在重新加载报表'
+    if (noticeMessage) noticeMessage.textContent = '正在重新验证当前报表的访问权限。'
+    if (noticeActions) noticeActions.style.display = 'none'
+    window.location.reload()
+    return
+  }
   showPublicationProgress(!!publication?.current() && publicationVersionChange(reason))
   if (persist && !mobileReportPreview()) checkpoint()
 }
@@ -301,7 +371,7 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
       entries.some(([id, version]) => datasets.has(id) && datasets.get(id) !== version) ||
       (unscoped && revision !== undefined && revision !== value)
     ) {
-      invalidate('资源或数据集权限版本变化')
+      invalidate('资源或数据集权限版本变化', true, value)
       return false
     }
     broadRevision = broad
@@ -310,7 +380,7 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
   } else {
     // Unknown data dependencies (legacy APIs, links, previews) retain the global guard.
     if ((unscoped || datasets.size > 0) && revision !== undefined && revision !== value) {
-      invalidate('全局安全版本变化')
+      invalidate('全局安全版本变化', true, value)
       return false
     }
     unscoped = true
@@ -360,7 +430,7 @@ const poll = async () => {
       if (!validRevision(broad) || !versions || ids.some(id => !validRevision(versions[id])))
         throw new Error('Invalid scoped policy revision')
       if (broadRevision !== broad || ids.some(id => datasets.get(id) !== versions[id])) {
-        invalidate('心跳检测到资源或数据集权限变化')
+        invalidate('心跳检测到资源或数据集权限变化', true, value)
         return
       }
       // A scope added while the heartbeat was in flight was validated by its
@@ -369,7 +439,7 @@ const poll = async () => {
     } else if ((unscoped || datasets.size > 0) && revision !== undefined && revision !== value) {
       // Only previously observed data can become stale. A heartbeat baseline alone
       // must not block an empty/new chart editor when another user changes a resource.
-      invalidate('心跳检测到全局安全版本变化')
+      invalidate('心跳检测到全局安全版本变化', true, value)
     } else {
       revision = value
     }
@@ -419,8 +489,9 @@ const onPageShow = (event: PageTransitionEvent) => {
   if (event.persisted && listeners.size) invalidate('浏览器恢复历史页面')
 }
 
-export const retainPolicyRuntime = (clear: () => void) => {
+export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => boolean) => {
   listeners.add(clear)
+  if (readOnlyPreview) previewRecovery.set(clear, readOnlyPreview)
   if (blocked) clear()
   if (listeners.size === 1) {
     runtimeIdentity = identity()
@@ -435,6 +506,7 @@ export const retainPolicyRuntime = (clear: () => void) => {
   }
   return () => {
     listeners.delete(clear)
+    previewRecovery.delete(clear)
     if (listeners.size) return
     // Losing every runtime while data is quarantined cannot establish a
     // trustworthy new baseline. Keep the fail-closed recovery screen.
