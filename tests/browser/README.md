@@ -152,3 +152,5 @@ python3 scripts/verify-publication-live.py
 真实环境发布验收结束后生成 `tests/browser/output/publication-live-last.json`（不提交 Git）。报告记录每个测试阶段、浏览器主文档导航、权限验证原因、心跳请求协议与版本，以及保存发布前后的安全版本和报表版本。它不会记录登录密码、Token、完整响应、截图或业务数据。无关报表的整页刷新自第一次保存发布开始检查，使用文档导航和 performance.timeOrigin 区分整页刷新与同文档路由变化。
 
 资源删除隔离使用服务端依赖检查：确定独立的资源使用独立删除版本；存在外部引用、材料依赖或未知引用时保留全局安全失效。只有经过授权范围验证的普通只读报表可忽略无关删除；分享、嵌入及无法验证范围的场景保守重新校验。所有删除仍推进数据查询保护版本。上述真实验收不替代实际图表查询及并发压力测试；后者使用 `python3 scripts/verify-permissions.py --write-tests --extended --workers 4 --soak-seconds 300`，仅在授权测试环境执行。
+
+权限验收脚本 scripts/verify-permissions.py 完成或异常退出时写入 tests/browser/output/permission-live-last.json（本地权限 0600，原子替换）。记录断言名称、通过/失败、固定 HTTP 状态与耗时、扩展覆盖和退出码，不记录请求/响应正文、登录凭据或分享链接。并发失败附带 HTTP/业务状态分布，便于区分权限拒绝、版本冲突和返回数据断言错误。每次覆盖上一份报告；如需保留历史，请在本地复制报告。
