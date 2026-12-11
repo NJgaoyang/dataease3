@@ -93,6 +93,33 @@ class VisualizationDraftMetadataTest extends MessageSourceTestSupport {
     }
 
     @Test
+    void firstEditorSaveOfLegacyLightThemeMayFillOnlyKnownRenderingDefaults() throws Exception {
+        String oldStyle = """
+                {"width":1920,"height":1080,"dashboard":{"themeColor":"light","gap":"yes"},
+                 "component":{"chartColor":{},"seniorStyleSetting":{},"formatterItem":{}},"background":""}
+                """;
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var normalized = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(oldStyle);
+        PublicationStyleCompatibility.normalize(normalized);
+        assertTrue(VisualizationResourceStore.sameSafeCanvasStyle(oldStyle,normalized.toString()));
+        assertEquals(14,normalized.at("/component/seniorStyleSetting/pagerSize").asInt());
+        assertEquals("#FFFFFF",normalized.at("/component/chartColor/tooltip/backgroundColor").asText());
+        normalized.put("width",1921);
+        assertTrue(VisualizationResourceStore.sameSafeCanvasStyle(oldStyle,normalized.toString()));
+        normalized.put("background","material_41");
+        assertFalse(VisualizationResourceStore.sameSafeCanvasStyle(oldStyle,normalized.toString()));
+        normalized.put("background","");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)normalized.get("component")).put("materialId","41");
+        assertFalse(VisualizationResourceStore.sameSafeCanvasStyle(oldStyle,normalized.toString()));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)normalized.get("component")).remove("materialId");
+        normalized.put("refreshBrowserEnable",true);
+        assertFalse(VisualizationResourceStore.sameSafeCanvasStyle(oldStyle,normalized.toString()));
+        assertFalse(VisualizationResourceStore.sameSafeCanvasStyle(
+                "{\"dashboard\":{\"themeColor\":\"unknown\"}}",
+                "{\"dashboard\":{\"themeColor\":\"unknown\"},\"refreshBrowserEnable\":false}"));
+    }
+
+    @Test
     void nativePrivateChartQueryAndDatasetChangeIsLocalButResourceBoundariesRemainExact() {
         var core = new io.dataease.dao.auto.entity.CoreChartView();
         core.setId(1L); core.setSceneId(41L); core.setTableId(22L);

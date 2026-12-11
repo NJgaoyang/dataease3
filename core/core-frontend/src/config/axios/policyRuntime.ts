@@ -12,6 +12,8 @@ const publications = new Map<string, string>()
 let publicationRoute: string | undefined
 let publicationIdentity: unknown[] | undefined
 let publicationSecurity: string | undefined
+let publicationDeletion: string | undefined
+let deletionRevision: string | undefined
 
 const validRevision = (value: unknown): value is string =>
   typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
@@ -349,9 +351,66 @@ const suspendEditor = () => {
   if (!mobileReportPreview()) checkpoint()
 }
 
+// Only a signed-in read-only report with the actual URL's authorized scope
+// can ignore independent resource deletion. All editors, AI tools, shares,
+// unknown routes and mixed runtimes retain conservative invalidation.
+const isolatedDeletionPreview = () => {
+  try {
+    const [path, query] = (window.location?.hash || '').split('?')
+    const params = new URLSearchParams(query)
+    const id = params.get('dvId')
+    return (
+      !!id &&
+      publications.has(id) &&
+      !!runtimeIdentity?.[2] &&
+      sameIdentity(runtimeIdentity) &&
+      window.top === window &&
+      [
+        '#/preview',
+        '#/panel/mobile',
+        '#/panel/index',
+        '#/screen/index',
+        '#/dashboardPreview',
+        '#/previewShow'
+      ].includes(path) &&
+      params.get('editPreview') !== 'true' &&
+      [...listeners].every(clear => previewRecovery.get(clear)?.())
+    )
+  } catch {
+    return false
+  }
+}
+
+const observeDeletion = (value: string | undefined, heartbeat = false): boolean => {
+  if (value === undefined) return true // compatibility with older servers
+  if (!validRevision(value)) {
+    invalidate('资源删除版本格式异常')
+    return false
+  }
+  if (deletionRevision !== undefined && older(value, deletionRevision)) return false
+  if (deletionRevision !== undefined && value !== deletionRevision) {
+    if (!isolatedDeletionPreview()) {
+      invalidate('资源删除后需要重新验证', true, value)
+      return false
+    }
+    // Only the successful scoped heartbeat adopts a new deletion baseline.
+    // A data response still underwent its own server-side authorization.
+    if (!heartbeat) {
+      void poll()
+      return true
+    }
+  }
+  deletionRevision = value
+  return true
+}
+
 // Return false for obsolete responses; a delayed response must never reset a
 // newer observation or resurrect previously authorized data.
-export const observePolicyRevision = (value: string, scope?: string): boolean => {
+export const observePolicyRevision = (
+  value: string,
+  scope?: string,
+  deletion?: string
+): boolean => {
   if (policyRuntimeBlocked()) return false
   if (!listeners.size || !validRevision(value)) return true
   if (runtimeIdentity?.[2] && !sameIdentity(runtimeIdentity)) {
@@ -359,6 +418,7 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
     return false
   }
   if (revision !== undefined && older(value, revision)) return false
+  if (!observeDeletion(deletion)) return false
   if (scope) {
     const [broad, encoded, ...extra] = scope.split(';')
     const entries = encoded?.split(',').map(item => item.split(':')) || []
@@ -398,7 +458,11 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
 }
 
 // Metadata responses establish the publication baseline before charts mount.
-export const observeCanvasPublication = (scope: string, security?: string): boolean => {
+export const observeCanvasPublication = (
+  scope: string,
+  security?: string,
+  deletion?: string
+): boolean => {
   if (policyRuntimeBlocked()) return false
   const [id, value, ...extra] = scope.split(':')
   if (!validRevision(id) || id === '0' || !validRevision(value) || extra.length) {
@@ -414,10 +478,12 @@ export const observeCanvasPublication = (scope: string, security?: string): bool
   ) {
     publications.clear()
     publicationSecurity = undefined
+    publicationDeletion = undefined
   }
   publicationRoute = route
   publicationIdentity = current
   if (validRevision(security)) publicationSecurity = security
+  if (validRevision(deletion)) publicationDeletion = deletion
   const previous = publications.get(id)
   if (previous !== undefined && older(value, previous)) return false
   if (listeners.size && previous !== undefined && previous !== value) {
@@ -449,13 +515,15 @@ const poll = async () => {
       broad?: string
       datasets?: Record<string, string>
       publications?: string
+      deletions?: string
+      catalog?: string
     }
     const response = await service<{ data: Heartbeat }, { data: Heartbeat }>({
       url: heartbeatPath + (scoped ? 'scoped-revision' : 'revision'),
       method: scoped ? 'post' : 'get',
       ...(scoped ? { data: ids } : {}),
       headers: {
-        'X-DE-Canvas-Policy-Protocol': '2',
+        'X-DE-Canvas-Policy-Protocol': '3',
         ...(canvasIds.length ? { 'X-DE-Canvas-Publication-Scope': canvasIds.join(',') } : {})
       },
       timeout: 8000,
@@ -520,11 +588,15 @@ const poll = async () => {
         }
       }
     }
+    if (deletionRevision !== undefined && !validRevision(response.data?.deletions))
+      throw new Error('Missing deletion revision')
+    if (blocked || !observeDeletion(response.data?.deletions, true)) return
     if (suspended) resumeEditor()
     // Let the navigation/menus consume the same authenticated heartbeat.
     // Older servers without a broad version still work, but cannot share it.
-    if (!blocked && validRevision(response.data?.broad) && typeof CustomEvent !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('de-policy-heartbeat', { detail: response.data.broad }))
+    const catalog = response.data?.catalog ?? response.data?.broad
+    if (!blocked && validRevision(catalog) && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('de-policy-heartbeat', { detail: catalog }))
     }
   } catch (error) {
     if (started !== generation || !listeners.size || blocked) return
@@ -544,6 +616,8 @@ const poll = async () => {
       if (
         failure?.httpStatus === 401 ||
         failure?.httpStatus === 403 ||
+        failure?.httpStatus === 404 ||
+        failure?.category === 'NOT_FOUND' ||
         failure?.category === 'UNAUTHENTICATED' ||
         failure?.category === 'FORBIDDEN'
       ) {
@@ -580,10 +654,12 @@ export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => b
       publicationIdentity = undefined
       publicationRoute = undefined
       publicationSecurity = undefined
+      publicationDeletion = undefined
     } else if (publicationSecurity !== undefined && publications.size) {
       // Published metadata can arrive before its first component mounts.
       // Keep its authorization baseline for static-only previews as well.
       revision = publicationSecurity
+      deletionRevision = publicationDeletion
       unscoped = true
     }
     generation++
@@ -612,6 +688,8 @@ export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => b
     publicationRoute = undefined
     publicationIdentity = undefined
     publicationSecurity = undefined
+    publicationDeletion = undefined
+    deletionRevision = undefined
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
     document.removeEventListener('visibilitychange', onVisibility)

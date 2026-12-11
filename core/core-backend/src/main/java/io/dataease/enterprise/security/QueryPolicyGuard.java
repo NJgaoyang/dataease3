@@ -29,10 +29,14 @@ public class QueryPolicyGuard {
     }
 
     public record Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
-                           long securityRevision,boolean permissionsOnly,long metadataRevision){
+                           long securityRevision,boolean permissionsOnly,long metadataRevision,long deletionRevision){
+        public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
+                        long securityRevision,boolean permissionsOnly,long metadataRevision){
+            this(revision,identity,link,securityRevision,permissionsOnly,metadataRevision,0);
+        }
         public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
                         long securityRevision,boolean permissionsOnly){
-            this(revision,identity,link,securityRevision,permissionsOnly,revision);
+            this(revision,identity,link,securityRevision,permissionsOnly,revision,0);
         }
         public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link){
             this(revision,identity,link,revision,false,revision);
@@ -62,7 +66,8 @@ public class QueryPolicyGuard {
         long global = permissionsOnly ? 0 : revision.current();
         long security = revision.securityCurrent();
         long metadata = permissionsOnly ? 0 : revision.sharedMetadataCurrent();
-        var snapshot=new Snapshot(permissionsOnly ? security : global,identity,link,security,permissionsOnly,metadata);
+        long deletion=revision.deletionCurrent();
+        var snapshot=new Snapshot(permissionsOnly ? security : global,identity,link,security,permissionsOnly,metadata,deletion);
         requireCurrent(snapshot);
         return snapshot;
     }
@@ -107,6 +112,7 @@ public class QueryPolicyGuard {
         var response=servlet == null ? null : servlet.getResponse();
         if(response!=null) {
             response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.securityRevision()));
+            response.setHeader("X-DE-Data-Policy-Deletion-Revision",Long.toString(snapshot.deletionRevision()));
             if(versions!=null && !versions.datasets().isEmpty()) {
                 String scopes=versions.datasets().entrySet().stream()
                         .map(entry->entry.getKey()+":"+entry.getValue())
@@ -155,6 +161,7 @@ public class QueryPolicyGuard {
         // All security writes also advance the global generation in the same transaction.
         // For normal data queries this is sufficient; menu/heartbeat use the narrower one.
         return snapshot.permissionsOnly() ? snapshot.securityRevision()==revision.securityCurrent()
+                && snapshot.deletionRevision()==revision.deletionCurrent()
                 : snapshot.revision()==revision.current();
     }
 

@@ -36,6 +36,8 @@ const fixture = () => {
     defaultNode: { id: '', name: '', weight: 0 },
     debounce,
     AbortController,
+    treeLoadSequence: 0,
+    cloneDeep: value => JSON.parse(JSON.stringify(value)),
     nodeInfo: {},
     activeName: { value: 'dataPreview' },
     dataPreviewLoading: { value: false },

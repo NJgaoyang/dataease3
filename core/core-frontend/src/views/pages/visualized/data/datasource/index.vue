@@ -690,6 +690,12 @@ watch(
   }
 )
 watch(
+  () => interactiveStore.catalogGeneration,
+  () => {
+    if (mounted.value && permissionStore.getIsAddRouters) listDs()
+  }
+)
+watch(
   () => permissionStore.getIsAddRouters,
   ready => {
     if (ready && mounted.value) listDs()

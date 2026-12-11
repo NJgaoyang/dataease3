@@ -29,10 +29,12 @@ public class QueryPolicyServer {
     // Old JavaScript already open during a rolling upgrade knows only global
     // revisions. Require its normal fail-closed revalidation on local publishes.
     // The protocol marker affects notification scope, never authorization.
-    private long legacyPublicationOffset() {
+    private long legacyPublicationOffset(QueryPolicyGuard.Snapshot snapshot) {
         var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
         if (!(attrs instanceof org.springframework.web.context.request.ServletRequestAttributes http)) return 0;
-        if ("2".equals(http.getRequest().getHeader("X-DE-Canvas-Policy-Protocol"))) return 0;
+        String protocol=http.getRequest().getHeader("X-DE-Canvas-Policy-Protocol");
+        if ("3".equals(protocol)) return 0;
+        if ("2".equals(protocol)) return snapshot.deletionRevision();
         return publicationRevisions.legacyPublicationCurrent();
     }
 
@@ -75,11 +77,15 @@ public class QueryPolicyServer {
         // Empty dataset scopes are the menu/navigation consistency probe,
         // not a chart heartbeat. Match bootstrap even for pre-upgrade clients.
         // Actual legacy chart heartbeats still use the compatibility offset.
-        long offset=ids.isEmpty() && publications.isEmpty() ? 0 : legacyPublicationOffset();
+        boolean menuProbe=ids.isEmpty() && publications.isEmpty();
+        long offset=menuProbe ? 0 : legacyPublicationOffset(snapshot);
         guard.requireCurrent(snapshot);
         var scoped=new java.util.LinkedHashMap<String,String>();
         versions.datasets().forEach((id,value)->scoped.put(id.toString(),value.toString()));
-        return java.util.Map.of("revision",Long.toString(Math.addExact(versions.security(),offset)),"broad",Long.toString(Math.addExact(versions.broad(),offset)),"datasets",scoped,"publications",publications);
+        return java.util.Map.of("revision",Long.toString(Math.addExact(versions.security(),offset)),
+                "broad",Long.toString(Math.addExact(versions.broad(),menuProbe?snapshot.deletionRevision():offset)),
+                "catalog",Long.toString(Math.addExact(versions.broad(),snapshot.deletionRevision())),
+                "deletions",Long.toString(snapshot.deletionRevision()),"datasets",scoped,"publications",publications);
     }
 
     @jakarta.annotation.Resource
@@ -106,7 +112,10 @@ public class QueryPolicyServer {
         var versions = guard.versions(snapshot, java.util.List.of());
         guard.requireCurrent(snapshot);
         return java.util.Map.of(
-                "broad", Long.toString(versions.broad()),
+                "broad", Long.toString(Math.addExact(versions.broad(),snapshot.deletionRevision())),
+                "policyBroad", Long.toString(versions.broad()),
+                "security", Long.toString(versions.security()),
+                "deletions", Long.toString(snapshot.deletionRevision()),
                 "menus", menus,
                 "user", user);
     }
@@ -117,8 +126,11 @@ public class QueryPolicyServer {
         var snapshot=guard.capturePermissions();
         var versions=guard.versions(snapshot,java.util.List.of());
         String publications=publicationVersions();
-        long offset=legacyPublicationOffset();
+        long offset=legacyPublicationOffset(snapshot);
         guard.requireCurrent(snapshot);
-        return java.util.Map.of("revision",Long.toString(Math.addExact(versions.security(),offset)),"broad",Long.toString(Math.addExact(versions.broad(),offset)),"publications",publications);
+        return java.util.Map.of("revision",Long.toString(Math.addExact(versions.security(),offset)),
+                "broad",Long.toString(Math.addExact(versions.broad(),offset)),
+                "catalog",Long.toString(Math.addExact(versions.broad(),snapshot.deletionRevision())),
+                "deletions",Long.toString(snapshot.deletionRevision()),"publications",publications);
     }
 }

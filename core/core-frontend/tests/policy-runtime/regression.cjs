@@ -21,8 +21,9 @@ const setup = (service = () => Promise.reject(new Error('unavailable')), preserv
     addEventListener: (name, handler) => events.set(name, handler),
     removeEventListener: name => events.delete(name)
   }
+  window.top=window
   const context = {
-    exports: {}, document, window,
+    exports: {}, document, window, URLSearchParams,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail } },
     setInterval: () => ++intervals,
     clearInterval: () => cleared++,
@@ -36,7 +37,7 @@ const setup = (service = () => Promise.reject(new Error('unavailable')), preserv
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/config/axios/policyRuntime.ts','utf8'),{
     compilerOptions: {target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}
   }).outputText,context)
-  return {...context.exports, storage, events, heartbeats, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
+  return {...context.exports, window, storage, events, heartbeats, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
 }
 
 test('mounted charts are invalidated only once when revision changes', () => {
@@ -342,8 +343,36 @@ test('static published metadata retains pre-mount security baseline and negotiat
   let cleared=0
   c.retainPolicyRuntime(()=>cleared++)
   await flush()
-  assert.equal(request.headers['X-DE-Canvas-Policy-Protocol'],'2')
+  assert.equal(request.headers['X-DE-Canvas-Policy-Protocol'],'3')
   assert.equal(request.headers['X-DE-Canvas-Publication-Scope'],'41')
   assert.equal(c.policyRuntimeBlocked(),true)
   assert.equal(cleared,1)
+})
+
+test('independent deletion keeps verified unrelated preview but blocks deleted scope and unscoped editor', async () => {
+  const flush=()=>new Promise(resolve=>setImmediate(resolve))
+  let deletion='1', removed=false
+  const make=(id,preview)=> {
+    const c=setup(req=>{
+      const scopes=req.headers?.['X-DE-Canvas-Publication-Scope']
+      if(removed&&scopes==='41')return Promise.reject({httpStatus:404,category:'NOT_FOUND'})
+      return Promise.resolve({data:{revision:'7',broad:'3',catalog:deletion==='1'?'4':'5',deletions:deletion,publications:scopes?scopes+':2':''}})
+    })
+    c.window.location.hash=preview?'#/panel/index?dvId='+id:'#/dashboard?resourceId='+id
+    if(preview)c.observeCanvasPublication(id+':2','7','1')
+    c.retainPolicyRuntime(()=>{},preview?()=>true:undefined)
+    if(!preview)c.observePolicyRevision('7',undefined,'1')
+    return c
+  }
+  const deleted=make('41',true),other=make('42',true),editor=make('42',false)
+  await flush()
+  removed=true;deletion='2'
+  for(const c of [deleted,other,editor])c.events.get('focus')()
+  await flush()
+  assert.equal(deleted.policyRuntimeBlocked(),true)
+  assert.equal(other.policyRuntimeBlocked(),false)
+  assert.equal(editor.policyRuntimeBlocked(),true)
+  assert.equal(other.observePolicyRevision('7',undefined,'1'),false)
+  assert.equal(other.observePolicyRevision('7',undefined,'2'),true)
+  assert.ok(other.heartbeats.includes('5'))
 })

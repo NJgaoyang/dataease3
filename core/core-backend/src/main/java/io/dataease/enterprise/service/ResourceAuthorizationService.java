@@ -536,8 +536,16 @@ public class ResourceAuthorizationService {
     /** Remove catalog rows and grants after the corresponding business row is deleted. */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void forgetPersisted(BusiResourceEnum kind, Long id) {
-        dataPolicyRevision.bump();
-        if (id == null) return;
+        forgetPersisted(kind,id,false);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void forgetPersisted(BusiResourceEnum kind, Long id, boolean isolated) {
+        if (id == null || id <= 0) throw invalid();
+        if (isolated && kind!=BusiResourceEnum.MENU) {
+            dataPolicyRevision.bumpIsolatedDeletion(kind==BusiResourceEnum.DATASET?id:null,
+                    kind==BusiResourceEnum.PANEL||kind==BusiResourceEnum.SCREEN?id:null);
+        } else dataPolicyRevision.bump();
         String key = type(kind);
         if (kind == BusiResourceEnum.DATASET) {
             rowPolicies.deleteByDatasetId(id);

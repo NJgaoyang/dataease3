@@ -88,6 +88,29 @@ public class DataPolicyRevision {
                 (r,i)->r.getLong(1),canvasId).stream().findFirst().orElse(0L);
     }
 
+    /**
+     * A deletion proved independent from other persisted reports. Keep the
+     * global query/export and metadata guards, and a separate generation for
+     * permission snapshots and consumers without a verified report scope.
+     */
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void bumpIsolatedDeletion(Long datasetId, Long canvasId){
+        if(datasetId!=null&&datasetId<=0 || canvasId!=null&&canvasId<=0)
+            throw new IllegalArgumentException("Invalid deletion scope");
+        increment(1L);
+        increment(3L);
+        increment(5L);
+        if(datasetId!=null)increment(-datasetId);
+        if(canvasId!=null)bumpPublication(canvasId);
+        else increment(4L);
+    }
+
+    @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
+    public long deletionCurrent(){
+        return jdbc.query("SELECT revision FROM core_data_policy_revision WHERE id=5",
+                (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
+    }
+
     private void increment(long id){
         jdbc.update("INSERT INTO core_data_policy_revision(id,revision) VALUES(?,1) "
                 +"ON DUPLICATE KEY UPDATE revision=revision+1",id);

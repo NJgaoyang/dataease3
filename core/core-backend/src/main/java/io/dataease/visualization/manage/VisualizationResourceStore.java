@@ -170,7 +170,11 @@ class VisualizationResourceStore {
             JsonNode a = PUBLICATION_COMPARE.readTree(before);
             JsonNode b = PUBLICATION_COMPARE.readTree(after);
             if (!(a instanceof ObjectNode left) || !(b instanceof ObjectNode right)) return false;
-            // Only scalar geometry values are known not to alter access or material references.
+            // Opening a legacy report fills missing rendering defaults. The
+            // first save must not be confused with a change of data access.
+            // Preserve unknown keys and explicit non-default values.
+            PublicationStyleCompatibility.normalize(left);
+            PublicationStyleCompatibility.normalize(right);
             return stripNumericGeometry(left, right, List.of("width", "height", "scale", "scaleWidth", "scaleHeight",
                     "tScale", "tScaleWidth", "tScaleHeight")) && left.equals(right);
         } catch (Exception invalid) {

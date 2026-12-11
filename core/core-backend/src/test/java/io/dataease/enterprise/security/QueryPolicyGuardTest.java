@@ -121,6 +121,9 @@ class QueryPolicyGuardTest extends io.dataease.testutil.MessageSourceTestSupport
         assertThrows(DEException.class,()->guard.requireCurrent(data));
         assertDoesNotThrow(()->guard.requireCurrent(permissions));
         assertEquals("4",response.getHeader("X-DE-Data-Policy-Revision"));
+        when(revision.deletionCurrent()).thenReturn(1L);
+        assertThrows(DEException.class,()->guard.requireCurrent(permissions));
+        when(revision.deletionCurrent()).thenReturn(0L);
         when(revision.securityCurrent()).thenReturn(5L);
         assertThrows(DEException.class,()->guard.requireCurrent(permissions));
     }

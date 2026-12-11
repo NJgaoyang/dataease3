@@ -16,6 +16,8 @@ import java.util.Locale;
 public class DatasourceMetadataAccess {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService communityCatalog;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.ResourceDeletionIsolation deletionIsolation;
 
     private final CoreDatasourceRepository repository;
     private final CoreDatasourceRelationRepository relations;
@@ -32,12 +34,20 @@ public class DatasourceMetadataAccess {
 
     @Transactional
     public void deleteDatasource(Long datasourceId) {
+        deleteDatasource(datasourceId,false);
+    }
+
+    @Transactional
+    public void deleteDatasource(Long datasourceId, boolean isolated) {
         repository.findByIdForUpdate(datasourceId).ifPresent(datasource -> {
             relations.deleteAll(relations.findWithConditions(datasourceId));
             fields.deleteAll(fields.findByTableSemantic_Datasource_Id(datasourceId));
             tables.deleteAll(tables.findByDatasource_IdOrderById(datasourceId));
             repository.delete(datasource);
-            communityCatalog.forgetPersisted(io.dataease.constant.BusiResourceEnum.DATASOURCE,datasourceId);
+            // Public datasource deletion has already checked dataset dependencies.
+            // Internal callers without that proof retain the broad path.
+            communityCatalog.forgetPersisted(io.dataease.constant.BusiResourceEnum.DATASOURCE,datasourceId,
+                    isolated && deletionIsolation!=null && deletionIsolation.independentDatasetOrDatasource(datasourceId));
         });
     }
 

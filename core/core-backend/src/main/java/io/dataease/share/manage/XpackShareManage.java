@@ -95,13 +95,13 @@ public class XpackShareManage {
      */
     @Transactional
     public void deleteBatchByResourceIds(Collection<Long> resourceIds) {
-        dataPolicyRevision.bump();
         if (CollectionUtils.isEmpty(resourceIds)) return;
         QXpackShare qXpackShare = QXpackShare.xpackShare;
         List<XpackShare> shares = queryFactory.selectFrom(qXpackShare)
                 .where(qXpackShare.resourceId.in(resourceIds))
                 .fetch();
         if (CollectionUtils.isEmpty(shares)) return;
+        dataPolicyRevision.bump();
         queryFactory.delete(qXpackShare)
                 .where(qXpackShare.resourceId.in(resourceIds))
                 .execute();
@@ -148,7 +148,6 @@ public class XpackShareManage {
     @Transactional
     public void doSwitcher(Long resourceId) {
         shareAuthorizationManage.lockMutation();
-        dataPolicyRevision.bump();
         Long oid = shareAuthorizationManage.requireManage(resourceId);
         Long userId = V3UserUtil.getUid();
         QXpackShare qXpackShare = QXpackShare.xpackShare;
@@ -162,8 +161,10 @@ public class XpackShareManage {
                     .where(qXpackShare.creator.eq(userId).and(qXpackShare.resourceId.eq(resourceId)))
                     .execute();
             exists.forEach(item -> shareTicketManage.deleteByShare(item.getUuid()));
+            dataPolicyRevision.bumpIsolatedDeletion(null,null);
             return;
         }
+        dataPolicyRevision.bump();
         // Existing links may always be closed; new anonymous links require a restricted creator.
         shareAuthorizationManage.requirePublicCreator(userId);
         XpackShare xpackShare = new XpackShare();

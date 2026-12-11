@@ -918,6 +918,7 @@ test('report deep link opens the current permitted leaf without relying on DOM c
     resourceListTree:{value:{setCurrentKey:id=>highlights.push(id)}},
     applyFilter: () => undefined, filterText:{value:''},
     defaultProps:{disabled:data=>data.extraFlag1===0 || !data.weight},
+    showPosition:{value:'preview'},isEmbedded:{value:false},emit: event=>highlights.push(event),
     nodeClick:(data,node)=>calls.push([data.id,node.disabled])
   }
   const api=selectedMethods('src/views/common/DeResourceTree.vue',
@@ -951,6 +952,7 @@ test('report deep link opens the current permitted leaf without relying on DOM c
   ticks.shift()()
   assert.equal(calls.length,1)
   assert.equal(context.returnMounted.value,true)
+  assert.equal(highlights.at(-1),'clearPreview')
 })
 
 test('report URL selection survives delayed routing and retains exact Snowflake IDs', () => {

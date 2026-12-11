@@ -413,6 +413,10 @@ const afterTreeInit = (notOpen = false, isCurrent = () => true) => {
     const target = findSelectedResource(state.resourceTree, key)
     resourceListTree.value.setCurrentKey(target?.id ?? null)
     applyFilter(filterText.value)
+    if (!target && key && showPosition.value === 'preview' && !isEmbedded.value) {
+      emit('clearPreview')
+      return
+    }
     if ((notOpen && !returnMounted.value) || !target) return
     if (!returnMounted.value && String(key) !== String(selected)) return
     if (target.leaf && !defaultProps.disabled(target)) {
@@ -756,6 +760,12 @@ watch(
     anyManage.value = false
     state.originResourceTree = []
     state.resourceTree = []
+  }
+)
+watch(
+  () => interactiveStore.catalogGeneration,
+  () => {
+    if (mounted.value && permissionStore.getIsAddRouters) void getTree(true)
   }
 )
 watch(

@@ -27,6 +27,9 @@ export interface BootstrapUser {
 
 export interface PermissionBootstrap {
   broad: string
+  policyBroad?: string
+  security?: string
+  deletions?: string
   menus: AppCustomRouteRecordRaw[]
   user: BootstrapUser
 }
@@ -43,6 +46,25 @@ export const permissionRouteSnapshot = (bootstrap: PermissionBootstrap, isDeskto
     bootstrap.user.orgAdmin,
     bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
   ])
+
+// Catalog-only refresh is allowed only when the authenticated server proves
+// that neither general permissions nor dataset security changed.
+export const isCatalogOnlyRefresh = (
+  previous: PermissionBootstrap | undefined,
+  next: PermissionBootstrap
+) =>
+  !!previous &&
+  [
+    previous.policyBroad,
+    previous.security,
+    previous.deletions,
+    next.policyBroad,
+    next.security,
+    next.deletions
+  ].every(value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)) &&
+  previous.policyBroad === next.policyBroad &&
+  previous.security === next.security &&
+  BigInt(next.deletions!) > BigInt(previous.deletions!)
 
 // Older servers may supply only the role flags. Keep the ordinary profile
 // request as a compatibility fallback rather than writing incomplete user data.

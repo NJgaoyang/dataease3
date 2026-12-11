@@ -179,6 +179,7 @@ const busiAuthList = computed(getBusiListWithPermission)
 watch(
   () => [
     interactiveStore.generation,
+    interactiveStore.catalogGeneration,
     permissionStore.getIsAddRouters,
     busiAuthList.value.join(',')
   ],

@@ -73,6 +73,36 @@ class DataPolicyRevisionTest {
         assertThrows(IllegalArgumentException.class,()->policy.bumpPublication(0L));
     }
 
+    @Test void isolatedDeletionAdvancesOnlyTheAffectedScopesAndGlobalDataGuard() {
+        var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:isolated_delete;MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);
+        jdbc.execute("CREATE TABLE core_data_policy_revision(id BIGINT PRIMARY KEY,revision BIGINT NOT NULL)");
+        jdbc.execute("CREATE TABLE core_canvas_publication_revision(canvas_id BIGINT PRIMARY KEY,revision BIGINT NOT NULL)");
+        var tx=new org.springframework.transaction.support.TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+        var policy=new DataPolicyRevision(jdbc);
+        tx.executeWithoutResult(status->{
+            policy.lockCurrent();
+            policy.bumpIsolatedDeletion(21L,null);
+            policy.bumpIsolatedDeletion(null,41L);
+        });
+        assertEquals(2L,policy.current());
+        assertEquals(2L,policy.sharedMetadataCurrent());
+        assertEquals(2L,policy.deletionCurrent());
+        assertEquals(2L,policy.legacyPublicationCurrent());
+        assertEquals(0L,policy.securityCurrent());
+        assertEquals(0L,policy.versions(java.util.List.of()).broad());
+        assertEquals(1L,policy.versions(java.util.List.of(21L,22L)).datasets().get(21L));
+        assertEquals(0L,policy.versions(java.util.List.of(21L,22L)).datasets().get(22L));
+        assertEquals(1L,policy.publicationCurrent(41L));
+        assertEquals(0L,policy.publicationCurrent(42L));
+        tx.executeWithoutResult(status->{
+            policy.lockCurrent();policy.bumpIsolatedDeletion(null,42L);status.setRollbackOnly();
+        });
+        assertEquals(2L,policy.deletionCurrent());
+        assertEquals(0L,policy.publicationCurrent(42L));
+    }
+
     @Test void concurrentPublicationsKeepEachCanvasGenerationAndSecurityConsistent() throws Exception {
         var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 "jdbc:h2:mem:concurrent_publication;MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000","sa","");

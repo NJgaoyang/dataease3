@@ -117,6 +117,30 @@ class QueryPolicyBootstrapTest extends MessageSourceTestSupport {
         assertEquals(bootstrap.get("broad"),server.scopedRevision(List.of()).get("broad"));
     }
 
+    @Test void isolatedDeletionUsesCatalogGenerationAndRetainsLegacyNotification() {
+        var revisions=mock(DataPolicyRevision.class);
+        ReflectionTestUtils.setField(server,"publicationRevisions",revisions);
+        var changed=new QueryPolicyGuard.Snapshot(3L,actor,null,3L,true,0L,2L);
+        when(guard.capturePermissions()).thenReturn(changed);
+        when(guard.versions(changed, List.of())).thenReturn(new DataPolicyRevision.Versions(5L,2L,3L,Map.of()));
+        when(guard.versions(changed, new java.util.LinkedHashSet<Long>())).thenReturn(new DataPolicyRevision.Versions(5L,2L,3L,Map.of()));
+        when(users.current()).thenReturn(profile(10L));
+        var request=new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        request.addHeader("X-DE-Canvas-Policy-Protocol","2");
+        assertEquals("5",server.revision().get("revision"));
+        assertEquals("4",server.bootstrap().get("broad"));
+        assertEquals("4",server.scopedRevision(List.of()).get("broad"));
+        request.removeHeader("X-DE-Canvas-Policy-Protocol");
+        request.addHeader("X-DE-Canvas-Policy-Protocol","3");
+        var modern=server.revision();
+        assertEquals("3",modern.get("revision"));
+        assertEquals("2",modern.get("broad"));
+        assertEquals("2",modern.get("deletions"));
+        assertEquals("4",modern.get("catalog"));
+    }
+
     private CurUserVO profile(long org) {
         var user = new CurUserVO();
         user.setId(7L);

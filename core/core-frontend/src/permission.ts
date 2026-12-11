@@ -21,6 +21,7 @@ import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRun
 import {
   preparePermissionBootstrap,
   permissionRouteSnapshot,
+  isCatalogOnlyRefresh,
   recoverColdPermissionSession,
   readPermissionBootstrap,
   readPermissionRevision,
@@ -44,12 +45,14 @@ let routeDisposers: (() => void)[] = []
 let permissionScope: (() => boolean) | undefined
 let permissionRevision: string | undefined
 let installedRouteSnapshot: string | undefined
+let installedPolicySnapshot: PermissionBootstrap | undefined
 let permissionGeneration = 0
 let lastPermissionCheck = 0
 let permissionFlight: Promise<boolean> | undefined
 
 const clearPermissionState = () => {
   installedRouteSnapshot = undefined
+  installedPolicySnapshot = undefined
   routeDisposers.forEach(remove => remove())
   routeDisposers = []
   const path = permissionStore.getCurrentPath
@@ -98,8 +101,9 @@ const refreshPermissions = (
       const revision = bootstrap.broad
       const snapshot = permissionRouteSnapshot(bootstrap, isDesktop)
       const keepRoutes = permissionStore.getIsAddRouters && installedRouteSnapshot === snapshot
+      const catalogOnly = keepRoutes && isCatalogOnlyRefresh(installedPolicySnapshot, bootstrap)
       if (!keepRoutes) clearPermissionState()
-      else {
+      else if (!catalogOnly) {
         // Invalidate old resource data and pending reads, without unregistering
         // the verified menu routes. Existing tree watchers reload when ready.
         permissionStore.setIsAddRouters(false)
@@ -127,10 +131,27 @@ const refreshPermissions = (
         return false
       }
       if (!isCurrent()) return false
+      if (catalogOnly) {
+        // Recheck all security generations before preserving the mounted view.
+        const verified = await readPermissionBootstrap()
+        if (!isCurrent()) return false
+        if (
+          verified.broad !== revision ||
+          verified.security !== bootstrap.security ||
+          verified.policyBroad !== bootstrap.policyBroad ||
+          verified.deletions !== bootstrap.deletions ||
+          permissionRouteSnapshot(verified, isDesktop) !== snapshot
+        ) {
+          clearPermissionState()
+          return false
+        }
+      }
       installedRouteSnapshot = snapshot
+      installedPolicySnapshot = bootstrap
       permissionRevision = revision
       lastPermissionCheck = Date.now()
       permissionStore.setIsAddRouters(true)
+      if (catalogOnly) interactiveStore.notifyCatalogChanged()
       return true
     } catch {
       if (isCurrent()) {

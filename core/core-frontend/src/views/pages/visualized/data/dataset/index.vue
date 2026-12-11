@@ -356,7 +356,10 @@ const generateColumns = (arr: Field[]) =>
 
 const dtLoading = ref(false)
 const isCreated = ref(false)
-const getData = () => {
+let treeLoadSequence = 0
+const getData = (preserveSelection = false) => {
+  const treeSequence = ++treeLoadSequence
+  let loaded = false
   const permissionGeneration = interactiveStore.generation
   dtLoading.value = true
   let curSortType = sortList[Number(wsCache.get('TreeSort-backend')) ?? 1].value
@@ -365,8 +368,14 @@ const getData = () => {
   interactiveStore
     .setInteractive(request)
     .then(res => {
-      if (permissionGeneration !== interactiveStore.generation || res === undefined) return
+      if (
+        treeSequence !== treeLoadSequence ||
+        permissionGeneration !== interactiveStore.generation ||
+        res === undefined
+      )
+        return
       const nodeData = (res as unknown as BusiTreeNode[]) || []
+      loaded = true
       if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
         state.datasetTree = nodeData[0]['children'] || []
@@ -379,7 +388,8 @@ const getData = () => {
       sortTypeChange(curSortType)
     })
     .finally(() => {
-      if (permissionGeneration !== interactiveStore.generation) return
+      if (treeSequence !== treeLoadSequence || permissionGeneration !== interactiveStore.generation)
+        return
       dtLoading.value = false
       mounted.value = true
       nextTick(() => {
@@ -389,6 +399,11 @@ const getData = () => {
       })
       const id = nodeInfo.id
       if (!!id) {
+        if (preserveSelection) {
+          if (!loaded || !state.datasetTree.some(node => containsDataset(node, String(id))))
+            clearDatasetPreview()
+          return
+        }
         Object.assign(nodeInfo, cloneDeep(defaultNode))
         dfsDatasetTree(state.datasetTree, id)
         nextTick(() => {
@@ -456,6 +471,28 @@ const loadSelectedDataset = debounce((data: BusiTreeNode, sequence: number) => {
     })
 }, 150)
 
+const clearDatasetPreview = () => {
+  selectionSequence++
+  loadSelectedDataset.cancel()
+  selectionController?.abort()
+  previewController?.abort()
+  Object.assign(nodeInfo, cloneDeep(defaultNode))
+  columnsPreview = []
+  dataPreview = []
+  allFields = []
+  datasetTableFiled.value = []
+  columns.value = []
+  tableData.value = []
+  total.value = null
+  selectionLoading.value = false
+  dataPreviewLoading.value = false
+  previewPending = false
+  previewLoaded = false
+}
+
+const containsDataset = (node: BusiTreeNode, id: string): boolean =>
+  !!id && (String(node.id) === id || !!node.children?.some(child => containsDataset(child, id)))
+
 const handleNodeClick = (data: BusiTreeNode) => {
   if (!data.leaf) {
     datasetListTree.value.setCurrentKey(null)
@@ -504,6 +541,12 @@ watch(
   }
 )
 watch(
+  () => interactiveStore.catalogGeneration,
+  () => {
+    if (mounted.value && permissionStore.getIsAddRouters) getData(true)
+  }
+)
+watch(
   () => permissionStore.getIsAddRouters,
   ready => {
     if (ready && mounted.value) getData()
@@ -511,6 +554,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  treeLoadSequence++
   selectionSequence++
   loadSelectedDataset.cancel()
   selectionController?.abort()
@@ -780,12 +824,24 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
             nodeType === 'folder' ? 'data_set.delete_this_folder' : 'datasource.delete_this_dataset'
           ),
           options as ElMessageBoxOptions
-        ).then(() => {
-          delDatasetTree({ id: data.id, rootOrgNode: !!data.orgRoot }).then(() => {
-            getData()
+        )
+          .then(async () => {
+            const selected = String(nodeInfo.id || '')
+            const deletingCurrent = containsDataset(data, selected)
+            if (deletingCurrent) clearDatasetPreview()
+            try {
+              await delDatasetTree({ id: data.id, rootOrgNode: !!data.orgRoot })
+            } catch {
+              if (deletingCurrent && !nodeInfo.id) {
+                nodeInfo.id = selected
+                getData()
+              }
+              return
+            }
+            getData(true)
             ElMessage.success(t('dataset.delete_success'))
           })
-        })
+          .catch(() => undefined)
       }
     })
   } else {

@@ -57,7 +57,13 @@ const flushCanvasDraft = async () => {
   }
   trace('flush-complete')
 }
-const getPolicyService = async () => async req => ({data:{revision:serverRevision,broad:serverRevision,publications:req.headers?.['X-DE-Canvas-Publication-Scope']?.split(',').map(id=>id+':'+publicationVersion(id)).join(',')}})
+const getPolicyService = async () => async req => {
+ const scopes=req.headers?.['X-DE-Canvas-Publication-Scope']?.split(',')||[]
+ if(scopes.includes(localStorage.getItem('deleted-canvas')))throw {httpStatus:404,category:'NOT_FOUND'}
+ const deletions=localStorage.getItem('deletions')||'0'
+ trace('heartbeat-'+deletions)
+ return {data:{revision:serverRevision,broad:serverRevision,catalog:String(Number(serverRevision)+Number(deletions)),deletions,publications:scopes.map(id=>id+':'+publicationVersion(id)).join(',')}}
+}
 const requireFixture = name => {
  if(name==='@/hooks/web/useCache') return {useCache:()=>({wsCache})}
  if(name==='./policyService') return {getPolicyService}
@@ -114,7 +120,7 @@ observer.observe(document.body,{subtree:true,childList:true,characterData:true,a
 const release=retainPolicyRuntime(()=>{trace('clear');document.getElementById('chart').textContent='cleared'},opts.viewer?()=>true:undefined)
 if(opts.otherRuntime) retainPolicyRuntime(()=>trace('other-clear'))
 observePolicyRevision(serverRevision)
-if(opts.publicationScope) void reply('/dataVisualization/findById',{code:0,data:{id:opts.publicationScope}},serverRevision,{'x-de-canvas-publication-revision':opts.publicationScope+':'+publicationVersion(opts.publicationScope)})
+if(opts.publicationScope) void reply('/dataVisualization/findById',{code:0,data:{id:opts.publicationScope}},serverRevision,{'x-de-canvas-publication-revision':opts.publicationScope+':'+publicationVersion(opts.publicationScope),'x-de-data-policy-deletion-revision':localStorage.getItem('deletions')||'0'})
 window.fixture={
  scopedPublish:()=>{localStorage.setItem('publication:'+opts.publicationScope,'3');window.dispatchEvent(new Event('focus'))},
  focus:()=>window.dispatchEvent(new Event('focus')),
@@ -298,4 +304,24 @@ test('ten changed local publications keep the editor and unrelated link active',
   await expect(page.locator('#ready')).toHaveText('ready 1')
   expect(await trace(other)).not.toContain('clear')
   expect(await trace(page)).not.toContain('security-notice')
+})
+
+test('isolated deletion denies the old report without reloading an unrelated authorized preview',async({page,context})=>{
+  const other=await context.newPage()
+  await open(page,{viewer:true,publicationScope:'41',route:'#/panel/index?dvId=41'})
+  await open(other,{viewer:true,publicationScope:'42',route:'#/panel/index?dvId=42'})
+  await expect.poll(()=>trace(page)).toContain('heartbeat-0')
+  await expect.poll(()=>trace(other)).toContain('heartbeat-0')
+  await page.evaluate(()=>{
+    localStorage.setItem('deleted-canvas','41')
+    localStorage.setItem('deletions','1')
+    window.fixture.focus()
+  })
+  await expect(page.locator('#chart')).toBeHidden()
+  await expect(page.getByRole('heading',{name:'权限与会话验证'})).toBeVisible()
+  await other.evaluate(()=>window.fixture.focus())
+  await expect.poll(()=>trace(other)).toContain('heartbeat-1')
+  await expect(other.locator('#ready')).toHaveText('ready 1')
+  await expect(other.locator('#chart')).toHaveText('authorized data')
+  expect(await trace(other)).not.toContain('clear')
 })

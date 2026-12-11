@@ -307,6 +307,8 @@ service.interceptors.response.use(
         response.data
       )
     const revision = response.headers['x-de-data-policy-revision']
+    const deletionHeader = response.headers['x-de-data-policy-deletion-revision']
+    const deletion = typeof deletionHeader === 'string' ? deletionHeader : undefined
     if (
       !publicationAck &&
       typeof revision === 'string' &&
@@ -316,7 +318,9 @@ service.interceptors.response.use(
       )
     ) {
       const scope = response.headers['x-de-data-policy-scope']
-      if (!observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined)) {
+      if (
+        !observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined, deletion)
+      ) {
         return Promise.reject(
           new axios.CanceledError('Obsolete data permission revision', response.config)
         )
@@ -329,7 +333,8 @@ service.interceptors.response.use(
       typeof publicationRevision === 'string' &&
       !observeCanvasPublication(
         publicationRevision,
-        typeof revision === 'string' ? revision : undefined
+        typeof revision === 'string' ? revision : undefined,
+        deletion
       )
     ) {
       return Promise.reject(new axios.CanceledError('Obsolete canvas publication', response.config))

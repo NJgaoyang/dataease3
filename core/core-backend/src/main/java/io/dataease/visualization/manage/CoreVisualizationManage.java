@@ -64,6 +64,8 @@ import java.util.stream.Collectors;
 public class CoreVisualizationManage {
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService communityCatalog;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.ResourceDeletionIsolation deletionIsolation;
 
     @Resource
     private JPAQueryFactory queryFactory;
@@ -177,8 +179,10 @@ public class CoreVisualizationManage {
             var kind = "dashboard".equals(stored.getType()) ? BusiResourceEnum.PANEL
                     : "dataV".equals(stored.getType()) ? BusiResourceEnum.SCREEN : null;
             if (kind == null) throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
+            boolean isolated = !rootOrgNode && EnterpriseIdentityContext.verifiedActor()!=null
+                    && deletionIsolation!=null && deletionIsolation.independentCanvas(deletedId);
             visualizationResourceStore.deleteRelations(deletedId);
-            communityCatalog.forgetPersisted(kind,deletedId);
+            communityCatalog.forgetPersisted(kind,deletedId,isolated);
         }
         snapshotDataVisualizationInfoRepository.deleteAllByIdInBatch(delIds);
         dataVisualizationInfoRepository.deleteAllByIdInBatch(delIds);

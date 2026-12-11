@@ -186,3 +186,13 @@ test('resource generation changes alone retain identical authorized route snapsh
   assert.match(code,/await interactiveStore\.initInteractive\(true, isCurrent\)/)
   assert.match(code,/if \(\(await readPermissionRevision\(\)\) !== revision\)/)
 })
+
+test('catalog-only refresh requires unchanged actual security and broad scope',()=>{
+  const {isCatalogOnlyRefresh}=load('src/api/permissionBootstrap.ts',{'@/config/axios/policyService':{}})
+  const before={broad:'7',policyBroad:'4',security:'6',deletions:'3'}
+  const next={...before,broad:'8',deletions:'4'}
+  assert.equal(isCatalogOnlyRefresh(before,next),true)
+  assert.equal(isCatalogOnlyRefresh(before,{...next,security:'7'}),false)
+  assert.equal(isCatalogOnlyRefresh(before,{...next,policyBroad:'5'}),false)
+  assert.equal(isCatalogOnlyRefresh(before,{...next,deletions:undefined}),false)
+})
