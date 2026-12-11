@@ -116,24 +116,13 @@ public class AiReportCompareService {
     /** Every operand is separately authorized before any query. Only bounded complete aggregates
      * are delivered, and only when the entire request remains authorized. No detail joins or writes. */
     public CombinationResult combine(CombinationRequest input) throws Exception{
-        if(input==null||!input.comparable()||input.operands()==null||input.operands().size()<2||input.operands().size()>4)
-            throw AiErrors.error("invalid");
-        var formula=AiReportCombinationFormula.parse(input.formula(),input.operands().size());
+        var formula=validateShape(input);
         var owner=access.capture();String usage=runtime.usageRevision(owner);
         try(var permit=admission.acquire(owner)){
             var snapshot=policy.capture();
-            var prepared=new ArrayList<Prepared>();
+            var prepared=prepareCombination(input);
             var datasets=new LinkedHashSet<Long>();
-            Integer keyType=null;
-            var unique=new HashSet<CombinationOperand>();
-            for(var item:input.operands()){
-                if(item==null||item.operand()==null||input.grouped()!=(item.key()!=null)||!unique.add(item))
-                    throw AiErrors.error("invalid");
-                var value=prepare(item.operand(),input.appearance(),item.key());
-                if(input.grouped()&&keyType!=null&&!Objects.equals(keyType,value.keyType()))throw AiErrors.error("invalid");
-                keyType=value.keyType();
-                datasets.add(value.dataset());prepared.add(value);
-            }
+            prepared.forEach(item->datasets.add(item.dataset()));
             verify(owner,usage,snapshot,datasets);
             var aggregates=new ArrayList<Map<String,String>>();
             for(int i=0;i<prepared.size();i++){
@@ -152,6 +141,39 @@ public class AiReportCompareService {
             verify(owner,usage,snapshot,datasets);
             return new CombinationResult(List.copyOf(input.operands()),input.grouped(),formula.source(),rows);
         }
+    }
+    static AiReportCombinationFormula validateShape(CombinationRequest input){
+        if(input==null||!input.comparable()||input.operands()==null||input.operands().size()<2||input.operands().size()>4)
+            throw AiErrors.error("invalid");
+        var unique=new HashSet<CombinationOperand>();
+        for(var item:input.operands()){
+            if(item==null||item.operand()==null||input.grouped()!=(item.key()!=null)||!unique.add(item)||
+                    item.operand().aggregation()==null||!Set.of("sum","avg","min","max","count").contains(item.operand().aggregation()))
+                throw AiErrors.error("invalid");
+            AiReportDraftService.parseId(item.operand().datasetId(),false);
+            AiReportDraftService.parseId(item.operand().fieldId(),false);
+            if(item.key()!=null)AiReportDraftService.parseId(item.key(),false);
+            dateFilters(item.operand());
+        }
+        return AiReportCombinationFormula.parse(input.formula(),input.operands().size());
+    }
+    private List<Prepared> prepareCombination(CombinationRequest input){
+        var prepared=new ArrayList<Prepared>();
+        Integer keyType=null;
+        for(var item:input.operands()){
+            var value=prepare(item.operand(),input.appearance(),item.key());
+            if(input.grouped()&&keyType!=null&&!Objects.equals(keyType,value.keyType()))throw AiErrors.error("invalid");
+            keyType=value.keyType();prepared.add(value);
+        }
+        return prepared;
+    }
+    /** Metadata-only validation for persistent canvas definitions, never executes a query. */
+    public void validateCombination(CombinationRequest input){
+        validateShape(input);
+        var owner=access.capture();String usage=runtime.usageRevision(owner);
+        var snapshot=policy.capture();
+        var prepared=prepareCombination(input);
+        verify(owner,usage,snapshot,prepared.stream().map(Prepared::dataset).distinct().toList());
     }
     static List<CombinationRow> combineRows(List<Map<String,String>> aggregates,boolean grouped,AiReportCombinationFormula formula){
         var keys=new TreeSet<String>();

@@ -1,4 +1,5 @@
 import GroupAttr from '@/custom-component/group/Attr.vue'
+import AiCombinationAttr from '@/custom-component/ai-combination/Attr.vue'
 import UserViewAttr from '@/custom-component/user-view/Attr.vue'
 import PictureAttr from '@/custom-component/picture/Attr.vue'
 import CanvasBoardAttr from '@/custom-component/canvas-board/Attr.vue'
@@ -19,6 +20,7 @@ import ScrollTextAttr from '@/custom-component/scroll-text/Attr.vue'
 import PopAreaAttr from '@/custom-component/pop-area/Attr.vue'
 import PictureGroupAttr from '@/custom-component/picture-group/Attr.vue'
 export const componentsMap = {
+  AiCombinationAttr,
   GroupAttr: GroupAttr,
   UserViewAttr: UserViewAttr,
   PictureAttr: PictureAttr,

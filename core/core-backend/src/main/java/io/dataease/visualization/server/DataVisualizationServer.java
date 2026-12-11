@@ -128,6 +128,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private ChartDataManage chartDataManage;
     @Resource
     private io.dataease.ai.scene.report.AiReportFormulaCommitService aiReportFormulaCommit;
+    @Resource
+    private io.dataease.ai.scene.report.AiReportCombinationCanvasService aiCombinationCanvas;
 
     @Resource
     private VisualizationTemplateRepository visualizationTemplateRepository;
@@ -338,10 +340,21 @@ public class DataVisualizationServer implements DataVisualizationApi {
         return resourceGuard.canvas(id, permission);
     }
 
+    private void validateCombinationCanvas(String data,String type,boolean appImport){
+        if(!io.dataease.ai.scene.report.AiReportCombinationCanvasService.definitions(data).isEmpty())
+            aiCombinationCanvas.validateCanvas(data,type,appImport);
+    }
     private void requireCanvasDatasetReferences(Long scene,Long org,boolean draft){
         Set<Long> datasets=new HashSet<>();
         if(draft)snapshotCoreChartViewRepository.findBySceneId(scene).forEach(chart->{if(chart.getTableId()!=null&&chart.getTableId()>0)datasets.add(chart.getTableId());});
         else coreChartViewRepository.findBySceneId(scene).forEach(chart->{if(chart.getTableId()!=null&&chart.getTableId()>0)datasets.add(chart.getTableId());});
+        if(draft){
+            snapshotDataVisualizationInfoRepository.findById(scene).ifPresent(snapshot->
+                    validateCombinationCanvas(snapshot.getComponentData(),snapshot.getType(),false));
+        }else{
+            dataVisualizationInfoRepository.findById(scene).ifPresent(canvas->
+                    validateCombinationCanvas(canvas.getComponentData(),canvas.getType(),false));
+        }
         for(Long id:datasets){
             resourceGuard.dataset(id,AuthEnum.READ);
             resourceAuthorization.requireReferenceOrganization(BusiResourceEnum.DATASET,id,org);
@@ -387,6 +400,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         if(io.dataease.ai.scene.report.AiReportFormulaCommitService.hasTickets(request))
             throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         checkSaveDestination(request);
+        validateCombinationCanvas(request.getComponentData(),request.getType(),request.getAppData()!=null);
         if (!DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())
                 && request.getAppData() == null) {
             request.setId(resourceGuard.initialTemplateCanvasId(request.getId(),
@@ -739,6 +753,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
             DatasetUtils.viewDecode(ele.getValue());
         }
         Long dvId = request.getId();
+        validateCombinationCanvas(request.getComponentData(),request.getType(),false);
         Set<Long> viewIds = VisualizationUtils.canvasViewIds(request.getComponentData());
         boolean stagedAiFields=io.dataease.ai.scene.report.AiReportFormulaCommitService.hasTickets(request);
         if(stagedAiFields&&!Boolean.TRUE.equals(request.getCheckHistory()))

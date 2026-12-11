@@ -1,4 +1,5 @@
 import VQuery from '@/custom-component/v-query/Component.vue'
+import AiCombination from '@/custom-component/ai-combination/Component.vue'
 import Group from '@/custom-component/group/Component.vue'
 import UserView from '@/custom-component/user-view/Component.vue'
 import Picture from '@/custom-component/picture/Component.vue'
@@ -20,6 +21,7 @@ import PictureGroup from '@/custom-component/picture-group/Component.vue'
 import DeScreen from '@/custom-component/de-screen/Component.vue'
 import DeDecoration from '@/custom-component/de-decoration/Component.vue'
 export const componentsMap = {
+  AiCombination,
   VQuery,
   Group: Group,
   UserView: UserView,

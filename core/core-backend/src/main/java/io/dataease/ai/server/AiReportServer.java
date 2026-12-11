@@ -113,6 +113,12 @@ public class AiReportServer {
         return drafts.prepareEditorPatch(request.proposal(),request.targetId(),request.replaceId());
     }
 
+    @PostMapping("/editor-metrics")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiReportDraftService.MetricPatch editorMetrics(@Valid @RequestBody EditorRequest request) throws Exception{
+        return drafts.prepareMetricExtension(request.proposal(),request.targetId(),request.replaceId());
+    }
+
     public record EditorLayoutRequest(@jakarta.validation.constraints.NotBlank String targetId) {}
     @PostMapping("/editor-layout/check")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)

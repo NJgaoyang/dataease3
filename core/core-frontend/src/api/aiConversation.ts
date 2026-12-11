@@ -388,6 +388,41 @@ export const combineAiReport = (
     )
   )
 
+export interface AiReportCombinationDefinition {
+  operands: AiReportCombinationOperand[]
+  grouped: boolean
+  comparable: boolean
+  formula: string
+}
+export const stageAiReportCombination = (
+  canvasId: string,
+  title: string,
+  definition: AiReportCombinationDefinition
+) =>
+  data<AiReportEditorPatch>(
+    request.post({
+      url: '/ai/report/combination-canvas/stage/' + encodeURIComponent(canvasId),
+      data: { title, definition },
+      handleErrorLocally: true
+    })
+  )
+export const queryAiReportCombination = (
+  canvasId: string,
+  componentId: string,
+  draft: boolean,
+  signal?: AbortSignal
+) =>
+  scopedReportRead('ai-report-saved-combination', signal, queryRequest =>
+    data<{ title: string; result: AiReportCombinationResult }>(
+      request.post({
+        url: '/ai/report/combination-canvas/query',
+        data: { canvasId, componentId, draft },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+
 export interface AiReportPreview {
   title: string
   type: string
@@ -442,6 +477,27 @@ export const prepareAiReportEditorPatch = (
     request.post({
       url: '/ai/report/editor-patch',
       data: { proposal, targetId, replaceId },
+      handleErrorLocally: true
+    })
+  )
+
+export interface AiReportMetricPatch {
+  chartId: string
+  datasetId: string
+  type: string
+  dimensions: { id: string; summary: string }[]
+  originalMetrics: { id: string; summary: string }[]
+  additions: any[]
+}
+export const prepareAiReportMetricExtension = (
+  proposal: AiReportDraftRequest,
+  targetId: string,
+  chartId: string
+) =>
+  data<AiReportMetricPatch>(
+    request.post({
+      url: '/ai/report/editor-metrics',
+      data: { proposal, targetId, replaceId: chartId },
       handleErrorLocally: true
     })
   )

@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   compareAiReport,
   combineAiReport,
+  stageAiReportCombination,
+  type AiReportEditorPatch,
   type AiReportCombinationResult,
   groupCompareAiReport,
   type AiReportGroupComparison,
@@ -16,8 +18,8 @@ import {
 import { reportAppearance } from './reportDraft'
 import { captureAuthScope } from '@/utils/authSessionScope'
 
-const props = defineProps<{ datasets: AiConversationResource[] }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
+const props = defineProps<{ datasets: AiConversationResource[]; targetId?: string }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'append', patch: AiReportEditorPatch): void }>()
 const identity = captureAuthScope()
 const initial = (): AiReportOperand => ({ datasetId: '', fieldId: '', aggregation: 'sum' })
 const operands = reactive([initial(), initial(), initial(), initial()])
@@ -33,6 +35,7 @@ const formula = ref('(A - B) / C * 100')
 const activeOperands = computed(() => operands.slice(0, combination.value ? operandCount.value : 2))
 const aliases = ['A', 'B', 'C', 'D']
 const combinedResult = ref<AiReportCombinationResult>()
+const componentTitle = ref('组合指标')
 const formulaValid = computed(() => {
   if (!/^[A-D0-9.()+*/ -]{1,256}$/.test(formula.value)) return false
   const names = new Set(formula.value.match(/[A-D]/g) || [])
@@ -220,6 +223,28 @@ const run = async () => {
     if (current === epoch) busy.value = false
   }
 }
+const stage = async () => {
+  const result = combinedResult.value
+  const target = props.targetId
+  if (!result || !target || busy.value || !identity() || !componentTitle.value.trim()) return
+  const current = epoch
+  busy.value = true
+  error.value = ''
+  try {
+    const patch = await stageAiReportCombination(target, componentTitle.value.trim(), {
+      operands: result.operands,
+      grouped: result.grouped,
+      comparable: true,
+      formula: result.formula
+    })
+    if (current === epoch && identity() && target === props.targetId) emit('append', patch)
+  } catch {
+    if (current === epoch && identity())
+      error.value = '组合组件暂存失败，请检查仪表板权限和指标配置。'
+  } finally {
+    if (current === epoch) busy.value = false
+  }
+}
 const stop = () => {
   epoch++
   query?.abort()
@@ -395,6 +420,20 @@ onBeforeUnmount(() => {
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div v-if="combinedResult" class="result">
       <strong>组合计算 · {{ combinedResult.formula }}</strong>
+      <template v-if="targetId">
+        <el-input
+          v-model="componentTitle"
+          maxlength="80"
+          :disabled="busy"
+          placeholder="组合指标组件名称"
+        />
+        <el-button :disabled="busy || !componentTitle.trim()" @click="stage"
+          >追加实时组合指标组件</el-button
+        >
+        <small
+          >仅保存公式与引用，不保存查询结果。原生保存并发布后，登录用户可按各数据集权限重新查询。</small
+        >
+      </template>
       <small v-for="(item, index) in combinedResult.operands" :key="index">
         {{ aliases[index] }} · {{ label(item.operand.datasetId) }} ·
         {{ choices[index].find(field => field.id === item.operand.fieldId)?.name }}（{{
@@ -417,7 +456,9 @@ onBeforeUnmount(() => {
           <template #default="{ row }">{{ row.calculated ?? '不可计算' }}</template>
         </el-table-column>
       </el-table>
-      <small>独立授权查询，不保证同一数据库事务快照。缺失分组不视为零；结果不写入仪表板。</small>
+      <small
+        >独立授权查询，不保证同一数据库事务快照。缺失分组不视为零；查询结果不会写入仪表板。</small
+      >
     </div>
     <div v-if="groupedResult" class="result">
       <strong

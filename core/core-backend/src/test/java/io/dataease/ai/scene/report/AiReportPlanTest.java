@@ -371,4 +371,31 @@ class AiReportPlanTest {
         assertEquals(1,AiReportDraftService.generatedFields(request).size());
         assertEquals("990",new com.fasterxml.jackson.databind.ObjectMapper().readTree(request.getComponentData()).get(0).path("id").asText());
     }
+    @Test void appendOnlyMetricPatchRetainsExactOriginalAxesAndRejectsIncompatibleChanges(){
+        var metrics=List.of(new AiReportPlan.Metric(SALES,"sum"),new AiReportPlan.Metric(null,"formula",
+                new AiReportPlan.Calculation("Double Sales","SUM(["+SALES+"])*2")));
+        var plan=new AiReportPlan("Extension",List.of(new AiReportPlan.Chart("bar","Extension",List.of(REGION),metrics)));
+        var ids=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),ids::incrementAndGet);
+        var candidate=request.getCanvasViewInfo().values().iterator().next();
+        var original=new io.dataease.extensions.view.dto.ChartViewDTO();
+        org.springframework.beans.BeanUtils.copyProperties(candidate,original);
+        original.setYAxis(List.of(candidate.getYAxis().getFirst()));
+        var patch=AiReportDraftService.metricExtension(original,candidate);
+        assertEquals(original.getId().toString(),patch.chartId());
+        assertEquals(List.of(new AiReportDraftService.MetricAxis(SALES,"sum")),patch.originalMetrics());
+        assertEquals(1,patch.additions().size());
+        assertEquals(original.getId(),patch.additions().getFirst().getChartId());
+        assertEquals(1,original.getYAxis().size());
+        original.setType("line");
+        assertThrows(io.dataease.ai.support.AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate));
+        original.setType("bar");original.setExtStack(List.of(original.getXAxis().getFirst()));
+        assertThrows(io.dataease.ai.support.AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate));
+        original.setExtStack(List.of());
+        var different=new io.dataease.extensions.view.dto.ChartViewFieldDTO();
+        org.springframework.beans.BeanUtils.copyProperties(original.getYAxis().getFirst(),different);
+        different.setSummary("avg");original.setYAxis(List.of(different));
+        assertThrows(io.dataease.ai.support.AiErrors.Failure.class,()->AiReportDraftService.metricExtension(original,candidate));
+    }
 }

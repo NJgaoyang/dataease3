@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
 import { captureAuthScope } from '@/utils/authSessionScope'
-import { getAiReportAvailability, type AiReportEditorPatch } from '@/api/aiConversation'
+import {
+  getAiReportAvailability,
+  type AiReportEditorPatch,
+  type AiReportMetricPatch
+} from '@/api/aiConversation'
 import { appendReportPatch, independentChart } from '@/views/ai-report/appendReport'
-import { relayoutAroundFixed } from '@/views/ai-report/relayoutReport'
+import { appendMetricExtension, metricExtensionTarget } from '@/views/ai-report/extendMetrics'
+import { relayoutAroundFixed, relayoutNestedReport } from '@/views/ai-report/relayoutReport'
 import { CopyDocument, Delete, EditPen } from '@element-plus/icons-vue'
 import dvBatch from '@/assets/svg/dv-batch.svg'
 import dvDashboard from '@/assets/svg/dv-dashboard.svg'
@@ -106,22 +111,29 @@ const aiChartDependencies = () => [
 ]
 const aiReportCharts = computed(() =>
   componentData.value.flatMap(component => {
+    const id = String(component.id)
+    let mode: 'replace' | 'extend' = 'replace'
     try {
-      const id = String(component.id)
       independentChart(componentData.value, canvasViewInfo.value, id, aiChartDependencies())
-      const view = canvasViewInfo.value[id]
-      if (!view.tableId) return []
-      return [
-        {
-          id,
-          title: String(view.title || component.name || id),
-          type: String(view.type),
-          datasetId: String(view.tableId)
-        }
-      ]
     } catch {
-      return []
+      try {
+        metricExtensionTarget(componentData.value, canvasViewInfo.value, id)
+        mode = 'extend'
+      } catch {
+        return []
+      }
     }
+    const view = canvasViewInfo.value[id]
+    if (!view?.tableId) return []
+    return [
+      {
+        id,
+        title: String(view.title || component.name || id),
+        type: String(view.type),
+        datasetId: String(view.tableId),
+        mode
+      }
+    ]
   })
 )
 const editorCurrent = () =>
@@ -186,8 +198,13 @@ const appendAiReport = (patch: AiReportEditorPatch) => {
     const pendingFormula = Object.values(patch.canvasViewInfo).some(view =>
       view.yAxis?.some(field => field.aiFormulaTicket)
     )
+    const combination = JSON.parse(patch.componentData).some(
+      item => item.component === 'AiCombination'
+    )
     ElMessage.success(
-      pendingFormula
+      combination
+        ? '实时组合指标已追加，保存后可查询，发布后其他授权用户可见。'
+        : pendingFormula
         ? 'AI 计算指标已暂存，保存仪表板后才能取数。'
         : patch.replaceId
         ? 'AI 图表已原地替换，保存后生效。'
@@ -198,16 +215,39 @@ const appendAiReport = (patch: AiReportEditorPatch) => {
   }
 }
 
-const relayoutAiReport = (columns: number) => {
+const extendAiReport = (patch: AiReportMetricPatch) => {
   if (!editorCurrent()) return
   try {
-    const next = relayoutAroundFixed(componentData.value, canvasViewInfo.value, columns)
+    const next = appendMetricExtension(componentData.value, canvasViewInfo.value, patch)
+    dvMainStore.setCanvasViewInfo(next)
+    dvMainStore.setCurComponent({ component: null, index: null })
+    snapshotStore.recordSnapshotCache('renderChart')
+    eventBus.emit('matrix-canvasInit', false)
+    aiReportVisible.value = false
+    ElMessage.success('新指标已追加，原联动及筛选配置保持不变，保存后生效。')
+  } catch {
+    ElMessage.warning('原图表配置已变化或不支持追加指标，未修改图表。')
+  }
+}
+
+const relayoutAiReport = (columns: number, nested = false) => {
+  if (!editorCurrent()) return
+  try {
+    const next = (nested ? relayoutNestedReport : relayoutAroundFixed)(
+      componentData.value,
+      canvasViewInfo.value,
+      columns
+    )
     dvMainStore.setComponentData(next)
     dvMainStore.setCurComponent({ component: null, index: null })
     snapshotStore.recordSnapshotCache('renderChart')
     eventBus.emit('matrix-canvasInit', false)
     aiReportVisible.value = false
-    ElMessage.success('桌面布局已重排；固定及嵌套组件保持不变，保存后生效，可撤销。')
+    ElMessage.success(
+      nested
+        ? '桌面及可重排嵌套布局已调整，保存后生效，可撤销。'
+        : '桌面布局已重排；固定及嵌套组件保持不变，保存后生效，可撤销。'
+    )
   } catch {
     ElMessage.warning('布局包含不支持的几何位置、浮动组件或没有可移动图表，已保留原布局。')
   }
@@ -832,6 +872,7 @@ const userGroupShow = ref(false)
           :target-id="aiReportTarget"
           :target-charts="aiReportCharts"
           @append="appendAiReport"
+          @extend-metrics="extendAiReport"
           @remove="removeAiReportChart"
           @relayout="relayoutAiReport"
         />

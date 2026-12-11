@@ -88,6 +88,8 @@ public class AiReportDraftService {
     private final AiReportQueryAdmission admission;
     @jakarta.annotation.Resource
     private AiReportFormulaCommitService formulaCommit;
+    @jakarta.annotation.Resource
+    private io.dataease.chart.manage.ChartViewManege chartViews;
 
     public AiReportDraftService(AiConversationManage conversations,AiAccess access,AiRuntimeManage runtime,
                                DatasetTableFieldManage fields,VisualizationResourceGuard guard,
@@ -224,6 +226,74 @@ public class AiReportDraftService {
         conversations.requireReportEditorBinding(input.sessionId(),replaceId);
         if(replaceId!=null)checkEditorChart(targetId,replaceId);
         return new EditorPatch(prepared.getComponentData(),prepared.getCanvasViewInfo(),replaceId);
+    }
+
+    public record MetricAxis(String id,String summary){}
+    public record MetricPatch(String chartId,String datasetId,String type,List<MetricAxis> dimensions,
+                              List<MetricAxis> originalMetrics,List<ChartViewFieldDTO> additions){}
+    /** Append-only native metric patch. The editor retains all existing axes and dependent relations. */
+    public MetricPatch prepareMetricExtension(Create input,String targetId,String chartId) throws Exception{
+        if(!"dashboard".equals(input.type()))throw AiErrors.error("invalid");
+        Long target=parseId(targetId,false),chart=parseId(chartId,false);
+        checkEditorChart(targetId,chartId);
+        var result=verify(input);
+        conversations.requireReportEditorBinding(input.sessionId(),chartId);
+        var plan=result.reportPlan();
+        if(plan.charts().size()!=1||plan.selectors()!=null&&!plan.selectors().isEmpty()||
+                plan.linkages()!=null&&!plan.linkages().isEmpty())throw AiErrors.error("invalid");
+        var spec=plan.charts().getFirst();
+        if(spec.datasetId()!=null||spec.filters()!=null&&!spec.filters().isEmpty()||
+                spec.drillFields()!=null&&!spec.drillFields().isEmpty()||
+                spec.metrics().stream().anyMatch(m->m.comparison()!=null))throw AiErrors.error("invalid");
+        var original=chartViews.getDetails(chart,"snapshot");
+        if(original==null)original=chartViews.getDetails(chart,"core");
+        if(original==null||!Objects.equals(original.getId(),chart)||!Objects.equals(original.getSceneId(),target)||
+                !Objects.equals(original.getTableId(),parseId(result.resourceId(),false)))throw AiErrors.error("scope_changed");
+        var prepared=prepare(input,false);
+        retainChartIdentity(prepared,chart);
+        var candidate=prepared.getCanvasViewInfo().get(chart);
+        var patch=metricExtension(original,candidate);
+        var generated=patch.additions().stream().filter(f->Objects.equals(f.getChartId(),chart)&&Objects.equals(f.getExtField(),2)).toList();
+        if(!generated.isEmpty()){
+            try(var permit=admission.acquire(access.capture())){
+                for(var field:generated)validateNativeFormula(field);
+            }
+        }
+        verify(input);
+        checkEditorChart(targetId,chartId);
+        conversations.requireReportEditorBinding(input.sessionId(),chartId);
+        if(!generated.isEmpty())formulaCommit.stage(target,generated);
+        return patch;
+    }
+    static MetricPatch metricExtension(ChartViewDTO original,ChartViewDTO candidate){
+        if(original==null||candidate==null||original.getId()==null||original.getTableId()==null||
+                !Objects.equals(original.getId(),candidate.getId())||!Objects.equals(original.getTableId(),candidate.getTableId())||
+                !Set.of("bar","line").contains(Objects.toString(original.getType(),""))||
+                !Objects.equals(original.getType(),candidate.getType())||!"antv".equals(original.getRender())||
+                Boolean.TRUE.equals(original.getIsPlugin())||original.getXAxis()==null||original.getXAxis().size()!=1||
+                candidate.getXAxis()==null||candidate.getXAxis().size()!=1||original.getYAxis()==null||
+                original.getYAxis().isEmpty()||candidate.getYAxis()==null||candidate.getYAxis().size()>4||
+                candidate.getYAxis().size()<=original.getYAxis().size())throw AiErrors.error("unsupported");
+        if(java.util.stream.Stream.of(original.getXAxisExt(),original.getYAxisExt(),original.getExtStack(),
+                original.getExtBubble(),original.getExtLabel(),original.getExtTooltip(),original.getExtColor())
+                .anyMatch(a->a!=null&&!a.isEmpty()))throw AiErrors.error("unsupported");
+        var dimensions=original.getXAxis().stream().map(AiReportDraftService::metricAxis).toList();
+        if(!dimensions.equals(candidate.getXAxis().stream().map(AiReportDraftService::metricAxis).toList()))
+            throw AiErrors.error("scope_changed");
+        var prior=original.getYAxis().stream().map(AiReportDraftService::metricAxis).toList();
+        var proposed=candidate.getYAxis().stream().map(AiReportDraftService::metricAxis).toList();
+        if(!prior.equals(proposed.subList(0,prior.size())))throw AiErrors.error("scope_changed");
+        var added=new ArrayList<>(candidate.getYAxis().subList(prior.size(),proposed.size()));
+        var ids=new HashSet<String>();
+        for(var axis:proposed)if(!ids.add(axis.id()))throw AiErrors.error("invalid");
+        added.forEach(f->f.setSort("none"));
+        return new MetricPatch(original.getId().toString(),original.getTableId().toString(),original.getType(),dimensions,prior,List.copyOf(added));
+    }
+    private static MetricAxis metricAxis(ChartViewFieldDTO f){
+        if(f==null||f.getId()==null||Boolean.TRUE.equals(f.getDesensitized())||
+                f.getCompareCalc()!=null&&f.getCompareCalc().getType()!=null&&!"none".equals(f.getCompareCalc().getType()))
+            throw AiErrors.error("unsupported");
+        return new MetricAxis(f.getId().toString(),Objects.toString(f.getSummary(),""));
     }
 
     /** A single validated independent replacement may retain its native chart identity.

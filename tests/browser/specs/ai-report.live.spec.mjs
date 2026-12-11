@@ -159,3 +159,36 @@ test('三指标组合公式通过真实授权汇总查询计算', async ({page})
   await expect(drawer.locator('.comparison .result')).toContainText('组合计算')
   expect(unexpected).toBeFalsy()
 })
+
+// Existing published test dashboard: read the saved definition, not a supplied client formula.
+// Use a known synthetic fixture and do not create/publish/delete anything in this read-only test.
+test('已发布的组合指标组件按保存配置重新查询', async ({ page, baseURL }) => {
+  const path=process.env.AI_REPORT_SAVED_COMBINATION_PATH
+  const title=process.env.AI_REPORT_SAVED_COMBINATION_TITLE
+  const expected=process.env.AI_REPORT_SAVED_COMBINATION_EXPECTED
+  test.skip(!path||!title||expected===undefined,'Provide an existing published synthetic combination dashboard and exact expected scalar')
+  const url=new URL(path,baseURL)
+  expect(url.origin===new URL(baseURL).origin).toBeTruthy()
+  let writes=false
+  page.on('request',request=>{
+    const pathname=new URL(request.url()).pathname
+    if(request.method()==='POST'&&(/\/ai\/conversations(?:\/|$)/.test(pathname)||
+      pathname.endsWith('/ai/report/drafts')||/\/ai\/report\/combination-canvas\/stage\//.test(pathname)))writes=true
+  })
+  await page.goto(url.toString())
+  const component=page.locator('.combination-component').filter({hasText:title}).first()
+  await expect(component).toBeVisible()
+  const query=page.waitForResponse(response=>response.request().method()==='POST'&&
+    new URL(response.url()).pathname.endsWith('/ai/report/combination-canvas/query'),{timeout:120000})
+  await component.getByRole('button',{name:'查询最新数据'}).click()
+  const response=await query
+  expect(response.ok()).toBeTruthy()
+  const input=response.request().postDataJSON()
+  expect(Object.keys(input).sort()).toEqual(['canvasId','componentId','draft'])
+  expect(input.draft).toBe(false)
+  const body=await response.json()
+  expect(String(body.code)==='0'&&body.data?.result?.rows?.length===1&&
+    body.data.result.rows[0].calculated===expected).toBeTruthy()
+  await expect(component.locator('.number')).toBeVisible()
+  expect(writes).toBeFalsy()
+})

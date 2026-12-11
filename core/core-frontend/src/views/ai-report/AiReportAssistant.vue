@@ -13,6 +13,8 @@ import {
   previewAiReport,
   validateAiReportCalculation,
   prepareAiReportEditorPatch,
+  prepareAiReportMetricExtension,
+  type AiReportMetricPatch,
   checkAiReportEditorChart,
   checkAiReportEditorLayout,
   type AiReportPreview,
@@ -47,13 +49,20 @@ import { replayReportOperation, uncertainReportResponse } from './reportRecovery
 const props = defineProps<{
   modelValue: boolean
   targetId?: string
-  targetCharts?: { id: string; title: string; type: string; datasetId: string }[]
+  targetCharts?: {
+    id: string
+    title: string
+    type: string
+    datasetId: string
+    mode?: 'replace' | 'extend'
+  }[]
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'append', patch: AiReportEditorPatch): void
+  (e: 'extend-metrics', patch: AiReportMetricPatch): void
   (e: 'remove', chartId: string): void
-  (e: 'relayout', columns: number): void
+  (e: 'relayout', columns: number, nested?: boolean): void
 }>()
 const visible = computed({
   get: () => props.modelValue,
@@ -62,6 +71,7 @@ const visible = computed({
 const dataset = ref('')
 const additionalDatasets = ref<string[]>([])
 const layoutColumns = ref(2)
+const nestedLayout = ref(false)
 const multi = computed(() => additionalDatasets.value.length > 0)
 const canvasType = ref<'dashboard' | 'dataV'>('dashboard')
 const savedType = ref<'dashboard' | 'dataV'>('dashboard')
@@ -375,7 +385,9 @@ const send = async () => {
       openKey: editorId()
     },
     question: replacement
-      ? '修改用户选中的现有图表，只生成同数据集的一个替换图表，不生成交互筛选组件。需求：' +
+      ? (replacement.mode === 'extend'
+          ? '只追加指标：保持原图表类型、维度、原指标及聚合顺序不变，在原指标之后增加新指标，最多4个。不生成筛选、钻取、期间比较或联动。需求：'
+          : '修改用户选中的现有图表，只生成同数据集的一个替换图表，不生成交互筛选组件。需求：') +
         question
       : multi.value
       ? '生成多数据集联合报表，每张图表指定数据集 ID，各自独立取数。仅按明确需求生成类型一致的筛选或联动字段映射。需求：' +
@@ -869,6 +881,7 @@ const removeSelected = async () => {
     !props.targetId ||
     pendingRun.value ||
     !target ||
+    target.mode === 'extend' ||
     busy.value ||
     saving.value ||
     previewing.value ||
@@ -916,7 +929,9 @@ const relayout = async () => {
   try {
     try {
       await ElMessageBox.confirm(
-        '重新排列当前仪表板可移动的顶层图表和筛选组件？保留锁定组件、页签、分组及嵌套内容的位置，不改变原图表 ID、联动和移动布局；保存后生效。',
+        nestedLayout.value
+          ? '重新排列可移动的顶层、页签及分组图表？分组范围固定，内部空间不足则整体取消；不改变图表 ID、联动和移动端坐标。保存后生效。'
+          : '重新排列当前仪表板可移动的顶层图表和筛选组件？保留锁定组件、页签、分组及嵌套内容的位置，不改变原图表 ID、联动和移动布局；保存后生效。',
         '自动重排',
         { type: 'warning' }
       )
@@ -925,7 +940,7 @@ const relayout = async () => {
     }
     if (!current(epoch)) return
     await checkAiReportEditorLayout(props.targetId)
-    if (current(epoch)) emit('relayout', layoutColumns.value)
+    if (current(epoch)) emit('relayout', layoutColumns.value, nestedLayout.value)
   } catch {
     if (current(epoch)) error.value = '当前仪表板权限已变化，无法重排。'
   } finally {
@@ -1014,6 +1029,21 @@ const apply = async () => {
           error.value = '替换只能生成一个同数据集图表，不能附带筛选组件。请重新提问。'
           return
         }
+        if (selected.mode === 'extend') {
+          try {
+            await ElMessageBox.confirm(
+              '仅追加新指标到“' + selected.title + '”？保持原图表维度、配置和联动，不替换原图表。',
+              '确认追加指标',
+              { type: 'warning' }
+            )
+          } catch {
+            return
+          }
+          if (!current(epoch) || replaceId.value !== selected.id) return
+          const patch = await prepareAiReportMetricExtension(request, props.targetId, selected.id)
+          if (current(epoch)) emit('extend-metrics', patch)
+          return
+        }
         try {
           await ElMessageBox.confirm(
             '用新方案替换“' +
@@ -1071,9 +1101,15 @@ const apply = async () => {
     append-to-body
     :close-on-click-modal="false"
   >
-    <AiReportComparison v-if="comparing" :datasets="datasets" @close="comparing = false" />
+    <AiReportComparison
+      v-if="comparing"
+      :datasets="datasets"
+      :target-id="targetId"
+      @append="emit('append', $event)"
+      @close="comparing = false"
+    />
     <div v-else class="report-assistant">
-      <div v-if="!targetId" class="report-controls">
+      <div class="report-controls">
         <el-button
           text
           :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
@@ -1091,12 +1127,12 @@ const apply = async () => {
           <el-option
             v-for="chart in targetCharts"
             :key="chart.id"
-            :label="'修改：' + chart.title"
+            :label="(chart.mode === 'extend' ? '追加指标：' : '修改：') + chart.title"
             :value="chart.id"
           />
         </el-select>
         <el-button
-          v-if="replaceId"
+          v-if="replaceId && replaceTarget?.mode !== 'extend'"
           type="danger"
           plain
           :disabled="busy || saving || previewing || analyzing || historyLoading"
@@ -1116,6 +1152,9 @@ const apply = async () => {
             :value="count"
           />
         </el-select>
+        <el-checkbox v-model="nestedLayout" :disabled="busy || saving"
+          >同时重排页签及分组内部</el-checkbox
+        >
         <el-button
           :disabled="busy || saving || previewing || analyzing || historyLoading"
           @click="relayout"
@@ -1123,7 +1162,7 @@ const apply = async () => {
         >
       </div>
       <p v-if="replaceId" class="muted">
-        替换仅支持已保存且无其他组件依赖的顶层图表。原位置保留，保存前可撤销。
+        独立图表可以替换；带依赖的兼容柱状图、折线图只允许追加指标，保留原联动与图表配置。保存前可撤销。
       </p>
       <div v-if="!targetId" class="report-controls">
         <el-radio-group

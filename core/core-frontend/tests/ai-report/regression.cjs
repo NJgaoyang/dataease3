@@ -278,3 +278,69 @@ test('in-place replacement retains original native identity and rejects a change
   assert.throws(()=>append()(components,views,{...patch,canvasViewInfo:{'100':{...patch.canvasViewInfo['100'],tableId:'20'}}}),/dataset changed/)
   assert.throws(()=>append()(components,views,patch,[{'100#field':['other']}]),/dependencies/)
 })
+
+test('saved combination patch appends config-only component without inventing native chart inventory', () => {
+  const components=[{id:'100',component:'UserView',x:1,y:1,sizeX:36,sizeY:14,style:{},inMobile:true,my:1,mSizeY:14}]
+  const views={'100':{id:'100',type:'bar'}}
+  const config={operands:[{operand:{datasetId:'19',fieldId:'101',aggregation:'sum'}},{operand:{datasetId:'20',fieldId:'102',aggregation:'sum'}}],grouped:false,comparable:true,formula:'A-B'}
+  const component={id:'200',component:'AiCombination',propValue:config,x:1,y:1,sizeX:72,sizeY:14,style:{top:0},inMobile:true,mx:1,my:1,mSizeX:72,mSizeY:14,mStyle:{top:0}}
+  const patch={componentData:JSON.stringify([component]),canvasViewInfo:{}}
+  const result=append()(components,views,patch)
+  assert.equal(result.components[1].id,'200')
+  assert.equal(result.components[1].y,15)
+  assert.equal(result.components[1].my,15)
+  assert.equal(result.components[1].propValue.formula,'A-B')
+  assert.deepEqual(Object.keys(result.views),['100'])
+  assert.equal(components.length,1)
+  assert.throws(()=>append()(components,views,{...patch,replaceId:'100'}))
+  assert.throws(()=>append()(components,views,{...patch,canvasViewInfo:{'200':{id:'200'}}}))
+  assert.throws(()=>append()(result.components,result.views,patch))
+})
+
+test('nested relayout uses group-relative geometry and retains tab pages, references and mobile state', () => {
+  const exports={}
+  const source=fs.readFileSync(path.resolve(__dirname,'../../src/views/ai-report/relayoutReport.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports})
+  const style={width:600,height:440,left:0,top:0,rotate:0}
+  const child=(id,left,lock=false)=>({id,component:'UserView',isLock:lock,style:{...style,width:300,height:220},
+    groupStyle:{left,top:0,width:0.5,height:0.5},inMobile:true,my:7,linkageFilters:[{id:'999'}]})
+  const group={id:'100',component:'Group',x:1,y:1,sizeX:36,sizeY:20,style,propValue:[child('101',0,true),child('102',0)]}
+  const tabChart={id:'201',component:'UserView',x:17,y:4,sizeX:20,sizeY:8,style:{...style},my:30}
+  const tabs={id:'200',component:'DeTabs',x:37,y:1,sizeX:36,sizeY:20,style,propValue:[{name:'a',componentData:[tabChart]},{name:'b',hidden:true,componentData:[]}]}
+  const views={'101':{id:'101',type:'bar'},'102':{id:'102',type:'line'},'201':{id:'201',type:'bar'}}
+  const result=exports.relayoutNestedReport([group,tabs],views,2)
+  assert.equal(result[0].propValue[0],group.propValue[0])
+  assert.equal(result[0].propValue[1].groupStyle.left,0.5)
+  assert.equal(result[0].propValue[1].style.left,300)
+  assert.equal(result[0].propValue[1].my,7)
+  assert.equal(result[0].propValue[1].linkageFilters,group.propValue[1].linkageFilters)
+  assert.equal(result[1].propValue[0].componentData[0].x,1)
+  assert.equal(result[1].propValue[0].componentData[0].my,30)
+  assert.equal(result[1].propValue[1],tabs.propValue[1])
+  assert.equal(group.propValue[1].groupStyle.left,0)
+  const blocked={...group,propValue:[{...child('101',0,true),groupStyle:{left:0,top:0,width:1,height:1}},child('102',0)]}
+  assert.throws(()=>exports.relayoutNestedReport([blocked],views,2),/no available space/)
+})
+
+test('dependent chart metric extension preserves existing component and all native view settings', () => {
+  const exports={}
+  const source=fs.readFileSync(path.resolve(__dirname,'../../src/views/ai-report/extendMetrics.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports})
+  const component={id:'100',component:'UserView',linkageFilters:[{sourceId:'200'}],my:15}
+  const view={id:'100',tableId:'19',type:'bar',render:'antv',xAxis:[{id:'101',summary:'none'}],yAxis:[{id:'102',summary:'sum'}],
+    linkageActive:true,customFilter:{items:[{fieldId:'101'}]},customStyle:{label:'native'}}
+  const views={'100':view}
+  const patch={chartId:'100',datasetId:'19',type:'bar',dimensions:[{id:'101',summary:'none'}],
+    originalMetrics:[{id:'102',summary:'sum'}],additions:[{id:'103',datasetGroupId:'19',chartId:'100',groupType:'q',aiFormulaTicket:'ticket'}]}
+  const result=exports.appendMetricExtension([component],views,patch)
+  assert.equal(result['100'].yAxis.length,2)
+  assert.equal(result['100'].yAxis[0],view.yAxis[0])
+  assert.equal(result['100'].customFilter,view.customFilter)
+  assert.equal(result['100'].customStyle,view.customStyle)
+  assert.equal(result['100'].xAxis,view.xAxis)
+  assert.equal(view.yAxis.length,1)
+  assert.equal(component.linkageFilters[0].sourceId,'200')
+  assert.throws(()=>exports.appendMetricExtension([component],views,{...patch,originalMetrics:[{id:'102',summary:'avg'}]}))
+  assert.throws(()=>exports.appendMetricExtension([{...component,isLock:true}],views,patch))
+  assert.throws(()=>exports.appendMetricExtension([component],views,{...patch,additions:[{...patch.additions[0],chartId:'999'}]}))
+})

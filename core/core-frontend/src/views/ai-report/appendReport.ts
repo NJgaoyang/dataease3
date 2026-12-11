@@ -49,6 +49,14 @@ export function appendReportPatch(
   const ids = new Set(Object.keys(views))
   for (const component of components) ids.add(String(component.id))
   const nextViews = { ...views }
+  const combinationPatch = additions.length === 1 && additions[0]?.component === 'AiCombination'
+  if (
+    combinationPatch &&
+    (patch.replaceId ||
+      Object.keys(patch.canvasViewInfo).length ||
+      components.filter(item => item.component === 'AiCombination').length >= 4)
+  )
+    throw new Error('invalid combination patch')
   const replacing = patch.replaceId
     ? independentChart(components, views, patch.replaceId, dependencies)
     : undefined
@@ -71,13 +79,16 @@ export function appendReportPatch(
   const appended = additions.map(component => {
     const id = String(component.id)
     const view = patch.canvasViewInfo[id]
+    const combination = combinationPatch && component.component === 'AiCombination'
     if (
       !idPattern.test(id) ||
       (ids.has(id) && !(replacing && id === patch.replaceId)) ||
-      !['UserView', 'VQuery'].includes(component.component) ||
-      !view ||
-      String(view.id) !== id ||
-      (component.component === 'VQuery') !== (view.type === 'VQuery')
+      (!combination &&
+        (!['UserView', 'VQuery'].includes(component.component) ||
+          !view ||
+          String(view.id) !== id ||
+          (component.component === 'VQuery') !== (view.type === 'VQuery'))) ||
+      (combination && (!component.propValue || view))
     )
       throw new Error('invalid chart')
     if (component.component === 'VQuery' && ++queries > 1) throw new Error('invalid query')
@@ -88,8 +99,10 @@ export function appendReportPatch(
     )
       throw new Error('invalid grid')
     ids.add(id)
-    added.add(id)
-    nextViews[id] = view
+    if (!combination) {
+      added.add(id)
+      nextViews[id] = view
+    }
     if (replacing) {
       if (String(view.tableId) !== String(views[patch.replaceId!]?.tableId))
         throw new Error('replacement dataset changed')
