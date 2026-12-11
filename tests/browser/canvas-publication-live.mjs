@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 
 const input=JSON.parse(fs.readFileSync(0,'utf8'))
 const base=input.base || 'http://127.0.0.1:8100'
@@ -9,7 +10,15 @@ if(new URL(base).hostname!=='127.0.0.1') throw Error('Local test environment req
 const prefix='__DE_PUBLISH_TEST_'+crypto.randomBytes(5).toString('hex')
 const created=[]
 let browser,context,token,stage='setup',passed=0,failed=0
-const ok=(name)=>{passed++;console.log('PASS',name)}
+const timeline=[]
+const outcomes=[]
+const reportPath=fileURLToPath(new URL('./output/publication-live-last.json',import.meta.url))
+const record=(event,details={})=>timeline.push({at:new Date().toISOString(),stage,event,...details})
+const decimal=value=>typeof value==='string'&&/^[0-9]+$/.test(value)?value:null
+const scopes=value=>typeof value==='string'&&/^[0-9:,]*$/.test(value)?value:null
+const versionSummary=data=>({revision:decimal(data?.revision),broad:decimal(data?.broad),publications:scopes(data?.publications)})
+
+const ok=(name)=>{passed++;outcomes.push({status:'pass',name});console.log('PASS',name)}
 const assertOk=(condition,name)=>{assert.ok(condition,name);ok(name)}
 const api=async(path,body,headers={})=>{
  const r=await fetch(base+'/de2api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(token?{'X-DE-TOKEN':token}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(30000)})
@@ -30,11 +39,33 @@ const newFixture=async(suffix,style)=>{
  return {id:String(id),name}
 }
 const pages=[]
-const makePage=async()=>{
+const makePage=async(label)=>{
  const page=await context.newPage()
- const state={errors:0,navigations:0}
- page.on('pageerror',()=>state.errors++)
- page.on('framenavigated',f=>{if(f===page.mainFrame())state.navigations++})
+ const state={errors:0,navigations:0,documents:0}
+ page.on('pageerror',()=>{state.errors++;record('pageerror',{page:label})})
+ page.on('framenavigated',f=>{if(f===page.mainFrame()){state.navigations++;record('navigation',{page:label,count:state.navigations})}})
+ page.on('request',r=>{
+  if(r.isNavigationRequest()&&r.resourceType()==='document'){
+   try{if(r.frame()===page.mainFrame()){state.documents++;record('document-request',{page:label,count:state.documents})}}catch{}
+  }
+ })
+ page.on('console',message=>{
+  const text=message.text()
+  if(text.startsWith('[DataEase policy] verification blocked:'))record('policy-blocked',{page:label,reason:text.slice(0,160)})
+ })
+ page.on('response',async r=>{
+  try{
+   const path=new URL(r.url()).pathname.replace(/^.*\/de2api\//,'')
+   if(!['community/query-policy/revision','community/query-policy/scoped-revision','community/query-policy/bootstrap','dataVisualization/findById','dataVisualization/updateCanvas','dataVisualization/updatePublishStatus'].includes(path))return
+   const h=r.headers(), req=r.request().headers()
+   const event={page:label,path,http:r.status(),protocol:decimal(req['x-de-canvas-policy-protocol']),requestedScope:scopes(req['x-de-canvas-publication-scope']),security:decimal(h['x-de-data-policy-revision']),publication:scopes(h['x-de-canvas-publication-revision']),impact:h['x-de-canvas-policy-impact']==='unchanged'?'unchanged':null}
+   if(path.startsWith('community/query-policy/')){
+    const body=await r.json()
+    Object.assign(event,versionSummary(body.data),{code:typeof body.code==='number'?body.code:null})
+   }
+   record('response',event)
+  }catch{}
+ })
  pages.push({page,state})
  return {page,state}
 }
@@ -68,7 +99,7 @@ try{
  stage='login'
  browser=await chromium.launch({headless:true})
  context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'})
- const editor=await makePage()
+ const editor=await makePage('editor-A')
  await login(editor.page);ok('real browser login and menu ready')
  stage='default-style'
  // Synthetic light-style dashboard: no production components, data sources or material references.
@@ -87,9 +118,21 @@ try{
  await button.waitFor({state:'visible',timeout:30000})
  await noCover(editor.page);ok('actual editor visible')
  stage='viewers'
- const own=await makePage(),other=await makePage()
+ const own=await makePage('viewer-A'),other=await makePage('viewer-B')
  await openViewer(own.page,a);ok('same report old URL opens')
  await openViewer(other.page,b);ok('unrelated report opens')
+ const currentVersions=async()=>versionSummary((await api('community/query-policy/revision',undefined,{'X-DE-Canvas-Policy-Protocol':'2','X-DE-Canvas-Publication-Scope':a.id+','+b.id})).data)
+ const otherBaseline=await other.page.evaluate(()=>performance.timeOrigin)
+ const initialDocuments=other.state.documents
+ const initialVersions=await currentVersions()
+ record('baseline',{versions:initialVersions})
+ const ensureOther=async(name)=>{
+  await noCover(other.page)
+  await other.page.locator('.preview-head .canvas-name').filter({hasText:b.name}).waitFor({state:'visible',timeout:10000})
+  const current=await other.page.evaluate(()=>performance.timeOrigin)
+  assert.equal(current,otherBaseline,name+' document changed')
+  assert.equal(other.state.documents,initialDocuments,name+' document navigation')
+ }
  stage='repeat publish'
  for(let i=0;i<10;i++){
   const r=editor.page.waitForResponse(r=>r.url().endsWith('/dataVisualization/updatePublishStatus'),{timeout:30000})
@@ -100,32 +143,49 @@ try{
   await button.waitFor({state:'visible',timeout:30000})
   await noCover(editor.page);await noCover(other.page)
   await other.page.locator('.preview-head .canvas-name').filter({hasText:b.name}).waitFor({state:'visible',timeout:10000})
+  record('repeat-result',{iteration:i+1,versions:await currentVersions(),impact:publishResponse.headers()['x-de-canvas-policy-impact']==='unchanged'?'unchanged':'broad-or-unknown'})
+  await ensureOther('repeat '+(i+1))
   ok('real UI save/publish '+(i+1))
  }
  stage='changed publication'
+ const beforeSave=await currentVersions()
+ record('before-save',{versions:beforeSave})
  const draft=await read(a.id,'snapshot')
  const next=JSON.parse(draft.canvasStyleData);next.width=Number(next.width||1920)+1
  const contentId=rev()
  await api('dataVisualization/updateCanvas',{id:a.id,name:a.name,pid:0,type:'dashboard',nodeType:'leaf',componentData:draft.componentData,canvasStyleData:JSON.stringify(next),canvasViewInfo:draft.canvasViewInfo||{},contentId,checkHistory:true,expectedContentId:draft.contentId,mobileLayout:false})
- const bNav=other.state.navigations
+ const afterSave=await currentVersions()
+ record('after-save',{versions:afterSave})
  const ack=await publish(a.id,a.name,contentId)
+ const afterPublish=await currentVersions()
+ record('after-publish',{versions:afterPublish})
  assertOk(ack.headers.get('x-de-canvas-policy-impact')==='unchanged','changed layout uses local publication')
  await other.page.bringToFront()
  await other.page.waitForTimeout(12000)
  await noCover(other.page)
  await other.page.locator('.preview-head .canvas-name').filter({hasText:b.name}).waitFor({state:'visible',timeout:10000})
- assertOk(other.state.navigations===bNav,'unrelated page stays mounted across heartbeat')
+ assertOk(beforeSave.revision===afterSave.revision&&afterSave.revision===afterPublish.revision&&beforeSave.broad===afterPublish.broad,'layout save and publish preserve global security versions')
+ const publicationOf=(versions,id)=>versions.publications?.split(',').find(item=>item.startsWith(id+':'))
+ assertOk(publicationOf(beforeSave,b.id)===publicationOf(afterPublish,b.id)&&!!publicationOf(afterPublish,b.id),'unrelated report publication revision unchanged')
+ await ensureOther('changed publication')
+ ok('unrelated page stays mounted across heartbeat')
  stage='cold navigation'
  await own.page.reload({waitUntil:'domcontentloaded'})
  await own.page.locator('.preview-head .canvas-name').filter({hasText:a.name}).waitFor({state:'visible',timeout:30000})
  await noCover(own.page);ok('reopened published link visible')
- const fresh=await makePage()
+ const fresh=await makePage('cold-navigation')
  await fresh.page.goto(base+'/#/workbranch/index',{waitUntil:'domcontentloaded'})
  await fresh.page.locator('.header-flex').waitFor({state:'visible',timeout:30000})
  await fresh.page.locator('.header-flex').getByText(/^(仪表板|Dashboard|Dashboards)$/i).first().waitFor({state:'visible',timeout:30000})
  ok('cold menu navigation after publication')
  assertOk(pages.every(p=>p.state.errors===0),'no uncaught browser errors')
-}catch(e){failed++;console.log('FAIL stage='+stage+' '+String(e.message).split('\n')[0].slice(0,250))}
+}catch(e){
+ failed++
+ const message=String(e.message).split('\n')[0].slice(0,250)
+ outcomes.push({status:'fail',stage,message})
+ record('failure',{message})
+ console.log('FAIL stage='+stage+' '+message)
+}
 finally{
  await browser?.close().catch(()=>{})
  for(const f of created.reverse()){
@@ -138,6 +198,11 @@ finally{
   catch{failed++;console.log('CLEANUP FAILED',f.id)}
  }
  if(token)try{await api('logout')}catch{}
+ try{
+  fs.mkdirSync(fileURLToPath(new URL('./output/',import.meta.url)),{recursive:true})
+  fs.writeFileSync(reportPath,JSON.stringify({passed,failed,stage,outcomes,timeline},null,2),{mode:0o600})
+  console.log('REPORT '+reportPath)
+ }catch{failed++;console.log('REPORT WRITE FAILED')}
  console.log('SUMMARY passed='+passed+' failed='+failed)
  process.exitCode=failed?1:0
 }
