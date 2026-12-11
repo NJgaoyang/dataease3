@@ -1,5 +1,9 @@
 import { embeddedErrorMessage } from './embeddedError'
-import { observePolicyRevision, policyRuntimeBlocked } from './policyRuntime'
+import {
+  isCanvasPublicationAck,
+  observePolicyRevision,
+  policyRuntimeBlocked
+} from './policyRuntime'
 import { registerPolicyService } from './policyService'
 import axios, {
   AxiosInstance,
@@ -291,8 +295,19 @@ service.interceptors.response.use(
     if (response.config.queryRequest && !response.config.queryRequest.isCurrent()) {
       return Promise.reject(new axios.CanceledError('Obsolete query', response.config))
     }
+    const publicationAck =
+      !response.config.shareRoute &&
+      !response.config.queryRequest &&
+      typeof AxiosHeaders.from(response.config.headers).get('X-DE-TOKEN') === 'string' &&
+      isCanvasPublicationAck(
+        response.config.method,
+        response.config.url,
+        response.status,
+        response.data
+      )
     const revision = response.headers['x-de-data-policy-revision']
     if (
+      !publicationAck &&
       typeof revision === 'string' &&
       !response.config.url?.includes('/community/query-policy/') &&
       !/^\/?(?:menu\/query|dataVisualization\/interactiveTree|user\/info)(?:\?|$)/.test(
@@ -310,6 +325,7 @@ service.interceptors.response.use(
     // a heartbeat to complete must never be rejected by the data guard itself.
     if (
       policyRuntimeBlocked() &&
+      !publicationAck &&
       !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(
         response.config.url || ''
       ) &&

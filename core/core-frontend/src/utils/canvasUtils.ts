@@ -3,6 +3,8 @@ import { beginReportPerformance } from '@/utils/reportPerformance'
 import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { revalidateAfterPublication } from '@/config/axios/policyRuntime'
 import {
   clearCanvasLinkageFilters,
   clearCanvasViewLinkageFilters,
@@ -972,12 +974,33 @@ export async function changeCanvasPublishStatus(
   target = getCanvasPublishTarget(curDvInfo.value, componentData.value)
 ) {
   const { contentId, ...data } = target
-  await updatePublishStatus({ ...data, status, ...checkCanvasRevision(contentId) })
-  if (isCurrentCanvasRevision(target)) {
+  const isAuthCurrent = captureAuthScope()
+  const originalHash = window.location.hash
+  const currentEditor = captureCanvasSave(dvMainStore, () => curDvInfo.value)
+  const isCurrent = () =>
+    isAuthCurrent() &&
+    window.location.hash === originalHash &&
+    isCurrentCanvasRevision(target) &&
+    !!currentEditor?.isCurrent()
+  const result = await updatePublishStatus({ ...data, status, ...checkCanvasRevision(contentId) })
+  if (isCurrent()) {
     dvMainStore.updateDvInfoCall(status)
     ElMessage.success(
       t(status ? 'visualization.published_success' : 'visualization.cancel_publish_tips')
     )
+    // Reload only an existing editor route bound to the exact committed resource.
+    // Creation/copy/embedded routes retain the explicit recovery flow.
+    const [path, query] = originalHash.split('?')
+    const parameter = path === '#/dashboard' ? 'resourceId' : path === '#/dvCanvas' ? 'dvId' : ''
+    const params = new URLSearchParams(query)
+    if (
+      result?.code === 0 &&
+      parameter &&
+      !params.get('opt') &&
+      params.get(parameter) === String(target.id)
+    ) {
+      await revalidateAfterPublication(isCurrent)
+    }
   }
 }
 

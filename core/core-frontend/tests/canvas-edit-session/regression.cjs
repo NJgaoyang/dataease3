@@ -900,3 +900,35 @@ test('带素材模板保存已落库但重载失败：明确提示并阻止再�
   await x.save()
   assert.equal(x.writes.length, 1)
 })
+
+test('publish recovery only reloads the same existing authenticated editor after successful acknowledgement', async () => {
+  const source = fs.readFileSync('src/utils/canvasUtils.ts','utf8')
+  const start = source.indexOf('export async function changeCanvasPublishStatus(')
+  const end = source.indexOf('export async function recoverPublishedCanvas()',start)
+  const code = source.slice(start,end).replace('export async function','async function')
+  for (const scenario of ['dashboard','dataV','failed','other','changed','copy','no-ack','auth-change']) {
+    const type = scenario === 'dataV' ? 'dataV' : 'dashboard'
+    const route = type === 'dataV' ? '#/dvCanvas?dvId=a' : '#/dashboard?resourceId=a'
+    let current = true, auth = true, recovered = 0
+    const doc = {id:'a',contentId:'v',type}
+    const window = {location:{hash:scenario === 'copy' ? route+'&opt=copy' : scenario === 'other' ? '#/workbranch/index' : route}}
+    const c = {
+      window, URLSearchParams, dvMainStore:{updateDvInfoCall:()=>{}}, curDvInfo:{value:doc},
+      captureAuthScope:()=>()=>auth, captureCanvasSave:()=>({isCurrent:()=>current}),
+      isCurrentCanvasRevision:target=>target.id===doc.id&&target.contentId===doc.contentId,
+      checkCanvasRevision:()=>({}), ElMessage:{success:()=>{}}, t:k=>k,
+      updatePublishStatus:async()=>{
+        if(scenario==='failed') throw Error('denied')
+        if(scenario==='changed') current=false
+        if(scenario==='auth-change') auth=false
+        return {code:scenario==='no-ack'?50002:0}
+      },
+      revalidateAfterPublication:async check=>{assert.equal(check(),true);recovered++}
+    }
+    vm.runInNewContext(transpile(code)+';this.publish=changeCanvasPublishStatus;',c)
+    const call=c.publish(1,{id:'a',contentId:'v',type})
+    if(scenario==='failed') await assert.rejects(call,/denied/)
+    else await call
+    assert.equal(recovered,['dashboard','dataV'].includes(scenario)?1:0,scenario)
+  }
+})

@@ -149,7 +149,7 @@ const checkpoint = () => {
     })
 }
 
-const invalidate = (reason = 'unknown') => {
+const invalidate = (reason = 'unknown', persist = true) => {
   if (blocked) return
   blocked = true
   console.warn('[DataEase policy] verification blocked:', reason)
@@ -167,7 +167,39 @@ const invalidate = (reason = 'unknown') => {
     noticeMessage.textContent = mobileReportPreview()
       ? '权限或会话需要重新验证，请重新验证或返回小程序。'
       : '权限或会话需要重新验证（' + reason + '）。编辑内容仍保留，确认草稿写入后可安全刷新。'
-  if (!mobileReportPreview()) checkpoint()
+  if (persist && !mobileReportPreview()) checkpoint()
+}
+
+// A publication acknowledgement carries no chart data. Do not adopt its revision
+// or unquarantine existing results; only let the owning editor finish recovery.
+export const isCanvasPublicationAck = (
+  method: string | undefined,
+  url: string | undefined,
+  status: number,
+  body: { code?: unknown; data?: unknown } | undefined
+) =>
+  method === 'post' &&
+  url === '/dataVisualization/updatePublishStatus' &&
+  status === 200 &&
+  body?.code === 0 &&
+  body.data == null
+
+// Called only after a confirmed publication in the same editor/auth session.
+export const revalidateAfterPublication = async (isCurrent: () => boolean) => {
+  if (!isCurrent()) return false
+  invalidate('报表发布后正在重新验证权限', false)
+  try {
+    const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
+    if (isCurrent() && (await preserveEditorDraft()) && isCurrent()) {
+      window.location.reload()
+      return true
+    }
+  } catch {
+    // Keep the existing recovery UI if draft persistence cannot be guaranteed.
+  }
+  if (noticeMessage)
+    noticeMessage.textContent = '报表已发布或取消发布。请确认草稿保存成功后重新验证。'
+  return false
 }
 
 // Failed verification is not evidence of a policy change. Hide old data and

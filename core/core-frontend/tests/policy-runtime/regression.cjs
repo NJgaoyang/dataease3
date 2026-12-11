@@ -5,7 +5,7 @@ const vm = require('node:vm')
 const ts = require('typescript')
 const { test } = require('node:test')
 
-const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
+const setup = (service = () => Promise.reject(new Error('unavailable')), preserve = () => Promise.resolve(true)) => {
   const events = new Map()
   const heartbeats = []
   let reloads = 0, intervals = 0, cleared = 0
@@ -29,7 +29,7 @@ const setup = (service = () => Promise.reject(new Error('unavailable'))) => {
     require: name => {
       if (name === './policyService') return {getPolicyService: async () => service}
       if (name === '@/hooks/web/useCache') return {useCache:()=>({wsCache:{get:key=>storage.get(key)}})}
-      if (name === '@/utils/preserveEditorDraft') return {preserveEditorDraft:()=>Promise.resolve(true)}
+      if (name === '@/utils/preserveEditorDraft') return {preserveEditorDraft:preserve}
       throw new Error(name)
     }
   }
@@ -220,4 +220,57 @@ test('unrelated dataset revision does not block already scoped charts', async ()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(c.policyRuntimeBlocked(),false)
   release()
+})
+
+test('confirmed publication clears old data and reloads only after the local draft is preserved', async () => {
+  let complete
+  const c = setup(() => Promise.resolve({data:{revision:'7',broad:'3'}}),
+    () => new Promise(resolve => {complete = resolve}))
+  let cleared = 0
+  c.retainPolicyRuntime(() => cleared++)
+  await new Promise(resolve => setImmediate(resolve))
+  c.observePolicyRevision('7')
+  const recovery = c.revalidateAfterPublication(() => true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(c.policyRuntimeBlocked(),true)
+  assert.equal(cleared,1)
+  assert.equal(c.observePolicyRevision('8'),false)
+  assert.equal(c.reloads(),0)
+  complete(true)
+  assert.equal(await recovery,true)
+  assert.equal(c.reloads(),1)
+  assert.equal(c.policyRuntimeBlocked(),true)
+})
+
+test('publication recovery retains protection when draft persistence fails or editor changes', async () => {
+  for (const mode of ['failed','changed']) {
+    let current = true
+    const c = setup(() => Promise.resolve({data:{revision:'7'}}), async () => {
+      if (mode === 'changed') current = false
+      return mode !== 'failed'
+    })
+    c.retainPolicyRuntime(() => {})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(await c.revalidateAfterPublication(() => current),false)
+    assert.equal(c.reloads(),0)
+    assert.equal(c.policyRuntimeBlocked(),true)
+  }
+  const c = setup()
+  assert.equal(await c.revalidateAfterPublication(() => false),false)
+  assert.equal(c.policyRuntimeBlocked(),false)
+})
+
+test('publication acknowledgement exception never admits chart data or failed requests', () => {
+  const c = setup()
+  const path = '/dataVisualization/updatePublishStatus'
+  assert.equal(c.isCanvasPublicationAck('post',path,200,{code:0,data:null}),true)
+  assert.equal(c.isCanvasPublicationAck('post',path,200,{code:0}),true)
+  for (const args of [
+    ['get',path,200,{code:0}],
+    ['post',path,403,{code:0}],
+    ['post',path,200,{code:70001}],
+    ['post',path,200,{code:0,data:{rows:[1]}}],
+    ['post','/chartData/getData',200,{code:0}],
+    ['post',path+'?x=1',200,{code:0}]
+  ]) assert.equal(c.isCanvasPublicationAck(...args),false)
 })
