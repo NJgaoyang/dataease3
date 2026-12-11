@@ -4,7 +4,7 @@ import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
 import { captureAuthScope } from '@/utils/authSessionScope'
-import { revalidateAfterPublication } from '@/config/axios/policyRuntime'
+import { beginPublicationRecovery, revalidateAfterPublication } from '@/config/axios/policyRuntime'
 import {
   clearCanvasLinkageFilters,
   clearCanvasViewLinkageFilters,
@@ -982,25 +982,25 @@ export async function changeCanvasPublishStatus(
     window.location.hash === originalHash &&
     isCurrentCanvasRevision(target) &&
     !!currentEditor?.isCurrent()
-  const result = await updatePublishStatus({ ...data, status, ...checkCanvasRevision(contentId) })
-  if (isCurrent()) {
-    dvMainStore.updateDvInfoCall(status)
-    ElMessage.success(
-      t(status ? 'visualization.published_success' : 'visualization.cancel_publish_tips')
-    )
-    // Reload only an existing editor route bound to the exact committed resource.
-    // Creation/copy/embedded routes retain the explicit recovery flow.
-    const [path, query] = originalHash.split('?')
-    const parameter = path === '#/dashboard' ? 'resourceId' : path === '#/dvCanvas' ? 'dvId' : ''
-    const params = new URLSearchParams(query)
-    if (
-      result?.code === 0 &&
-      parameter &&
-      !params.get('opt') &&
-      params.get(parameter) === String(target.id)
-    ) {
-      await revalidateAfterPublication(isCurrent)
+  // Only the existing editor bound to this exact resource owns automatic recovery.
+  const [path, query] = originalHash.split('?')
+  const parameter = path === '#/dashboard' ? 'resourceId' : path === '#/dvCanvas' ? 'dvId' : ''
+  const params = new URLSearchParams(query)
+  const ownsRecovery =
+    !!parameter && !params.get('opt') && params.get(parameter) === String(target.id) && isCurrent()
+  const endRecovery = ownsRecovery ? beginPublicationRecovery(isCurrent) : undefined
+  let reloading = false
+  try {
+    const result = await updatePublishStatus({ ...data, status, ...checkCanvasRevision(contentId) })
+    if (isCurrent() && result?.code === 0) {
+      dvMainStore.updateDvInfoCall(status)
+      ElMessage.success(
+        t(status ? 'visualization.published_success' : 'visualization.cancel_publish_tips')
+      )
+      if (ownsRecovery) reloading = await revalidateAfterPublication(isCurrent)
     }
+  } finally {
+    endRecovery?.(reloading)
   }
 }
 

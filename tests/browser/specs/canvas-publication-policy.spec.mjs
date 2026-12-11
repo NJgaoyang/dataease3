@@ -69,7 +69,7 @@ const requireFixture = name => {
 ;(function(exports,require){${preserve}})(preserveExports,requireFixture)
 const policyExports={}
 ;(function(exports,require){${policy}})(policyExports,requireFixture)
-const {isCanvasPublicationAck,observePolicyRevision,policyRuntimeBlocked,revalidateAfterPublication,retainPolicyRuntime}=policyExports
+const {beginPublicationRecovery,isCanvasPublicationAck,observePolicyRevision,policyRuntimeBlocked,revalidateAfterPublication,retainPolicyRuntime}=policyExports
 class CanceledError extends Error {}
 const axios = {CanceledError}
 const AxiosHeaders = {from:h=>({get:k=>h[k]})}
@@ -104,6 +104,11 @@ const updatePublishStatus=async ()=>{
  return reply('/dataVisualization/updatePublishStatus')
 }
 ${publish}
+const observer = new MutationObserver(()=>{
+ const heading=[...document.querySelectorAll('h2')].find(el=>el.textContent==='权限与会话验证' && el.getClientRects().length)
+ if(heading) trace('security-notice')
+})
+observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true})
 const release=retainPolicyRuntime(()=>{trace('clear');document.getElementById('chart').textContent='cleared'})
 observePolicyRevision(serverRevision)
 window.fixture={
@@ -144,6 +149,7 @@ for (const opts of [{},{heartbeatFirst:true},{type:'dataV',heartbeatFirst:true},
     await expect(page.locator('#chart')).toBeVisible()
     await expect(page.getByRole('heading',{name:'权限与会话验证'})).toHaveCount(0)
     const events=await trace(page)
+    expect(events).not.toContain('security-notice')
     expect(events).toContain('success')
     expect(events).toContain('status-'+(opts.status??1))
     expect(events).toContain('flush-complete')
@@ -153,7 +159,9 @@ for (const opts of [{},{heartbeatFirst:true},{type:'dataV',heartbeatFirst:true},
 test('dirty draft is persisted before reload, stale data is hidden meanwhile',async({page})=>{
   await open(page,{dirty:true,holdDraft:true})
   await page.getByRole('button',{name:'发布',exact:true}).click()
-  await expect(page.getByRole('heading',{name:'权限与会话验证'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'正在同步发布结果'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'权限与会话验证'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'保存草稿并重新验证'})).toBeHidden()
   await expect(page.locator('#chart')).toBeHidden()
   expect(await page.evaluate(()=>window.fixture.oldResponse())).toBe(false)
   await expect.poll(()=>trace(page)).toContain('flush-start')

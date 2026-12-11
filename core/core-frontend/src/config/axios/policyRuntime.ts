@@ -22,6 +22,10 @@ let suspendedIdentity: unknown[] | undefined
 let runtimeIdentity: unknown[] | undefined
 let notice: HTMLDivElement | undefined
 let noticeMessage: HTMLParagraphElement | undefined
+let noticeTitle: HTMLHeadingElement | undefined
+let noticeActions: HTMLDivElement | undefined
+let blockedReason = ''
+let publication: { current: () => boolean } | undefined
 let retryButton: HTMLButtonElement | undefined
 let hiddenObserver: MutationObserver | undefined
 const hidden = new Map<HTMLElement | SVGElement, { display: string; inert?: boolean }>()
@@ -67,12 +71,14 @@ const hideRenderedData = () => {
   panel.style.cssText =
     'box-sizing:border-box;width:min(460px,calc(100vw - 32px));padding:32px;background:#fff;border:1px solid #e4e7ed;border-radius:12px;box-shadow:0 8px 32px #172b4d12;text-align:left'
   const title = document.createElement('h2')
+  noticeTitle = title
   title.textContent = '权限与会话验证'
   title.style.cssText = 'font-size:18px;font-weight:600;margin:0 0 12px'
   noticeMessage = document.createElement('p')
   noticeMessage.setAttribute('role', 'status')
   noticeMessage.style.cssText = 'font-size:14px;line-height:1.7;color:#606266;margin:0 0 24px'
   const actions = document.createElement('div')
+  noticeActions = actions
   actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px'
   const buttonStyle =
     'padding:9px 16px;border:1px solid #dcdfe6;border-radius:6px;font-size:14px;cursor:pointer'
@@ -136,6 +142,8 @@ const resumeEditor = () => {
   notice?.remove()
   notice = undefined
   noticeMessage = undefined
+  noticeTitle = undefined
+  noticeActions = undefined
   retryButton = undefined
   suspended = false
   suspendedIdentity = undefined
@@ -149,9 +157,52 @@ const checkpoint = () => {
     })
 }
 
+const publicationVersionChange = (reason: string) =>
+  [
+    '资源或数据集权限版本变化',
+    '全局安全版本变化',
+    '心跳检测到资源或数据集权限变化',
+    '心跳检测到全局安全版本变化',
+    '报表发布后正在重新验证权限'
+  ].includes(reason)
+
+const showPublicationProgress = (enabled: boolean) => {
+  if (noticeTitle) noticeTitle.textContent = enabled ? '正在同步发布结果' : '权限与会话验证'
+  if (noticeActions) noticeActions.style.display = enabled ? 'none' : 'flex'
+  if (noticeMessage) {
+    noticeMessage.textContent = enabled
+      ? '正在保存编辑状态并重新加载报表，请稍候。'
+      : mobileReportPreview()
+      ? '权限或会话需要重新验证，请重新验证或返回小程序。'
+      : '权限或会话需要重新验证（' +
+        blockedReason +
+        '）。编辑内容仍保留，确认草稿写入后可安全刷新。'
+  }
+}
+
+// This intent only controls the presentation of the fail-closed cover. It
+// never advances a policy revision or allows any blocked data to render.
+export const beginPublicationRecovery = (current: () => boolean) => {
+  const intent = { current }
+  publication = intent
+  const timer = setTimeout(() => {
+    if (publication !== intent) return
+    publication = undefined
+    if (blocked) showPublicationProgress(false)
+  }, 15000)
+  return (reloading = false) => {
+    clearTimeout(timer)
+    if (publication !== intent) return
+    publication = undefined
+    if (blocked && !reloading && noticeTitle?.textContent === '正在同步发布结果')
+      showPublicationProgress(false)
+  }
+}
+
 const invalidate = (reason = 'unknown', persist = true) => {
   if (blocked) return
   blocked = true
+  blockedReason = reason
   console.warn('[DataEase policy] verification blocked:', reason)
   suspended = false
   for (const clear of listeners) {
@@ -163,10 +214,7 @@ const invalidate = (reason = 'unknown', persist = true) => {
   }
   hideRenderedData()
   if (retryButton) retryButton.hidden = true
-  if (noticeMessage)
-    noticeMessage.textContent = mobileReportPreview()
-      ? '权限或会话需要重新验证，请重新验证或返回小程序。'
-      : '权限或会话需要重新验证（' + reason + '）。编辑内容仍保留，确认草稿写入后可安全刷新。'
+  showPublicationProgress(!!publication?.current() && publicationVersionChange(reason))
   if (persist && !mobileReportPreview()) checkpoint()
 }
 
@@ -186,7 +234,7 @@ export const isCanvasPublicationAck = (
 
 // Called only after a confirmed publication in the same editor/auth session.
 export const revalidateAfterPublication = async (isCurrent: () => boolean) => {
-  if (!isCurrent()) return false
+  if (!isCurrent() || (blocked && !publicationVersionChange(blockedReason))) return false
   invalidate('报表发布后正在重新验证权限', false)
   try {
     const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
@@ -197,6 +245,7 @@ export const revalidateAfterPublication = async (isCurrent: () => boolean) => {
   } catch {
     // Keep the existing recovery UI if draft persistence cannot be guaranteed.
   }
+  showPublicationProgress(false)
   if (noticeMessage)
     noticeMessage.textContent = '报表已发布或取消发布。请确认草稿保存成功后重新验证。'
   return false

@@ -923,7 +923,8 @@ test('publish recovery only reloads the same existing authenticated editor after
         if(scenario==='auth-change') auth=false
         return {code:scenario==='no-ack'?50002:0}
       },
-      revalidateAfterPublication:async check=>{assert.equal(check(),true);recovered++}
+      beginPublicationRecovery:()=>()=>{},
+      revalidateAfterPublication:async check=>{assert.equal(check(),true);recovered++;return true}
     }
     vm.runInNewContext(transpile(code)+';this.publish=changeCanvasPublishStatus;',c)
     const call=c.publish(1,{id:'a',contentId:'v',type})
