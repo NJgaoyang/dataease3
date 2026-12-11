@@ -1,0 +1,187 @@
+import { test, expect } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const root = fileURLToPath(new URL('../../../core/core-frontend/', import.meta.url))
+const require = createRequire(path.join(root, 'package.json'))
+const ts = require('typescript')
+const read = name => readFileSync(path.join(root, 'src', name), 'utf8')
+const compile = source => ts.transpileModule(source, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+}).outputText
+const policy = compile(read('config/axios/policyRuntime.ts'))
+const preserve = compile(read('utils/preserveEditorDraft.ts'))
+const service = read('config/axios/service.ts')
+const serviceStart = service.indexOf('service.interceptors.response.use(') + 'service.interceptors.response.use('.length
+const serviceEnd = service.indexOf('  async (error: AxiosErrorWidthLoading', serviceStart)
+const response = compile('const intercept = ' + service.slice(serviceStart, serviceEnd).trim().replace(/,$/, '') + ';')
+const canvas = read('utils/canvasUtils.ts')
+const publish = compile(canvas.slice(canvas.indexOf('export async function changeCanvasPublishStatus('),
+  canvas.indexOf('export async function recoverPublishedCanvas()')))
+const origin = 'http://canvas-policy.test'
+
+// Real Chromium DOM, navigation, actual production response-interceptor code,
+// policy runtime, draft-preservation code and publication coordinator.
+// Only network responses, user identity and canvas store are test fixtures.
+const script = `
+const opts = JSON.parse(sessionStorage.getItem('fixture-options') || '{}')
+const previous = Number(sessionStorage.getItem('loads') || '0')
+sessionStorage.setItem('loads', String(previous+1))
+const trace = (v) => { const a = JSON.parse(sessionStorage.getItem('trace') || '[]'); a.push(v); sessionStorage.setItem('trace',JSON.stringify(a)) }
+let serverRevision = previous ? '8' : '7'
+let auth = true, editorCurrent = true, dirty = opts.dirty ? 1 : 0, pending = false, flush
+const state = {id:'41',type:opts.type || 'dashboard',contentId:'saved-1',status:2}
+const wsCache = {get:k=>({'user.uid':'11','user.oid':'21','user.token':'fixture-session'}[k])}
+const captureAuthScope = () => () => auth
+const preserveExports = {}
+const snapshot = {get snapshotCacheTimes(){return dirty},checkpointDraft(){ trace('checkpoint'); pending=!!dirty; return true }}
+const flushCanvasDraft = async () => {
+  trace('flush-start')
+  if(opts.holdDraft) await new Promise(resolve=>flush=resolve)
+  if(opts.failDraft) throw Error('fixture disk error')
+  if(pending) {
+    const db=await new Promise((resolve,reject)=>{
+      const r=indexedDB.open('canvas-policy-draft-fixture',1)
+      r.onupgradeneeded=()=>r.result.createObjectStore('drafts')
+      r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)
+    })
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('drafts','readwrite')
+      tx.objectStore('drafts').put('unsaved fixture edit','41')
+      tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)
+    })
+    db.close(); pending=false
+  }
+  trace('flush-complete')
+}
+const getPolicyService = async () => async () => ({data:{revision:serverRevision,broad:serverRevision}})
+const requireFixture = name => {
+ if(name==='@/hooks/web/useCache') return {useCache:()=>({wsCache})}
+ if(name==='./policyService') return {getPolicyService}
+ if(name==='@/utils/preserveEditorDraft') return preserveExports
+ if(name==='@/utils/authSessionScope') return {captureAuthScope}
+ if(name==='@/utils/canvasDraftCache') return {flushCanvasDraft,hasPendingCanvasDraft:()=>pending}
+ if(name==='@/store/modules/data-visualization/snapshot') return {snapshotStoreWithOut:()=>snapshot}
+ throw Error('unmocked dependency '+name)
+}
+;(function(exports,require){${preserve}})(preserveExports,requireFixture)
+const policyExports={}
+;(function(exports,require){${policy}})(policyExports,requireFixture)
+const {isCanvasPublicationAck,observePolicyRevision,policyRuntimeBlocked,revalidateAfterPublication,retainPolicyRuntime}=policyExports
+class CanceledError extends Error {}
+const axios = {CanceledError}
+const AxiosHeaders = {from:h=>({get:k=>h[k]})}
+const obsoleteUserRequest=()=>!auth
+const isLink=()=>false
+const tryHideLoading=()=>{}
+const markErrorContractResponse=()=>{}
+const executeVersionHandler=()=>{}
+const result_code=0
+const rejectBusinessResponse=r=>Promise.reject(Error('business '+r.data.code))
+${response}
+const reply = (url,body={code:0,data:null},revision=serverRevision) => intercept({
+ config:{method:'post',url,shareRoute:null,headers:{'X-DE-TOKEN':'fixture-session'}},
+ headers:{'x-de-data-policy-revision':revision},status:200,data:body
+})
+const curDvInfo={value:state}
+const dvMainStore={updateDvInfoCall(status){state.status=status;trace('status-'+status)}}
+const captureCanvasSave=()=>({isCurrent:()=>editorCurrent})
+const isCurrentCanvasRevision=target=>state.id===target.id&&state.contentId===target.contentId
+const checkCanvasRevision=()=>({checkHistory:true})
+const ElMessage={success:()=>trace('success')}
+const t=k=>k
+const getCanvasPublishTarget=()=>state
+const componentData={value:[]}
+const exports={}
+const updatePublishStatus=async ()=>{
+ trace('publication-start')
+ if(opts.heartbeatFirst){serverRevision='8';window.dispatchEvent(new Event('focus'));await new Promise(r=>setTimeout(r,100))}
+ if(opts.switchEditor) editorCurrent=false
+ if(opts.switchAccount) auth=false
+ if(opts.failPublish) return reply('/dataVisualization/updatePublishStatus',{code:70001})
+ return reply('/dataVisualization/updatePublishStatus')
+}
+${publish}
+const release=retainPolicyRuntime(()=>{trace('clear');document.getElementById('chart').textContent='cleared'})
+observePolicyRevision(serverRevision)
+window.fixture={
+ publish:async status=>{try{await exports.changeCanvasPublishStatus(status,{...state});trace('publish-return')}catch(e){trace('publish-rejected')}},
+ save:()=>reply('/dataVisualization/updateCanvas',{code:0,data:{status:2}}),
+ revoke:()=>{serverRevision='8';window.dispatchEvent(new Event('focus'))},
+ blocked:policyRuntimeBlocked,
+ oldResponse:()=>reply('/chartData/getData',{code:0,data:{rows:['old']}},'7').then(()=>true,()=>false),
+ releaseDraft:()=>flush?.(),
+ trace:()=>JSON.parse(sessionStorage.getItem('trace')||'[]'),
+ draft:async()=>new Promise((resolve,reject)=>{
+   const r=indexedDB.open('canvas-policy-draft-fixture',1)
+   r.onupgradeneeded=()=>r.result.createObjectStore('drafts')
+   r.onsuccess=()=>{const db=r.result;const q=db.transaction('drafts').objectStore('drafts').get('41');q.onsuccess=()=>{db.close();resolve(q.result)};q.onerror=()=>reject(q.error)}
+ })
+}
+document.getElementById('publish').onclick=()=>window.fixture.publish(opts.status ?? 1)
+document.getElementById('save').onclick=()=>window.fixture.save()
+document.getElementById('ready').textContent='ready '+(previous+1)
+`
+
+async function open(page, opts = {}) {
+  await page.route(origin+'/**', route=>route.request().url().endsWith('/fixture.js')
+    ? route.fulfill({contentType:'application/javascript; charset=utf-8',body:script})
+    : route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html><body><main id="app"><p id="ready"></p><p id="chart">authorized data</p><button id="save">保存</button><button id="publish">发布</button></main><script src="/fixture.js"></script></body></html>'}))
+  await page.addInitScript(o=>{sessionStorage.setItem('fixture-options',JSON.stringify(o))},opts)
+  await page.goto(origin+(opts.type==='dataV'?'#/dvCanvas?dvId=41':'#/dashboard?resourceId=41'))
+  await expect(page.locator('#ready')).toHaveText('ready 1')
+}
+const trace = page=>page.evaluate(()=>window.fixture.trace())
+for (const opts of [{},{heartbeatFirst:true},{type:'dataV',heartbeatFirst:true},{status:0,heartbeatFirst:true}]) {
+  test('publication automatically recovers '+JSON.stringify(opts),async({page})=>{
+    await open(page,opts)
+    await page.getByRole('button',{name:'保存',exact:true}).click()
+    await expect(page.locator('#chart')).toBeVisible()
+    await page.getByRole('button',{name:'发布',exact:true}).click()
+    await expect(page.locator('#ready')).toHaveText('ready 2')
+    await expect(page.locator('#chart')).toBeVisible()
+    await expect(page.getByRole('heading',{name:'权限与会话验证'})).toHaveCount(0)
+    const events=await trace(page)
+    expect(events).toContain('success')
+    expect(events).toContain('status-'+(opts.status??1))
+    expect(events).toContain('flush-complete')
+    expect(events.indexOf('clear')).toBeLessThan(events.lastIndexOf('flush-complete'))
+  })
+}
+test('dirty draft is persisted before reload, stale data is hidden meanwhile',async({page})=>{
+  await open(page,{dirty:true,holdDraft:true})
+  await page.getByRole('button',{name:'发布',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'权限与会话验证'})).toBeVisible()
+  await expect(page.locator('#chart')).toBeHidden()
+  expect(await page.evaluate(()=>window.fixture.oldResponse())).toBe(false)
+  await expect.poll(()=>trace(page)).toContain('flush-start')
+  await page.evaluate(()=>window.fixture.releaseDraft())
+  await expect(page.locator('#ready')).toHaveText('ready 2')
+  expect(await page.evaluate(()=>window.fixture.draft())).toBe('unsaved fixture edit')
+})
+test('draft write failure retains protection and does not reload',async({page})=>{
+  await open(page,{dirty:true,failDraft:true})
+  await page.getByRole('button',{name:'发布',exact:true}).click()
+  await expect(page.getByText('报表已发布或取消发布。请确认草稿保存成功后重新验证。')).toBeVisible()
+  await expect(page.locator('#chart')).toBeHidden()
+  expect(await page.evaluate(()=>sessionStorage.getItem('loads'))).toBe('1')
+})
+test('real permission change without publication remains blocked',async({page})=>{
+  await open(page)
+  await page.evaluate(()=>window.fixture.revoke())
+  await expect(page.getByRole('heading',{name:'权限与会话验证'})).toBeVisible()
+  await expect(page.locator('#chart')).toBeHidden()
+  expect(await page.evaluate(()=>window.fixture.oldResponse())).toBe(false)
+  expect(await page.evaluate(()=>sessionStorage.getItem('loads'))).toBe('1')
+})
+for(const opts of [{failPublish:true},{switchEditor:true},{switchAccount:true}]){
+ test('no automatic reload for obsolete or failed publication '+JSON.stringify(opts),async({page})=>{
+  await open(page,opts)
+  await page.getByRole('button',{name:'发布',exact:true}).click()
+  await expect.poll(()=>trace(page)).toContain(opts.failPublish||opts.switchAccount?'publish-rejected':'publish-return')
+  expect(await page.evaluate(()=>sessionStorage.getItem('loads'))).toBe('1')
+  expect(await trace(page)).not.toContain('success')
+ })
+}
