@@ -87,7 +87,21 @@ export const openConversation = (value: {
   openKey?: string
   previousSessionId?: string
   previousExecutionId?: string
+  handoffKey?: string
 }) => data<AiConversationSession>(request.post({ url: '/ai/conversations', data: value }))
+export interface AiHandoffTicket {
+  key: string
+  scene: string
+  expiresAt: number
+}
+export const createAiHandoff = (sessionId: string, executionId: string) =>
+  data<AiHandoffTicket>(
+    request.post({
+      url: '/ai/conversation-handoff',
+      data: { sessionId, executionId, consent: true },
+      handleErrorLocally: true
+    })
+  )
 export const sendConversationTurn = (id: string, contextVersion: string, text: string) =>
   data<AiConversationAnswer>(
     request.post({ url: `/ai/conversations/${id}/turns`, data: { contextVersion, text } })

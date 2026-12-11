@@ -110,6 +110,20 @@ class AiReportConversationIntegrationTest extends MessageSourceTestSupport {
         var scene=new AiReportCreateScene(datasets,mock(DatasetGroupManage.class),fields,guard,
                 mock(ResourceAuthorizationService.class),revisions,mock(ChartViewManege.class));
         registry.addBean("scene",scene);
+        // Independent target scope, using the actual shared engine and synthetic model transport.
+        var target=new AiConversationScene(){
+            @Override public String code(){return "dataset-sql";}
+            @Override public boolean editorConversation(){return true;}
+            @Override public List<Resource> resources(){return List.of(new Resource("77","Fixture SQL"));}
+            @Override public Context resolve(String id,String input){
+                if(!"77".equals(id))throw io.dataease.ai.support.AiErrors.error("forbidden");
+                return new Context("77","Fixture SQL","target-v1","Only discuss the target datasource.");
+            }
+            @Override public void authorize(Context context){
+                if(!"77".equals(context.resourceId()))throw io.dataease.ai.support.AiErrors.error("forbidden");
+            }
+        };
+        registry.addBean("target",target);
         var conversations=new AiConversationManage(registry.getBeanProvider(AiConversationScene.class),
                 registry.getBeanProvider(AiRuntimeManage.class),access);
         registry.addBean("conversation",conversations);
@@ -121,7 +135,9 @@ class AiReportConversationIntegrationTest extends MessageSourceTestSupport {
                 int number=sent.incrementAndGet();
                 var messages=input.path("messages");String role=messages.get(messages.size()-1).path("role").asText();
                 String output;
-                if("tool".equals(role))output=frame(Map.of("content","Validated report proposal"),"stop");
+                if(!input.path("tools").isArray()||input.path("tools").isEmpty())
+                    output=frame(Map.of("content","Review target reference only"),"stop");
+                else if("tool".equals(role))output=frame(Map.of("content","Validated report proposal"),"stop");
                 else output=frame(Map.of("tool_calls",List.of(Map.of("index",0,"id","fixture-call-"+number,"type","function",
                         "function",Map.of("name","propose_dashboard","arguments",JSON.writeValueAsString(Map.of("plan",PLAN)))))),"tool_calls");
                 byte[] body=(output+"data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
@@ -145,7 +161,8 @@ class AiReportConversationIntegrationTest extends MessageSourceTestSupport {
         var transport=new AiTransport(new AiOutboundPolicy(),admission,JSON);
         try{
             registry.addBean("runtime",new AiRuntimeManage(registry.getBeanProvider(AiFeature.class),config,policies,secrets,transport,JSON,access));
-            var mvc=MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations))
+            var mvc=MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations),
+                            new io.dataease.ai.server.AiConversationHandoffServer(conversations))
                     .setControllerAdvice(new io.dataease.exception.GlobalExceptionHandler()).build();
             actor(7L,"sid7");
             var opening=Map.of("scene","report-create","resourceId","19","editorId","fixture-editor","sql","","openKey","open-key");
@@ -180,12 +197,43 @@ class AiReportConversationIntegrationTest extends MessageSourceTestSupport {
             assertEquals(4,sent.get());
             var nextPrompt=requests.get(2).path("messages");
             assertTrue(nextPrompt.get(nextPrompt.size()-1).path("content").asText().contains("previousValidatedProposal"));
+            var ticket=postJson(mvc,"/ai/conversation-handoff",Map.of("sessionId",id,"executionId",secondRun,"consent",true));
+            String handoff=ticket.path("key").asText();
+            assertFalse(handoff.isBlank());
+            var targetOpen=Map.of("scene","dataset-sql","resourceId","77","editorId","target-editor","sql","","openKey","handoff-open","handoffKey",handoff);
             actor(8L,"sid8");
             assertEquals(403,mvc.perform(get(start+"/"+secondRun+"/events")).andReturn().getResponse().getStatus());
+            assertNotEquals(200,mvc.perform(post("/ai/conversations").contentType("application/json").content(JSON.writeValueAsBytes(targetOpen)))
+                    .andReturn().getResponse().getStatus());
             actor(7L,"sid7");
+            var wrongScene=new HashMap<>(opening);wrongScene.put("openKey","wrong-scene");wrongScene.put("handoffKey",handoff);
+            assertNotEquals(200,mvc.perform(post("/ai/conversations").contentType("application/json").content(JSON.writeValueAsBytes(wrongScene)))
+                    .andReturn().getResponse().getStatus());
+            var carried=postJson(mvc,"/ai/conversations",targetOpen);
+            String targetId=carried.path("sessionId").asText();
+            assertEquals(targetId,postJson(mvc,"/ai/conversations",targetOpen).path("sessionId").asText());
+            var reused=new HashMap<>(targetOpen);reused.put("openKey","reuse-key");
+            assertNotEquals(200,mvc.perform(post("/ai/conversations").contentType("application/json").content(JSON.writeValueAsBytes(reused)))
+                    .andReturn().getResponse().getStatus());
+            // Source editor may close. Only source authorization facts, not source tool history, travel.
+            assertEquals(200,mvc.perform(delete("/ai/conversations/"+id)).andReturn().getResponse().getStatus());
+            String targetStart="/ai/conversations/"+targetId+"/executions";
+            var targetRun=postJson(mvc,targetStart,Map.of("contextVersion",carried.path("contextVersion").asText(),
+                    "text","Use previous plan as a reference","submissionKey","handoff-task"));
+            String targetExecution=targetRun.path("executionId").asText();
+            var answer=poll(mvc,targetStart+"/"+targetExecution+"/events?after=0");
+            assertEquals("COMPLETED",answer.path("status").asText(),()->"Target execution failed: "+answer.path("status"));
+            assertEquals(5,sent.get());
+            var targetMessages=requests.get(4).path("messages");
+            var envelope=JSON.readTree(targetMessages.get(targetMessages.size()-1).path("content").asText());
+            assertEquals("77",envelope.path("currentTarget").path("resourceId").asText());
+            assertEquals("19",envelope.path("crossSceneReference").path("sourceResourceId").asText());
+            assertEquals("101",envelope.path("crossSceneReference").path("reportPlan").path("charts").get(0).path("metrics").get(0).path("fieldId").asText());
+            assertFalse(envelope.toString().contains("Validated report proposal"));
+            assertFalse(requests.get(4).path("tools").toString().contains("propose_dashboard"));
             doThrow(io.dataease.ai.support.AiErrors.error("forbidden")).when(guard).dataset(19L,AuthEnum.USER);
-            assertEquals(403,mvc.perform(get(start+"/"+secondRun+"/events")).andReturn().getResponse().getStatus());
-            assertEquals(4,sent.get());
+            assertEquals(403,mvc.perform(get(targetStart+"/"+targetExecution+"/events")).andReturn().getResponse().getStatus());
+            assertEquals(5,sent.get());
         }finally{
             conversations.destroy();transport.close();modelServer.stop(0);
             EnterpriseIdentityContext.clear();V3UserUtil.clear();beans.close();

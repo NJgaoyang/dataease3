@@ -13,8 +13,12 @@ import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { followConversation } from '@/api/aiConversationDelivery'
 import { aiFailureKey } from '@/api/aiService'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { storeHandoff, readHandoff, consumeHandoff } from '@/views/ai-report/handoffContext'
 import {
   checkSqlApplication,
+  createAiHandoff,
+  type AiHandoffTicket,
   closeConversation,
   getAiAvailability,
   getConversationEvents,
@@ -103,6 +107,7 @@ let initialAutoOpen = !!props.autoOpen
 const input = ref('')
 const composing = ref(false)
 const failure = ref('')
+const carried = ref<AiHandoffTicket>()
 const boundaryIssue = ref<AnswerFailure>()
 const turns = ref<Turn[]>([])
 const questionGroups = computed(() => {
@@ -182,6 +187,7 @@ const close = (id: string, owner = identityScope()) => {
     void replayOperation(() => closeConversation(id), sameOwner).catch(() => undefined)
 }
 const clearHistory = () => {
+  carried.value = undefined
   window.clearTimeout(expiryTimer)
   sessions.forEach((owner, id) => close(id, owner))
   sessions.clear()
@@ -193,6 +199,39 @@ const clearHistory = () => {
   includeBasis.value = true
   showFullBasis.value = false
   turns.value = []
+}
+const chooseHandoff = () => {
+  if (latestSession || busy.value || applying.value) return
+  carried.value = readHandoff(props.calcFieldDraft ? 'dataset-calc-field' : 'dataset-sql')
+  failure.value = carried.value ? '' : '没有可用的跨场景上下文，请先在其他助手携带方案。'
+}
+const prepareHandoff = async (turn: Turn) => {
+  if (
+    busy.value ||
+    applying.value ||
+    !turn.session ||
+    !turn.executionId ||
+    !suggestionText(turn.result) ||
+    failedFormula(turn.result)
+  )
+    return
+  const epoch = version
+  const auth = captureAuthScope()
+  try {
+    await ElMessageBox.confirm(
+      '将本轮需求和方案作为其他助手的参考？不会复制原数据、工具历史或权限。五分钟内可选择使用。',
+      '确认跨场景上下文',
+      { type: 'warning' }
+    )
+    if (epoch !== version || !auth()) return
+    const ticket = await createAiHandoff(turn.session.sessionId, turn.executionId)
+    if (epoch !== version || !auth()) return
+    storeHandoff(ticket)
+    ElMessage.success('已准备跨场景上下文，在其他助手中点击读取后使用。')
+  } catch (error) {
+    if (epoch === version && auth() && error !== 'cancel' && error !== 'close')
+      ElMessage.warning('无法携带方案，原方案或权限可能已失效。')
+  }
 }
 const newConversation = () => {
   version++
@@ -750,7 +789,8 @@ const send = async () => {
       sql,
       openKey: uuid.v4(),
       previousSessionId: latestSession?.sessionId,
-      previousExecutionId: latestRetryExecution
+      previousExecutionId: latestRetryExecution,
+      handoffKey: !latestSession ? carried.value?.key : undefined
     }
     const owner = identityScope()
     const submissionKey = uuid.v4()
@@ -788,6 +828,10 @@ const send = async () => {
         if (!active()) {
           close(session.sessionId, owner)
           return
+        }
+        if (opening.handoffKey) {
+          consumeHandoff(opening.handoffKey)
+          carried.value = undefined
         }
         turn.session = latestSession = session
         latestRetryExecution = undefined
@@ -1094,6 +1138,13 @@ const apply = async (turn: Turn) => {
         <strong>{{ title() }}</strong>
         <el-button text @click="newConversation">{{ tr('new_conversation') }}</el-button>
       </div>
+      <div class="assistant-heading">
+        <el-button text :disabled="turns.length > 0 || busy || applying" @click="chooseHandoff"
+          >读取跨场景上下文</el-button
+        >
+        <span v-if="carried">已选择 {{ carried.scene }} 参考方案</span>
+        <el-button v-if="carried" text @click="carried = undefined">取消</el-button>
+      </div>
       <div ref="conversation" class="conversation" role="log">
         <article v-for="group in questionGroups" :key="group[0].turn.questionId">
           <p class="question">{{ group[0].turn.question }}</p>
@@ -1243,6 +1294,13 @@ const apply = async (turn: Turn) => {
               data-testid="dataset-sql-assistant-reference"
               @click="selectBasis(index + 1)"
               >{{ tr('refer_to_suggestion') }}</el-button
+            >
+            <el-button
+              v-if="suggestionText(turn.result) && !failedFormula(turn.result)"
+              text
+              :disabled="busy || applying"
+              @click="prepareHandoff(turn)"
+              >携带方案到其他助手</el-button
             >
             <footer v-if="turn.metering" class="answer-metering">
               <span v-if="!turn.process.entries.length">{{

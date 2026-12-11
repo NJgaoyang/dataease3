@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
 import {
   createAiReportDraft,
+  createAiHandoff,
+  type AiHandoffTicket,
   openAiReportAnalysis,
   saveAiReportHistory,
   listAiReportHistory,
@@ -46,6 +48,7 @@ import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 import AiReportComparison from './AiReportComparison.vue'
 import AiReportDetailJoin from './AiReportDetailJoin.vue'
 import { aiEditorHref } from './workbenchHandoff'
+import { storeHandoff, readHandoff, consumeHandoff } from './handoffContext'
 import { replayReportOperation, uncertainReportResponse } from './reportRecovery'
 
 const props = defineProps<{
@@ -129,6 +132,8 @@ const pendingRun = shallowRef<ReportRun>()
 const retryableRun = shallowRef<ReportRun>()
 const suggestion = ref<AiAssistanceResult>()
 const saved = ref('')
+const carried = ref<AiHandoffTicket>()
+const carriedSession = ref(false)
 let session: AiConversationSession | undefined
 let execution = ''
 let reader: AbortController | undefined
@@ -142,6 +147,8 @@ const editorId = () =>
   )
 let editor = editorId()
 const reset = () => {
+  carried.value = undefined
+  carriedSession.value = false
   if (!visible.value) {
     releasePolicy?.()
     releasePolicy = undefined
@@ -222,6 +229,45 @@ const chooseRecommendedDataset = (id: string) => {
 const closeHistory = () => {
   historyVisible.value = false
   archive.value = undefined
+}
+const prepareHandoff = async () => {
+  const owned = session
+  const id = execution
+  const epoch = generation
+  if (
+    !owned ||
+    !id ||
+    !suggestion.value?.reportPlan ||
+    busy.value ||
+    saving.value ||
+    previewing.value ||
+    analyzing.value
+  )
+    return
+  try {
+    await ElMessageBox.confirm(
+      '将上一轮需求和已校验方案作为参考携带到 SQL 或计算字段助手？不会携带数据查询结果或旧工具权限。五分钟内可选择使用。',
+      '确认跨场景上下文',
+      { type: 'warning' }
+    )
+    if (!current(epoch) || session !== owned || execution !== id) return
+    const ticket = await createAiHandoff(owned.sessionId, id)
+    if (!current(epoch)) return
+    storeHandoff(ticket)
+    error.value = ''
+    datasetHint.value = '上下文已准备。打开 SQL 或计算字段助手，点击读取跨场景上下文后提问。'
+  } catch (error) {
+    if (current(epoch) && error !== 'cancel' && error !== 'close') errorMessageForHandoff()
+  }
+}
+const errorMessageForHandoff = () => {
+  error.value = '跨场景上下文不可用，请确认原方案和权限仍有效。'
+}
+const chooseHandoff = () => {
+  if (session || busy.value || saving.value || pendingRun.value) return
+  carried.value = readHandoff('report-create')
+  if (!carried.value) errorMessageForHandoff()
+  else error.value = ''
 }
 const load = async () => {
   additionalDatasets.value = []
@@ -394,7 +440,8 @@ const send = async () => {
         : multi.value
         ? 'datasets:' + additionalDatasets.value.join(',')
         : '',
-      openKey: editorId()
+      openKey: editorId(),
+      ...(!session && carried.value ? { handoffKey: carried.value.key } : {})
     },
     question: replacement
       ? (replacement.mode === 'extend'
@@ -452,6 +499,11 @@ const resumeRun = async () => {
       if (!active()) {
         if (task.owner()) void closeConversation(opened.sessionId).catch(() => undefined)
         return
+      }
+      if (task.opening.handoffKey) {
+        consumeHandoff(task.opening.handoffKey)
+        carried.value = undefined
+        carriedSession.value = true
       }
       task.session = opened
       session = opened
@@ -1268,8 +1320,25 @@ const apply = async () => {
           数据集计算字段助手
         </a>
         <p class="muted">
-          在原生数据集编辑器中继续，需要编辑权限。SQL、计算字段和报表各自使用独立授权会话；保存数据集后请重新开启报表对话。
+          在原生数据集编辑器中继续，需要编辑权限。各场景保持独立工具权限，可显式携带已完成的方案参考；保存数据集后请重新开启报表对话。
         </p>
+      </div>
+      <div class="report-controls">
+        <el-button size="small" :disabled="!!session || busy || saving" @click="chooseHandoff"
+          >读取跨场景上下文</el-button
+        >
+        <el-button
+          size="small"
+          :disabled="!suggestion?.reportPlan || busy || saving || previewing || analyzing"
+          @click="prepareHandoff"
+          >携带方案到其他助手</el-button
+        >
+        <span v-if="carried" class="muted"
+          >已选择 {{ carried.scene }} 的参考方案，下一次提问将重新授权后使用。</span
+        >
+        <el-button v-if="carried" text size="small" @click="carried = undefined"
+          >取消携带</el-button
+        >
       </div>
       <p class="muted">
         先由 AI
@@ -1285,7 +1354,13 @@ const apply = async () => {
         <el-button
           size="small"
           :disabled="
-            !messages.length || busy || saving || previewing || analyzing || historyLoading
+            !messages.length ||
+            carriedSession ||
+            busy ||
+            saving ||
+            previewing ||
+            analyzing ||
+            historyLoading
           "
           @click="archiveConversation"
           >保存对话</el-button

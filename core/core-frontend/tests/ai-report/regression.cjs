@@ -344,3 +344,34 @@ test('dependent chart metric extension preserves existing component and all nati
   assert.throws(()=>exports.appendMetricExtension([{...component,isLock:true}],views,patch))
   assert.throws(()=>exports.appendMetricExtension([component],views,{...patch,additions:[{...patch.additions[0],chartId:'999'}]}))
 })
+
+test('cross-scene ticket storage is owner-scoped, expiring and opaque; consume cannot remove a newer ticket', () => {
+  const file=path.resolve(__dirname,'../../src/views/ai-report/handoffContext.ts')
+  const script=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+  const stored=new Map()
+  let user='7',org='10'
+  const localStorage={setItem:(k,v)=>stored.set(k,v),getItem:k=>stored.get(k)||null,removeItem:k=>stored.delete(k)}
+  const exports={}
+  vm.runInNewContext(script,{exports,localStorage,require:name=>{
+    assert.equal(name,'@/hooks/web/useCache')
+    return {useCache:()=>({wsCache:{get:key=>key==='user.uid'?user:org}})}
+  }})
+  const ticket={key:'00000000-0000-4000-8000-000000000001',scene:'report-create',expiresAt:Date.now()+60000}
+  exports.storeHandoff(ticket)
+  assert.equal(exports.readHandoff('dataset-sql').key,ticket.key)
+  assert.equal(exports.readHandoff('report-create'),undefined)
+  assert.equal(exports.readHandoff('report-analysis'),undefined)
+  assert.equal(exports.readHandoff('dataset-calc-field').key,ticket.key)
+  const next={...ticket,key:'00000000-0000-4000-8000-000000000002'}
+  exports.storeHandoff(next)
+  exports.consumeHandoff(ticket.key)
+  assert.equal(exports.readHandoff('dataset-sql').key,next.key)
+  exports.consumeHandoff(next.key)
+  assert.equal(stored.size,0)
+  exports.storeHandoff(ticket)
+  user='8'
+  assert.equal(exports.readHandoff('dataset-sql'),undefined)
+  assert.equal(stored.size,0)
+  user='7'
+  assert.throws(()=>exports.storeHandoff({...ticket,expiresAt:Date.now()-1}))
+})
