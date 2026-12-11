@@ -50,6 +50,17 @@ export function getEdgeValuesStyle(edgeValues: EdgeValues | number | undefined, 
   return `${top}px`
 }
 
+/** Compact the old default padding only for filter cards; retain custom edge values. */
+export function getFilterCardPadding(edgeValues: EdgeValues | number | undefined) {
+  if (
+    edgeValues === 12 ||
+    (typeof edgeValues === 'object' && edgeValues?.mode === 'uniform' && edgeValues.top === 12)
+  ) {
+    return { mode: 'uniform' as EdgeValues['mode'], top: 4 }
+  }
+  return edgeValues
+}
+
 /**
  * 获取圆角样式值
  * @param cornerValues 圆角配置
@@ -115,6 +126,7 @@ export function getComponentBackgroundStyle(
     scale?: number
     isUserView?: boolean
     forceNoPadding?: boolean
+    compactFilter?: boolean
   } = {}
 ): Record<string, string> {
   if (!commonBackground) {
@@ -131,9 +143,14 @@ export function getComponentBackgroundStyle(
     innerPadding,
     borderRadius
   } = commonBackground
-  const { scale = 1, isUserView = false, forceNoPadding = false } = options
+  const { scale = 1, isUserView = false, forceNoPadding = false, compactFilter = false } = options
   const style: Record<string, string> = {
-    padding: forceNoPadding ? '0px' : getEdgeValuesStyle(innerPadding, scale),
+    padding: forceNoPadding
+      ? '0px'
+      : getEdgeValuesStyle(
+          compactFilter ? getFilterCardPadding(innerPadding) : innerPadding,
+          scale
+        ),
     borderRadius: getCornerValuesStyle(borderRadius, scale)
   }
   // 背景色

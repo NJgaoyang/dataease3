@@ -254,7 +254,7 @@ const initParams = () => {
       fontStyleBtn: '',
       queryConditionWidth: 227,
       nameboxSpacing: 8,
-      queryConditionSpacing: 16,
+      queryConditionSpacing: 8,
       labelColorBtn: '#ffffff',
       btnColor: '#3370ff'
     }

@@ -328,10 +328,10 @@ const list = [
     x: 1,
     y: 1,
     sizeX: 72,
-    sizeY: 4,
+    sizeY: 3,
     style: {
       width: 400,
-      height: 100
+      height: 72
     },
     request: {
       method: 'GET',

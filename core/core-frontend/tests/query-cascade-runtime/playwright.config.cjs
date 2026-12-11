@@ -6,5 +6,9 @@ module.exports = {
   workers: 1,
   reporter: 'dot',
   outputDir: '/tmp/dataease-cascade-browser-results',
-  use: { channel: 'chrome', viewport: { width: 1200, height: 850 }, trace: 'retain-on-failure' }
+  use: {
+    channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
+    viewport: { width: 1200, height: 850 },
+    trace: 'retain-on-failure'
+  }
 }

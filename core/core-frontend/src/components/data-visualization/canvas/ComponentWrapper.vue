@@ -26,7 +26,9 @@ import { isDashboard, isMainCanvas } from '@/utils/canvasUtils'
 import {
   isBlurBgEnabled,
   getBlurBgStyle,
-  getComponentBackgroundStyle
+  getComponentBackgroundStyle,
+  getFilterCardPadding,
+  getEdgeValuesStyle
 } from '@/utils/backgroundStyleUtils'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import DePreviewPopDialog from '@/components/visualization/DePreviewPopDialog.vue'
@@ -291,6 +293,10 @@ const componentBackgroundStyle = computed(() => {
       }px ${commonBackground.innerPadding?.bottom * deepScale.value}px ${
         commonBackground.innerPadding?.left * deepScale.value
       }px`
+    }
+
+    if (config.value.component === 'VQuery') {
+      innerPaddingStyle = getEdgeValuesStyle(getFilterCardPadding(innerPadding), deepScale.value)
     }
 
     let borderRadiusStyle = borderRadius + 'px'

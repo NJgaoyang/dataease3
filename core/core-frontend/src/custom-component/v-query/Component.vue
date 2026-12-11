@@ -37,6 +37,7 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import StyleInject from './StyleInject.vue'
 import { getKeyList, reRenderAll } from '@/custom-component/v-query/QueryUtils'
 import { cascadeResetState } from '@/custom-component/v-query/cascade-utils'
+import { getFilterLayout } from './filter-layout'
 const props = defineProps({
   view: {
     type: Object,
@@ -69,6 +70,13 @@ const props = defineProps({
 const { element, view, scale } = toRefs(props)
 const { t } = useI18n()
 const vQueryRef = ref()
+const queryFieldsRef = ref<HTMLElement>()
+const queryActionsRef = ref<HTMLElement | null>(null)
+const setQueryActionsRef = el => {
+  queryActionsRef.value = el as HTMLElement | null
+}
+const fieldsWidth = ref(0)
+const actionsWidth = ref(0)
 const dvMainStore = dvMainStoreWithOut()
 const { curComponent, canvasViewInfo, mobileInPc, firstLoadMap, editMode } =
   storeToRefs(dvMainStore)
@@ -97,7 +105,7 @@ const defaultStyle = {
   fontStyleBtn: '',
   queryConditionWidth: 227,
   nameboxSpacing: 8,
-  queryConditionSpacing: 16,
+  queryConditionSpacing: 8,
   queryConditionHeight: 32,
   btnColor: '#3370ff',
   labelColorBtn: '#ffffff'
@@ -276,7 +284,7 @@ const setCustomStyle = val => {
   customStyle.fontStyleBtn = fontStyleBtn
   customStyle.queryConditionWidth = queryConditionWidth ?? 227
   customStyle.nameboxSpacing = nameboxSpacing ?? 8
-  customStyle.queryConditionSpacing = Math.min(600, Math.max(0, queryConditionSpacing ?? 16))
+  customStyle.queryConditionSpacing = Math.min(600, Math.max(0, queryConditionSpacing ?? 8))
   customStyle.queryConditionHeight = Math.min(100, Math.max(32, queryConditionHeight ?? 32))
   customStyle.labelColorBtn = labelColorBtn || '#ffffff'
   customStyle.labelShow = labelShow ?? true
@@ -948,17 +956,58 @@ const comLayout = computed(() => {
   return customStyle.labelShow ? customStyle.layout : 'horizontal'
 })
 
-const paddingTop = computed<CSSProperties>(() => {
-  return {
-    paddingTop: comLayout.value !== 'horizontal' ? customStyle.nameboxSpacing + 22 + 'px' : '0'
-  }
-})
+const hasQueryActions = computed(() =>
+  customStyle.btnList.some(button => ['sure', 'clear', 'reset'].includes(button))
+)
 
-const marginRight = computed<CSSProperties>(() => {
-  return {
-    marginRight: comLayout.value === 'horizontal' ? customStyle.nameboxSpacing + 'px' : '8px'
-  }
-})
+// Measure the containing card rather than the window. This also works in
+// nested tabs and frozen query bars. These measurements are never persisted.
+const measureFilterLayout = () => {
+  fieldsWidth.value = queryFieldsRef.value?.clientWidth || 0
+  const actions = queryActionsRef.value
+  actionsWidth.value = actions
+    ? Array.from(actions.children).reduce(
+        (width, button) => width + (button as HTMLElement).offsetWidth,
+        Math.max(0, actions.children.length - 1) * 6
+      )
+    : 0
+}
+
+let layoutObserver: ResizeObserver | undefined
+watch(
+  [queryFieldsRef, queryActionsRef, () => customStyle.btnList.join(',')],
+  ([fields, actions]) => {
+    layoutObserver?.disconnect()
+    measureFilterLayout()
+    if (typeof ResizeObserver === 'undefined') return
+    layoutObserver = new ResizeObserver(measureFilterLayout)
+    if (fields) layoutObserver.observe(fields)
+    if (actions) {
+      layoutObserver.observe(actions)
+      Array.from(actions.children).forEach(button => layoutObserver.observe(button))
+    }
+  },
+  { flush: 'post' }
+)
+onBeforeUnmount(() => layoutObserver?.disconnect())
+
+const filterLayout = computed(() =>
+  getFilterLayout(
+    fieldsWidth.value,
+    hasQueryActions.value ? actionsWidth.value : 0,
+    customStyle.queryConditionSpacing,
+    listVisible.value.map(item => ({
+      displayType: String(item.displayType),
+      conditionType: item.conditionType
+    }))
+  )
+)
+
+const queryLayoutStyle = computed<CSSProperties>(() => ({
+  '--query-column-gap': customStyle.queryConditionSpacing + 'px',
+  '--query-label-gap': customStyle.nameboxSpacing + 'px',
+  '--query-field-cap': filterLayout.value.fieldCap ? filterLayout.value.fieldCap + 'px' : '100%'
+}))
 
 const autoStyle = computed(() => {
   if (isISOMobile()) {
@@ -978,7 +1027,7 @@ const autoStyle = computed(() => {
 
 <template>
   <div class="v-query-container" ref="vQueryRef" :style="autoStyle" @keydown.stop @keyup.stop>
-    <p v-if="customStyle.titleShow" class="title" :style="titleStyle">
+    <p v-if="customStyle.titleShow && customStyle.title" class="title" :style="titleStyle">
       {{ customStyle.title }}
     </p>
     <div
@@ -999,15 +1048,30 @@ const autoStyle = computed(() => {
           </el-button>
         </div>
       </div>
-      <div class="query-fields-container">
+      <div class="query-fields-container" ref="queryFieldsRef" :style="queryLayoutStyle">
         <div
           class="query-item"
-          :style="{ marginRight: `${customStyle.queryConditionSpacing}px` }"
+          :class="{
+            'query-item--inline-actions':
+              index === listVisible.length - 1 && hasQueryActions && filterLayout.inlineActions
+          }"
+          :style="
+            filterLayout.fieldCap
+              ? {
+                  maxWidth:
+                    Math.min(
+                      fieldsWidth,
+                      filterLayout.fieldCap +
+                        (index === listVisible.length - 1 && hasQueryActions ? actionsWidth + 8 : 0)
+                    ) + 'px'
+                }
+              : undefined
+          "
           :key="ele.id"
           v-for="(ele, index) in listVisible"
         >
-          <div class="query-field" :style="paddingTop">
-            <div class="label" :style="marginRight">
+          <div class="query-field">
+            <div class="label" :class="{ 'label-hidden': !customStyle.labelShow }">
               <div class="label-wrapper" v-show="customStyle.labelShow">
                 <div class="label-wrapper-text" :style="labelStyle">
                   <el-tooltip
@@ -1056,33 +1120,36 @@ const autoStyle = computed(() => {
               ></StyleInject>
             </div>
           </div>
-        </div>
-        <div class="query-button" v-if="!!listVisible.length">
-          <el-button
-            @click.stop="clearData"
-            :style="btnPlainStyle"
-            v-if="customStyle.btnList.includes('clear')"
-            plain
+          <div
+            class="query-button"
+            :ref="setQueryActionsRef"
+            v-if="index === listVisible.length - 1 && hasQueryActions"
           >
-            {{ t('commons.clear') }}
-          </el-button>
-          <el-button
-            @click.stop="resetData"
-            :style="btnPlainStyle"
-            v-if="customStyle.btnList.includes('reset')"
-            plain
-          >
-            {{ t('chart.reset') }}
-          </el-button>
-          <el-button
-            @click.stop="queryData"
-            style="margin-right: 7px"
-            :style="btnStyle"
-            v-if="componentWithSure"
-            type="primary"
-          >
-            {{ t('commons.adv_search.search') }}
-          </el-button>
+            <el-button
+              @click.stop="clearData"
+              :style="btnPlainStyle"
+              v-if="customStyle.btnList.includes('clear')"
+              plain
+            >
+              {{ t('commons.clear') }}
+            </el-button>
+            <el-button
+              @click.stop="resetData"
+              :style="btnPlainStyle"
+              v-if="customStyle.btnList.includes('reset')"
+              plain
+            >
+              {{ t('chart.reset') }}
+            </el-button>
+            <el-button
+              @click.stop="queryData"
+              :style="btnStyle"
+              v-if="componentWithSure"
+              type="primary"
+            >
+              {{ t('commons.adv_search.search') }}
+            </el-button>
+          </div>
         </div>
       </div>
     </div>
@@ -1103,6 +1170,9 @@ const autoStyle = computed(() => {
   height: 100%;
   overflow: auto;
   position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
   --ed-font-size-base: v-bind(boxWidth);
 
   :deep(.ed-select-v2 .ed-select-v2__selection .ed-tag),
@@ -1180,6 +1250,9 @@ const autoStyle = computed(() => {
     }
   }
   .title {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 2px 4px 0;
     color: #1f2329;
     font-feature-settings: 'clig' off, 'liga' off;
     font-size: 14px;
@@ -1191,29 +1264,47 @@ const autoStyle = computed(() => {
 }
 .v-query {
   width: 100%;
-  height: 100%;
+  flex: 1 0 auto;
+  box-sizing: border-box;
   line-height: 1.5;
   color: rgba(0, 0, 0, 0.87);
-  align-items: center;
   position: relative;
   display: flex;
-  margin: auto 0;
-  padding: 16px 4px 4px 4px;
+  align-items: flex-start;
+  padding: 4px;
   .query-fields-container {
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: flex-start;
     width: 100%;
-    height: 100%;
+    min-width: 0;
+    column-gap: var(--query-column-gap, 8px);
+    row-gap: 4px;
   }
   .query-item {
     position: relative;
-    line-height: 28px;
-    margin: 5px 16px 5px 0;
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 4px 8px;
+    min-width: 0;
     max-width: 100%;
-    min-width: 60px;
+    &.query-item--inline-actions {
+      flex-wrap: nowrap;
+    }
     .query-field {
       position: relative;
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: min(100%, var(--query-field-cap, 100%));
       .label {
+        &.label-hidden {
+          width: 0;
+          min-width: 0;
+          margin: 0 !important;
+        }
         display: flex;
         overflow: hidden;
         color: #1f2329;
@@ -1269,10 +1360,49 @@ const autoStyle = computed(() => {
       .query-select {
         display: flex;
         flex-wrap: wrap;
+        min-width: 0;
+        max-width: 100%;
         line-height: 28px;
         position: relative;
 
+        > :deep(*) {
+          min-width: 0;
+          max-width: 100%;
+        }
+        :deep(.range-paste-editor) {
+          min-width: 0;
+          max-width: 100%;
+        }
+        :deep(.num-search-select) {
+          min-width: 0;
+          max-width: 100%;
+          .ed-input-number {
+            flex: 1 1 auto;
+            min-width: 0;
+          }
+          .num-value_line {
+            flex-shrink: 0;
+          }
+        }
+        :deep(.text-search-select) {
+          min-width: 0;
+          max-width: 100%;
+          flex-wrap: wrap;
+          row-gap: 4px;
+          .condition-type {
+            min-width: 0;
+            max-width: 100%;
+          }
+          .condition-value-input {
+            flex: 1 1 auto;
+            min-width: 0;
+          }
+          .bottom-line {
+            max-width: calc(100% - 10px);
+          }
+        }
         :deep(.ed-date-editor) {
+          max-width: 100%;
           .ed-input__wrapper {
             width: 100%;
           }
@@ -1281,20 +1411,26 @@ const autoStyle = computed(() => {
     }
   }
   .query-button {
-    align-self: flex-end;
-    line-height: 40px;
-    margin: auto 0 5px auto;
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    max-width: 100%;
     z-index: 0;
-  }
-
-  &.title-show {
-    height: calc(100% - 22px);
+    :deep(.ed-button) {
+      height: v-bind(boxHeight);
+      margin: 0;
+      white-space: nowrap;
+    }
   }
 
   &.vertical {
     .query-fields-container {
       .query-field {
-        padding-top: 30px;
+        display: flex;
+        flex-direction: column;
+        gap: var(--query-label-gap, 8px);
 
         &:hover {
           .label-wrapper-tooltip {
@@ -1311,29 +1447,22 @@ const autoStyle = computed(() => {
         }
         .label {
           align-items: center;
-          height: 16px;
-          left: 0;
-          line-height: 16px;
+          position: relative;
           max-width: 100%;
-          position: absolute;
-          right: 0;
-          top: 0;
           overflow: visible;
+          .label-wrapper-tooltip {
+            position: absolute;
+            right: 0;
+            top: 0;
+            z-index: 11;
+          }
         }
       }
     }
   }
 
   &.horizontal {
-    padding-top: 6px;
-    line-height: 1.5;
-    color: rgba(0, 0, 0, 0.87);
-    align-items: center;
-    display: flex;
-    margin: auto 0;
     .query-fields-container {
-      align-items: flex-start;
-
       .query-field {
         align-items: center;
         display: flex;
@@ -1344,7 +1473,9 @@ const autoStyle = computed(() => {
           line-height: 28px;
           box-sizing: border-box;
           flex: 0 0 auto;
-          margin-right: 8px;
+          min-width: 0;
+          max-width: 42%;
+          margin-right: var(--query-label-gap, 8px);
 
           .label-wrapper {
             max-width: 200px;

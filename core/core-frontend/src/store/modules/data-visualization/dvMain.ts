@@ -684,7 +684,7 @@ export const dvMainStore = defineStore('dataVisualization', {
             nameboxSpacing: 8,
             placeholderShow: true,
             placeholderSize: 14,
-            queryConditionSpacing: 16,
+            queryConditionSpacing: 8,
             queryConditionHeight: 32,
             labelColorBtn: '#ffffff',
             btnColor: '#3370ff'

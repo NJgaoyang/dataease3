@@ -48,7 +48,7 @@ test.beforeAll(async () => {
     'Empty.vue': '<template><span /></template>',
     'store.ts': `import { createPinia, defineStore } from 'pinia';
 export const pinia=createPinia(); const useStore=defineStore('fixture',{state:()=>({curComponent:{id:''},canvasViewInfo:{},mobileInPc:false,firstLoadMap:[],editMode:'preview',dvInfo:{type:'dataV'},componentData:[],componentDataMultiply:[],canvasStyleData:{popupAvailable:true}}),actions:{setFirstLoadMap(v){this.firstLoadMap=v}}}); export const dvMainStoreWithOut=()=>useStore(pinia)`,
-    'bridge.ts': `import {ref} from 'vue'; export const useI18n=()=>({t:k=>k}); export const snapshotStoreWithOut=()=>({recordSnapshotCache(){}});export const isMobile=()=>false;export const isISOMobile=()=>false;export const mixColor=()=>'';export const colorStringToHex=v=>v;export const getCSSVariable=()=> '#3370ff';export const comInfo=()=>({datasetFieldList:ref([{id:'rich',tableId:'ds',title:'rich'},{id:'parent-chart',tableId:'ds',title:'parent-chart'}])});export const infoFormat=v=>v;export {splitConditionValues} from '@/custom-component/v-query/condition-utils';`,
+    'bridge.ts': `import {ref} from 'vue'; export const useI18n=()=>({t:k=>new URLSearchParams(location.search).has('layout')?({'commons.adv_search.search':'查询','commons.clear':'清空','chart.reset':'重置'}[k]||k):k}); export const snapshotStoreWithOut=()=>({recordSnapshotCache(){}});export const isMobile=()=>false;export const isISOMobile=()=>false;export const mixColor=()=>'';export const colorStringToHex=v=>v;export const getCSSVariable=()=> '#3370ff';export const comInfo=()=>({datasetFieldList:ref([{id:'rich',tableId:'ds',title:'rich'},{id:'parent-chart',tableId:'ds',title:'parent-chart'}])});export const infoFormat=v=>v;export {splitConditionValues} from '@/custom-component/v-query/condition-utils';`,
     'api.ts': `export const enumValueObj=async(data,signal)=>{const r=await fetch('/fixture/enum',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal});return r.json()};export const getEnumValue=async()=>[];`,
     'main.ts': `import {createApp,reactive,ref,h,onBeforeUnmount} from 'vue';
 import ElementPlus from 'element-plus-secondary'; import 'element-plus-secondary/dist/index.css';
@@ -57,11 +57,23 @@ import {pinia,dvMainStoreWithOut} from './store'; import {useEmitt} from '@/hook
 const params=new URLSearchParams(location.search); const multiple=params.has('multiple'),withButton=params.has('button'),defaults=params.has('defaults');
 const make=(id,name)=>({id,name,dataset:{id:'ds'},field:{id},displayId:id,displayType:'0',displayFormat:params.has('dropdown')?0:1,visible:true,optionValueSource:1,multiple:id==='person'&&multiple,defaultValueCheck:defaults,defaultValue:defaults?(id==='dept'?'部门A':id==='person'?(multiple?['人员甲']:'人员甲'):'项目一'):undefined,defaultMapValue:defaults?[id==='dept'?'部门A':id==='person'?'人员甲':'项目一']:[],mapValue:[],checkedFields:['rich'],checkedFieldsMap:{rich:id},parameters:[],queryConditionWidth:230,sort:'asc'});
 const conditions=[make('dept','部门'),make('person','人员'),make('project','项目')];
+if(params.has('layout')){
+ const count=Number(params.get('count')||3);
+ for(let i=3;i<count;i++)conditions.push({...make('extra'+i,'筛选项'+i),optionValueSource:0,valueSource:[]});
+ conditions.splice(count);
+ if(params.has('mixed')){
+  Object.assign(conditions[1],{displayType:'7',name:'日期范围',timeGranularity:'date',timeGranularityMultiple:'daterange',timeRange:{intervalType:'none'},optionValueSource:0});
+  Object.assign(conditions[2],{displayType:'22',name:'金额范围',optionValueSource:0,defaultNumValueStart:0,defaultNumValueEnd:100});
+  if(count>3)Object.assign(conditions[3],{displayType:'8',name:'备注',conditionType:1,conditionValueOperatorF:'eq',conditionValueOperatorS:'like',defaultConditionValueOperatorF:'eq',defaultConditionValueOperatorS:'like',optionValueSource:0});
+ }
+}
 if(params.has('split')) for(const c of conditions.filter(c=>c.id!=='person')){c.checkedFields=['parent-chart'];c.checkedFieldsMap={'parent-chart':c.id}}
 const element=reactive({id:'query',component:'VQuery',innerType:'VQuery',propValue:conditions,cascade:[conditions.map(c=>({datasetId:'ds--'+c.id+'--'+c.id,selectValue:c.defaultMapValue}))]});
-const view={customStyle:{component:{btnList:withButton?['reset','clear','sure']:['reset','clear'],queryConditionWidth:230,labelShow:true,layout:'vertical',queryConditionHeight:32}}};
+const view=reactive({customStyle:{component:{btnList:params.has('layout')?(params.has('noactions')?[]:params.has('allactions')?['reset','clear','sure']:['sure']):withButton?['reset','clear','sure']:['reset','clear'],queryConditionWidth:230,labelShow:!params.has('nolabel'),layout:params.has('layout')&&!params.has('vertical')?'horizontal':'vertical',queryConditionHeight:Number(params.get('height')||32),queryConditionSpacing:16,titleShow:params.has('title'),title:params.has('title')?'筛选条件':''}}});
+window.setFilterVisibility=(index,visible)=>{element.propValue[index].visible=visible};
+window.setFilterButtons=buttons=>{view.customStyle.component.btnList=buttons};
 const store=dvMainStoreWithOut();store.componentData=[element];
-createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);let generation=0;const emitter=useEmitt().emitter;const query=async()=>{const version=++generation;const {filter}=useFilter('rich',false,'preview');last.value=filter;count.value++;const r=await fetch('/fixture/chart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customFilter:filter})});const data=await r.json();if(version===generation)result.value=data.text};emitter.on('query-data-rich',query);onBeforeUnmount(()=>emitter.off('query-data-rich',query));return()=>h('main',[h(Query,{element,view,showPosition:'preview'}),h('output',{'data-testid':'richtext'},result.value),h('pre',{'data-testid':'filters'},JSON.stringify(last.value)),h('pre',{'data-testid':'state'},JSON.stringify(element.propValue.map(c=>({id:c.id,value:c.selectValue,map:c.mapValue})))),h('span',{'data-testid':'query-count'},count.value)])}}).use(pinia).use(ElementPlus,{namespace:'ed'}).component('Icon',{render:()=>h('span')}).mount('#app');`
+createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);let generation=0;const emitter=useEmitt().emitter;const query=async()=>{const version=++generation;const {filter}=useFilter('rich',false,'preview');last.value=filter;count.value++;const r=await fetch('/fixture/chart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customFilter:filter})});const data=await r.json();if(version===generation)result.value=data.text};emitter.on('query-data-rich',query);onBeforeUnmount(()=>emitter.off('query-data-rich',query));return()=>h('main',{style:params.has('layout')?{width:(params.get('width')||'1200')+'px',height:'240px'}:{}},[h(Query,{element,view,showPosition:'preview'}),h('output',{'data-testid':'richtext'},result.value),h('pre',{'data-testid':'filters'},JSON.stringify(last.value)),h('pre',{'data-testid':'state'},JSON.stringify(element.propValue.map(c=>({id:c.id,value:c.selectValue,map:c.mapValue})))),h('span',{'data-testid':'query-count'},count.value)])}}).use(pinia).use(ElementPlus,{namespace:'ed'}).component('Icon',{render:()=>h('span')}).use({install(app){app.config.globalProperties.$t=k=>k==='cron.to'?'至':k}}).mount('#app');`
   }
   await Promise.all(
     Object.entries(files).map(([name, content]) => fs.writeFile(path.join(dir, name), content))
@@ -85,13 +97,10 @@ createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);le
     ].map(find => ({ find, replacement: bridge })),
     { find: '@/store/modules/data-visualization/dvMain', replacement: path.join(dir, 'store.ts') },
     { find: '@/api/dataset', replacement: path.join(dir, 'api.ts') },
-    ...[
-      './QueryConditionConfiguration.vue',
-      './Time.vue',
-      './TextSearch.vue',
-      './NumberInput.vue',
-      './Tree.vue'
-    ].map(find => ({ find, replacement: empty })),
+    ...['./QueryConditionConfiguration.vue', './Tree.vue'].map(find => ({
+      find,
+      replacement: empty
+    })),
     { find: '@', replacement: path.join(frontend, 'src') },
     {
       find: /^vue$/,
@@ -345,3 +354,97 @@ for (const button of [false, true]) {
     expect(errors).toEqual([])
   })
 }
+
+const layout = page =>
+  page.locator('.query-fields-container').evaluate(container => {
+    const rect = e => {
+      const r = e.getBoundingClientRect()
+      return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, w: r.width, h: r.height }
+    }
+    const fields = [...container.querySelectorAll('.query-field')].map(rect)
+    const controls = [...container.querySelectorAll('.query-select')].map(rect)
+    const actions = container.querySelector('.query-button')
+    return {
+      container: rect(container),
+      fields,
+      controls,
+      actions: actions ? rect(actions) : null,
+      overflow: container.scrollWidth - container.clientWidth,
+      rowCount: new Set(controls.map(r => Math.round(r.y))).size
+    }
+  })
+
+test('紧凑横排：普通筛选器与查询按钮在有限宽度下一行显示，放大后恢复原宽', async ({ page }) => {
+  const errors = await open(page, '?layout&dropdown&width=850')
+  await expect.poll(async () => (await layout(page)).rowCount).toBe(1)
+  let m = await layout(page)
+  expect(Math.abs(m.actions.y - m.controls.at(-1).y)).toBeLessThan(2)
+  expect(m.actions.x).toBeGreaterThanOrEqual(m.controls.at(-1).right + 6)
+  expect(m.container.h).toBeLessThanOrEqual(36)
+  expect(m.overflow).toBeLessThanOrEqual(1)
+  expect(m.controls.every(r => r.w >= 110)).toBe(true)
+  await page.locator('main').evaluate(e => (e.style.width = '1300px'))
+  await expect.poll(async () => Math.round((await layout(page)).controls[0].w)).toBe(230)
+  expect(errors).toEqual([])
+})
+
+test('多个筛选器换行时查询按钮跟随最后一个筛选项，不独占一行', async ({ page }) => {
+  const errors = await open(page, '?layout&dropdown&width=680&count=6&allactions')
+  await expect.poll(async () => (await layout(page)).rowCount).toBeGreaterThan(1)
+  const m = await layout(page)
+  expect(Math.abs(m.actions.bottom - m.controls.at(-1).bottom)).toBeLessThan(2)
+  expect(m.actions.x).toBeGreaterThan(m.controls.at(-1).x)
+  expect(m.overflow).toBeLessThanOrEqual(1)
+  const ys = [...new Set(m.controls.map(r => Math.round(r.y)))].sort((a, b) => a - b)
+  for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeLessThanOrEqual(38)
+  expect(errors).toEqual([])
+})
+
+test('窄容器：必要时自然换行，按钮和筛选框不越界', async ({ page }) => {
+  const errors = await open(page, '?layout&dropdown&width=320&allactions')
+  const m = await layout(page)
+  expect(m.overflow).toBeLessThanOrEqual(1)
+  expect(m.actions.right).toBeLessThanOrEqual(m.container.right + 1)
+  expect(m.controls.every(r => r.right <= m.container.right + 1)).toBe(true)
+  expect(errors).toEqual([])
+})
+
+test('垂直标签和自定义控件高度：按钮底部对齐且不增加额外空白', async ({ page }) => {
+  const errors = await open(page, '?layout&dropdown&width=1200&vertical&height=48&title')
+  await expect.poll(async () => Math.round((await layout(page)).actions.h)).toBe(48)
+  const m = await layout(page)
+  expect(Math.abs(m.actions.bottom - m.controls.at(-1).bottom)).toBeLessThan(2)
+  expect(m.container.h).toBeLessThanOrEqual(82)
+  expect(m.rowCount).toBe(1)
+  expect(errors).toEqual([])
+})
+
+test('隐藏末项和切换按钮配置时动作组跟随最后一个可见筛选器', async ({ page }) => {
+  const errors = await open(page, '?layout&dropdown&width=850&nolabel')
+  await page.evaluate(() => window.setFilterVisibility(2, false))
+  await expect(page.locator('.query-item')).toHaveCount(2)
+  await expect(page.locator('.query-item').last().locator('.query-button')).toHaveCount(1)
+  await page.evaluate(() => window.setFilterButtons([]))
+  await expect(page.locator('.query-button')).toHaveCount(0)
+  await page.evaluate(() => window.setFilterButtons(['sure']))
+  await expect(page.locator('.query-item').last().locator('.query-button')).toHaveCount(1)
+  expect((await layout(page)).rowCount).toBe(1)
+  expect(errors).toEqual([])
+})
+
+test('日期、数值和文本组合筛选：保留真实控件且窄容器不产生横向滚动', async ({ page }) => {
+  const errors = await open(page, '?layout&dropdown&mixed&width=760&count=4&allactions')
+  await expect(page.locator('.range-paste-editor .ed-date-editor')).toBeVisible()
+  await expect(page.locator('.num-search-select .ed-input-number')).toHaveCount(2)
+  await expect(page.locator('.text-search-select .condition-value-input')).toHaveCount(2)
+  await expect.poll(async () => (await layout(page)).overflow).toBeLessThanOrEqual(1)
+  await expect
+    .poll(async () => {
+      const m = await layout(page)
+      return Math.abs(m.actions.bottom - m.controls.at(-1).bottom)
+    })
+    .toBeLessThanOrEqual(2)
+  await page.locator('main').evaluate(e => (e.style.width = '320px'))
+  await expect.poll(async () => (await layout(page)).overflow).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
+})
