@@ -128,8 +128,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private ChartDataManage chartDataManage;
     @Resource
     private io.dataease.ai.scene.report.AiReportFormulaCommitService aiReportFormulaCommit;
-    @Resource
-    private io.dataease.ai.scene.report.AiReportCombinationCanvasService aiCombinationCanvas;
+    // Resolve only when a canvas actually contains a combination component.
+    // The AI draft service itself depends on this native visualization API.
+    @Autowired
+    private org.springframework.beans.factory.ObjectProvider<io.dataease.ai.scene.report.AiReportCombinationCanvasService> aiCombinationCanvas;
 
     @Resource
     private VisualizationTemplateRepository visualizationTemplateRepository;
@@ -342,7 +344,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     private void validateCombinationCanvas(String data,String type,boolean appImport){
         if(!io.dataease.ai.scene.report.AiReportCombinationCanvasService.definitions(data).isEmpty())
-            aiCombinationCanvas.validateCanvas(data,type,appImport);
+            aiCombinationCanvas.getObject().validateCanvas(data,type,appImport);
     }
     private void requireCanvasDatasetReferences(Long scene,Long org,boolean draft){
         Set<Long> datasets=new HashSet<>();
