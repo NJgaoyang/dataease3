@@ -38,11 +38,13 @@ import {
 } from '@/api/aiConversation'
 import { followConversation } from '@/api/aiConversationDelivery'
 import { captureAuthScope } from '@/utils/authSessionScope'
+import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { queryTreeApi } from '@/api/visualization/dataVisualization'
 import { reportAppearance } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 import AiReportComparison from './AiReportComparison.vue'
+import AiReportDetailJoin from './AiReportDetailJoin.vue'
 import { aiEditorHref } from './workbenchHandoff'
 import { replayReportOperation, uncertainReportResponse } from './reportRecovery'
 
@@ -95,6 +97,7 @@ const validatedCalculations = ref<number[]>([])
 const previews = ref<Record<number, AiReportPreview>>({})
 const askMode = ref(false)
 const comparing = ref(false)
+const joining = ref(false)
 const analyzing = ref(false)
 const analysisText = ref('')
 const analysisIndex = ref(-1)
@@ -130,6 +133,7 @@ let session: AiConversationSession | undefined
 let execution = ''
 let reader: AbortController | undefined
 let generation = 0
+let releasePolicy: (() => void) | undefined
 let authCurrent = captureAuthScope()
 const current = (epoch: number) => epoch === generation && authCurrent() && visible.value
 const editorId = () =>
@@ -138,8 +142,13 @@ const editorId = () =>
   )
 let editor = editorId()
 const reset = () => {
+  if (!visible.value) {
+    releasePolicy?.()
+    releasePolicy = undefined
+  }
   generation++
   comparing.value = false
+  joining.value = false
   recommendReader?.abort()
   recommendReader = undefined
   recommending.value = false
@@ -322,7 +331,10 @@ watch(
     if (visible.value) visible.value = false
   }
 )
-onBeforeUnmount(reset)
+onBeforeUnmount(() => {
+  releasePolicy?.()
+  reset()
+})
 
 const send = async () => {
   if (
@@ -622,6 +634,9 @@ const draftRequest = (): AiReportDraftRequest => {
   }
 }
 const previewChart = async (index: number) => {
+  if (!authCurrent() || policyRuntimeBlocked()) return
+  releasePolicy ??= retainPolicyRuntime(reset)
+  if (policyRuntimeBlocked()) return
   if (busy.value || saving.value || previewing.value || analyzing.value) return
   const epoch = generation
   previewReader = new AbortController()
@@ -679,6 +694,9 @@ const analyze = async (index: number) => {
     analyzing.value
   )
     return
+  if (policyRuntimeBlocked()) return
+  releasePolicy ??= retainPolicyRuntime(reset)
+  if (policyRuntimeBlocked()) return
   analyzing.value = true
   analysisText.value = ''
   analysisIndex.value = index
@@ -1108,6 +1126,7 @@ const apply = async () => {
       @append="emit('append', $event)"
       @close="comparing = false"
     />
+    <AiReportDetailJoin v-else-if="joining" :datasets="datasets" @close="joining = false" />
     <div v-else class="report-assistant">
       <div class="report-controls">
         <el-button
@@ -1115,6 +1134,12 @@ const apply = async () => {
           :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
           @click="comparing = true"
           >跨数据集指标对比</el-button
+        >
+        <el-button
+          text
+          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
+          @click="joining = true"
+          >跨数据集明细关联</el-button
         >
       </div>
       <div v-if="targetId" class="report-controls">

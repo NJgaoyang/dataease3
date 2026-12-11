@@ -192,3 +192,36 @@ test('已发布的组合指标组件按保存配置重新查询', async ({ page,
   await expect(component.locator('.number')).toBeVisible()
   expect(writes).toBeFalsy()
 })
+
+test('授权明细关联按原生查询执行且只返回完整有界结果', async ({page}) => {
+  const leftDataset=process.env.AI_REPORT_JOIN_LEFT_DATASET
+  const rightDataset=process.env.AI_REPORT_JOIN_RIGHT_DATASET
+  const leftKey=process.env.AI_REPORT_JOIN_LEFT_KEY
+  const rightKey=process.env.AI_REPORT_JOIN_RIGHT_KEY
+  const expected=process.env.AI_REPORT_JOIN_EXPECTED_ROWS
+  test.skip(!leftDataset||!rightDataset||!leftKey||!rightKey||expected===undefined,
+    'Provide two small authorized synthetic datasets, exact key names and expected inner join row count')
+  await page.goto('/#/workbranch/index')
+  await page.getByRole('button',{name:/AI 报表助手/}).click()
+  const drawer=page.getByRole('dialog',{name:'AI 报表助手'})
+  await drawer.getByRole('button',{name:'跨数据集明细关联'}).click()
+  for(const [index,[dataset,key]] of [[leftDataset,leftKey],[rightDataset,rightKey]].entries()){
+    const side=drawer.locator('.detail-join > .side').nth(index)
+    await side.getByPlaceholder('选择授权数据集').click()
+    await page.getByRole('option',{name:dataset,exact:true}).click()
+    await side.getByPlaceholder('选择关联键').click()
+    await page.getByRole('option',{name:key,exact:true}).click()
+  }
+  const run=drawer.getByRole('button',{name:'查询并关联'})
+  await expect(run).toBeDisabled()
+  await drawer.getByRole('checkbox',{name:/我已确认关联字段/}).check()
+  const response=page.waitForResponse(response=>response.request().method()==='POST'&&
+    new URL(response.url()).pathname.endsWith('/ai/report/detail-join'),{timeout:120000})
+  await run.click()
+  const reply=await response
+  expect(reply.ok()).toBeTruthy()
+  const body=await reply.json()
+  expect(String(body.code)==='0'&&body.data?.rows?.length===Number(expected)&&
+    body.data.leftRows<50&&body.data.rightRows<50&&body.data.rows.every(row=>row.matched)).toBeTruthy()
+  await expect(drawer.locator('.detail-join')).toContainText('关联结果 '+expected+' 行')
+})

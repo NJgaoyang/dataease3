@@ -388,6 +388,38 @@ export const combineAiReport = (
     )
   )
 
+export interface AiReportDetailJoinSide {
+  datasetId: string
+  key: string
+  fields: string[]
+  filters?: { fieldId: string; operator: string; value: string }[]
+}
+export interface AiReportDetailJoinResult {
+  leftColumns: { side: string; fieldId: string; name: string }[]
+  rightColumns: { side: string; fieldId: string; name: string }[]
+  leftRows: number
+  rightRows: number
+  mode: 'inner' | 'left'
+  rows: { matched: boolean; left: (string | null)[]; right: (string | null)[] }[]
+}
+export const joinAiReportDetails = (
+  left: AiReportDetailJoinSide,
+  right: AiReportDetailJoinSide,
+  mode: 'inner' | 'left',
+  confirmed: boolean,
+  signal?: AbortSignal
+) =>
+  scopedReportRead('ai-report-detail-join', signal, queryRequest =>
+    data<AiReportDetailJoinResult>(
+      request.post({
+        url: '/ai/report/detail-join',
+        data: { left, right, mode, confirmed },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+
 export interface AiReportCombinationDefinition {
   operands: AiReportCombinationOperand[]
   grouped: boolean

@@ -17,10 +17,12 @@ import {
 } from '@/api/aiConversation'
 import { reportAppearance } from './reportDraft'
 import { captureAuthScope } from '@/utils/authSessionScope'
+import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 
 const props = defineProps<{ datasets: AiConversationResource[]; targetId?: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'append', patch: AiReportEditorPatch): void }>()
 const identity = captureAuthScope()
+let releasePolicy: (() => void) | undefined
 const initial = (): AiReportOperand => ({ datasetId: '', fieldId: '', aggregation: 'sum' })
 const operands = reactive([initial(), initial(), initial(), initial()])
 const choices = ref<AiReportComparisonField[][]>([[], [], [], []])
@@ -154,6 +156,9 @@ const normalized = (operand: AiReportOperand): AiReportOperand => ({
     : {})
 })
 const run = async () => {
+  if (!identity() || policyRuntimeBlocked()) return
+  releasePolicy ??= retainPolicyRuntime(invalidate)
+  if (policyRuntimeBlocked()) return
   if (
     busy.value ||
     !valid.value ||
@@ -265,6 +270,8 @@ const aggregations = [
 const aggregationName = (value: string) =>
   aggregations.find(item => item.value === value)?.label ?? value
 onBeforeUnmount(() => {
+  releasePolicy?.()
+  releasePolicy = undefined
   invalidate()
   fieldRequests.forEach(controller => controller?.abort())
 })

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, computed } from 'vue'
 import { captureAuthScope } from '@/utils/authSessionScope'
+import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
+import { useLinkStoreWithOut } from '@/store/modules/link'
 import { queryAiReportCombination, type AiReportCombinationResult } from '@/api/aiConversation'
 
 const props = defineProps<{
@@ -13,6 +15,8 @@ const result = ref<AiReportCombinationResult>()
 const title = ref('')
 const error = ref('')
 const busy = ref(false)
+const linkStore = useLinkStoreWithOut()
+let releasePolicy: (() => void) | undefined
 let sequence = 0
 let controller: AbortController | undefined
 const draft = computed(() => !!props.isEdit || Number(props.dvInfo?.status) === 0)
@@ -37,7 +41,14 @@ watch(
   { deep: true, flush: 'sync' }
 )
 const query = async () => {
-  if (busy.value || !props.dvInfo?.id || !props.element?.id) return
+  if (busy.value || !props.dvInfo?.id || !props.element?.id || policyRuntimeBlocked()) return
+  if (linkStore.getLinkToken) {
+    reset()
+    error.value = '分享访客不支持组合指标查询。'
+    return
+  }
+  releasePolicy ??= retainPolicyRuntime(reset)
+  if (policyRuntimeBlocked()) return
   reset()
   const identity = captureAuthScope()
   const epoch = sequence
@@ -62,7 +73,10 @@ const query = async () => {
     if (epoch === sequence) busy.value = false
   }
 }
-onBeforeUnmount(reset)
+onBeforeUnmount(() => {
+  releasePolicy?.()
+  reset()
+})
 </script>
 
 <template>
