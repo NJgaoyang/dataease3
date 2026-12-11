@@ -30,7 +30,7 @@ final class AiReportLayout {
             component.put("inMobile",true);component.put("mx",x);component.put("my",y);
             component.put("mSizeX",w);component.put("mSizeY",h);
             component.put("mStyle",Map.of("adaptation","adaptation","left",(x-1)*5,"top",(y-1)*12,
-                    "width",w*5,"height",h*12));
+                    "width",w*5,"height",h*12,"rotate",0,"opacity",1));
             component.put("mCommonBackground",component.get("commonBackground"));
             if(filter){
                 @SuppressWarnings("unchecked")

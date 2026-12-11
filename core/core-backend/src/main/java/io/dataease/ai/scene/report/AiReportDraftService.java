@@ -539,7 +539,7 @@ public class AiReportDraftService {
                 component.put("commonBackground",background());
                 component.put("actionSelection",Map.of("linkageActive","custom"));
                 component.put("style",Map.of("adaptation","adaptation","width",1200/columns,"height",300,
-                        "left",i%columns*(1200/columns),"top",header*22+i/columns*300));
+                        "left",i%columns*(1200/columns),"top",header*22+i/columns*300,"rotate",0,"opacity",1));
                 component.put("propValue",Map.of("textValue","","urlList",List.of()));
                 if(screen){
                     var rect=AiReportLayout.screenRect(i,plan.charts().size(),columns,selectors?144:0);

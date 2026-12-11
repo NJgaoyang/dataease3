@@ -375,3 +375,19 @@ test('cross-scene ticket storage is owner-scoped, expiring and opaque; consume c
   user='7'
   assert.throws(()=>exports.storeHandoff({...ticket,expiresAt:Date.now()-1}))
 })
+
+test('native resize cursor cannot hang on missing or invalid AI component rotation', () => {
+  const shape=fs.readFileSync(path.resolve(__dirname,'../../src/components/data-visualization/canvas/Shape.vue'),'utf8')
+  const section=(start,end)=>shape.slice(shape.indexOf(start),shape.indexOf(end,shape.indexOf(start)))
+  const definitions=section('const pointList =','const cursors =')+
+    section('const angleToCursor =','const isGroupArea =')+
+    section('const getCursor =','const handleBoardMouseDownOnShape')
+  const expected=['nw','n','ne','e','se','s','sw','w'].map(v=>v+'-resize')
+  for(const [style,shift] of [[{},0],[undefined,0],[{rotate:null},0],[{rotate:NaN},0],
+    [{rotate:Infinity},0],[{rotate:'invalid'},0],[{rotate:0},0],[{rotate:45},1],
+    [{rotate:-765},7],[{rotate:'90'},2],[{rotate:720},0]]){
+    const result=vm.runInNewContext(definitions+'\nObject.values(getCursor())',
+      {curComponent:{value:{style}}},{timeout:100})
+    assert.deepEqual(Array.from(result),expected.map((_,i)=>expected[(i+shift)%8]))
+  }
+})

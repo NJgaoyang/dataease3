@@ -109,7 +109,7 @@ final class AiReportQueryComponent {
         c.put("x",1);c.put("y",1);c.put("sizeX",72);c.put("sizeY",6);
         c.put("matrixStyle",Map.of());c.put("groupStyle",Map.of());c.put("animations",List.of());
         c.put("commonBackground",AiReportDraftService.background());
-        c.put("style",Map.of("adaptation","adaptation","width",1200,"height",132,"left",0,"top",0));
+        c.put("style",Map.of("adaptation","adaptation","width",1200,"height",132,"left",0,"top",0,"rotate",0,"opacity",1));
         c.put("propValue",conditions);
         var style=new LinkedHashMap<String,Object>();
         style.put("show",true);style.put("titleShow",false);style.put("title","");style.put("titleLayout","left");

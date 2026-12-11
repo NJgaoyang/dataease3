@@ -64,6 +64,11 @@ class AiReportPlanTest extends MessageSourceTestSupport {
         var components=new ObjectMapper().readTree(request.getComponentData());
         assertEquals(3,components.size());assertEquals("uniform",components.get(0).path("commonBackground").path("innerPadding").path("mode").asText());
         for(var component:components) {
+            assertTrue(component.path("style").path("rotate").isNumber());
+            assertEquals(0,component.path("style").path("rotate").asInt());
+            assertTrue(component.path("mStyle").path("rotate").isNumber());
+            assertEquals(0,component.path("mStyle").path("rotate").asInt());
+            assertEquals(1,component.path("style").path("opacity").asInt());
             var id=Long.valueOf(component.path("id").asText());
             var view=request.getCanvasViewInfo().get(id);
             assertEquals(DATASET,view.getTableId());
@@ -126,6 +131,8 @@ class AiReportPlanTest extends MessageSourceTestSupport {
         assertEquals(3,request.getCanvasViewInfo().size());
         var nodes=new ObjectMapper().readTree(request.getComponentData());
         assertEquals("VQuery",nodes.get(0).path("component").asText());
+        assertTrue(nodes.get(0).path("style").path("rotate").isNumber());
+        assertTrue(nodes.get(0).path("mStyle").path("rotate").isNumber());
         assertEquals("1003",nodes.get(0).path("id").asText());
         assertEquals(7,nodes.get(1).path("y").asInt());
         assertEquals(24,nodes.get(1).path("sizeX").asInt());

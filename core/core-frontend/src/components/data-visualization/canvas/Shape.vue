@@ -493,31 +493,20 @@ const getPointStyle = point => {
 }
 
 const getCursor = () => {
-  const rotate = mod360(curComponent.value.style.rotate) // 取余 360
+  // Generated and legacy components may omit rotation. Never search an
+  // unbounded angle range: NaN would otherwise block the browser main thread.
+  const raw = Number(curComponent.value?.style?.rotate ?? 0)
+  const rotate = Number.isFinite(raw) ? ((raw % 360) + 360) % 360 : 0
   const result = {}
-  let lastMatchIndex = -1 // 从上一个命中的角度的索引开始匹配下一个，降低时间复杂度
-
   pointList.forEach(point => {
-    const angle = mod360(initialAngle[point] + rotate)
-    const len = angleToCursor.length
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      lastMatchIndex = (lastMatchIndex + 1) % len
-      const angleLimit = angleToCursor[lastMatchIndex]
-      if (angle < 23 || angle >= 338) {
-        result[point] = 'nw-resize'
-
-        return
-      }
-
-      if (angleLimit.start <= angle && angle < angleLimit.end) {
-        result[point] = angleLimit.cursor + '-resize'
-
-        return
-      }
-    }
+    const angle = (initialAngle[point] + rotate) % 360
+    const match = angleToCursor.find(range =>
+      range.start > range.end
+        ? angle >= range.start || angle < range.end
+        : angle >= range.start && angle < range.end
+    )
+    result[point] = (match?.cursor ?? 'nw') + '-resize'
   })
-
   return result
 }
 
