@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
 import {
   createAiReportDraft,
@@ -132,6 +132,23 @@ const pendingRun = shallowRef<ReportRun>()
 const retryableRun = shallowRef<ReportRun>()
 const suggestion = ref<AiAssistanceResult>()
 const saved = ref('')
+const messageList = ref<HTMLElement>()
+watch(
+  () => [messages.value.length, messages.value.at(-1)?.text, busy.value, saved.value],
+  async () => {
+    const list = messageList.value
+    if (
+      !list ||
+      historyVisible.value ||
+      list.scrollHeight - list.scrollTop - list.clientHeight > 100
+    )
+      return
+    await nextTick()
+    if (messageList.value === list && visible.value && !historyVisible.value) {
+      list.scrollTop = list.scrollHeight
+    }
+  }
+)
 const carried = ref<AiHandoffTicket>()
 const carriedSession = ref(false)
 let session: AiConversationSession | undefined
@@ -1164,504 +1181,872 @@ const apply = async () => {
 </script>
 
 <template>
-  <el-drawer
+  <el-dialog
     v-model="visible"
     title="AI 报表助手"
-    size="min(720px, 95vw)"
+    class="ai-report-assistant-dialog"
+    width="min(1200px, calc(100vw - 32px))"
+    align-center
     append-to-body
     :close-on-click-modal="false"
   >
-    <AiReportComparison
-      v-if="comparing"
-      :datasets="datasets"
-      :target-id="targetId"
-      @append="emit('append', $event)"
-      @close="comparing = false"
-    />
-    <AiReportDetailJoin v-else-if="joining" :datasets="datasets" @close="joining = false" />
+    <div v-if="comparing || joining" class="assistant-specialist">
+      <AiReportComparison
+        v-if="comparing"
+        :datasets="datasets"
+        :target-id="targetId"
+        @append="emit('append', $event)"
+        @close="comparing = false"
+      />
+      <AiReportDetailJoin v-else :datasets="datasets" @close="joining = false" />
+    </div>
     <div v-else class="report-assistant">
-      <div class="report-controls">
-        <el-button
-          text
-          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
-          @click="comparing = true"
-          >跨数据集指标对比</el-button
-        >
-        <el-button
-          text
-          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
-          @click="joining = true"
-          >跨数据集明细关联</el-button
-        >
-      </div>
-      <div v-if="targetId" class="report-controls">
-        <el-select
-          v-model="replaceId"
-          placeholder="追加新图表"
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
-        >
-          <el-option label="追加新图表" value="" />
-          <el-option
-            v-for="chart in targetCharts"
-            :key="chart.id"
-            :label="(chart.mode === 'extend' ? '追加指标：' : '修改：') + chart.title"
-            :value="chart.id"
-          />
-        </el-select>
-        <el-button
-          v-if="replaceId && replaceTarget?.mode !== 'extend'"
-          type="danger"
-          plain
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
-          @click="removeSelected"
-          >删除选中图表</el-button
-        >
-      </div>
-      <div v-if="targetId" class="report-controls">
-        <el-select
-          v-model="layoutColumns"
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
-        >
-          <el-option
-            v-for="count in [1, 2, 3]"
-            :key="count"
-            :label="count + ' 列桌面布局'"
-            :value="count"
-          />
-        </el-select>
-        <el-checkbox v-model="nestedLayout" :disabled="busy || saving"
-          >同时重排页签及分组内部</el-checkbox
-        >
-        <el-button
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
-          @click="relayout"
-          >自动重排当前仪表板</el-button
-        >
-      </div>
-      <p v-if="replaceId" class="muted">
-        独立图表可以替换；带依赖的兼容柱状图、折线图只允许追加指标，保留原联动与图表配置。保存前可撤销。
-      </p>
-      <div v-if="!targetId" class="report-controls">
-        <el-radio-group
-          v-model="canvasType"
-          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
-        >
-          <el-radio-button value="dashboard">仪表板</el-radio-button>
-          <el-radio-button value="dataV">数据大屏</el-radio-button>
-        </el-radio-group>
-      </div>
-      <div class="report-controls">
-        <el-select
-          v-model="dataset"
-          filterable
-          placeholder="请选择授权数据集"
-          :disabled="!!replaceId || busy || saving || previewing || analyzing || historyLoading"
-        >
-          <el-option v-for="item in datasets" :key="item.id" :label="item.name" :value="item.id" />
-        </el-select>
-        <el-button
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
-          @click="reset"
-          >新建对话</el-button
-        >
-      </div>
-      <div v-if="!targetId && dataset" class="report-controls">
-        <el-select
-          v-model="additionalDatasets"
-          multiple
-          filterable
-          clearable
-          :multiple-limit="3"
-          placeholder="可选：追加其他数据集（最多3个）"
-          :disabled="busy || saving || previewing || analyzing || historyLoading || recommending"
-        >
-          <el-option
-            v-for="item in datasets.filter(item => item.id !== dataset)"
-            :key="item.id"
-            :label="item.name"
-            :value="item.id"
-          />
-        </el-select>
-      </div>
-      <p v-if="multi" class="muted">
-        联合报表：每张图表独立查询一个数据集。支持显式跨数据集筛选与联动映射，保存前须确认业务口径一致。
-      </p>
-      <div v-if="!replaceId && !multi" class="report-controls">
-        <el-button
-          size="small"
-          :loading="recommending"
-          :disabled="!input.trim() || busy || saving || previewing || analyzing || historyLoading"
-          @click="recommend"
-          >推荐数据集</el-button
-        >
-      </div>
-      <p v-if="datasetHint" class="muted">{{ datasetHint }}</p>
-      <div v-if="recommendations.length" class="proposal">
-        <p class="muted">按授权数据集名称及字段匹配推荐，请选择后发送问题。</p>
-        <div v-for="match in recommendations" :key="match.id">
-          <el-button text @click="chooseRecommendedDataset(match.id)">{{ match.name }}</el-button>
-          <span class="muted">{{ match.matched.join('、') }}</span>
-        </div>
-      </div>
-      <div class="report-controls">
-        <el-switch
-          v-if="!multi"
-          v-model="askMode"
-          active-text="智能问数"
-          inactive-text="制作报表"
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
-        />
-      </div>
-      <div v-if="dataset" class="report-controls ai-editor-handoff">
-        <a :href="aiEditorHref(dataset, 'sql')" target="_blank" rel="noopener noreferrer">
-          SQL 助手
-        </a>
-        <a :href="aiEditorHref(dataset, 'calc')" target="_blank" rel="noopener noreferrer">
-          数据集计算字段助手
-        </a>
-        <p class="muted">
-          在原生数据集编辑器中继续，需要编辑权限。各场景保持独立工具权限，可显式携带已完成的方案参考；保存数据集后请重新开启报表对话。
-        </p>
-      </div>
-      <div class="report-controls">
-        <el-button size="small" :disabled="!!session || busy || saving" @click="chooseHandoff"
-          >读取跨场景上下文</el-button
-        >
-        <el-button
-          size="small"
-          :disabled="!suggestion?.reportPlan || busy || saving || previewing || analyzing"
-          @click="prepareHandoff"
-          >携带方案到其他助手</el-button
-        >
-        <span v-if="carried" class="muted"
-          >已选择 {{ carried.scene }} 的参考方案，下一次提问将重新授权后使用。</span
-        >
-        <el-button v-if="carried" text size="small" @click="carried = undefined"
-          >取消携带</el-button
-        >
-      </div>
-      <p class="muted">
-        先由 AI
-        生成查询方案，再以当前账号查询真实数据。查询结果仅在本页面显示，不自动发送给模型。每次预览最多50行。
-      </p>
-      <div class="report-controls">
-        <el-button
-          size="small"
-          :disabled="busy || saving || previewing || analyzing || historyLoading"
-          @click="reloadHistory"
-          >历史记录</el-button
-        >
-        <el-button
-          size="small"
-          :disabled="
-            !messages.length ||
-            carriedSession ||
-            busy ||
-            saving ||
-            previewing ||
-            analyzing ||
-            historyLoading
-          "
-          @click="archiveConversation"
-          >保存对话</el-button
-        >
-        <el-button v-if="historyVisible" text size="small" @click="closeHistory"
-          >返回对话</el-button
-        >
-      </div>
-      <div v-if="historyVisible" class="history-panel">
-        <p class="muted">历史记录只读，重新提问将重新检查权限并生成方案。</p>
-        <p v-if="!historyRecords.length">暂无已保存记录</p>
-        <div v-for="record in historyRecords" :key="record.id" class="history-item">
-          <el-button text :disabled="historyLoading" @click="openArchive(record.id)">{{
-            new Date(record.createdAt).toLocaleString()
-          }}</el-button>
-          <el-button size="small" :disabled="historyLoading" @click="removeArchive(record.id)"
-            >删除</el-button
-          >
-        </div>
-        <div v-if="archive" class="proposal">
-          <strong>{{ archive.datasetName }}</strong>
-          <div v-for="(turn, index) in archive.turns" :key="index" class="message">
-            <div><strong>你：</strong>{{ turn.question }}</div>
-            <div><strong>AI：</strong>{{ turn.answer }}</div>
+      <aside class="assistant-sidebar" aria-label="报表配置">
+        <div class="sidebar-intro">
+          <span class="assistant-mark" aria-hidden="true">✦</span>
+          <div>
+            <strong>报表工作台</strong>
+            <p>选择数据，描述需求，生成可编辑报表。</p>
           </div>
-          <el-button @click="reask">使用最后一个问题重新提问</el-button>
         </div>
-      </div>
-      <div class="report-messages" role="log" aria-live="polite">
-        <div v-if="!messages.length" class="empty">
-          <strong>想制作什么报表？</strong>
-          <p>例如：创建销售分析仪表板，包含销售总额、区域销售排行及明细表。</p>
-        </div>
-        <div v-for="(message, index) in messages" :key="index" :class="['message', message.role]">
-          <span class="muted">{{ message.role === 'user' ? '你' : 'AI 报表助手' }}</span>
-          <div>{{ message.text || (busy ? '正在生成…' : '未生成回答') }}</div>
-          <small v-if="message.metering" class="muted">
-            {{ (message.metering.elapsedMillis / 1000).toFixed(1) }}s · 输入
-            {{ message.metering.inputTokens ?? '未报告' }} / 输出
-            {{ message.metering.outputTokens ?? '未报告' }} tokens
-          </small>
-        </div>
-        <div v-if="suggestion?.reportPlan" class="proposal">
-          <strong>{{ suggestion.reportPlan.name }}</strong>
-          <p class="muted">
-            自动布局：{{ suggestion.reportPlan.columns ?? 2 }} 列；交互筛选：{{
-              suggestion.reportPlan.selectors?.length ?? 0
-            }}
-            项
+        <section class="assistant-card">
+          <h3>基础配置</h3>
+          <div v-if="!targetId" class="field-label">生成类型</div>
+          <div v-if="!targetId" class="report-controls mode-choice">
+            <el-radio-group
+              v-model="canvasType"
+              :disabled="
+                busy || saving || previewing || analyzing || historyLoading || recommending
+              "
+            >
+              <el-radio-button value="dashboard">仪表板</el-radio-button>
+              <el-radio-button value="dataV">数据大屏</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div v-if="targetId" class="field-label">编辑方式与布局</div>
+          <div v-if="targetId" class="report-controls editor-controls">
+            <el-select
+              v-model="replaceId"
+              placeholder="追加新图表"
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+            >
+              <el-option label="追加新图表" value="" />
+              <el-option
+                v-for="chart in targetCharts"
+                :key="chart.id"
+                :label="(chart.mode === 'extend' ? '追加指标：' : '修改：') + chart.title"
+                :value="chart.id"
+              />
+            </el-select>
+            <el-button
+              v-if="replaceId && replaceTarget?.mode !== 'extend'"
+              type="danger"
+              plain
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+              @click="removeSelected"
+              >删除选中图表</el-button
+            >
+          </div>
+          <div v-if="targetId" class="report-controls editor-controls">
+            <el-select
+              v-model="layoutColumns"
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+            >
+              <el-option
+                v-for="count in [1, 2, 3]"
+                :key="count"
+                :label="count + ' 列桌面布局'"
+                :value="count"
+              />
+            </el-select>
+            <el-checkbox v-model="nestedLayout" :disabled="busy || saving"
+              >同时重排页签及分组内部</el-checkbox
+            >
+            <el-button
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+              @click="relayout"
+              >自动重排当前仪表板</el-button
+            >
+          </div>
+          <p v-if="replaceId" class="muted">
+            独立图表可以替换；带依赖的兼容柱状图、折线图只允许追加指标，保留原联动与图表配置。保存前可撤销。
           </p>
-          <p v-if="suggestion.reportPlan.linkages?.length" class="muted">
-            新报表联动：{{ suggestion.reportPlan.linkages.length }} 组（保存新草稿时生效）
+          <div class="field-label">主数据集</div>
+          <div class="report-controls">
+            <el-select
+              v-model="dataset"
+              filterable
+              placeholder="请选择授权数据集"
+              :disabled="!!replaceId || busy || saving || previewing || analyzing || historyLoading"
+            >
+              <el-option
+                v-for="item in datasets"
+                :key="item.id"
+                :label="item.name"
+                :value="item.id"
+              />
+            </el-select>
+          </div>
+          <div v-if="!targetId && dataset" class="field-label">其他数据集（可选）</div>
+          <div v-if="!targetId && dataset" class="report-controls">
+            <el-select
+              v-model="additionalDatasets"
+              multiple
+              filterable
+              clearable
+              :multiple-limit="3"
+              placeholder="可选：追加其他数据集（最多3个）"
+              :disabled="
+                busy || saving || previewing || analyzing || historyLoading || recommending
+              "
+            >
+              <el-option
+                v-for="item in datasets.filter(item => item.id !== dataset)"
+                :key="item.id"
+                :label="item.name"
+                :value="item.id"
+              />
+            </el-select>
+          </div>
+          <p v-if="multi" class="muted">联合报表 · 各图表独立查询，保存前确认跨数据集口径。</p>
+          <div v-if="!replaceId && !multi" class="report-controls">
+            <el-button
+              size="small"
+              :loading="recommending"
+              :disabled="
+                !input.trim() || busy || saving || previewing || analyzing || historyLoading
+              "
+              @click="recommend"
+              >推荐数据集</el-button
+            >
+          </div>
+          <p v-if="datasetHint" class="muted">{{ datasetHint }}</p>
+          <div v-if="recommendations.length" class="proposal">
+            <p class="muted">按授权数据集名称及字段匹配推荐，请选择后发送问题。</p>
+            <div v-for="match in recommendations" :key="match.id">
+              <el-button text @click="chooseRecommendedDataset(match.id)">{{
+                match.name
+              }}</el-button>
+              <span class="muted">{{ match.matched.join('、') }}</span>
+            </div>
+          </div>
+          <div v-if="!multi" class="field-label">工作模式</div>
+          <div v-if="!multi" class="report-controls">
+            <el-switch
+              v-model="askMode"
+              active-text="智能问数"
+              inactive-text="制作报表"
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+            />
+          </div>
+        </section>
+        <section class="assistant-card">
+          <h3>能力入口</h3>
+          <div class="capability-buttons">
+            <el-button
+              :disabled="
+                busy || saving || previewing || analyzing || historyLoading || recommending
+              "
+              @click="comparing = true"
+              >跨数据集指标对比</el-button
+            >
+            <el-button
+              :disabled="
+                busy || saving || previewing || analyzing || historyLoading || recommending
+              "
+              @click="joining = true"
+              >跨数据集明细关联</el-button
+            >
+          </div>
+          <div v-if="dataset" class="capability-links">
+            <a :href="aiEditorHref(dataset, 'sql')" target="_blank" rel="noopener noreferrer">
+              <span class="capability-icon" aria-hidden="true">SQL</span>
+              <span><strong>SQL 助手</strong><small>生成及调整查询语句</small></span>
+              <span class="capability-arrow" aria-hidden="true">›</span>
+            </a>
+            <a :href="aiEditorHref(dataset, 'calc')" target="_blank" rel="noopener noreferrer">
+              <span class="capability-icon" aria-hidden="true">ƒx</span>
+              <span
+                ><strong>数据集计算字段助手</strong><small>在原生数据集编辑器中继续</small></span
+              >
+              <span class="capability-arrow" aria-hidden="true">›</span>
+            </a>
+          </div>
+          <details class="assistant-details">
+            <summary>高级设置 · 跨场景上下文</summary>
+            <div class="report-controls">
+              <el-button size="small" :disabled="!!session || busy || saving" @click="chooseHandoff"
+                >读取跨场景上下文</el-button
+              >
+              <el-button
+                size="small"
+                :disabled="!suggestion?.reportPlan || busy || saving || previewing || analyzing"
+                @click="prepareHandoff"
+                >携带方案到其他助手</el-button
+              >
+              <span v-if="carried" class="muted"
+                >已选择 {{ carried.scene }} 的参考方案，下一次提问将重新授权后使用。</span
+              >
+              <el-button v-if="carried" text size="small" @click="carried = undefined"
+                >取消携带</el-button
+              >
+            </div>
+            <p class="muted">
+              各场景保持独立工具权限，仅携带已完成方案参考；保存数据集后请重新开启报表对话。
+            </p>
+          </details>
+        </section>
+        <details class="assistant-card assistant-details help-card">
+          <summary>使用说明与数据安全</summary>
+          <p>
+            AI 先生成方案，再以当前账号查询真实数据。查询结果不自动发送给模型，每次预览最多50行。
           </p>
-          <div
-            v-for="(chart, index) in suggestion.reportPlan.charts"
-            :key="index"
-            class="chart-plan"
-          >
-            {{ index + 1 }}. {{ chart.title }} · {{ chart.type }}
-            <p v-if="chart.datasetId" class="muted">
-              数据集：{{
-                datasets.find(item => item.id === chart.datasetId)?.name ?? chart.datasetId
+          <p>联合报表中每张图表独立查询一个数据集，跨数据集筛选和联动需确认业务口径一致。</p>
+          <p>SQL 和计算字段助手需要原生数据集编辑权限。生成方案不会自动保存或发布。</p>
+        </details>
+      </aside>
+      <main class="assistant-conversation" aria-label="报表对话">
+        <header class="conversation-toolbar">
+          <div class="conversation-title">
+            <strong>{{ historyVisible ? '历史对话' : '当前对话' }}</strong>
+            <span class="conversation-state">{{
+              busy ? '正在生成' : previewing ? '正在查询' : analyzing ? '正在解读' : '报表助手'
+            }}</span>
+          </div>
+          <div class="conversation-tools">
+            <el-button
+              size="small"
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+              @click="reset"
+              >新建对话</el-button
+            >
+            <el-button
+              size="small"
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+              @click="reloadHistory"
+              >历史记录</el-button
+            >
+            <el-button
+              size="small"
+              :disabled="
+                !messages.length ||
+                carriedSession ||
+                busy ||
+                saving ||
+                previewing ||
+                analyzing ||
+                historyLoading
+              "
+              @click="archiveConversation"
+              >保存对话</el-button
+            >
+            <el-button v-if="historyVisible" text size="small" @click="closeHistory"
+              >返回对话</el-button
+            >
+          </div>
+        </header>
+        <div v-if="historyVisible" class="history-panel" aria-label="历史记录">
+          <p class="muted">历史记录只读，重新提问将重新检查权限并生成方案。</p>
+          <p v-if="!historyRecords.length">暂无已保存记录</p>
+          <div v-for="record in historyRecords" :key="record.id" class="history-item">
+            <el-button text :disabled="historyLoading" @click="openArchive(record.id)">{{
+              new Date(record.createdAt).toLocaleString()
+            }}</el-button>
+            <el-button size="small" :disabled="historyLoading" @click="removeArchive(record.id)"
+              >删除</el-button
+            >
+          </div>
+          <div v-if="archive" class="proposal">
+            <strong>{{ archive.datasetName }}</strong>
+            <div v-for="(turn, index) in archive.turns" :key="index" class="message">
+              <div><strong>你：</strong>{{ turn.question }}</div>
+              <div><strong>AI：</strong>{{ turn.answer }}</div>
+            </div>
+            <el-button @click="reask">使用最后一个问题重新提问</el-button>
+          </div>
+        </div>
+        <div
+          v-show="!historyVisible"
+          ref="messageList"
+          class="report-messages"
+          role="log"
+          aria-live="polite"
+        >
+          <div v-if="!messages.length" class="empty">
+            <span class="empty-icon" aria-hidden="true">✦</span>
+            <strong>想制作什么报表？</strong>
+            <p>例如：创建销售分析仪表板，包含销售总额、区域销售排行及明细表。</p>
+          </div>
+          <div v-for="(message, index) in messages" :key="index" :class="['message', message.role]">
+            <span class="muted">{{ message.role === 'user' ? '你' : 'AI 报表助手' }}</span>
+            <div>{{ message.text || (busy ? '正在生成…' : '未生成回答') }}</div>
+            <small v-if="message.metering" class="muted">
+              {{ (message.metering.elapsedMillis / 1000).toFixed(1) }}s · 输入
+              {{ message.metering.inputTokens ?? '未报告' }} / 输出
+              {{ message.metering.outputTokens ?? '未报告' }} tokens
+            </small>
+          </div>
+          <div v-if="suggestion?.reportPlan" class="proposal">
+            <div class="proposal-heading">
+              <span class="section-kicker">生成方案</span
+              ><strong>{{ suggestion.reportPlan.name }}</strong>
+            </div>
+            <p class="muted">
+              自动布局：{{ suggestion.reportPlan.columns ?? 2 }} 列；交互筛选：{{
+                suggestion.reportPlan.selectors?.length ?? 0
               }}
+              项
             </p>
-            <div v-if="chart.dateGranularity || chart.sort" class="muted">
-              {{ chart.dateGranularity ? '日期粒度：' + chart.dateGranularity : '' }}
-              {{ chart.sort ? '排序：' + chart.sort : '' }}
-            </div>
-            <div v-if="chart.drillFields?.length" class="muted">
-              下钻层级：{{ chart.drillFields.length }}
-            </div>
-            <div v-for="(filter, fi) in chart.filters" :key="fi" class="muted">
-              筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
-            </div>
-            <p v-if="chart.metrics.length > 1" class="muted">
-              {{ chart.metrics.length }}
-              个指标共用原生图表；请确认单位与统计口径。预览展示完整返回表格，单指标才支持 AI
-              事实解读。
+            <p v-if="suggestion.reportPlan.linkages?.length" class="muted">
+              新报表联动：{{ suggestion.reportPlan.linkages.length }} 组（保存新草稿时生效）
             </p>
-            <div v-for="(metric, mi) in chart.metrics" :key="'metric-' + mi">
-              <div v-if="metric.fieldId" class="muted">
-                指标字段：{{ metric.fieldId }} · {{ metric.aggregation }}
-              </div>
-              <div v-if="metric.comparison" class="muted">
-                期间比较：{{ metric.comparison.type }} ·
-                {{
-                  metric.comparison.result === 'pre'
-                    ? '上期值'
-                    : metric.comparison.result === 'sub'
-                    ? '差值'
-                    : '增长率'
-                }}（缺失基准期显示空值）
-              </div>
-              <div v-if="metric.calculation" class="muted">
-                新计算指标：{{ metric.calculation.name }}
-                <code class="formula">{{ metric.calculation.expression }}</code>
-                仅原生 SQL
-                校验；保存为未发布草稿后可查询实际数据，不会修改共享数据集。编辑器内新公式随原生保存事务提交。
-              </div>
-            </div>
-            <p v-if="validatedCalculations.includes(index)" class="muted">
-              原生 SQL 校验通过（未查询实际业务数值）。
-            </p>
-            <el-button
-              size="small"
-              text
-              :disabled="busy || saving || previewing || analyzing || historyLoading"
-              @click="previewChart(index)"
-              >{{
-                chart.metrics.some(metric => metric.calculation) ? '校验计算指标' : '查询预览'
-              }}</el-button
+            <div
+              v-for="(chart, index) in suggestion.reportPlan.charts"
+              :key="index"
+              class="chart-plan"
             >
-            <el-button v-if="previewing" size="small" text @click="stopPreview"
-              >取消查询预览</el-button
-            >
-            <el-button
-              v-if="previews[index] && chart.metrics.length"
-              text
-              size="small"
-              :disabled="busy || saving || previewing || analyzing || historyLoading"
-              @click="analyze(index)"
-              >AI 解读汇总结果</el-button
-            >
-            <div v-if="analysisIndex === index && (analyzing || analysisText)" class="message">
-              <strong>AI 数据解读（服务端核验事实）</strong>
-              <div>{{ analysisText || '正在生成解读…' }}</div>
-              <el-button v-if="analyzing" size="small" @click="stopAnalysis">停止解读</el-button>
-            </div>
-            <div v-if="previews[index]" class="result-table">
-              <AiReportPreviewVisual :preview="previews[index]" />
-              <div v-if="previews[index].facts" class="muted">
-                服务端核算（仅本次返回数据）：
-                {{ previews[index].facts.numericRows }} 个数值，{{
-                  previews[index].facts.missingRows
-                }}
-                个缺失值； 最小 {{ previews[index].facts.minimum ?? '—' }}，最大
-                {{ previews[index].facts.maximum ?? '—' }}。
+              <div class="chart-plan-title">
+                <span>{{ index + 1 }}. {{ chart.title }}</span
+                ><span class="chart-type">{{ chart.type }}</span>
               </div>
-              <div v-if="previews[index].rows.length === 0" class="muted">没有匹配的授权数据</div>
-              <table v-else>
-                <thead>
-                  <tr>
-                    <th v-for="col in previews[index].columns" :key="col.id">
-                      {{ col.name }} {{ col.metric ? '(' + col.aggregation + ')' : '' }}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(row, ri) in previews[index].rows" :key="ri">
-                    <td v-for="(cell, ci) in row" :key="ci">{{ cell ?? '—' }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <p class="muted">
-                {{
-                  previews[index].limitReached
-                    ? '已达到50行预览上限，不能视作全部结果。'
-                    : '本次返回 ' + previews[index].rows.length + ' 行'
+              <p v-if="chart.datasetId" class="muted">
+                数据集：{{
+                  datasets.find(item => item.id === chart.datasetId)?.name ?? chart.datasetId
                 }}
               </p>
+              <div v-if="chart.dateGranularity || chart.sort" class="muted">
+                {{ chart.dateGranularity ? '日期粒度：' + chart.dateGranularity : '' }}
+                {{ chart.sort ? '排序：' + chart.sort : '' }}
+              </div>
+              <div v-if="chart.drillFields?.length" class="muted">
+                下钻层级：{{ chart.drillFields.length }}
+              </div>
+              <div v-for="(filter, fi) in chart.filters" :key="fi" class="muted">
+                筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
+              </div>
+              <p v-if="chart.metrics.length > 1" class="muted">
+                {{ chart.metrics.length }}
+                个指标共用原生图表；请确认单位与统计口径。预览展示完整返回表格，单指标才支持 AI
+                事实解读。
+              </p>
+              <div v-for="(metric, mi) in chart.metrics" :key="'metric-' + mi">
+                <div v-if="metric.fieldId" class="muted">
+                  指标字段：{{ metric.fieldId }} · {{ metric.aggregation }}
+                </div>
+                <div v-if="metric.comparison" class="muted">
+                  期间比较：{{ metric.comparison.type }} ·
+                  {{
+                    metric.comparison.result === 'pre'
+                      ? '上期值'
+                      : metric.comparison.result === 'sub'
+                      ? '差值'
+                      : '增长率'
+                  }}（缺失基准期显示空值）
+                </div>
+                <div v-if="metric.calculation" class="muted">
+                  新计算指标：{{ metric.calculation.name }}
+                  <code class="formula">{{ metric.calculation.expression }}</code>
+                  仅原生 SQL
+                  校验；保存为未发布草稿后可查询实际数据，不会修改共享数据集。编辑器内新公式随原生保存事务提交。
+                </div>
+              </div>
+              <p v-if="validatedCalculations.includes(index)" class="muted">
+                原生 SQL 校验通过（未查询实际业务数值）。
+              </p>
+              <el-button
+                size="small"
+                text
+                :disabled="busy || saving || previewing || analyzing || historyLoading"
+                @click="previewChart(index)"
+                >{{
+                  chart.metrics.some(metric => metric.calculation) ? '校验计算指标' : '查询预览'
+                }}</el-button
+              >
+              <el-button v-if="previewing" size="small" text @click="stopPreview"
+                >取消查询预览</el-button
+              >
+              <el-button
+                v-if="previews[index] && chart.metrics.length"
+                text
+                size="small"
+                :disabled="busy || saving || previewing || analyzing || historyLoading"
+                @click="analyze(index)"
+                >AI 解读汇总结果</el-button
+              >
+              <div v-if="analysisIndex === index && (analyzing || analysisText)" class="message">
+                <strong>AI 数据解读（服务端核验事实）</strong>
+                <div>{{ analysisText || '正在生成解读…' }}</div>
+                <el-button v-if="analyzing" size="small" @click="stopAnalysis">停止解读</el-button>
+              </div>
+              <div v-if="previews[index]" class="result-table">
+                <AiReportPreviewVisual :preview="previews[index]" />
+                <div v-if="previews[index].facts" class="muted">
+                  服务端核算（仅本次返回数据）：
+                  {{ previews[index].facts.numericRows }} 个数值，{{
+                    previews[index].facts.missingRows
+                  }}
+                  个缺失值； 最小 {{ previews[index].facts.minimum ?? '—' }}，最大
+                  {{ previews[index].facts.maximum ?? '—' }}。
+                </div>
+                <div v-if="previews[index].rows.length === 0" class="muted">没有匹配的授权数据</div>
+                <table v-else>
+                  <thead>
+                    <tr>
+                      <th v-for="col in previews[index].columns" :key="col.id">
+                        {{ col.name }} {{ col.metric ? '(' + col.aggregation + ')' : '' }}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(row, ri) in previews[index].rows" :key="ri">
+                      <td v-for="(cell, ci) in row" :key="ci">{{ cell ?? '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p class="muted">
+                  {{
+                    previews[index].limitReached
+                      ? '已达到50行预览上限，不能视作全部结果。'
+                      : '本次返回 ' + previews[index].rows.length + ' 行'
+                  }}
+                </p>
+              </div>
+            </div>
+            <div class="proposal-actions">
+              <el-select
+                v-if="!targetId"
+                v-model="destination"
+                placeholder="保存目录"
+                :disabled="saving || previewing || analyzing || historyLoading"
+              >
+                <el-option label="根目录" value="0" />
+                <el-option
+                  v-for="folder in folders"
+                  :key="folder.id"
+                  :label="folder.name"
+                  :value="folder.id"
+                />
+              </el-select>
+              <el-button
+                type="primary"
+                :loading="saving"
+                :disabled="busy || saving || previewing || analyzing || historyLoading"
+                @click="apply"
+              >
+                {{
+                  targetId
+                    ? replaceId
+                      ? '替换选中图表（未保存）'
+                      : '追加到当前仪表板（未保存）'
+                    : '创建未发布草稿'
+                }}
+              </el-button>
             </div>
           </div>
-          <el-select
-            v-if="!targetId"
-            v-model="destination"
-            placeholder="保存目录"
-            :disabled="saving || previewing || analyzing || historyLoading"
-          >
-            <el-option label="根目录" value="0" />
-            <el-option
-              v-for="folder in folders"
-              :key="folder.id"
-              :label="folder.name"
-              :value="folder.id"
-            />
-          </el-select>
-          <el-button
-            type="primary"
-            :loading="saving"
-            :disabled="busy || saving || previewing || analyzing || historyLoading"
-            @click="apply"
-          >
-            {{
-              targetId
-                ? replaceId
-                  ? '替换选中图表（未保存）'
-                  : '追加到当前仪表板（未保存）'
-                : '创建未发布草稿'
-            }}
-          </el-button>
+          <div v-if="saved" class="proposal">
+            草稿已创建，尚未发布。
+            <a
+              :href="
+                (savedType === 'dataV' ? '#/dvCanvas?dvId=' : '#/dashboard?resourceId=') +
+                encodeURIComponent(saved)
+              "
+              target="_blank"
+              rel="noopener"
+              >打开报表编辑器</a
+            >
+          </div>
+          <p v-if="previewing" class="muted">正在查询授权数据…</p>
+          <p v-if="recovering" class="muted">正在恢复连接…</p>
         </div>
-        <div v-if="saved" class="proposal">
-          草稿已创建，尚未发布。
-          <a
-            :href="
-              (savedType === 'dataV' ? '#/dvCanvas?dvId=' : '#/dashboard?resourceId=') +
-              encodeURIComponent(saved)
-            "
-            target="_blank"
-            rel="noopener"
-            >打开报表编辑器</a
-          >
+        <p v-if="error" role="alert" class="error conversation-error">{{ error }}</p>
+        <div v-if="!historyVisible" class="assistant-composer">
+          <el-input
+            v-model="input"
+            type="textarea"
+            :rows="3"
+            maxlength="4000"
+            aria-label="报表需求"
+            placeholder="描述报表需求，或继续调整生成方案…"
+            :disabled="busy || !!pendingRun || saving || previewing || analyzing || historyLoading"
+            @keydown.ctrl.enter.prevent="send"
+          />
+          <div class="report-actions">
+            <span class="keyboard-hint">Ctrl + Enter 发送</span>
+            <el-button v-if="busy || pendingRun" @click="stop">停止生成</el-button>
+            <el-button v-if="pendingRun && !busy" type="primary" @click="resumeRun"
+              >恢复本次执行</el-button
+            >
+            <el-button v-else-if="retryableRun && !busy" @click="retryLastRun"
+              >重试本次问题</el-button
+            >
+            <el-button
+              v-if="!busy && !pendingRun"
+              type="primary"
+              :disabled="
+                !input.trim() || saving || previewing || analyzing || historyLoading || recommending
+              "
+              @click="send"
+              >发送</el-button
+            >
+          </div>
         </div>
-        <p v-if="error" role="alert" class="error">{{ error }}</p>
-        <p v-if="previewing" class="muted">正在查询授权数据…</p>
-        <p v-if="recovering" class="muted">正在恢复连接…</p>
-      </div>
-      <el-input
-        v-model="input"
-        type="textarea"
-        :rows="3"
-        maxlength="4000"
-        placeholder="描述报表需求，或继续调整生成方案…"
-        :disabled="busy || !!pendingRun || saving || previewing || analyzing || historyLoading"
-        @keydown.ctrl.enter.prevent="send"
-      />
-      <div class="report-actions">
-        <el-button v-if="busy || pendingRun" @click="stop">停止生成</el-button>
-        <el-button v-if="pendingRun && !busy" type="primary" @click="resumeRun"
-          >恢复本次执行</el-button
-        >
-        <el-button v-else-if="retryableRun && !busy" @click="retryLastRun">重试本次问题</el-button>
-        <el-button
-          v-if="!busy && !pendingRun"
-          type="primary"
-          :disabled="
-            !input.trim() || saving || previewing || analyzing || historyLoading || recommending
-          "
-          @click="send"
-          >发送</el-button
-        >
-      </div>
+      </main>
     </div>
-  </el-drawer>
+  </el-dialog>
 </template>
+
+<style lang="less">
+.ai-report-assistant-dialog.ed-dialog {
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: min(840px, 88vh);
+  max-height: calc(100vh - 32px);
+  .ed-dialog__header {
+    flex: none;
+    margin: 0;
+    padding: 18px 24px;
+    border-bottom: 1px solid #dee0e3;
+  }
+  .ed-dialog__title {
+    font-size: 17px;
+    font-weight: 600;
+    color: #1f2329;
+  }
+  .ed-dialog__body {
+    padding: 0;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+@media (max-width: 720px) {
+  .ai-report-assistant-dialog.ed-dialog {
+    height: 92vh;
+    max-height: calc(100vh - 16px);
+    .ed-dialog__header {
+      padding: 14px 18px;
+    }
+  }
+}
+</style>
 
 <style scoped lang="less">
 .report-assistant {
+  display: grid;
+  grid-template-columns: minmax(290px, 36%) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  color: #1f2329;
+}
+.assistant-sidebar {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 20px;
+  background: #f6f7f9;
+  border-right: 1px solid #e6e8eb;
+}
+.sidebar-intro {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  strong {
+    font-size: 15px;
+  }
+  p {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: #646a73;
+    line-height: 1.6;
+  }
+}
+.assistant-mark,
+.empty-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: #eaf0ff;
+  color: #3370ff;
+  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+  font-size: 22px;
+}
+.assistant-card {
+  margin: 0 0 14px;
+  padding: 16px;
+  border: 1px solid #e1e4e8;
+  border-radius: 10px;
+  background: #fff;
   display: flex;
   flex-direction: column;
-  height: 100%;
-  gap: 12px;
-  color: #1f2329;
+  gap: 10px;
+  h3 {
+    margin: 0 0 4px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+}
+.field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #646a73;
 }
 .report-controls {
   display: flex;
-  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  :deep(.ed-select) {
+    flex: 1;
+    min-width: 0;
+  }
+  :deep(.ed-button + .ed-button) {
+    margin-left: 0;
+  }
 }
-.report-controls :deep(.ed-select) {
+.editor-controls {
+  align-items: stretch;
+  flex-direction: column;
+}
+.mode-choice :deep(.ed-radio-group) {
+  width: 100%;
+}
+.mode-choice :deep(.ed-radio-button) {
   flex: 1;
+}
+.mode-choice :deep(.ed-radio-button__inner) {
+  width: 100%;
+}
+.capability-buttons {
+  display: grid;
+  gap: 8px;
+  :deep(.ed-button) {
+    width: 100%;
+    margin: 0;
+    justify-content: flex-start;
+  }
+}
+.capability-links {
+  display: grid;
+  gap: 8px;
+  a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid #e1e4e8;
+    border-radius: 8px;
+    text-decoration: none;
+    color: #1f2329;
+    min-width: 0;
+    &:hover {
+      border-color: #3370ff;
+      background: #f5f8ff;
+    }
+    strong,
+    small {
+      display: block;
+      overflow-wrap: anywhere;
+    }
+    strong {
+      font-size: 13px;
+      font-weight: 500;
+    }
+    small {
+      font-size: 11px;
+      margin-top: 3px;
+      color: #646a73;
+    }
+  }
+}
+.capability-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  background: #edf2ff;
+  color: #3370ff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.capability-arrow {
+  margin-left: auto;
+  color: #8f959e;
+}
+.assistant-details {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #646a73;
+  summary {
+    cursor: pointer;
+    font-weight: 500;
+    color: #1f2329;
+  }
+  p {
+    margin: 8px 0 0;
+  }
+  .report-controls {
+    margin-top: 10px;
+  }
+}
+.help-card {
+  display: block;
+}
+.assistant-conversation {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  background: #fff;
+}
+.conversation-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 20px;
+  border-bottom: 1px solid #eef0f2;
+}
+.conversation-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  strong {
+    font-size: 14px;
+  }
+}
+.conversation-state,
+.chart-type {
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #f0f3f7;
+  color: #646a73;
+}
+.conversation-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  :deep(.ed-button) {
+    margin: 0;
+  }
 }
 .muted {
   font-size: 12px;
   color: #646a73;
+  line-height: 1.6;
+  margin: 3px 0;
+  overflow-wrap: anywhere;
 }
-.report-messages {
+.report-messages,
+.history-panel {
   flex: 1;
-  min-height: 160px;
-  overflow-y: auto;
-  padding: 8px;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px;
+  overscroll-behavior: contain;
 }
 .empty {
   text-align: center;
-  padding: 32px 8px;
+  padding: 56px 12px 24px;
   color: #646a73;
+  .empty-icon {
+    margin: 0 auto 16px;
+    width: 52px;
+    height: 52px;
+    font-size: 27px;
+  }
+  strong {
+    font-size: 18px;
+    color: #1f2329;
+  }
+  p {
+    margin: 10px auto;
+    max-width: 420px;
+    line-height: 1.7;
+  }
 }
 .message {
-  margin: 12px 0;
-  padding: 12px;
-  border-radius: 8px;
-  background: #f5f6f7;
+  margin: 0 24px 14px 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #f5f6f8;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.7;
+  > .muted {
+    display: block;
+    margin-bottom: 4px;
+  }
+  small.muted {
+    margin-top: 6px;
+    font-size: 11px;
+  }
 }
 .message.user {
-  margin-left: 36px;
-  background: #e8f3ee;
+  margin: 0 0 14px 36px;
+  background: #eaf0ff;
 }
 .proposal {
   border: 1px solid #dee0e3;
-  border-radius: 8px;
-  padding: 12px;
+  border-radius: 10px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.proposal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.section-kicker {
+  font-size: 11px;
+  color: #3370ff;
+  font-weight: 600;
 }
 .chart-plan {
-  padding: 6px 0;
-  border-bottom: 1px solid #eff0f1;
+  padding: 12px;
+  border: 1px solid #e7e9ec;
+  border-radius: 8px;
 }
-.history-panel {
-  max-height: 40%;
-  overflow-y: auto;
-  border: 1px solid #dee0e3;
-  border-radius: 6px;
-  padding: 8px;
+.chart-plan-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.proposal-actions :deep(.ed-select) {
+  flex: 1;
+  min-width: 120px;
 }
 .history-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #eef0f2;
 }
 .formula {
   display: block;
@@ -1684,12 +2069,77 @@ const apply = async () => {
   padding: 6px 8px;
   text-align: left;
 }
+.result-table th {
+  background: #f6f7f9;
+}
+.assistant-composer {
+  flex: none;
+  padding: 14px 20px 18px;
+  border-top: 1px solid #eef0f2;
+  background: #fff;
+}
 .report-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.keyboard-hint {
+  margin-right: auto;
+  font-size: 11px;
+  color: #8f959e;
 }
 .error {
   color: #d9363e;
   font-size: 13px;
+}
+.conversation-error {
+  margin: 0;
+  padding: 8px 20px;
+  background: #fff1f0;
+  flex: none;
+  overflow-wrap: anywhere;
+  max-height: 100px;
+  overflow: auto;
+}
+.assistant-specialist {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px;
+}
+@media (max-width: 720px) {
+  .report-assistant {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 35%) minmax(0, 1fr);
+  }
+  .assistant-sidebar {
+    padding: 12px;
+    border-right: 0;
+    border-bottom: 1px solid #dee0e3;
+  }
+  .sidebar-intro {
+    margin-bottom: 10px;
+  }
+  .assistant-card {
+    padding: 12px;
+    margin-bottom: 8px;
+  }
+  .conversation-toolbar,
+  .assistant-composer {
+    padding: 10px 12px;
+  }
+  .report-messages,
+  .history-panel {
+    padding: 12px;
+  }
+  .message {
+    margin-right: 0;
+  }
+  .message.user {
+    margin-left: 16px;
+  }
 }
 </style>

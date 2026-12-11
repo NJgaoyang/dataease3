@@ -391,3 +391,30 @@ test('native resize cursor cannot hang on missing or invalid AI component rotati
     assert.deepEqual(Array.from(result),expected.map((_,i)=>expected[(i+shift)%8]))
   }
 })
+
+test('AI report assistant uses a centered responsive dialog and keeps the action surface intact', async () => {
+  const { parse, compileStyleAsync } = require('@vue/compiler-sfc')
+  const filename = path.resolve(__dirname, '../../src/views/ai-report/AiReportAssistant.vue')
+  const source = fs.readFileSync(filename, 'utf8')
+  const { descriptor, errors } = parse(source, { filename })
+  assert.equal(errors.length, 0)
+  const template = descriptor.template.content
+  assert.match(template, /<el-dialog\b[\s\S]*?align-center[\s\S]*?append-to-body/)
+  assert.doesNotMatch(template, /<el-drawer\b/)
+  assert.match(template, /class="assistant-sidebar"/)
+  assert.match(template, /class="assistant-conversation"/)
+  assert.match(template, /<details class="assistant-details">/)
+  assert.match(template, /<details class="assistant-card assistant-details help-card">/)
+  assert.match(template, /v-show="!historyVisible"[\s\S]*?class="report-messages"/)
+  assert.match(template, /v-if="!historyVisible" class="assistant-composer"/)
+  for (const action of ['reset', 'reloadHistory', 'archiveConversation', 'closeHistory', 'removeSelected',
+    'relayout', 'recommend', 'chooseHandoff', 'prepareHandoff', 'previewChart\\(index\\)', 'stopPreview',
+    'analyze\\(index\\)', 'stopAnalysis', 'apply', 'stop', 'resumeRun', 'retryLastRun', 'send']) {
+    assert.match(template, new RegExp('@click="' + action + '"'))
+  }
+  for (const style of descriptor.styles) {
+    const result = await compileStyleAsync({ source: style.content, filename, id: 'data-v-ai-dialog',
+      scoped: style.scoped, preprocessLang: style.lang })
+    assert.deepEqual(result.errors, [])
+  }
+})
