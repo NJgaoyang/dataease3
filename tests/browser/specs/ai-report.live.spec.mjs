@@ -225,3 +225,42 @@ test('授权明细关联按原生查询执行且只返回完整有界结果', as
     body.data.leftRows<50&&body.data.rightRows<50&&body.data.rows.every(row=>row.matched)).toBeTruthy()
   await expect(drawer.locator('.detail-join')).toContainText('关联结果 '+expected+' 行')
 })
+
+// Optional published grouped fixture; must be an isolated test dashboard and
+// authorized user with export rights to the dashboard and all operands.
+test('已发布组合指标分组筛选及服务端Excel导出', async ({page,baseURL}) => {
+  const path=process.env.AI_REPORT_SAVED_GROUP_PATH
+  const title=process.env.AI_REPORT_SAVED_GROUP_TITLE
+  const key=process.env.AI_REPORT_SAVED_GROUP_KEY
+  const expected=process.env.AI_REPORT_SAVED_GROUP_EXPECTED
+  test.skip(!path||!title||!key||expected===undefined,'Provide published grouped fixture, exact group key and value')
+  const url=new URL(path,baseURL)
+  expect(url.origin===new URL(baseURL).origin).toBeTruthy()
+  await page.goto(url.toString())
+  const component=page.locator('.combination-component').filter({hasText:title}).first()
+  await expect(component).toBeVisible()
+  const endpoint='/ai/report/combination-canvas/query'
+  const initial=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith(endpoint),{timeout:120000})
+  await component.getByRole('button',{name:'查询最新数据'}).click()
+  expect((await initial).ok()).toBeTruthy()
+  const filtered=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith(endpoint),{timeout:120000})
+  await component.getByRole('button',{name:key,exact:true}).click()
+  const response=await filtered
+  expect(response.ok()).toBeTruthy()
+  const input=response.request().postDataJSON()
+  expect(input.groupKey===key&&input.draft===false).toBeTruthy()
+  const body=await response.json()
+  expect(String(body.code)==='0'&&body.data?.result?.rows?.length===1&&
+    body.data.result.rows[0].key===key&&body.data.result.rows[0].calculated===expected).toBeTruthy()
+  await expect(component).toContainText('当前分组指标构成')
+  const exported=page.waitForResponse(response=>response.request().method()==='POST'&&
+    new URL(response.url()).pathname.endsWith('/ai/report/combination-canvas/export'),{timeout:120000})
+  const download=page.waitForEvent('download',{timeout:120000})
+  await component.getByRole('button',{name:'导出 Excel'}).click()
+  const file=await exported
+  expect(file.ok()&&file.headers()['content-type'].includes('spreadsheetml')).toBeTruthy()
+  expect(file.request().postDataJSON().groupKey===key).toBeTruthy()
+  const bytes=await file.body()
+  expect(bytes[0]===0x50&&bytes[1]===0x4b).toBeTruthy()
+  await (await download).delete()
+})

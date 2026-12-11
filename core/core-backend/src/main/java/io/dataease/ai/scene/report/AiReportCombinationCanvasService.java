@@ -23,7 +23,9 @@ public class AiReportCombinationCanvasService {
     public record Definition(List<AiReportCompareService.CombinationOperand> operands,boolean grouped,
                              boolean comparable,String formula){}
     public record Stage(String title,Definition definition){}
-    public record Read(String canvasId,String componentId,boolean draft){}
+    public record Read(String canvasId,String componentId,boolean draft,String groupKey){
+        public Read(String canvasId,String componentId,boolean draft){this(canvasId,componentId,draft,null);}
+    }
     public record Saved(String title,AiReportCompareService.CombinationResult result){}
     private final AiReportCompareService comparisons;
     private final VisualizationResourceGuard guard;
@@ -37,7 +39,7 @@ public class AiReportCombinationCanvasService {
         if(def==null)throw AiErrors.error("invalid");
         // Display preferences cannot supply extra query logic or dynamic fields.
         return new AiReportCompareService.CombinationRequest(def.operands(),def.grouped(),def.comparable(),def.formula(),
-                new AiReportDraftService.Appearance(new LinkedHashMap<>(Map.of("misc",new LinkedHashMap<>())),new LinkedHashMap<>(),new LinkedHashMap<>()));
+                AiReportCompareService.queryAppearance());
     }
     private static String title(String value){
         if(value==null||value.isBlank()||value.length()>80||value.codePoints().anyMatch(Character::isISOControl))
@@ -130,17 +132,65 @@ public class AiReportCombinationCanvasService {
         return stage;
     }
     public Saved query(Read input) throws Exception{
-        if(input==null)throw AiErrors.error("invalid");
+        return execute(input,false);
+    }
+    private void requireExport(Long canvas,Definition definition){
+        guard.canvas(canvas,AuthEnum.EXPORT_VIEW);
+        for(var dataset:datasetIds(definition))guard.dataset(dataset,AuthEnum.EXPORT);
+    }
+    private static List<Long> datasetIds(Definition def){
+        return def.operands().stream().map(item->AiReportDraftService.parseId(item.operand().datasetId(),false))
+                .distinct().toList();
+    }
+    private Saved execute(Read input,boolean exporting) throws Exception{
+        if(input==null||exporting&&input.draft())throw AiErrors.error("invalid");
         Long canvas=AiReportDraftService.parseId(input.canvasId(),false);
         AiReportDraftService.parseId(input.componentId(),false);
         var revision=policy.capture();
         var initial=stored(canvas,input.componentId(),input.draft());
-        var result=comparisons.combine(request(initial.definition()));
-        // A concurrent save/publish/delete must not deliver the previous configuration.
+        if(exporting)requireExport(canvas,initial.definition());
+        var result=input.groupKey()==null?comparisons.combine(request(initial.definition())):
+                comparisons.combine(request(initial.definition()),input.groupKey());
         if(!initial.equals(stored(canvas,input.componentId(),input.draft())))throw AiErrors.error("scope_changed");
-        policy.requireCurrentScoped(revision,initial.definition().operands().stream().map(item->
-                AiReportDraftService.parseId(item.operand().datasetId(),false)).distinct().toList());
+        if(exporting)requireExport(canvas,initial.definition());
+        policy.requireCurrentScoped(revision,datasetIds(initial.definition()));
         JdbcQueryCancellation.requireNotCancelled();
         return new Saved(initial.title(),result);
+    }
+    /** Export only the displayed aggregate calculation, never operand detail or cached browser values. */
+    public byte[] export(Read input) throws Exception{
+        if(input==null||input.draft())throw AiErrors.error("invalid");
+        Long canvas=AiReportDraftService.parseId(input.canvasId(),false);
+        var snapshot=policy.capture();
+        var before=stored(canvas,input.componentId(),false);
+        requireExport(canvas,before.definition());
+        var saved=execute(input,true);
+        byte[] bytes=workbook(saved);
+        if(!before.equals(stored(canvas,input.componentId(),false)))throw AiErrors.error("scope_changed");
+        requireExport(canvas,before.definition());
+        policy.requireCurrentScoped(snapshot,datasetIds(before.definition()));
+        JdbcQueryCancellation.requireNotCancelled();
+        return bytes;
+    }
+    static byte[] workbook(Saved saved) throws java.io.IOException{
+        // String cells preserve exact decimal precision and never evaluate formula-like labels.
+        try(var workbook=new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+            var buffer=new java.io.ByteArrayOutputStream()){
+            var sheet=workbook.createSheet("组合指标");
+            sheet.createRow(0).createCell(0).setCellValue(saved.title());
+            sheet.createRow(1).createCell(0).setCellValue("公式："+saved.result().formula());
+            var header=sheet.createRow(2);
+            header.createCell(0).setCellValue("分组");
+            header.createCell(1).setCellValue("组合计算值");
+            int index=3;
+            for(var row:saved.result().rows()){
+                var line=sheet.createRow(index++);
+                line.createCell(0).setCellValue(Objects.toString(row.key(),"总量"));
+                if(row.calculated()!=null)line.createCell(1).setCellValue(row.calculated());
+            }
+            sheet.setColumnWidth(0,24*256);sheet.setColumnWidth(1,32*256);
+            workbook.write(buffer);
+            return buffer.toByteArray();
+        }
     }
 }

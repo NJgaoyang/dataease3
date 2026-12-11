@@ -90,6 +90,57 @@ class AiReportCombinationCanvasTest extends MessageSourceTestSupport {
             assertThrows(AiErrors.Failure.class,()->service.query(new AiReportCombinationCanvasService.Read("100","101",false)));
         }
     }
+    @Test void exportRequiresAllOperandGrantsBeforeQueryAndRechecksAfterWorkbook() throws Exception{
+        var compare=mock(AiReportCompareService.class);
+        var guard=mock(VisualizationResourceGuard.class);
+        var policy=mock(QueryPolicyGuard.class);
+        var snapshot=new QueryPolicyGuard.Snapshot(1,null,null);
+        when(policy.capture()).thenReturn(snapshot);
+        var service=new AiReportCombinationCanvasService(compare,guard,mock(SnapshotDataVisualizationInfoRepository.class),policy);
+        var canvas=canvas(data("A-B"));
+        when(guard.canvas(100L,AuthEnum.READ)).thenReturn(canvas);
+        when(guard.canvas(100L,AuthEnum.EXPORT_VIEW)).thenReturn(canvas);
+        when(compare.combine(any())).thenAnswer(call->{
+            AiReportCompareService.CombinationRequest request=call.getArgument(0);
+            return new AiReportCompareService.CombinationResult(request.operands(),false,request.formula(),
+                    List.of(new AiReportCompareService.CombinationRow(null,List.of(),"123456789012345678.01")));
+        });
+        var input=new AiReportCombinationCanvasService.Read("100","101",false);
+        try(var identity=mockStatic(EnterpriseIdentityContext.class)){
+            identity.when(EnterpriseIdentityContext::requireVerifiedActor).thenReturn(actor());
+            doThrow(AiErrors.error("forbidden")).when(guard).dataset(20L,AuthEnum.EXPORT);
+            assertThrows(AiErrors.Failure.class,()->service.export(input));
+            verifyNoInteractions(compare);
+            doNothing().when(guard).dataset(20L,AuthEnum.EXPORT);
+            assertThrows(AiErrors.Failure.class,()->service.export(new AiReportCombinationCanvasService.Read("100","101",true)));
+            verifyNoInteractions(compare);
+            byte[] bytes=service.export(input);
+            try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))){
+                var row=book.getSheetAt(0).getRow(3);
+                assertEquals(org.apache.poi.ss.usermodel.CellType.STRING,row.getCell(1).getCellType());
+                assertEquals("123456789012345678.01",row.getCell(1).getStringCellValue());
+            }
+            verify(guard,atLeast(3)).canvas(100L,AuthEnum.EXPORT_VIEW);
+            verify(guard,atLeast(3)).dataset(19L,AuthEnum.EXPORT);
+            // Revocation after the query must prevent file delivery.
+            doAnswer(call->{
+                doThrow(AiErrors.error("forbidden")).when(guard).dataset(20L,AuthEnum.EXPORT);
+                var request=call.<AiReportCompareService.CombinationRequest>getArgument(0);
+                return new AiReportCompareService.CombinationResult(request.operands(),false,request.formula(),List.of());
+            }).when(compare).combine(any());
+            assertThrows(AiErrors.Failure.class,()->service.export(input));
+        }
+    }
+    @Test void workbookNeverTurnsUntrustedLabelsIntoSpreadsheetFormulas() throws Exception{
+        var row=new AiReportCompareService.CombinationRow("=1+1",List.of(),"123");
+        var saved=new AiReportCombinationCanvasService.Saved("=2+2",
+                new AiReportCompareService.CombinationResult(definition("A+B").operands(),true,"A+B",List.of(row)));
+        try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(AiReportCombinationCanvasService.workbook(saved)))){
+            assertEquals(org.apache.poi.ss.usermodel.CellType.STRING,book.getSheetAt(0).getRow(0).getCell(0).getCellType());
+            assertEquals(org.apache.poi.ss.usermodel.CellType.STRING,book.getSheetAt(0).getRow(3).getCell(0).getCellType());
+            assertEquals("=1+1",book.getSheetAt(0).getRow(3).getCell(0).getStringCellValue());
+        }
+    }
     private static EnterpriseIdentityContext.Identity actor(){return new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);}
     private static DataVisualizationInfo canvas(String componentData){
         var canvas=new DataVisualizationInfo();canvas.setId(100L);canvas.setType("dashboard");canvas.setNodeType("leaf");

@@ -116,11 +116,16 @@ public class AiReportCompareService {
     /** Every operand is separately authorized before any query. Only bounded complete aggregates
      * are delivered, and only when the entire request remains authorized. No detail joins or writes. */
     public CombinationResult combine(CombinationRequest input) throws Exception{
+        return combine(input,null);
+    }
+    public CombinationResult combine(CombinationRequest input,String selectedKey) throws Exception{
         var formula=validateShape(input);
+        if(selectedKey!=null&&(!input.grouped()||selectedKey.isBlank()||selectedKey.length()>100))
+            throw AiErrors.error("invalid");
         var owner=access.capture();String usage=runtime.usageRevision(owner);
         try(var permit=admission.acquire(owner)){
             var snapshot=policy.capture();
-            var prepared=prepareCombination(input);
+            var prepared=prepareCombination(input,selectedKey);
             var datasets=new LinkedHashSet<Long>();
             prepared.forEach(item->datasets.add(item.dataset()));
             verify(owner,usage,snapshot,datasets);
@@ -128,7 +133,14 @@ public class AiReportCompareService {
             for(int i=0;i<prepared.size();i++){
                 var item=prepared.get(i);
                 var preview=previews.query(item.view());
-                if(input.grouped())aggregates.add(groups(item.operand(),input.operands().get(i).key(),item.keyType(),preview));
+                if(input.grouped()){
+                    var values=groups(item.operand(),input.operands().get(i).key(),item.keyType(),preview);
+                    // SQL collation may compare differently from the exact application key.
+                    // Do not deliver a widened result from a filtered query.
+                    if(selectedKey!=null&&values.keySet().stream().anyMatch(k->!k.equals(selectedKey)))
+                        throw AiErrors.error("response_invalid");
+                    aggregates.add(values);
+                }
                 else{
                     var value=scalar(item.operand(),preview);
                     var row=new TreeMap<String,String>();
@@ -157,11 +169,11 @@ public class AiReportCompareService {
         }
         return AiReportCombinationFormula.parse(input.formula(),input.operands().size());
     }
-    private List<Prepared> prepareCombination(CombinationRequest input){
+    private List<Prepared> prepareCombination(CombinationRequest input,String selectedKey){
         var prepared=new ArrayList<Prepared>();
         Integer keyType=null;
         for(var item:input.operands()){
-            var value=prepare(item.operand(),input.appearance(),item.key());
+            var value=prepare(item.operand(),input.appearance(),item.key(),selectedKey);
             if(input.grouped()&&keyType!=null&&!Objects.equals(keyType,value.keyType()))throw AiErrors.error("invalid");
             keyType=value.keyType();prepared.add(value);
         }
@@ -172,7 +184,7 @@ public class AiReportCompareService {
         validateShape(input);
         var owner=access.capture();String usage=runtime.usageRevision(owner);
         var snapshot=policy.capture();
-        var prepared=prepareCombination(input);
+        var prepared=prepareCombination(input,null);
         verify(owner,usage,snapshot,prepared.stream().map(Prepared::dataset).distinct().toList());
     }
     static List<CombinationRow> combineRows(List<Map<String,String>> aggregates,boolean grouped,AiReportCombinationFormula formula){
@@ -257,6 +269,9 @@ public class AiReportCompareService {
         return prepare(operand,appearance,null);
     }
     private Prepared prepare(Operand operand,AiReportDraftService.Appearance appearance,String key){
+        return prepare(operand,appearance,key,null);
+    }
+    private Prepared prepare(Operand operand,AiReportDraftService.Appearance appearance,String key,String selectedKey){
         if(operand==null||appearance==null)throw AiErrors.error("invalid");
         Long dataset=AiReportDraftService.parseId(operand.datasetId(),false);
         reports.requireDataset(dataset);
@@ -273,18 +288,33 @@ public class AiReportCompareService {
                     Objects.equals(key,operand.fieldId()))throw AiErrors.error("invalid");
             keyType=f.getDeType();
         }
+        var filters=new ArrayList<>(dateFilters(operand));
+        if(selectedKey!=null){
+            if(key==null)throw AiErrors.error("invalid");
+            if(Set.of(2,3).contains(keyType)){
+                var n=AiReportNumbers.number(selectedKey);
+                if(n==null||!selectedKey.equals(AiReportNumbers.text(n)))throw AiErrors.error("invalid");
+            }
+            // The existing plan validator enforces the typed literal allowlist.
+            filters.add(new AiReportPlan.Filter(key,"eq",selectedKey));
+        }
         var plan=new AiReportPlan("指标对比",List.of(new AiReportPlan.Chart(key==null?"indicator":"bar","汇总指标",
                 key==null?List.of():List.of(key),
                 List.of(new AiReportPlan.Metric(operand.fieldId(),operand.aggregation())),null,
-                key==null?null:"dimension-asc",dateFilters(operand))));
+                key==null?null:"dimension-asc",filters)));
         var create=new AiReportDraftService.Create("comparison","comparison","comparison","comparison","0",
-                "{\"dvType\":\"dashboard\"}",List.of(appearance));
+                "{\"dvType\":\"dashboard\"}",List.of(queryAppearance()));
         // All fields and expressions come from trusted, currently authorized saved dataset metadata.
         var draft=AiReportDraftService.assemble(create,plan,dataset,0L,fresh,IDUtils::snowID);
         var view=draft.getCanvasViewInfo().values().iterator().next();
         // This read-only calculation needs no display-derived auxiliary SQL.
         view.setSenior(Map.of());
         return new Prepared(dataset,operand,view,keyType);
+    }
+    static AiReportDraftService.Appearance queryAppearance(){
+        var attr=new LinkedHashMap<String,Object>();
+        attr.put("misc",new LinkedHashMap<>());
+        return new AiReportDraftService.Appearance(attr,new LinkedHashMap<>(),new LinkedHashMap<>());
     }
     static List<AiReportPlan.Filter> dateFilters(Operand operand){
         if(operand.dateField()==null&&operand.from()==null&&operand.until()==null)return List.of();

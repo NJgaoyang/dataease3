@@ -140,7 +140,7 @@ test('append shifts mobile coordinates separately and replacement keeps existing
 
 test('comparison and report drawer templates compile with the native Vue SFC compiler', () => {
   const { parse, compileTemplate } = require('@vue/compiler-sfc')
-  for (const file of ['AiReportComparison.vue', 'AiReportAssistant.vue', 'AiReportDetailJoin.vue']) {
+  for (const file of ['AiReportComparison.vue', 'AiReportAssistant.vue', 'AiReportDetailJoin.vue', '../../custom-component/ai-combination/Component.vue']) {
     const filename = path.resolve(__dirname, '../../src/views/ai-report', file)
     const parsed = parse(fs.readFileSync(filename, 'utf8'), { filename })
     assert.equal(parsed.errors.length, 0)

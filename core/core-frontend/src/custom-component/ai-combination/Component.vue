@@ -3,7 +3,11 @@ import { ref, watch, onBeforeUnmount, computed } from 'vue'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { useLinkStoreWithOut } from '@/store/modules/link'
-import { queryAiReportCombination, type AiReportCombinationResult } from '@/api/aiConversation'
+import {
+  queryAiReportCombination,
+  exportAiReportCombination,
+  type AiReportCombinationResult
+} from '@/api/aiConversation'
 
 const props = defineProps<{
   element: Record<string, any>
@@ -15,12 +19,20 @@ const result = ref<AiReportCombinationResult>()
 const title = ref('')
 const error = ref('')
 const busy = ref(false)
+const exporting = ref(false)
+const selectedKey = ref<string>()
+const keys = ref<string[]>([])
+const breakdown = ref(false)
 const linkStore = useLinkStoreWithOut()
 let releasePolicy: (() => void) | undefined
 let sequence = 0
 let controller: AbortController | undefined
 const draft = computed(() => !!props.isEdit || Number(props.dvInfo?.status) === 0)
 const reset = () => {
+  exporting.value = false
+  selectedKey.value = undefined
+  keys.value = []
+  breakdown.value = false
   sequence++
   controller?.abort()
   controller = undefined
@@ -40,8 +52,15 @@ watch(
   reset,
   { deep: true, flush: 'sync' }
 )
-const query = async () => {
-  if (busy.value || !props.dvInfo?.id || !props.element?.id || policyRuntimeBlocked()) return
+const query = async (key?: string) => {
+  if (
+    busy.value ||
+    exporting.value ||
+    !props.dvInfo?.id ||
+    !props.element?.id ||
+    policyRuntimeBlocked()
+  )
+    return
   if (linkStore.getLinkToken) {
     reset()
     error.value = '分享访客不支持组合指标查询。'
@@ -49,7 +68,12 @@ const query = async () => {
   }
   releasePolicy ??= retainPolicyRuntime(reset)
   if (policyRuntimeBlocked()) return
+  const priorKeys = keys.value
   reset()
+  if (key !== undefined) {
+    keys.value = priorKeys
+    selectedKey.value = key
+  }
   const identity = captureAuthScope()
   const epoch = sequence
   const request = new AbortController()
@@ -60,18 +84,71 @@ const query = async () => {
       String(props.dvInfo.id),
       String(props.element.id),
       draft.value,
-      request.signal
+      request.signal,
+      key
     )
     if (epoch === sequence && identity() && !request.signal.aborted) {
       title.value = response.title
       result.value = response.result
+      if (key === undefined)
+        keys.value = response.result.rows.flatMap(row => (row.key === null ? [] : [row.key]))
+      breakdown.value = key !== undefined
     }
   } catch {
-    if (epoch === sequence && identity() && !request.signal.aborted)
+    if (epoch === sequence && identity() && !request.signal.aborted) {
+      keys.value = []
+      selectedKey.value = undefined
       error.value = '无法查询。请先保存组件，并确认当前用户具有 AI 入口和全部数据集使用权限。'
+    }
   } finally {
     if (epoch === sequence) busy.value = false
   }
+}
+const download = async () => {
+  if (
+    draft.value ||
+    busy.value ||
+    exporting.value ||
+    !result.value ||
+    policyRuntimeBlocked() ||
+    linkStore.getLinkToken
+  )
+    return
+  const identity = captureAuthScope()
+  const epoch = sequence
+  const request = new AbortController()
+  controller = request
+  exporting.value = true
+  error.value = ''
+  try {
+    const file = await exportAiReportCombination(
+      String(props.dvInfo.id),
+      String(props.element.id),
+      request.signal,
+      selectedKey.value
+    )
+    if (epoch !== sequence || !identity() || request.signal.aborted || policyRuntimeBlocked())
+      return
+    if (!(file instanceof Blob) || !file.type.includes('spreadsheetml'))
+      throw new Error('invalid export')
+    const url = URL.createObjectURL(file)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'combination.xlsx'
+    try {
+      link.click()
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  } catch {
+    if (epoch === sequence && identity() && !request.signal.aborted)
+      error.value = '导出失败，请确认已发布且具有仪表板及全部数据集的导出权限。'
+  } finally {
+    if (epoch === sequence) exporting.value = false
+  }
+}
+const selectGroup = (key: string | undefined) => {
+  void query(key || undefined)
 }
 onBeforeUnmount(() => {
   releasePolicy?.()
@@ -83,11 +160,35 @@ onBeforeUnmount(() => {
   <section class="combination-component">
     <div class="heading">
       <strong>{{ title || element.name || '组合指标' }}</strong>
-      <el-button v-if="!busy" size="small" text @click.stop="query">查询最新数据</el-button>
-      <el-button v-else size="small" text @click.stop="reset">取消</el-button>
+      <div>
+        <el-button v-if="!busy && !exporting" size="small" text @click.stop="query()"
+          >查询最新数据</el-button
+        >
+        <el-button v-else size="small" text @click.stop="reset">取消</el-button>
+        <el-button
+          v-if="!draft && result"
+          size="small"
+          text
+          :disabled="busy || exporting"
+          @click.stop="download"
+          >导出 Excel</el-button
+        >
+      </div>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
-    <template v-else-if="result">
+    <el-select
+      v-if="keys.length"
+      :model-value="selectedKey"
+      clearable
+      filterable
+      placeholder="选择分组筛选"
+      :disabled="busy || exporting"
+      @change="selectGroup"
+      @click.stop
+    >
+      <el-option v-for="key in keys" :key="key" :label="key" :value="key" />
+    </el-select>
+    <template v-if="result">
       <div v-if="!result.grouped" class="number">
         {{ result.rows[0]?.calculated ?? '不可计算' }}
       </div>
@@ -100,14 +201,35 @@ onBeforeUnmount(() => {
         </thead>
         <tbody>
           <tr v-for="row in result.rows" :key="row.key">
-            <td>{{ row.key }}</td>
+            <td>
+              <el-button
+                text
+                size="small"
+                :disabled="busy || exporting"
+                @click.stop="selectGroup(row.key ?? undefined)"
+                >{{ row.key }}</el-button
+              >
+            </td>
             <td>{{ row.calculated ?? '不可计算' }}</td>
           </tr>
         </tbody>
       </table>
+      <template v-if="breakdown && result.rows.length === 1">
+        <strong>当前分组指标构成</strong>
+        <table class="values">
+          <tbody>
+            <tr v-for="(cell, index) in result.rows[0].values" :key="index">
+              <td>
+                {{ ['A', 'B', 'C', 'D'][index] }} · {{ result.operands[index].operand.aggregation }}
+              </td>
+              <td>{{ cell.present ? cell.value ?? '空值' : '无数据' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
       <small>公式：{{ result.formula }} · 独立授权查询 · 缺失值不视为零</small>
     </template>
-    <p v-else>
+    <p v-else-if="!error">
       {{ busy ? '正在执行独立授权查询…' : '点击查询最新数据。未保存的配置不会用于查询。' }}
     </p>
   </section>

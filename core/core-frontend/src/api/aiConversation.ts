@@ -442,13 +442,36 @@ export const queryAiReportCombination = (
   canvasId: string,
   componentId: string,
   draft: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  groupKey?: string
 ) =>
   scopedReportRead('ai-report-saved-combination', signal, queryRequest =>
     data<{ title: string; result: AiReportCombinationResult }>(
       request.post({
         url: '/ai/report/combination-canvas/query',
-        data: { canvasId, componentId, draft },
+        data: { canvasId, componentId, draft, ...(groupKey !== undefined ? { groupKey } : {}) },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+export const exportAiReportCombination = (
+  canvasId: string,
+  componentId: string,
+  signal?: AbortSignal,
+  groupKey?: string
+) =>
+  scopedReportRead('ai-report-combination-export', signal, queryRequest =>
+    data<Blob>(
+      request.post({
+        url: '/ai/report/combination-canvas/export',
+        data: {
+          canvasId,
+          componentId,
+          draft: false,
+          ...(groupKey !== undefined ? { groupKey } : {})
+        },
+        responseType: 'blob',
         queryRequest,
         handleErrorLocally: true
       })

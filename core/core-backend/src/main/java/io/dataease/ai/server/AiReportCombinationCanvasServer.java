@@ -17,4 +17,11 @@ public class AiReportCombinationCanvasServer {
     public AiReportCombinationCanvasService.Saved query(@RequestBody AiReportCombinationCanvasService.Read input) throws Exception{
         return service.query(input);
     }
+    @PostMapping(value="/export",produces="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    public org.springframework.http.ResponseEntity<byte[]> export(@RequestBody AiReportCombinationCanvasService.Read input) throws Exception{
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Content-Disposition","attachment; filename=combination.xlsx")
+                .header("Cache-Control","no-store")
+                .body(service.export(input));
+    }
 }

@@ -253,4 +253,39 @@ class AiReportComparisonTest extends MessageSourceTestSupport {
             verify(previews,times(10)).query(any());
         }
     }
+    @Test void savedGroupFilterIsMappedToEachAuthorizedKeyAndRejectsWidenedResults() throws Exception{
+        var access=mock(AiAccess.class);when(access.capture()).thenReturn(OWNER);
+        var runtime=mock(AiRuntimeManage.class);when(runtime.usageRevision(OWNER)).thenReturn("1");
+        var reports=mock(AiReportCreateScene.class);
+        var fields=mock(DatasetTableFieldManage.class);
+        when(fields.listFieldsWithPermissions(19L)).thenReturn(List.of(field(101,19,false),groupField(201,19,0,false)));
+        when(fields.listFieldsWithPermissions(20L)).thenReturn(List.of(field(102,20,false),groupField(202,20,0,false)));
+        var guard=mock(QueryPolicyGuard.class);when(guard.capture()).thenReturn(new QueryPolicyGuard.Snapshot(1,null,null));
+        var previews=mock(AiReportPreviewService.class);
+        var input=new AiReportCompareService.CombinationRequest(List.of(
+                new AiReportCompareService.CombinationOperand(operand("19","101"),"201"),
+                new AiReportCompareService.CombinationOperand(operand("20","102"),"202")),true,true,"A-B",request().appearance());
+        when(previews.query(any())).thenAnswer(call->{
+            ChartViewDTO view=call.getArgument(0);
+            assertNotNull(view.getCustomFilter());
+            return grouped(view.getXAxis().getFirst().getId().toString(),view.getYAxis().getFirst().getId().toString(),
+                    List.of(List.of("East",view.getTableId()==19L?"120":"100")),false);
+        });
+        var service=new AiReportCompareService(access,runtime,reports,fields,guard,previews,new AiReportQueryAdmission());
+        var ids=new AtomicLong(1000);
+        try(var mockIds=mockStatic(IDUtils.class)){
+            mockIds.when(IDUtils::snowID).thenAnswer(call->ids.incrementAndGet());
+            assertThrows(IllegalArgumentException.class,()->service.combine(input,"East' OR 1=1"));
+            verifyNoInteractions(previews);
+            assertEquals("20",service.combine(input,"East").rows().getFirst().calculated());
+            verify(previews,times(2)).query(any());
+            doAnswer(call->{
+                ChartViewDTO view=call.getArgument(0);
+                return grouped(view.getXAxis().getFirst().getId().toString(),view.getYAxis().getFirst().getId().toString(),
+                        List.of(List.of("east","120")),false);
+            }).when(previews).query(any());
+            assertThrows(AiErrors.Failure.class,()->service.combine(input,"East"));
+            verify(previews,times(3)).query(any());
+        }
+    }
 }
