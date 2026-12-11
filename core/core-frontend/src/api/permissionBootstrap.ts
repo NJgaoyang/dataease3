@@ -6,6 +6,7 @@ export const readPermissionRevision = async () => {
     url: '/community/query-policy/scoped-revision',
     method: 'post',
     data: [],
+    headers: { 'X-DE-Canvas-Policy-Protocol': '2' },
     timeout: 8000,
     handleErrorLocally: true
   })
@@ -40,6 +41,7 @@ export const readPermissionBootstrap = async (): Promise<PermissionBootstrap> =>
   const result = await service<{ data: PermissionBootstrap }, { data: PermissionBootstrap }>({
     url: '/community/query-policy/bootstrap',
     method: 'get',
+    headers: { 'X-DE-Canvas-Policy-Protocol': '2' },
     timeout: 8000,
     handleErrorLocally: true
   })

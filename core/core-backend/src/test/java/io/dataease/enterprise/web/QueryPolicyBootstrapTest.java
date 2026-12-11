@@ -99,6 +99,24 @@ class QueryPolicyBootstrapTest extends MessageSourceTestSupport {
         verify(revisions,times(1)).legacyPublicationCurrent();
     }
 
+    @Test void menuProbeMatchesBootstrapAfterPublicationEvenForLegacyBrowser() {
+        var revisions=mock(DataPolicyRevision.class);
+        ReflectionTestUtils.setField(server,"publicationRevisions",revisions);
+        var request=new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        when(revisions.legacyPublicationCurrent()).thenReturn(4L);
+        when(users.current()).thenReturn(profile(10L));
+        when(guard.versions(snapshot, new java.util.LinkedHashSet<Long>())).thenReturn(new DataPolicyRevision.Versions(3L, 2L, 3L, Map.of()));
+        var bootstrap=server.bootstrap();
+        var menuProbe=server.scopedRevision(List.of());
+        assertEquals(bootstrap.get("broad"),menuProbe.get("broad"));
+        assertEquals("3",menuProbe.get("revision"));
+        verifyNoInteractions(revisions);
+        request.addHeader("X-DE-Canvas-Policy-Protocol","2");
+        assertEquals(bootstrap.get("broad"),server.scopedRevision(List.of()).get("broad"));
+    }
+
     private CurUserVO profile(long org) {
         var user = new CurUserVO();
         user.setId(7L);

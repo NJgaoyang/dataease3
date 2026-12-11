@@ -147,3 +147,19 @@ test('cold permission recovery clears only the current explicitly rejected login
   assert.equal(recoverColdPermissionSession({ category: 'UNAUTHENTICATED' }, () => true, clear), true)
   assert.equal(clears, 2)
 })
+
+test('menu bootstrap and verification use the same protocol after report publication', async () => {
+  const user = {id:'1',oid:'10',name:'User',language:'zh-CN',systemAdmin:true,orgAdmin:false}
+  const api = load('src/api/permissionBootstrap.ts', {
+    '@/config/axios/policyService': {
+      getPolicyService: async () => async config => {
+        assert.equal(config.headers?.['X-DE-Canvas-Policy-Protocol'], '2')
+        return {data: config.url.endsWith('/bootstrap')
+          ? {broad:'7',menus:[],user}
+          : {broad:config.headers?.['X-DE-Canvas-Policy-Protocol']==='2'?'7':'8'}}
+      }
+    }
+  })
+  const before = await api.readPermissionBootstrap()
+  assert.equal(await api.readPermissionRevision(), before.broad)
+})

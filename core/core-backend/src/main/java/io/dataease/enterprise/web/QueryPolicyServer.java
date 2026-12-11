@@ -72,7 +72,10 @@ public class QueryPolicyServer {
         }
         var versions=guard.versions(snapshot,ids);
         String publications=publicationVersions();
-        long offset=legacyPublicationOffset();
+        // Empty dataset scopes are the menu/navigation consistency probe,
+        // not a chart heartbeat. Match bootstrap even for pre-upgrade clients.
+        // Actual legacy chart heartbeats still use the compatibility offset.
+        long offset=ids.isEmpty() && publications.isEmpty() ? 0 : legacyPublicationOffset();
         guard.requireCurrent(snapshot);
         var scoped=new java.util.LinkedHashMap<String,String>();
         versions.datasets().forEach((id,value)->scoped.put(id.toString(),value.toString()));
