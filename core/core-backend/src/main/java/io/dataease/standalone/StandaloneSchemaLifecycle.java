@@ -243,6 +243,7 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
     private static void ensureDataPolicyRevision(Connection connection)throws SQLException{
         try(Statement statement=connection.createStatement()){
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS core_data_policy_revision (id BIGINT NOT NULL PRIMARY KEY, revision BIGINT NOT NULL)");
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS core_canvas_publication_revision (canvas_id BIGINT NOT NULL PRIMARY KEY, revision BIGINT NOT NULL)");
         }
         try(PreparedStatement statement=connection.prepareStatement(
                 "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='core_export_task' AND column_name='security_revision'");

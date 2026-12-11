@@ -236,6 +236,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         request.setResourceTable(resourceTable);
+        boolean publishedRead = CommonConstants.RESOURCE_TABLE.CORE.equals(resourceTable)
+                && !DataVisualizationConstants.QUERY_SOURCE.MAIN_EDIT.equals(request.getSource());
+        long publicationBefore = publishedRead ? publicationPolicyRevision.publicationCurrent(dvId) : 0;
         DataVisualizationInfo visible = requireVisualizationPermission(dvId, AuthEnum.READ);
         busiFlag = visible.getType();
         request.setBusiFlag(busiFlag);
@@ -308,6 +311,14 @@ public class DataVisualizationServer implements DataVisualizationApi {
             result.setWeight(weight);
             long canvasDecorated=System.nanoTime();
             queryPolicy.requireCurrent(permissionSnapshot);
+            if (publishedRead) {
+                if (publicationBefore != publicationPolicyRevision.publicationCurrent(dvId))
+                    throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_version_conflict");
+                var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+                if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes http
+                        && http.getResponse() != null)
+                    http.getResponse().setHeader("X-DE-Canvas-Publication-Revision", dvId + ":" + publicationBefore);
+            }
             long canvasFinished=System.nanoTime();
             LogUtil.info("Canvas load id="+dvId+" auth_ms="+(canvasAuthorized-canvasStarted)/1_000_000
                     +" read_ms="+(canvasRead-canvasAuthorized)/1_000_000
@@ -820,13 +831,17 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
         long previousSecurity = publicationPolicyRevision.securityCurrentInMutation();
         boolean unchanged = status == CommonConstants.DV_STATUS.PUBLISHED
+                && Objects.equals(stored.getName(), request.getName())
                 && coreVisualizationManage.publicationContentUnchanged(dvId, request.getMobileLayout());
+        boolean presentationOnly = !unchanged && status == CommonConstants.DV_STATUS.PUBLISHED
+                && Objects.equals(stored.getName(), request.getName())
+                && coreVisualizationManage.publicationPresentationOnly(dvId, request.getMobileLayout());
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         visualizationInfo.setMobileLayout(request.getMobileLayout());
         visualizationInfo.setId(dvId);
         visualizationInfo.setName(request.getName());
         visualizationInfo.setStatus(status);
-        if (unchanged) coreVisualizationManage.innerEditDraft(visualizationInfo);
+        if (unchanged || presentationOnly) coreVisualizationManage.innerEditDraft(visualizationInfo);
         else coreVisualizationManage.innerEdit(visualizationInfo);
         if (status == CommonConstants.DV_STATUS.PUBLISHED) {
             Set<Long> activeViewIds = coreVisualizationManage.dvRestore(dvId);
@@ -834,10 +849,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
         } else if (status == CommonConstants.DV_STATUS.UNPUBLISHED) {
             chartViewManege.publishThreshold(dvId, List.of());
         }
+        // A publication version is committed atomically with its published snapshot.
+        if (!unchanged) publicationPolicyRevision.bumpPublication(dvId);
         // The response is usable only after transaction success. Do not infer
         // unchanged authorization from the client request or snapshot alone:
         // the catalog update may itself have advanced the security generation.
-        if (unchanged && previousSecurity == publicationPolicyRevision.securityCurrentInMutation()) {
+        if ((unchanged || presentationOnly) && previousSecurity == publicationPolicyRevision.securityCurrentInMutation()) {
             var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             if (attributes instanceof org.springframework.web.context.request.ServletRequestAttributes http
                     && http.getResponse() != null) {

@@ -36,6 +36,33 @@ class DataPolicyRevisionTest {
         for(long id:new long[]{0L,1L,2L})
             org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(id));
     }
+    @Test void independentPublicationGenerationRollsBackAndNeverAdvancesOtherReportsOrSecurity(){
+        var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:scoped_publication;MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);
+        jdbc.execute("CREATE TABLE core_data_policy_revision(id BIGINT PRIMARY KEY,revision BIGINT NOT NULL)");
+        jdbc.execute("CREATE TABLE core_canvas_publication_revision(canvas_id BIGINT PRIMARY KEY,revision BIGINT NOT NULL)");
+        var tx=new org.springframework.transaction.support.TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+        var policy=new DataPolicyRevision(jdbc);
+        tx.executeWithoutResult(status->{
+            policy.lockCurrent();
+            policy.bumpBusiness();
+            policy.bumpPublication(41L);
+            policy.bumpPublication(41L);
+        });
+        assertEquals(2L,policy.publicationCurrent(41L));
+        assertEquals(0L,policy.publicationCurrent(42L));
+        assertEquals(0L,policy.securityCurrent());
+        tx.executeWithoutResult(status->{
+            policy.lockCurrent();
+            policy.bumpPublication(41L);
+            policy.bumpPublication(42L);
+            status.setRollbackOnly();
+        });
+        assertEquals(2L,policy.publicationCurrent(41L));
+        assertEquals(0L,policy.publicationCurrent(42L));
+        assertThrows(IllegalArgumentException.class,()->policy.bumpPublication(0L));
+    }
+
     @Test void publicationImpactReadsOwnTransactionalGeneration(){
         var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:publication_generation;MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
         var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);

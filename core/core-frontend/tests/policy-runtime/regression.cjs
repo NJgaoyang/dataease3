@@ -274,3 +274,59 @@ test('publication acknowledgement exception never admits chart data or failed re
     ['post',path+'?x=1',200,{code:0}]
   ]) assert.equal(c.isCanvasPublicationAck(...args),false)
 })
+
+test('independent report publication changes only block the observing report', async () => {
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  let aVersion='2', bVersion='4'
+  const requests=[]
+  const make=()=>setup(req=>{
+    const ids=req.headers?.['X-DE-Canvas-Publication-Scope']
+    requests.push(ids)
+    return Promise.resolve({data:{revision:'7',broad:'3',publications:ids?.split(',').map(id=>id+':'+(id==='41'?aVersion:bVersion)).join(',')}})
+  })
+  const a=make(), b=make()
+  assert.equal(a.observeCanvasPublication('41:2'),true)
+  assert.equal(b.observeCanvasPublication('42:4'),true)
+  let aClear=0, bClear=0
+  a.retainPolicyRuntime(()=>aClear++)
+  b.retainPolicyRuntime(()=>bClear++)
+  await flush()
+  aVersion='3'
+  a.events.get('focus')()
+  b.events.get('focus')()
+  await flush()
+  assert.equal(a.policyRuntimeBlocked(),true)
+  assert.equal(b.policyRuntimeBlocked(),false)
+  assert.equal(aClear,1)
+  assert.equal(bClear,0)
+  assert.ok(requests.includes('41') && requests.includes('42'))
+})
+
+test('an obsolete or malformed publication response never overwrites the baseline', () => {
+  const c=setup()
+  c.observeCanvasPublication('41:2')
+  c.retainPolicyRuntime(()=>{})
+  assert.equal(c.observeCanvasPublication('41:1'),false)
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.equal(c.observeCanvasPublication('41:2'),true)
+  assert.equal(c.observeCanvasPublication('41:bad'),false)
+  assert.equal(c.policyRuntimeBlocked(),true)
+})
+
+test('missing publication heartbeat quarantines old data and only resumes after complete verification', async () => {
+  const flush=()=>new Promise(resolve=>setImmediate(resolve))
+  let complete=true
+  const c=setup(()=>Promise.resolve({data:{revision:'7',broad:'3',...(complete?{publications:'41:2'}:{})}}))
+  c.observeCanvasPublication('41:2')
+  const release=c.retainPolicyRuntime(()=>assert.fail('transient verification should not destroy data'))
+  await flush()
+  complete=false
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),true)
+  complete=true
+  c.events.get('focus')()
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),false)
+  release()
+})

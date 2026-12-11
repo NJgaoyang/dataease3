@@ -71,6 +71,21 @@ class VisualizationResourceStore {
         DataVisualizationInfo published = requireResource(resourceId);
         SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
         if (!samePublishedCanvas(published, draft, mobileLayout)) return false;
+        return samePublicationRows(resourceId, draft);
+    }
+
+    // Only narrowly allowlisted display settings may bypass broad security invalidation.
+    // Chart definitions, component contents, watermark and all association rows remain exact.
+    boolean publicationPresentationOnly(Long resourceId, Boolean mobileLayout) {
+        DataVisualizationInfo published = requireResource(resourceId);
+        SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
+        if (draft == null || !samePublicationIdentity(published, draft)
+                || !sameSafeComponents(published.getComponentData(), draft.getComponentData())
+                || !sameSafeCanvasStyle(published.getCanvasStyleData(), draft.getCanvasStyleData())) return false;
+        return samePublicationRows(resourceId, draft);
+    }
+
+    private boolean samePublicationRows(Long resourceId, SnapshotDataVisualizationInfo draft) {
         Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
         var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(activeChartIds));
         if (!sameRows(readRows(resourceId, charts.target()), charts.rows(), true)) return false;
@@ -86,6 +101,17 @@ class VisualizationResourceStore {
     }
 
     static boolean samePublishedCanvas(DataVisualizationInfo published, SnapshotDataVisualizationInfo draft, Boolean mobileLayout) {
+        return samePublicationBoundary(published, draft)
+                && Objects.equals(published.getCanvasStyleData(), draft.getCanvasStyleData())
+                && Objects.equals(published.getMobileLayout(), mobileLayout != null ? mobileLayout : draft.getMobileLayout());
+    }
+
+    private static boolean samePublicationBoundary(DataVisualizationInfo published, SnapshotDataVisualizationInfo draft) {
+        return samePublicationIdentity(published, draft)
+                && Objects.equals(published.getComponentData(), draft.getComponentData());
+    }
+
+    private static boolean samePublicationIdentity(DataVisualizationInfo published, SnapshotDataVisualizationInfo draft) {
         if (published == null || draft == null || Boolean.TRUE.equals(published.getDeleteFlag())
                 || Boolean.TRUE.equals(draft.getDeleteFlag()) || !Objects.equals(published.getId(), draft.getId())
                 || !Objects.equals(published.getOrgId(), draft.getOrgId())
@@ -97,11 +123,51 @@ class VisualizationResourceStore {
                 || !(Objects.equals(published.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
                     || Objects.equals(published.getStatus(), CommonConstants.DV_STATUS.SAVED_UNPUBLISHED))) return false;
         return StringUtils.isNotBlank(draft.getComponentData())
-                && Objects.equals(published.getComponentData(), draft.getComponentData())
-                && Objects.equals(published.getCanvasStyleData(), draft.getCanvasStyleData())
-                && Objects.equals(published.getMobileLayout(), mobileLayout != null ? mobileLayout : draft.getMobileLayout())
                 && Objects.equals(published.getSelfWatermarkStatus(), draft.getSelfWatermarkStatus())
                 && Objects.equals(published.getCheckVersion(), draft.getCheckVersion());
+    }
+
+    // Permit only existing numeric geometry on top-level components; never
+    // strip IDs, visibility, filters, data sources, material refs or nested groups.
+    static boolean sameSafeComponents(String before, String after) {
+        if (Objects.equals(before, after)) return true;
+        try {
+            JsonNode a = PUBLICATION_COMPARE.readTree(before), b = PUBLICATION_COMPARE.readTree(after);
+            if (!a.isArray() || !b.isArray() || a.size() != b.size()) return false;
+            for (int i = 0; i < a.size(); i++) {
+                if (!(a.get(i) instanceof ObjectNode left) || !(b.get(i) instanceof ObjectNode right)) return false;
+                if (left.get("style") instanceof ObjectNode ls && right.get("style") instanceof ObjectNode rs) {
+                    if (!stripNumericGeometry(ls, rs, List.of("top", "left", "width", "height"))) return false;
+                }
+            }
+            return a.equals(b);
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
+
+    private static boolean stripNumericGeometry(ObjectNode left, ObjectNode right, List<String> keys) {
+        for (String key : keys) {
+            JsonNode x = left.get(key), y = right.get(key);
+            if (!Objects.equals(x, y) && (x == null || y == null || !x.isNumber() || !y.isNumber())) return false;
+            left.remove(key);
+            right.remove(key);
+        }
+        return true;
+    }
+
+    static boolean sameSafeCanvasStyle(String before, String after) {
+        if (Objects.equals(before, after)) return true;
+        try {
+            JsonNode a = PUBLICATION_COMPARE.readTree(before);
+            JsonNode b = PUBLICATION_COMPARE.readTree(after);
+            if (!(a instanceof ObjectNode left) || !(b instanceof ObjectNode right)) return false;
+            // Only scalar geometry values are known not to alter access or material references.
+            return stripNumericGeometry(left, right, List.of("width", "height", "scale", "scaleWidth", "scaleHeight",
+                    "tScale", "tScaleWidth", "tScaleHeight")) && left.equals(right);
+        } catch (Exception invalid) {
+            return false;
+        }
     }
 
     static boolean sameRows(List<?> published, List<?> next, boolean chartRows) {

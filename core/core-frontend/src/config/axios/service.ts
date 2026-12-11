@@ -2,6 +2,7 @@ import { embeddedErrorMessage } from './embeddedError'
 import {
   isCanvasPublicationAck,
   observePolicyRevision,
+  observeCanvasPublication,
   policyRuntimeBlocked
 } from './policyRuntime'
 import { registerPolicyService } from './policyService'
@@ -320,6 +321,15 @@ service.interceptors.response.use(
           new axios.CanceledError('Obsolete data permission revision', response.config)
         )
       }
+    }
+    const publicationRevision = response.headers['x-de-canvas-publication-revision']
+    if (
+      response.config.url === '/dataVisualization/findById' &&
+      response.data?.code === result_code &&
+      typeof publicationRevision === 'string' &&
+      !observeCanvasPublication(publicationRevision)
+    ) {
+      return Promise.reject(new axios.CanceledError('Obsolete canvas publication', response.config))
     }
     // A quarantined data response must not render, but the refresh that allows
     // a heartbeat to complete must never be rejected by the data guard itself.

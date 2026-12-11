@@ -81,6 +81,18 @@ class VisualizationDraftMetadataTest extends MessageSourceTestSupport {
     }
 
     @Test
+    void scopedPresentationChangesOnlyPermitNumericGeometry() {
+        assertTrue(VisualizationResourceStore.sameSafeCanvasStyle("{\"width\":100,\"scale\":1}", "{\"width\":200,\"scale\":2}"));
+        assertFalse(VisualizationResourceStore.sameSafeCanvasStyle("{\"width\":100}", "{\"width\":\"url(secret)\"}"));
+        assertFalse(VisualizationResourceStore.sameSafeCanvasStyle("{\"background\":\"a\"}", "{\"background\":\"b\"}"));
+        String before = "[{\"id\":1,\"style\":{\"left\":10,\"width\":20},\"tableId\":7}]";
+        assertTrue(VisualizationResourceStore.sameSafeComponents(before,before.replace("\"left\":10","\"left\":12")));
+        assertFalse(VisualizationResourceStore.sameSafeComponents(before,before.replace("\"tableId\":7","\"tableId\":8")));
+        assertFalse(VisualizationResourceStore.sameSafeComponents(before,before.replace("\"id\":1","\"id\":2")));
+        assertFalse(VisualizationResourceStore.sameSafeComponents(before,before.replace("\"left\":10","\"left\":\"unknown\"")));
+    }
+
+    @Test
     void unchangedPublicationComparesChartContentsAndAssociationMultiplicity() {
         var core = new io.dataease.dao.auto.entity.CoreChartView();
         core.setId(1L); core.setSceneId(41L); core.setTableId(22L);

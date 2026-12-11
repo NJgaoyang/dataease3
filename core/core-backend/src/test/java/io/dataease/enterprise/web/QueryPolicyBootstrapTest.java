@@ -38,7 +38,47 @@ class QueryPolicyBootstrapTest extends MessageSourceTestSupport {
         when(menus.query(anyList())).thenReturn(List.of());
     }
 
-    @AfterEach void clear() { EnterpriseIdentityContext.clear(); }
+    @AfterEach void clear() {
+        EnterpriseIdentityContext.clear();
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Test void publicationHeartbeatRechecksEveryRequestedReportWithoutChangingSecurityGeneration() {
+        var resources = mock(io.dataease.enterprise.security.VisualizationResourceGuard.class);
+        var revisions = mock(DataPolicyRevision.class);
+        ReflectionTestUtils.setField(server, "resources", resources);
+        ReflectionTestUtils.setField(server, "publicationRevisions", revisions);
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-DE-Canvas-Publication-Scope", "41,42,41");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        when(revisions.publicationCurrent(41L)).thenReturn(5L);
+        when(revisions.publicationCurrent(42L)).thenReturn(2L);
+        var result = server.revision();
+        assertEquals("3", result.get("revision"));
+        assertEquals("41:5,42:2", result.get("publications"));
+        var ordered = inOrder(resources, revisions, guard);
+        ordered.verify(resources).canvas(41L, io.dataease.constant.AuthEnum.READ);
+        ordered.verify(revisions).publicationCurrent(41L);
+        ordered.verify(resources).canvas(42L, io.dataease.constant.AuthEnum.READ);
+        ordered.verify(revisions).publicationCurrent(42L);
+        ordered.verify(guard).requireCurrent(snapshot);
+    }
+
+    @Test void unauthorizedPublicationScopeNeverReadsOrReturnsItsVersion() {
+        var resources = mock(io.dataease.enterprise.security.VisualizationResourceGuard.class);
+        var revisions = mock(DataPolicyRevision.class);
+        ReflectionTestUtils.setField(server, "resources", resources);
+        ReflectionTestUtils.setField(server, "publicationRevisions", revisions);
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-DE-Canvas-Publication-Scope", "42");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        when(resources.canvas(42L, io.dataease.constant.AuthEnum.READ)).thenThrow(
+                DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
+        assertThrows(DEException.class, server::revision);
+        verifyNoInteractions(revisions);
+    }
 
     private CurUserVO profile(long org) {
         var user = new CurUserVO();

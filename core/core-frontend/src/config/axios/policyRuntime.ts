@@ -8,6 +8,9 @@ let revision: string | undefined
 let broadRevision: string | undefined
 let unscoped = false
 const datasets = new Map<string, string>()
+const publications = new Map<string, string>()
+let publicationRoute: string | undefined
+let publicationIdentity: unknown[] | undefined
 
 const validRevision = (value: unknown): value is string =>
   typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
@@ -51,6 +54,7 @@ export const onPolicyTokenRotated = (previous: string, next: string) => {
       : tracked
   runtimeIdentity = advance(runtimeIdentity)
   suspendedIdentity = advance(suspendedIdentity)
+  publicationIdentity = advance(publicationIdentity)
 }
 
 export const policyRuntimeBlocked = () => blocked || suspended
@@ -164,7 +168,8 @@ const publicationVersionChange = (reason: string) =>
     '全局安全版本变化',
     '心跳检测到资源或数据集权限变化',
     '心跳检测到全局安全版本变化',
-    '报表发布后正在重新验证权限'
+    '报表发布后正在重新验证权限',
+    '当前报表发布版本变化'
   ].includes(reason)
 
 const showPublicationProgress = (enabled: boolean) => {
@@ -202,7 +207,7 @@ export const beginPublicationRecovery = (current: () => boolean) => {
 
 // A previously opened read-only URL may safely reload and authorize from
 // scratch. Never adopt the new generation or expose data from the old one.
-const reservePreviewRecovery = (value: string | undefined) => {
+const reservePreviewRecovery = (value: string | undefined, reason: string) => {
   if (!validRevision(value) || !window.location?.hash || !listeners.size) return false
   try {
     if (![...listeners].every(clear => previewRecovery.get(clear)?.())) return false
@@ -251,7 +256,8 @@ const reservePreviewRecovery = (value: string | undefined) => {
       share ? '' : params.get('dvId'),
       current[0],
       current[1],
-      value
+      value,
+      ...(reason === '当前报表发布版本变化' ? ['publication'] : [])
     ])
     if (storage.getItem(key) === marker) return false
     storage.setItem(key, marker)
@@ -263,7 +269,8 @@ const reservePreviewRecovery = (value: string | undefined) => {
 
 const invalidate = (reason = 'unknown', persist = true, observedRevision?: string) => {
   if (blocked) return
-  const reloadPreview = publicationVersionChange(reason) && reservePreviewRecovery(observedRevision)
+  const reloadPreview =
+    publicationVersionChange(reason) && reservePreviewRecovery(observedRevision, reason)
   blocked = true
   blockedReason = reason
   console.warn('[DataEase policy] verification blocked:', reason)
@@ -389,6 +396,39 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
   return true
 }
 
+// Metadata responses establish the publication baseline before charts mount.
+export const observeCanvasPublication = (scope: string): boolean => {
+  if (policyRuntimeBlocked()) return false
+  const [id, value, ...extra] = scope.split(':')
+  if (!validRevision(id) || id === '0' || !validRevision(value) || extra.length) {
+    if (listeners.size) invalidate('报表发布版本格式异常')
+    return false
+  }
+  const route = window.location?.hash
+  const current = identity()
+  if (
+    !listeners.size &&
+    (publicationRoute !== route ||
+      !publicationIdentity?.every((entry, index) => entry === current[index]))
+  ) {
+    publications.clear()
+  }
+  publicationRoute = route
+  publicationIdentity = current
+  const previous = publications.get(id)
+  if (previous !== undefined && older(value, previous)) return false
+  if (listeners.size && previous !== undefined && previous !== value) {
+    invalidate('当前报表发布版本变化', true, value)
+    return false
+  }
+  if (!publications.has(id) && publications.size >= 64) {
+    if (listeners.size) invalidate('报表发布范围过大')
+    return false
+  }
+  publications.set(id, value)
+  return true
+}
+
 const poll = async () => {
   if (!listeners.size || pendingGeneration === generation || blocked) return
   const started = generation
@@ -400,11 +440,20 @@ const poll = async () => {
     if (started !== generation || !listeners.size || blocked) return
     const ids = [...datasets.keys()]
     const scoped = !unscoped && ids.length > 0 && ids.length <= 256
-    type Heartbeat = { revision: string; broad?: string; datasets?: Record<string, string> }
+    const canvasIds = [...publications.keys()]
+    type Heartbeat = {
+      revision: string
+      broad?: string
+      datasets?: Record<string, string>
+      publications?: string
+    }
     const response = await service<{ data: Heartbeat }, { data: Heartbeat }>({
       url: heartbeatPath + (scoped ? 'scoped-revision' : 'revision'),
       method: scoped ? 'post' : 'get',
       ...(scoped ? { data: ids } : {}),
+      ...(canvasIds.length
+        ? { headers: { 'X-DE-Canvas-Publication-Scope': canvasIds.join(',') } }
+        : {}),
       timeout: 8000,
       handleErrorLocally: true
     })
@@ -442,6 +491,30 @@ const poll = async () => {
       invalidate('心跳检测到全局安全版本变化', true, value)
     } else {
       revision = value
+    }
+    if (!blocked && canvasIds.length) {
+      const observed = new Map(
+        (response.data?.publications || '')
+          .split(',')
+          .filter(Boolean)
+          .map(entry => {
+            const [id, version, ...extra] = entry.split(':')
+            if (!validRevision(id) || !validRevision(version) || extra.length)
+              throw new Error('Invalid publication revision')
+            return [id, version] as const
+          })
+      )
+      if (observed.size !== canvasIds.length || canvasIds.some(id => !observed.has(id)))
+        throw new Error('Missing publication revision')
+      for (const id of canvasIds) {
+        const next = observed.get(id)!
+        const previous = publications.get(id)
+        if (previous !== undefined && previous !== next) {
+          if (older(next, previous)) return
+          invalidate('当前报表发布版本变化', true, next)
+          return
+        }
+      }
     }
     if (suspended) resumeEditor()
     // Let the navigation/menus consume the same authenticated heartbeat.
@@ -495,6 +568,14 @@ export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => b
   if (blocked) clear()
   if (listeners.size === 1) {
     runtimeIdentity = identity()
+    if (
+      publicationRoute !== window.location?.hash ||
+      !publicationIdentity?.every((entry, index) => entry === runtimeIdentity?.[index])
+    ) {
+      publications.clear()
+      publicationIdentity = undefined
+      publicationRoute = undefined
+    }
     generation++
     timer = setInterval(() => {
       void poll()
@@ -517,6 +598,9 @@ export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => b
     broadRevision = undefined
     unscoped = false
     datasets.clear()
+    publications.clear()
+    publicationRoute = undefined
+    publicationIdentity = undefined
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
     document.removeEventListener('visibilitychange', onVisibility)

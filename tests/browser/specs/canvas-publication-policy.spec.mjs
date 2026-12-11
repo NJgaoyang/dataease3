@@ -30,7 +30,8 @@ const opts = JSON.parse(sessionStorage.getItem('fixture-options') || '{}')
 const previous = Number(sessionStorage.getItem('loads') || '0')
 sessionStorage.setItem('loads', String(previous+1))
 const trace = (v) => { const a = JSON.parse(sessionStorage.getItem('trace') || '[]'); a.push(v); sessionStorage.setItem('trace',JSON.stringify(a)) }
-let serverRevision = previous ? '8' : '7'
+let serverRevision = previous && !opts.publicationScope ? '8' : '7'
+const publicationVersion = id => localStorage.getItem('publication:'+id) || '2'
 let auth = true, editorCurrent = true, dirty = opts.dirty ? 1 : 0, pending = false, flush
 const state = {id:'41',type:opts.type || 'dashboard',contentId:'saved-1',status:2}
 const wsCache = {get:k=>({'user.uid':'11','user.oid':'21','user.token':'fixture-session'}[k])}
@@ -56,7 +57,7 @@ const flushCanvasDraft = async () => {
   }
   trace('flush-complete')
 }
-const getPolicyService = async () => async () => ({data:{revision:serverRevision,broad:serverRevision}})
+const getPolicyService = async () => async req => ({data:{revision:serverRevision,broad:serverRevision,publications:req.headers?.['X-DE-Canvas-Publication-Scope']?.split(',').map(id=>id+':'+publicationVersion(id)).join(',')}})
 const requireFixture = name => {
  if(name==='@/hooks/web/useCache') return {useCache:()=>({wsCache})}
  if(name==='./policyService') return {getPolicyService}
@@ -69,7 +70,7 @@ const requireFixture = name => {
 ;(function(exports,require){${preserve}})(preserveExports,requireFixture)
 const policyExports={}
 ;(function(exports,require){${policy}})(policyExports,requireFixture)
-const {beginPublicationRecovery,isCanvasPublicationAck,observePolicyRevision,policyRuntimeBlocked,revalidateAfterPublication,retainPolicyRuntime}=policyExports
+const {beginPublicationRecovery,isCanvasPublicationAck,observePolicyRevision,observeCanvasPublication,policyRuntimeBlocked,revalidateAfterPublication,retainPolicyRuntime}=policyExports
 class CanceledError extends Error {}
 const axios = {CanceledError}
 const AxiosHeaders = {from:h=>({get:k=>h[k]})}
@@ -112,7 +113,10 @@ observer.observe(document.body,{subtree:true,childList:true,characterData:true,a
 const release=retainPolicyRuntime(()=>{trace('clear');document.getElementById('chart').textContent='cleared'},opts.viewer?()=>true:undefined)
 if(opts.otherRuntime) retainPolicyRuntime(()=>trace('other-clear'))
 observePolicyRevision(serverRevision)
+if(opts.publicationScope) void reply('/dataVisualization/findById',{code:0,data:{id:opts.publicationScope}},serverRevision,{'x-de-canvas-publication-revision':opts.publicationScope+':'+publicationVersion(opts.publicationScope)})
 window.fixture={
+ scopedPublish:()=>{localStorage.setItem('publication:'+opts.publicationScope,'3');window.dispatchEvent(new Event('focus'))},
+ focus:()=>window.dispatchEvent(new Event('focus')),
  publish:async status=>{try{await exports.changeCanvasPublishStatus(status,{...state});trace('publish-return')}catch(e){trace('publish-rejected')}},
  save:()=>reply('/dataVisualization/updateCanvas',{code:0,data:{status:2}}),
  revoke:(version='8')=>{serverRevision=version;window.dispatchEvent(new Event('focus'))},
@@ -260,3 +264,16 @@ for(const opts of [
   expect(await page.evaluate(()=>sessionStorage.getItem('loads'))).toBe('1')
  })
 }
+
+test('a scoped publication refreshes only the older link of that report, without changing global security',async({page,context})=>{
+  const other=await context.newPage()
+  await open(page,{viewer:true,publicationScope:'41',route:'#/preview?dvId=41'})
+  await open(other,{viewer:true,publicationScope:'42',route:'#/preview?dvId=42'})
+  await page.evaluate(()=>window.fixture.scopedPublish())
+  await expect(page.locator('#ready')).toHaveText('ready 2')
+  await other.evaluate(()=>window.fixture.focus())
+  await expect(other.locator('#ready')).toHaveText('ready 1')
+  await expect(other.locator('#chart')).toHaveText('authorized data')
+  expect(await trace(other)).not.toContain('clear')
+  expect(await trace(page)).not.toContain('security-notice')
+})

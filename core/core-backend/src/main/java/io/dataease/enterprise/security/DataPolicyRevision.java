@@ -34,6 +34,21 @@ public class DataPolicyRevision {
         increment(1L);
     }
 
+    /** Report versions are independent of dataset and authorization generations. */
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void bumpPublication(Long canvasId){
+        if(canvasId==null||canvasId<=0)throw new IllegalArgumentException("Invalid canvas id");
+        jdbc.update("INSERT INTO core_canvas_publication_revision(canvas_id,revision) VALUES(?,1) "
+                +"ON DUPLICATE KEY UPDATE revision=revision+1",canvasId);
+    }
+
+    @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
+    public long publicationCurrent(Long canvasId){
+        if(canvasId==null||canvasId<=0)throw new IllegalArgumentException("Invalid canvas id");
+        return jdbc.query("SELECT revision FROM core_canvas_publication_revision WHERE canvas_id=?",
+                (r,i)->r.getLong(1),canvasId).stream().findFirst().orElse(0L);
+    }
+
     private void increment(long id){
         jdbc.update("INSERT INTO core_data_policy_revision(id,revision) VALUES(?,1) "
                 +"ON DUPLICATE KEY UPDATE revision=revision+1",id);

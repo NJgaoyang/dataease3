@@ -23,6 +23,31 @@ public class QueryPolicyServer {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.security.VisualizationResourceGuard resources;
 
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.DataPolicyRevision publicationRevisions;
+
+    // Optional report scopes never widen the caller's access. Share sessions may
+    // only request their own resource; authenticated users must pass READ.
+    private String publicationVersions() {
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (!(attrs instanceof org.springframework.web.context.request.ServletRequestAttributes http)) return "";
+        String scope = http.getRequest().getHeader("X-DE-Canvas-Publication-Scope");
+        if (scope == null || scope.isBlank()) return "";
+        String[] values = scope.split(",", -1);
+        if (values.length > 64) throw new IllegalArgumentException("Invalid publication scope");
+        var ids = new java.util.LinkedHashSet<Long>();
+        for (String value : values) {
+            if (!value.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException("Invalid publication id");
+            ids.add(Long.valueOf(value));
+        }
+        var result = new java.util.StringJoiner(",");
+        for (Long id : ids) {
+            resources.canvas(id,io.dataease.constant.AuthEnum.READ);
+            result.add(id + ":" + publicationRevisions.publicationCurrent(id));
+        }
+        return result.toString();
+    }
+
     @org.springframework.web.bind.annotation.PostMapping("/scoped-revision")
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     public java.util.Map<String,Object> scopedRevision(@org.springframework.web.bind.annotation.RequestBody java.util.List<String> datasetIds){
@@ -36,10 +61,11 @@ public class QueryPolicyServer {
             if(ids.add(id))resources.dataset(id,io.dataease.constant.AuthEnum.READ);
         }
         var versions=guard.versions(snapshot,ids);
+        String publications=publicationVersions();
         guard.requireCurrent(snapshot);
         var scoped=new java.util.LinkedHashMap<String,String>();
         versions.datasets().forEach((id,value)->scoped.put(id.toString(),value.toString()));
-        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()),"datasets",scoped);
+        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()),"datasets",scoped,"publications",publications);
     }
 
     @jakarta.annotation.Resource
@@ -76,6 +102,8 @@ public class QueryPolicyServer {
     public java.util.Map<String,String> revision(){
         var snapshot=guard.capturePermissions();
         var versions=guard.versions(snapshot,java.util.List.of());
-        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()));
+        String publications=publicationVersions();
+        guard.requireCurrent(snapshot);
+        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()),"publications",publications);
     }
 }
