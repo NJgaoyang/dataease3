@@ -109,4 +109,23 @@ class AiReportVerifiedNarrativeTest extends MessageSourceTestSupport {
                 List.of(List.of("A","not-a-number","2")),false);
         assertThrows(AiErrors.Failure.class,()->AiReportAnalysisRegistry.aggregate(malformed));
     }
+    @Test void sampleStatisticsPreserveTiesAndNeverClaimPopulationTotals(){
+        var sample=new AiReportPreviewService.Preview("区域销售","bar",List.of(
+                new AiReportPreviewService.Column("1","区域","none",false),
+                new AiReportPreviewService.Column("2","销售","sum",true)),
+                List.of(List.of("East","120"),List.of("West","120"),List.of("North","30"),
+                        Arrays.asList("South",null)),true);
+        var catalog=AiReportVerifiedNarrative.catalog(sample);
+        var text=AiReportVerifiedNarrative.render(catalog,
+                "{\"facts\":[\"range\",\"sample_mean\",\"maximum_groups\",\"minimum_groups\"]}");
+        assertTrue(text.contains("极差（最大值减最小值）为 90"));
+        assertTrue(text.contains("等权算术均值为 90"));
+        assertTrue(text.contains("不是原始明细的加权均值或全量均值"));
+        assertTrue(text.contains("「East」、「West」"));
+        assertTrue(text.contains("共有 2 个返回行达到该值"));
+        assertTrue(text.contains("「North」"));
+        assertTrue(text.contains("已截断"));
+        assertFalse(text.contains("South"));
+        assertTrue(catalog.facts().stream().noneMatch(f->f.id().contains("total")));
+    }
 }

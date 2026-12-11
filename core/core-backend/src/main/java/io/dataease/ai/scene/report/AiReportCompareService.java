@@ -30,6 +30,15 @@ public class AiReportCompareService {
                                @NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String baselineKey,
                                boolean comparable,@NotBlank @Pattern(regexp="sum|difference|product|ratio|percent") String operation,
                                @NotNull @Valid AiReportDraftService.Appearance appearance){}
+    public record CombinationOperand(@Valid @NotNull Operand operand,
+                                     @Pattern(regexp="[1-9][0-9]{0,18}") String key){}
+    public record CombinationRequest(@NotNull @Size(min=2,max=4) List<@NotNull @Valid CombinationOperand> operands,
+                                     boolean grouped,boolean comparable,
+                                     @NotBlank @Size(max=256) String formula,
+                                     @NotNull @Valid AiReportDraftService.Appearance appearance){}
+    public record CombinationCell(boolean present,String value){}
+    public record CombinationRow(String key,List<CombinationCell> values,String calculated){}
+    public record CombinationResult(List<CombinationOperand> operands,boolean grouped,String formula,List<CombinationRow> rows){}
     public record GroupRow(String key,boolean currentPresent,boolean baselinePresent,
                            String current,String baseline,String calculated){}
     public record GroupResult(Operand current,Operand baseline,String currentKey,String baselineKey,
@@ -103,6 +112,68 @@ public class AiReportCompareService {
             verify(owner,usage,snapshot,datasets);
             return new GroupResult(a.operand(),b.operand(),input.currentKey(),input.baselineKey(),input.operation(),rows);
         }
+    }
+    /** Every operand is separately authorized before any query. Only bounded complete aggregates
+     * are delivered, and only when the entire request remains authorized. No detail joins or writes. */
+    public CombinationResult combine(CombinationRequest input) throws Exception{
+        if(input==null||!input.comparable()||input.operands()==null||input.operands().size()<2||input.operands().size()>4)
+            throw AiErrors.error("invalid");
+        var formula=AiReportCombinationFormula.parse(input.formula(),input.operands().size());
+        var owner=access.capture();String usage=runtime.usageRevision(owner);
+        try(var permit=admission.acquire(owner)){
+            var snapshot=policy.capture();
+            var prepared=new ArrayList<Prepared>();
+            var datasets=new LinkedHashSet<Long>();
+            Integer keyType=null;
+            var unique=new HashSet<CombinationOperand>();
+            for(var item:input.operands()){
+                if(item==null||item.operand()==null||input.grouped()!=(item.key()!=null)||!unique.add(item))
+                    throw AiErrors.error("invalid");
+                var value=prepare(item.operand(),input.appearance(),item.key());
+                if(input.grouped()&&keyType!=null&&!Objects.equals(keyType,value.keyType()))throw AiErrors.error("invalid");
+                keyType=value.keyType();
+                datasets.add(value.dataset());prepared.add(value);
+            }
+            verify(owner,usage,snapshot,datasets);
+            var aggregates=new ArrayList<Map<String,String>>();
+            for(int i=0;i<prepared.size();i++){
+                var item=prepared.get(i);
+                var preview=previews.query(item.view());
+                if(input.grouped())aggregates.add(groups(item.operand(),input.operands().get(i).key(),item.keyType(),preview));
+                else{
+                    var value=scalar(item.operand(),preview);
+                    var row=new TreeMap<String,String>();
+                    if(!preview.rows().isEmpty())row.put("",value.value());
+                    aggregates.add(row);
+                }
+                verify(owner,usage,snapshot,datasets);
+            }
+            var rows=combineRows(aggregates,input.grouped(),formula);
+            verify(owner,usage,snapshot,datasets);
+            return new CombinationResult(List.copyOf(input.operands()),input.grouped(),formula.source(),rows);
+        }
+    }
+    static List<CombinationRow> combineRows(List<Map<String,String>> aggregates,boolean grouped,AiReportCombinationFormula formula){
+        var keys=new TreeSet<String>();
+        if(aggregates.size()<2||aggregates.size()>4)throw AiErrors.error("invalid");
+        for(var aggregate:aggregates){
+            if(aggregate.size()>=AiReportPreviewService.LIMIT||!grouped&&aggregate.keySet().stream().anyMatch(k->!k.isEmpty()))
+                throw AiErrors.error("response_invalid");
+            keys.addAll(aggregate.keySet());
+        }
+        if(!grouped)keys.add("");
+        var rows=new ArrayList<CombinationRow>();
+        for(var key:keys){
+            var cells=new ArrayList<CombinationCell>();
+            var numbers=new ArrayList<String>();
+            for(var aggregate:aggregates){
+                String value=aggregate.get(key);
+                cells.add(new CombinationCell(aggregate.containsKey(key),value));
+                numbers.add(value);
+            }
+            rows.add(new CombinationRow(grouped?key:null,List.copyOf(cells),formula.evaluate(numbers)));
+        }
+        return List.copyOf(rows);
     }
     static Map<String,String> groups(Operand operand,String key,Integer type,AiReportPreviewService.Preview preview){
         if(preview==null||!"bar".equals(preview.type())||preview.limitReached()||

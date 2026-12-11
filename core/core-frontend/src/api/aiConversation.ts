@@ -355,6 +355,39 @@ export const groupCompareAiReport = (
     )
   )
 
+export interface AiReportCombinationOperand {
+  operand: AiReportOperand
+  key?: string
+}
+export interface AiReportCombinationResult {
+  operands: AiReportCombinationOperand[]
+  grouped: boolean
+  formula: string
+  rows: {
+    key: string | null
+    values: { present: boolean; value: string | null }[]
+    calculated: string | null
+  }[]
+}
+export const combineAiReport = (
+  operands: AiReportCombinationOperand[],
+  grouped: boolean,
+  comparable: boolean,
+  formula: string,
+  appearance: AiReportDraftRequest['appearances'][number],
+  signal?: AbortSignal
+) =>
+  scopedReportRead('ai-report-combination', signal, queryRequest =>
+    data<AiReportCombinationResult>(
+      request.post({
+        url: '/ai/report/compare/combination',
+        data: { operands, grouped, comparable, formula, appearance },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+
 export interface AiReportPreview {
   title: string
   type: string

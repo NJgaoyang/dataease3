@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   compareAiReport,
+  combineAiReport,
+  type AiReportCombinationResult,
   groupCompareAiReport,
   type AiReportGroupComparison,
   type AiReportGroupOperation,
@@ -18,13 +20,27 @@ const props = defineProps<{ datasets: AiConversationResource[] }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 const identity = captureAuthScope()
 const initial = (): AiReportOperand => ({ datasetId: '', fieldId: '', aggregation: 'sum' })
-const operands = reactive([initial(), initial()])
-const choices = ref<AiReportComparisonField[][]>([[], []])
-const loading = ref([false, false])
+const operands = reactive([initial(), initial(), initial(), initial()])
+const choices = ref<AiReportComparisonField[][]>([[], [], [], []])
+const loading = ref([false, false, false, false])
 const fieldRequests: (AbortController | undefined)[] = []
 const comparable = ref(false)
 const grouped = ref(false)
-const keys = ref(['', ''])
+const keys = ref(['', '', '', ''])
+const combination = ref(false)
+const operandCount = ref(3)
+const formula = ref('(A - B) / C * 100')
+const activeOperands = computed(() => operands.slice(0, combination.value ? operandCount.value : 2))
+const aliases = ['A', 'B', 'C', 'D']
+const combinedResult = ref<AiReportCombinationResult>()
+const formulaValid = computed(() => {
+  if (!/^[A-D0-9.()+*/ -]{1,256}$/.test(formula.value)) return false
+  const names = new Set(formula.value.match(/[A-D]/g) || [])
+  return (
+    names.size === operandCount.value &&
+    aliases.slice(0, operandCount.value).every(name => names.has(name))
+  )
+})
 const operation = ref<AiReportGroupOperation>('difference')
 const groupedResult = ref<AiReportGroupComparison>()
 const keyFields = (index: number) =>
@@ -35,9 +51,10 @@ const keyFields = (index: number) =>
       field.id !== operands[index].fieldId
   )
 const mappingValid = computed(() => {
-  const a = keyFields(0).find(field => field.id === keys.value[0])
-  const b = keyFields(1).find(field => field.id === keys.value[1])
-  return !!a && !!b && a.deType === b.deType
+  const selected = activeOperands.value.map((_, index) =>
+    keyFields(index).find(field => field.id === keys.value[index])
+  )
+  return selected.every(field => !!field && field.deType === selected[0]?.deType)
 })
 const operations: { value: AiReportGroupOperation; label: string }[] = [
   { value: 'difference', label: '当前 − 基准' },
@@ -58,7 +75,7 @@ const available = (index: number) =>
 const dates = (index: number) =>
   choices.value[index].filter(field => field.deType === 1 && !field.calculated)
 const valid = computed(() =>
-  operands.every(
+  activeOperands.value.every(
     (operand, index) =>
       props.datasets.some(item => item.id === operand.datasetId) &&
       available(index).some(field => field.id === operand.fieldId) &&
@@ -76,9 +93,10 @@ const invalidate = () => {
   busy.value = false
   result.value = undefined
   groupedResult.value = undefined
+  combinedResult.value = undefined
   error.value = ''
 }
-for (const index of [0, 1]) {
+for (const index of [0, 1, 2, 3]) {
   watch(
     () => operands[index].datasetId,
     async id => {
@@ -116,7 +134,7 @@ for (const index of [0, 1]) {
   )
 }
 watch(
-  [operands, keys, grouped, operation],
+  [operands, keys, grouped, operation, combination, operandCount, formula],
   () => {
     comparable.value = false
     invalidate()
@@ -137,6 +155,7 @@ const run = async () => {
     busy.value ||
     !valid.value ||
     (grouped.value && (!mappingValid.value || !comparable.value)) ||
+    (combination.value && (!comparable.value || !formulaValid.value)) ||
     loading.value.some(Boolean) ||
     !identity()
   )
@@ -158,7 +177,21 @@ const run = async () => {
         }
       ]
     }).appearances[0]
-    if (grouped.value) {
+    if (combination.value) {
+      const value = await combineAiReport(
+        activeOperands.value.map((operand, index) => ({
+          operand: normalized(operand),
+          ...(grouped.value ? { key: keys.value[index] } : {})
+        })),
+        grouped.value,
+        comparable.value,
+        formula.value,
+        appearance,
+        controller.signal
+      )
+      if (current === epoch && identity() && !controller.signal.aborted)
+        combinedResult.value = value
+    } else if (grouped.value) {
       const value = await groupCompareAiReport(
         normalized(operands[0]),
         normalized(operands[1]),
@@ -188,7 +221,10 @@ const run = async () => {
   }
 }
 const stop = () => {
+  epoch++
   query?.abort()
+  busy.value = false
+  combinedResult.value = undefined
   groupedResult.value = undefined
   result.value = undefined
   error.value = '已取消本次指标对比，不返回部分或迟到结果。'
@@ -216,7 +252,7 @@ onBeforeUnmount(() => {
       <el-button text @click="emit('close')">返回对话</el-button>
     </div>
     <p class="muted">
-      分别查询两个已授权指标，不关联明细、不调用大模型、不写入报表。日期结束日不包含当天。分组模式仅对齐完整汇总结果（每侧最多49组）。
+      分别查询已授权指标，不关联明细、不调用大模型、不写入报表。日期结束日不包含当天。分组模式仅对齐完整汇总结果（每侧最多49组）。
     </p>
     <el-switch
       v-model="grouped"
@@ -224,8 +260,19 @@ onBeforeUnmount(() => {
       inactive-text="总量对比"
       :disabled="busy"
     />
-    <div v-for="(operand, index) in operands" :key="index" class="operand">
-      <strong>{{ index === 0 ? '当前值 / 实际值' : '基准值 / 目标值' }}</strong>
+    <el-checkbox v-model="combination" :disabled="busy">自定义组合公式（2–4项指标）</el-checkbox>
+    <el-select v-if="combination" v-model="operandCount" :disabled="busy" aria-label="指标数量">
+      <el-option
+        v-for="count in [2, 3, 4]"
+        :key="count"
+        :value="count"
+        :label="count + ' 项指标'"
+      />
+    </el-select>
+    <div v-for="(operand, index) in activeOperands" :key="index" class="operand">
+      <strong>{{
+        combination ? '指标 ' + aliases[index] : index === 0 ? '当前值 / 实际值' : '基准值 / 目标值'
+      }}</strong>
       <el-select
         v-model="operand.datasetId"
         filterable
@@ -300,7 +347,23 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
-    <template v-if="grouped">
+    <template v-if="combination">
+      <el-input
+        v-model="formula"
+        maxlength="256"
+        :disabled="busy"
+        placeholder="例如 (A-B)/C*100"
+        aria-label="组合指标公式"
+      />
+      <p class="muted">
+        使用
+        {{
+          aliases.slice(0, operandCount).join('、')
+        }}、数字、括号及加减乘除；每个选定指标都必须参与公式。 例如
+        (A-B)/C*100。服务端计算，除法保留12位小数，缺失值或除零不计算。
+      </p>
+    </template>
+    <template v-else-if="grouped">
       <el-select v-model="operation" :disabled="busy">
         <el-option
           v-for="item in operations"
@@ -314,17 +377,48 @@ onBeforeUnmount(() => {
       </p>
     </template>
     <el-checkbox v-model="comparable" :disabled="busy"
-      >我已确认两项指标口径、单位、期间及所选运算可比</el-checkbox
+      >我已确认{{ combination ? '所有' : '两项' }}指标口径、单位、期间及所选运算可比</el-checkbox
     >
     <el-button
       type="primary"
       :loading="busy"
-      :disabled="!valid || (grouped && (!mappingValid || !comparable)) || loading.some(Boolean)"
+      :disabled="
+        !valid ||
+        (grouped && (!mappingValid || !comparable)) ||
+        (combination && (!comparable || !formulaValid)) ||
+        loading.some(Boolean)
+      "
       @click="run"
       >查询并对比</el-button
     >
     <el-button v-if="busy" @click="stop">取消查询</el-button>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <div v-if="combinedResult" class="result">
+      <strong>组合计算 · {{ combinedResult.formula }}</strong>
+      <small v-for="(item, index) in combinedResult.operands" :key="index">
+        {{ aliases[index] }} · {{ label(item.operand.datasetId) }} ·
+        {{ choices[index].find(field => field.id === item.operand.fieldId)?.name }}（{{
+          aggregationName(item.operand.aggregation)
+        }}）
+      </small>
+      <el-table :data="combinedResult.rows" max-height="440">
+        <el-table-column v-if="combinedResult.grouped" prop="key" label="维度键" min-width="130" />
+        <el-table-column
+          v-for="(_, index) in combinedResult.operands"
+          :key="index"
+          :label="aliases[index]"
+          min-width="110"
+        >
+          <template #default="{ row }">{{
+            row.values[index].present ? row.values[index].value ?? '空值' : '无数据'
+          }}</template>
+        </el-table-column>
+        <el-table-column prop="calculated" label="计算值" min-width="140">
+          <template #default="{ row }">{{ row.calculated ?? '不可计算' }}</template>
+        </el-table-column>
+      </el-table>
+      <small>独立授权查询，不保证同一数据库事务快照。缺失分组不视为零；结果不写入仪表板。</small>
+    </div>
     <div v-if="groupedResult" class="result">
       <strong
         >分组联合计算 ·

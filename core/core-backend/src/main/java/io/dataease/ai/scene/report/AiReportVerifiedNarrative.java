@@ -72,6 +72,39 @@ final class AiReportVerifiedNarrative {
             if(stats.numericRows()>0){
                 facts.add(new Fact("minimum",name+"在返回行中的最小值为 "+stats.minimum()+unit+"。"));
                 facts.add(new Fact("maximum",name+"在返回行中的最大值为 "+stats.maximum()+unit+"。"));
+                if(stats.numericRows()>1){
+                    // Reuse the original bounded numeric cells, not reformatted display strings.
+                    var numeric=preview.rows().stream().map(row->AiReportNumbers.number(row.get(metric)))
+                            .filter(Objects::nonNull).toList();
+                    var minimum=Collections.min(numeric);
+                    var maximum=Collections.max(numeric);
+                    // A sample average of already-aggregated values is not a weighted business average.
+                    // Avoid adding ratios or presenting a sample sum as the dataset total.
+                    var range=maximum.subtract(minimum);
+                    facts.add(new Fact("range",name+"在返回有效行中的极差（最大值减最小值）为 "+
+                            AiReportNumbers.text(range)+unit+"。"));
+                    java.math.BigDecimal total=java.math.BigDecimal.ZERO;
+                    var minRows=new ArrayList<String>();
+                    var maxRows=new ArrayList<String>();
+                    for(var row:preview.rows()){
+                        var n=AiReportNumbers.number(row.get(metric));
+                        if(n==null)continue;
+                        total=total.add(n);
+                        if(dimension>=0){
+                            if(n.compareTo(minimum)==0)minRows.add(label(row.get(dimension)));
+                            if(n.compareTo(maximum)==0)maxRows.add(label(row.get(dimension)));
+                        }
+                    }
+                    var mean=total.divide(java.math.BigDecimal.valueOf(stats.numericRows()),12,java.math.RoundingMode.HALF_UP);
+                    facts.add(new Fact("sample_mean",name+"在返回有效汇总行中的等权算术均值为 "+
+                            AiReportNumbers.text(mean)+unit+"（不是原始明细的加权均值或全量均值）。"));
+                    if(dimension>=0){
+                        facts.add(new Fact("minimum_groups",name+"的返回行最小值对应 "+groupLabels(minRows)+"；"+
+                                "共有 "+minRows.size()+" 个返回行达到该值。"));
+                        facts.add(new Fact("maximum_groups",name+"的返回行最大值对应 "+groupLabels(maxRows)+"；"+
+                                "共有 "+maxRows.size()+" 个返回行达到该值。"));
+                    }
+                }
             }
         }
         for(int i=0;i<Math.min(preview.rows().size(),20);i++){
@@ -83,6 +116,10 @@ final class AiReportVerifiedNarrative {
             facts.add(new Fact("row_"+i,group+name+" = "+AiReportNumbers.text(number)+unit+"。"));
         }
         return new Catalog(coverage,List.copyOf(facts));
+    }
+    private static String groupLabels(List<String> rows){
+        // Preserve ties, including repeated labels; never claim a unique winning group.
+        return String.join("、",rows.stream().limit(3).toList())+(rows.size()>3?" 等返回行":"");
     }
     static String render(Catalog catalog,String response){
         var available=new LinkedHashMap<String,Fact>();

@@ -201,4 +201,56 @@ class AiReportComparisonTest extends MessageSourceTestSupport {
             verify(previews,times(3)).query(any());
         }
     }
+    @Test void combinationAuthorizesEveryOperandBeforeQueryAndRechecksAfterEachQuery() throws Exception{
+        var access=mock(AiAccess.class);when(access.capture()).thenReturn(OWNER);
+        var runtime=mock(AiRuntimeManage.class);when(runtime.usageRevision(OWNER)).thenReturn("1");
+        var reports=mock(AiReportCreateScene.class);
+        var metadata=mock(DatasetTableFieldManage.class);
+        for(long id=19L;id<=22L;id++)when(metadata.listFieldsWithPermissions(id))
+                .thenReturn(List.of(field(100+id,id,false),groupField(200+id,id,0,false)));
+        var policy=mock(QueryPolicyGuard.class);
+        var snapshot=new QueryPolicyGuard.Snapshot(1,null,null);
+        when(policy.capture()).thenReturn(snapshot);
+        var previews=mock(AiReportPreviewService.class);
+        when(previews.query(any())).thenAnswer(call->{
+            ChartViewDTO view=call.getArgument(0);
+            String value=switch(view.getTableId().intValue()){case 19->"100";case 20->"40";case 21->"200";default->"2";};
+            if("indicator".equals(view.getType()))return indicator(view,value);
+            return grouped(view.getXAxis().getFirst().getId().toString(),view.getYAxis().getFirst().getId().toString(),
+                    List.of(List.of("East",value)),false);
+        });
+        var service=new AiReportCompareService(access,runtime,reports,metadata,policy,previews,new AiReportQueryAdmission());
+        var operands=new ArrayList<AiReportCompareService.CombinationOperand>();
+        for(long id=19;id<=22;id++)operands.add(new AiReportCompareService.CombinationOperand(
+                operand(Long.toString(id),Long.toString(100+id)),Long.toString(200+id)));
+        var input=new AiReportCompareService.CombinationRequest(List.copyOf(operands),true,true,"(A-B)/C*D",request().appearance());
+        var ids=new AtomicLong(1000);
+        try(var idMock=mockStatic(IDUtils.class)){
+            idMock.when(IDUtils::snowID).thenAnswer(call->ids.incrementAndGet());
+            doThrow(AiErrors.error("forbidden")).when(reports).requireDataset(22L);
+            assertThrows(AiErrors.Failure.class,()->service.combine(input));
+            verifyNoInteractions(previews);
+            doNothing().when(reports).requireDataset(22L);
+            when(metadata.listFieldsWithPermissions(21L)).thenReturn(List.of(field(121,21,true),groupField(221,21,0,false)));
+            assertThrows(IllegalArgumentException.class,()->service.combine(input));
+            verifyNoInteractions(previews);
+            when(metadata.listFieldsWithPermissions(21L)).thenReturn(List.of(field(121,21,false),groupField(221,21,0,false)));
+            var malformed=new AiReportCompareService.CombinationRequest(input.operands(),true,true,"A+B",input.appearance());
+            assertThrows(AiErrors.Failure.class,()->service.combine(malformed));
+            verifyNoInteractions(previews);
+            doNothing().doNothing().doThrow(AiErrors.error("scope_changed")).when(policy).requireCurrentScoped(eq(snapshot),anyCollection());
+            assertThrows(AiErrors.Failure.class,()->service.combine(input));
+            verify(previews,times(2)).query(any());
+            doNothing().when(policy).requireCurrentScoped(eq(snapshot),anyCollection());
+            var result=service.combine(input);
+            assertEquals(1,result.rows().size());
+            assertEquals("East",result.rows().getFirst().key());
+            assertEquals("0.6",result.rows().getFirst().calculated());
+            assertEquals(4,result.rows().getFirst().values().size());
+            var scalarOperands=input.operands().stream().map(item->new AiReportCompareService.CombinationOperand(item.operand(),null)).toList();
+            var scalar=service.combine(new AiReportCompareService.CombinationRequest(scalarOperands,false,true,input.formula(),input.appearance()));
+            assertNull(scalar.rows().getFirst().key());assertEquals("0.6",scalar.rows().getFirst().calculated());
+            verify(previews,times(10)).query(any());
+        }
+    }
 }

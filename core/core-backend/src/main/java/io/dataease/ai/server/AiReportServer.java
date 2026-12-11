@@ -80,6 +80,11 @@ public class AiReportServer {
     public AiReportCompareService.GroupResult groupCompare(@Valid @RequestBody AiReportCompareService.GroupRequest input) throws Exception {
         return comparisons.group(input);
     }
+    @PostMapping("/compare/combination")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiReportCompareService.CombinationResult combine(@Valid @RequestBody AiReportCompareService.CombinationRequest input) throws Exception {
+        return comparisons.combine(input);
+    }
     @PostMapping("/drafts")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public String createDraft(@Valid @RequestBody AiReportDraftService.Create input) throws Exception {

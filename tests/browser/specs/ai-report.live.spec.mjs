@@ -117,3 +117,45 @@ test('跨数据集分组联合计算按授权维度对齐并检查实际结果',
   await expect(drawer.locator('.comparison .result .ed-table')).toBeVisible()
   expect(unexpected).toBeFalsy()
 })
+
+// Explicit three-operand scalar fixture. No model calls or writes; exact expected decimal.
+test('三指标组合公式通过真实授权汇总查询计算', async ({page}) => {
+  const sources = ['A','B','C'].map(alias => [
+    process.env['AI_REPORT_COMBINATION_'+alias+'_DATASET'],
+    process.env['AI_REPORT_COMBINATION_'+alias+'_FIELD']
+  ])
+  const expected=process.env.AI_REPORT_COMBINATION_EXPECTED
+  test.skip(sources.some(([dataset,field])=>!dataset||!field)||expected===undefined,
+    'Provide three authorized test operands and exact expected (A-B)/C*100 result')
+  let unexpected=false
+  page.on('request',request=>{
+    const path=new URL(request.url()).pathname
+    if(request.method()==='POST'&&(/\/ai\/conversations(?:\/|$)/.test(path)||path.endsWith('/ai/report/drafts')))
+      unexpected=true
+  })
+  await page.goto('/#/workbranch/index')
+  await page.getByRole('button',{name:/AI 报表助手/}).click()
+  const drawer=page.getByRole('dialog',{name:'AI 报表助手'})
+  await drawer.getByRole('button',{name:'跨数据集指标对比'}).click()
+  await drawer.getByRole('checkbox',{name:/自定义组合公式/}).check()
+  for(const [index,[dataset,field]] of sources.entries()){
+    const operand=drawer.locator('.comparison > .operand').nth(index)
+    await operand.getByPlaceholder('选择授权数据集').click()
+    await page.getByRole('option',{name:dataset,exact:true}).click()
+    await operand.getByPlaceholder('选择指标字段').click()
+    await page.getByRole('option',{name:field,exact:true}).click()
+  }
+  const run=drawer.getByRole('button',{name:'查询并对比'})
+  await expect(run).toBeDisabled()
+  await drawer.getByRole('checkbox',{name:/我已确认所有指标口径/}).check()
+  const response=page.waitForResponse(response=>response.request().method()==='POST'&&
+    new URL(response.url()).pathname.endsWith('/ai/report/compare/combination'),{timeout:120000})
+  await run.click()
+  const reply=await response
+  expect(reply.ok()).toBeTruthy()
+  const body=await reply.json()
+  expect(String(body.code)==='0'&&body.data?.rows?.length===1&&
+    body.data.rows[0].values?.length===3&&body.data.rows[0].calculated===expected).toBeTruthy()
+  await expect(drawer.locator('.comparison .result')).toContainText('组合计算')
+  expect(unexpected).toBeFalsy()
+})
