@@ -16,6 +16,7 @@ public class DataPolicyRevision {
         increment(1L);
         increment(0L);
         increment(2L);
+        increment(3L);
     }
 
     // Row 1 remains the global export/query generation. Row 0 covers changes whose
@@ -26,12 +27,41 @@ public class DataPolicyRevision {
         increment(1L);
         increment(-datasetId);
         increment(2L);
+        increment(3L);
     }
 
     /** Draft changes invalidate query/export artifacts, not the browser's authorization baseline. */
     @Transactional(propagation=Propagation.MANDATORY)
     public void bumpBusiness(){
         increment(1L);
+        increment(3L);
+    }
+
+    /** Only a proved local publication may preserve shared metadata generations.
+     * Its report publication revision is advanced by the same transaction. */
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void bumpLocalPublicationBusiness(){
+        increment(1L);
+    }
+
+    @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
+    public long sharedMetadataCurrent(){
+        return jdbc.query("SELECT revision FROM core_data_policy_revision WHERE id=3",
+                (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
+    }
+
+    public record CacheVersions(long global,long shared,long publication){}
+
+    // Read all three generations from one committed statement, not independent
+    // snapshots. A query captured before a mutation cannot populate a new key.
+    @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
+    public CacheVersions cacheVersions(Long canvasId){
+        if(canvasId==null||canvasId<=0)throw new IllegalArgumentException("Invalid canvas id");
+        return jdbc.queryForObject("""
+                SELECT COALESCE((SELECT revision FROM core_data_policy_revision WHERE id=1),0),
+                       COALESCE((SELECT revision FROM core_data_policy_revision WHERE id=3),0),
+                       COALESCE((SELECT revision FROM core_canvas_publication_revision WHERE canvas_id=?),0)
+                """,(r,i)->new CacheVersions(r.getLong(1),r.getLong(2),r.getLong(3)),canvasId);
     }
 
     /** Report versions are independent of dataset and authorization generations. */
@@ -40,6 +70,15 @@ public class DataPolicyRevision {
         if(canvasId==null||canvasId<=0)throw new IllegalArgumentException("Invalid canvas id");
         jdbc.update("INSERT INTO core_canvas_publication_revision(canvas_id,revision) VALUES(?,1) "
                 +"ON DUPLICATE KEY UPDATE revision=revision+1",canvasId);
+        // Browsers opened before this feature cannot observe a report scope.
+        // Their compatibility heartbeat must still invalidate after a publication.
+        increment(4L);
+    }
+
+    @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)
+    public long legacyPublicationCurrent(){
+        return jdbc.query("SELECT revision FROM core_data_policy_revision WHERE id=4",
+                (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
     }
 
     @Transactional(readOnly=true,propagation=Propagation.REQUIRES_NEW)

@@ -56,7 +56,9 @@ const canvasRuntimeId = registerCanvasRuntime(
       canvasStyleData: state.canvasStylePreview,
       canvasViewInfo: state.canvasViewInfoPreview,
       dvInfo: state.dvInfo
-    } as CanvasRuntime)
+    } as CanvasRuntime),
+  false,
+  () => !!state.dvInfo?.id
 )
 
 const embeddedParams = embeddedParamsDiv?.chartId ? embeddedParamsDiv : embeddedStore

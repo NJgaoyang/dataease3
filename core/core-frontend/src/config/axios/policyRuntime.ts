@@ -11,6 +11,7 @@ const datasets = new Map<string, string>()
 const publications = new Map<string, string>()
 let publicationRoute: string | undefined
 let publicationIdentity: unknown[] | undefined
+let publicationSecurity: string | undefined
 
 const validRevision = (value: unknown): value is string =>
   typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
@@ -397,7 +398,7 @@ export const observePolicyRevision = (value: string, scope?: string): boolean =>
 }
 
 // Metadata responses establish the publication baseline before charts mount.
-export const observeCanvasPublication = (scope: string): boolean => {
+export const observeCanvasPublication = (scope: string, security?: string): boolean => {
   if (policyRuntimeBlocked()) return false
   const [id, value, ...extra] = scope.split(':')
   if (!validRevision(id) || id === '0' || !validRevision(value) || extra.length) {
@@ -412,9 +413,11 @@ export const observeCanvasPublication = (scope: string): boolean => {
       !publicationIdentity?.every((entry, index) => entry === current[index]))
   ) {
     publications.clear()
+    publicationSecurity = undefined
   }
   publicationRoute = route
   publicationIdentity = current
+  if (validRevision(security)) publicationSecurity = security
   const previous = publications.get(id)
   if (previous !== undefined && older(value, previous)) return false
   if (listeners.size && previous !== undefined && previous !== value) {
@@ -451,9 +454,10 @@ const poll = async () => {
       url: heartbeatPath + (scoped ? 'scoped-revision' : 'revision'),
       method: scoped ? 'post' : 'get',
       ...(scoped ? { data: ids } : {}),
-      ...(canvasIds.length
-        ? { headers: { 'X-DE-Canvas-Publication-Scope': canvasIds.join(',') } }
-        : {}),
+      headers: {
+        'X-DE-Canvas-Policy-Protocol': '2',
+        ...(canvasIds.length ? { 'X-DE-Canvas-Publication-Scope': canvasIds.join(',') } : {})
+      },
       timeout: 8000,
       handleErrorLocally: true
     })
@@ -575,6 +579,12 @@ export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => b
       publications.clear()
       publicationIdentity = undefined
       publicationRoute = undefined
+      publicationSecurity = undefined
+    } else if (publicationSecurity !== undefined && publications.size) {
+      // Published metadata can arrive before its first component mounts.
+      // Keep its authorization baseline for static-only previews as well.
+      revision = publicationSecurity
+      unscoped = true
     }
     generation++
     timer = setInterval(() => {
@@ -601,6 +611,7 @@ export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => b
     publications.clear()
     publicationRoute = undefined
     publicationIdentity = undefined
+    publicationSecurity = undefined
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
     document.removeEventListener('visibilitychange', onVisibility)

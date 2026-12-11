@@ -93,6 +93,8 @@ public class ChartDataServer implements ChartDataApi {
     private F2CLicLimitedManage f2CLicLimitedManage;
     @Value("${dataease.export.page.size:50000}")
     private Integer extractPageSize;
+    @Value("${dataease.query.reuse.enabled:false}")
+    private boolean queryReuseEnabled;
     private final Long sheetLimit = 1000000L;
 
 
@@ -143,7 +145,8 @@ public class ChartDataServer implements ChartDataApi {
                             dto = chartDataManage.calcData(chartViewDTO);
                         } else {
                             try (var reuse = io.dataease.enterprise.security.QueryResultReuse.open(securitySnapshot,
-                                    chartViewDTO.getSceneId(), chartViewDTO.getId(), chartViewDTO.getTableId())) {
+                                    chartViewDTO.getSceneId(), chartViewDTO.getId(), chartViewDTO.getTableId(),
+                                    queryReuseEnabled ? queryPolicy.cacheVersions(securitySnapshot, chartViewDTO.getSceneId()) : null)) {
                                 dto = chartDataManage.calcData(chartViewDTO);
                             }
                         }

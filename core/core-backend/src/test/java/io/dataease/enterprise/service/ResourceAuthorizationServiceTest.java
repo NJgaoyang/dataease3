@@ -95,6 +95,8 @@ class ResourceAuthorizationServiceTest extends io.dataease.testutil.MessageSourc
         when(resources.findByResourceTypeAndResourceId("panel",400L)).thenReturn(Optional.of(panel));
         service.recordPersisted(BusiResourceEnum.PANEL,400L,0L,"new name",true,false,true);
         verify(revision).bumpBusiness();
+        service.recordPersisted(BusiResourceEnum.PANEL,400L,0L,"new name",true,false,true,true);
+        verify(revision).bumpLocalPublicationBusiness();
         verify(revision,never()).bump();
         // Moving to the active virtual organization root is an ACL hierarchy change.
         service.recordPersisted(BusiResourceEnum.PANEL,400L,10L,"new name",true,false,true);

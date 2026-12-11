@@ -34,7 +34,11 @@ final class VersionedChartCache {
                 ||scope.identity().sessionId()==null||!Objects.equals(scope.identity(),EnterpriseIdentityContext.verifiedActor())
                 ||org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
             return load.get();
-        var key=new Key(scope.identity(),scope.revision(),scope.securityRevision(),kind,id);
+        // Dataset definitions and raw checked fields never depend on the
+        // published chart snapshot. Other cache types retain the global guard.
+        long version=("dataset".equals(kind)||"checkedFields".equals(kind))
+                ?scope.metadataRevision():scope.revision();
+        var key=new Key(scope.identity(),version,scope.securityRevision(),kind,id);
         long loadGeneration;
         synchronized(this){
             purgeExpired(System.nanoTime());

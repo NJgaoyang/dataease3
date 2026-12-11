@@ -293,7 +293,15 @@ public class CoreVisualizationManage {
         innerEdit(visualizationInfo,true);
     }
 
+    public void innerEditLocalPublication(DataVisualizationInfo visualizationInfo) {
+        innerEdit(visualizationInfo,true,true);
+    }
+
     private void innerEdit(DataVisualizationInfo visualizationInfo, boolean draftOnly) {
+        innerEdit(visualizationInfo,draftOnly,false);
+    }
+
+    private void innerEdit(DataVisualizationInfo visualizationInfo, boolean draftOnly, boolean localPublication) {
         if (visualizationInfo == null || Boolean.TRUE.equals(visualizationInfo.getOrgRoot())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN,"i18n_error_forbidden");
         }
@@ -323,7 +331,7 @@ public class CoreVisualizationManage {
         coreVisualizationInfo.setUpdateTime(System.currentTimeMillis());
         coreVisualizationInfo.setUpdateBy(uid.toString());
         coreVisualizationInfo.setVersion(3);
-        syncCatalog(coreVisualizationInfo,draftOnly);
+        syncCatalog(coreVisualizationInfo,draftOnly,localPublication && draftOnly);
         snapshotDataVisualizationInfoRepository.saveAndFlush(snapshotVisualizationInfo);
         dataVisualizationInfoRepository.saveAndFlush(coreVisualizationInfo);
         coreOptRecentManage.saveOpt(visualizationInfo.getId(), OptConstants.OPT_RESOURCE_TYPE.VISUALIZATION, OptConstants.OPT_TYPE.UPDATE);
@@ -351,11 +359,17 @@ public class CoreVisualizationManage {
     }
 
     private void syncCatalog(DataVisualizationInfo stored, boolean draftOnly) {
+        syncCatalog(stored,draftOnly,false);
+    }
+
+    private void syncCatalog(DataVisualizationInfo stored, boolean draftOnly, boolean localPublication) {
         BusiResourceEnum type;
         if("dashboard".equals(stored.getType()))type=BusiResourceEnum.PANEL;
         else if("dataV".equals(stored.getType()))type=BusiResourceEnum.SCREEN;
         else throw missingResource();
-        communityCatalog.recordPersisted(type,stored.getId(),stored.getPid(),stored.getName(),"leaf".equals(stored.getNodeType()),false,draftOnly);
+        if (localPublication)
+            communityCatalog.recordPersisted(type,stored.getId(),stored.getPid(),stored.getName(),"leaf".equals(stored.getNodeType()),false,draftOnly,true);
+        else communityCatalog.recordPersisted(type,stored.getId(),stored.getPid(),stored.getName(),"leaf".equals(stored.getNodeType()),false,draftOnly);
     }
 
     private static DEException missingResource(){
@@ -653,8 +667,8 @@ public class CoreVisualizationManage {
         return visualizationResourceStore.publicationContentUnchanged(dvId, mobileLayout);
     }
 
-    public boolean publicationPresentationOnly(Long dvId, Boolean mobileLayout) {
-        return visualizationResourceStore.publicationPresentationOnly(dvId, mobileLayout);
+    public boolean publicationScopeLocal(Long dvId, Boolean mobileLayout) {
+        return visualizationResourceStore.publicationScopeLocal(dvId, mobileLayout);
     }
 
     public Set<Long> dvRestore(Long dvId) {

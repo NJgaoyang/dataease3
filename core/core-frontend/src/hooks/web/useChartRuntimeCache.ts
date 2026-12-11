@@ -118,11 +118,37 @@ export interface CanvasRuntime {
 export const useCanvasRuntime = () => inject(canvasContextKey, undefined)
 
 const canvases = new Map<string, () => CanvasRuntime>()
-export const registerCanvasRuntime = (getCanvas: () => CanvasRuntime, inheritContext = false) => {
+export const registerCanvasRuntime = (
+  getCanvas: () => CanvasRuntime,
+  inheritContext = false,
+  publishedPreview?: () => boolean
+) => {
   const id = `canvas-runtime-${++sequence}`
   canvases.set(id, getCanvas)
   if (!inheritContext || !useCanvasRuntime()) provide(canvasContextKey, getCanvas)
-  onBeforeUnmount(() => canvases.delete(id))
+  // Static/text-only reports also need a heartbeat; keep this lease across
+  // chart and tab unmounts. No authorization is inferred from the lease.
+  let release: (() => void) | undefined
+  if (publishedPreview) {
+    watch(
+      publishedPreview,
+      active => {
+        if (active && !release)
+          release = retainPolicyRuntime(() => {
+            // The central policy cover conceals static canvas content.
+          }, publishedPreview)
+        else if (!active && release) {
+          release()
+          release = undefined
+        }
+      },
+      { immediate: true, flush: 'sync' }
+    )
+  }
+  onBeforeUnmount(() => {
+    release?.()
+    canvases.delete(id)
+  })
   return id
 }
 export const getCanvasRuntime = (root: HTMLElement) => {

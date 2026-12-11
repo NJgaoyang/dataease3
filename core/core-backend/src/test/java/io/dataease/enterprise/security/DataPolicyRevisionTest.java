@@ -27,13 +27,14 @@ class DataPolicyRevisionTest {
         var jdbc=org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
         new DataPolicyRevision(jdbc).bumpBusiness();
         org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(1L));
+        org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(3L));
         org.mockito.Mockito.verifyNoMoreInteractions(jdbc);
     }
 
     @Test void securityMutationAdvancesBothGenerations(){
         var jdbc=org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
         new DataPolicyRevision(jdbc).bump();
-        for(long id:new long[]{0L,1L,2L})
+        for(long id:new long[]{0L,1L,2L,3L})
             org.mockito.Mockito.verify(jdbc).update(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(id));
     }
     @Test void independentPublicationGenerationRollsBackAndNeverAdvancesOtherReportsOrSecurity(){
@@ -52,15 +53,57 @@ class DataPolicyRevisionTest {
         assertEquals(2L,policy.publicationCurrent(41L));
         assertEquals(0L,policy.publicationCurrent(42L));
         assertEquals(0L,policy.securityCurrent());
+        assertEquals(1L,policy.sharedMetadataCurrent());
+        tx.executeWithoutResult(status->{
+            policy.lockCurrent();
+            policy.bumpLocalPublicationBusiness();
+            policy.bumpPublication(41L);
+        });
+        assertEquals(3L,policy.legacyPublicationCurrent());
+        assertEquals(new DataPolicyRevision.CacheVersions(2L,1L,3L),policy.cacheVersions(41L));
+        assertEquals(new DataPolicyRevision.CacheVersions(2L,1L,0L),policy.cacheVersions(42L));
         tx.executeWithoutResult(status->{
             policy.lockCurrent();
             policy.bumpPublication(41L);
             policy.bumpPublication(42L);
             status.setRollbackOnly();
         });
-        assertEquals(2L,policy.publicationCurrent(41L));
+        assertEquals(3L,policy.publicationCurrent(41L));
         assertEquals(0L,policy.publicationCurrent(42L));
         assertThrows(IllegalArgumentException.class,()->policy.bumpPublication(0L));
+    }
+
+    @Test void concurrentPublicationsKeepEachCanvasGenerationAndSecurityConsistent() throws Exception {
+        var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:concurrent_publication;MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000","sa","");
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(ds);
+        jdbc.execute("CREATE TABLE core_data_policy_revision(id BIGINT PRIMARY KEY,revision BIGINT NOT NULL)");
+        jdbc.execute("CREATE TABLE core_canvas_publication_revision(canvas_id BIGINT PRIMARY KEY,revision BIGINT NOT NULL)");
+        var tx=new org.springframework.transaction.support.TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+        var policy=new DataPolicyRevision(jdbc);
+        tx.executeWithoutResult(s->policy.lockCurrent());
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            var work=new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for(int thread=0;thread<4;thread++){
+                long canvas=41L+thread%2;
+                work.add(pool.submit(()->{
+                    for(int i=0;i<10;i++)tx.executeWithoutResult(s->{
+                        policy.lockCurrent();
+                        policy.bumpLocalPublicationBusiness();
+                        policy.bumpPublication(canvas);
+                    });
+                }));
+            }
+            for(var task:work)task.get(20,java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(20L,policy.publicationCurrent(41L));
+            assertEquals(20L,policy.publicationCurrent(42L));
+            assertEquals(0L,policy.publicationCurrent(43L));
+            assertEquals(0L,policy.securityCurrent());
+            assertEquals(0L,policy.sharedMetadataCurrent());
+            assertEquals(40L,policy.current());
+            assertEquals(40L,policy.legacyPublicationCurrent());
+        } finally {pool.shutdownNow();}
     }
 
     @Test void publicationImpactReadsOwnTransactionalGeneration(){

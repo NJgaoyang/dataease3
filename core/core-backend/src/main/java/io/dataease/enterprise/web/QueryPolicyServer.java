@@ -26,6 +26,16 @@ public class QueryPolicyServer {
     @jakarta.annotation.Resource
     private io.dataease.enterprise.security.DataPolicyRevision publicationRevisions;
 
+    // Old JavaScript already open during a rolling upgrade knows only global
+    // revisions. Require its normal fail-closed revalidation on local publishes.
+    // The protocol marker affects notification scope, never authorization.
+    private long legacyPublicationOffset() {
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (!(attrs instanceof org.springframework.web.context.request.ServletRequestAttributes http)) return 0;
+        if ("2".equals(http.getRequest().getHeader("X-DE-Canvas-Policy-Protocol"))) return 0;
+        return publicationRevisions.legacyPublicationCurrent();
+    }
+
     // Optional report scopes never widen the caller's access. Share sessions may
     // only request their own resource; authenticated users must pass READ.
     private String publicationVersions() {
@@ -62,10 +72,11 @@ public class QueryPolicyServer {
         }
         var versions=guard.versions(snapshot,ids);
         String publications=publicationVersions();
+        long offset=legacyPublicationOffset();
         guard.requireCurrent(snapshot);
         var scoped=new java.util.LinkedHashMap<String,String>();
         versions.datasets().forEach((id,value)->scoped.put(id.toString(),value.toString()));
-        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()),"datasets",scoped,"publications",publications);
+        return java.util.Map.of("revision",Long.toString(Math.addExact(versions.security(),offset)),"broad",Long.toString(Math.addExact(versions.broad(),offset)),"datasets",scoped,"publications",publications);
     }
 
     @jakarta.annotation.Resource
@@ -103,7 +114,8 @@ public class QueryPolicyServer {
         var snapshot=guard.capturePermissions();
         var versions=guard.versions(snapshot,java.util.List.of());
         String publications=publicationVersions();
+        long offset=legacyPublicationOffset();
         guard.requireCurrent(snapshot);
-        return java.util.Map.of("revision",Long.toString(versions.security()),"broad",Long.toString(versions.broad()),"publications",publications);
+        return java.util.Map.of("revision",Long.toString(Math.addExact(versions.security(),offset)),"broad",Long.toString(Math.addExact(versions.broad(),offset)),"publications",publications);
     }
 }

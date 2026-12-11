@@ -74,21 +74,29 @@ class VisualizationResourceStore {
         return samePublicationRows(resourceId, draft);
     }
 
-    // Only narrowly allowlisted display settings may bypass broad security invalidation.
-    // Chart definitions, component contents, watermark and all association rows remain exact.
-    boolean publicationPresentationOnly(Long resourceId, Boolean mobileLayout) {
+    // A published private native chart can change its data query without
+    // changing the canvas ACL or another report. Keep structural/material/share
+    // dependencies exact; unknown chart fields still fall back to broad invalidation.
+    boolean publicationScopeLocal(Long resourceId, Boolean mobileLayout) {
         DataVisualizationInfo published = requireResource(resourceId);
         SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
         if (draft == null || !samePublicationIdentity(published, draft)
                 || !sameSafeComponents(published.getComponentData(), draft.getComponentData())
                 || !sameSafeCanvasStyle(published.getCanvasStyleData(), draft.getCanvasStyleData())) return false;
-        return samePublicationRows(resourceId, draft);
+        Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
+        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(activeChartIds));
+        if (!sameScopedChartRows(readRows(resourceId, charts.target()), charts.rows())) return false;
+        return samePublicationAssociations(resourceId);
     }
 
     private boolean samePublicationRows(Long resourceId, SnapshotDataVisualizationInfo draft) {
         Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
         var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(activeChartIds));
         if (!sameRows(readRows(resourceId, charts.target()), charts.rows(), true)) return false;
+        return samePublicationAssociations(resourceId);
+    }
+
+    private boolean samePublicationAssociations(Long resourceId) {
         for (Relation<?, ?> relation : RELATIONS) {
             var transfer = loadTransfer(resourceId, relation, false);
             if (!sameRows(readRows(resourceId, transfer.target()), transfer.rows(), false)) return false;
@@ -168,6 +176,44 @@ class VisualizationResourceStore {
         } catch (Exception invalid) {
             return false;
         }
+    }
+
+    static boolean sameScopedChartRows(List<?> published, List<?> next) {
+        if (sameRows(published, next, true)) return true;
+        if (published.size() != next.size()) return false;
+        Map<Long, CoreChartView> originals = new HashMap<>();
+        for (Object row : published) {
+            if (!(row instanceof CoreChartView chart) || chart.getId() == null
+                    || originals.put(chart.getId(), chart) != null) return false;
+        }
+        for (Object row : next) {
+            if (!(row instanceof CoreChartView chart) || chart.getId() == null) return false;
+            CoreChartView previous = originals.remove(chart.getId());
+            if (previous == null) return false;
+            if (sameRows(List.of(previous), List.of(chart), true)) continue;
+            // Existing private dataset charts only. Do not broaden sharing of
+            // template data, plugin content, map resources or copied chart IDs.
+            if (!nativePrivateDataset(previous) || !nativePrivateDataset(chart)) return false;
+            ObjectNode a = PUBLICATION_COMPARE.valueToTree(previous);
+            ObjectNode b = PUBLICATION_COMPARE.valueToTree(chart);
+            List<String> local = List.of("updateTime", "title", "tableId", "resultCount", "resultMode",
+                    "xAxis", "xAxisExt", "yAxis", "yAxisExt", "extStack", "extBubble",
+                    "extLabel", "extTooltip", "customFilter", "drillFields", "viewFields",
+                    "sortPriority", "extColor", "aggregate", "refreshViewEnable", "refreshUnit", "refreshTime");
+            a.remove(local);
+            b.remove(local);
+            if (!a.equals(b)) return false;
+        }
+        return originals.isEmpty();
+    }
+
+    private static boolean nativePrivateDataset(CoreChartView chart) {
+        return chart.getSceneId() != null && chart.getSceneId() > 0
+                && chart.getTableId() != null && chart.getTableId() > 0
+                && "private".equalsIgnoreCase(chart.getChartType())
+                && "dataset".equalsIgnoreCase(chart.getDataFrom())
+                && !Boolean.TRUE.equals(chart.getIsPlugin())
+                && chart.getCopyFrom() == null && chart.getCopyId() == null;
     }
 
     static boolean sameRows(List<?> published, List<?> next, boolean chartRows) {

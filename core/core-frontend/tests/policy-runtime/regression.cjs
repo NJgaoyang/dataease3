@@ -330,3 +330,20 @@ test('missing publication heartbeat quarantines old data and only resumes after 
   assert.equal(c.policyRuntimeBlocked(),false)
   release()
 })
+
+test('static published metadata retains pre-mount security baseline and negotiates scoped protocol', async () => {
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  let request
+  const c = setup(req => {
+    request = req
+    return Promise.resolve({data:{revision:'8',broad:'4',publications:'41:2'}})
+  })
+  assert.equal(c.observeCanvasPublication('41:2','7'),true)
+  let cleared=0
+  c.retainPolicyRuntime(()=>cleared++)
+  await flush()
+  assert.equal(request.headers['X-DE-Canvas-Policy-Protocol'],'2')
+  assert.equal(request.headers['X-DE-Canvas-Publication-Scope'],'41')
+  assert.equal(c.policyRuntimeBlocked(),true)
+  assert.equal(cleared,1)
+})

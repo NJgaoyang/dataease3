@@ -497,6 +497,12 @@ public class ResourceAuthorizationService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
                                 Boolean leaf, boolean created, boolean draftOnly) {
+        recordPersisted(kind,id,parent,name,leaf,created,draftOnly,false);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
+                                Boolean leaf, boolean created, boolean draftOnly, boolean localPublication) {
         EnterpriseIdentityContext.requireVerifiedActor();
         if (kind == null || kind == BusiResourceEnum.MENU || id == null || id <= 0) throw invalid();
         // Never silently commit a business row without the corresponding ACL registration.
@@ -507,8 +513,10 @@ public class ResourceAuthorizationService {
                 : parent == 0L ? null : parent;
         boolean sameAcl = prior != null && Objects.equals(prior.getParentResourceId(), normalizedParent)
                 && (leaf == null || leaf == prior.isLeaf());
-        if (draftOnly && sameAcl && (kind == BusiResourceEnum.PANEL || kind == BusiResourceEnum.SCREEN))
-            dataPolicyRevision.bumpBusiness();
+        if (draftOnly && sameAcl && (kind == BusiResourceEnum.PANEL || kind == BusiResourceEnum.SCREEN)) {
+            if (localPublication && prior.isLeaf()) dataPolicyRevision.bumpLocalPublicationBusiness();
+            else dataPolicyRevision.bumpBusiness();
+        }
         else if (sameAcl && kind == BusiResourceEnum.DATASET && prior.isLeaf())
             dataPolicyRevision.bumpDataset(id);
         else dataPolicyRevision.bump();

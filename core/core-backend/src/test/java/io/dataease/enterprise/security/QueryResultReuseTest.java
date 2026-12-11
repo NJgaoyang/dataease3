@@ -51,6 +51,45 @@ class QueryResultReuseTest {
             }
         } finally { EnterpriseIdentityContext.clear(); }
     }
+    @Test void localPublicationInvalidatesOnlyItsReportResultCache() {
+        var reuse = new QueryResultReuse(new ObjectMapper(), true, 3000);
+        var calls = new AtomicInteger();
+        EnterpriseIdentityContext.set(owner);
+        try {
+            var before = new QueryPolicyGuard.Snapshot(7,owner,null,4,false,5);
+            var after = new QueryPolicyGuard.Snapshot(8,owner,null,4,false,5);
+            var sharedChanged = new QueryPolicyGuard.Snapshot(9,owner,null,4,false,6);
+            for (long canvas : List.of(20L,21L)) {
+                try (var scope = QueryResultReuse.open(before,canvas,30L,40L,
+                        new DataPolicyRevision.CacheVersions(7,5,1))) {
+                    reuse.fetch(request("select 1"), () -> result(calls));
+                }
+            }
+            assertEquals(2,calls.get());
+            try (var scope = QueryResultReuse.open(after,20L,30L,40L,
+                    new DataPolicyRevision.CacheVersions(8,5,2))) {
+                reuse.fetch(request("select 1"), () -> result(calls));
+            }
+            assertEquals(3,calls.get());
+            try (var scope = QueryResultReuse.open(after,21L,30L,40L,
+                    new DataPolicyRevision.CacheVersions(8,5,1))) {
+                reuse.fetch(request("select 1"), () -> result(calls));
+            }
+            assertEquals(3,calls.get());
+            // Stale capture may use its old global fallback, never a new scoped key.
+            try (var scope = QueryResultReuse.open(before,20L,30L,40L,
+                    new DataPolicyRevision.CacheVersions(8,5,2))) {
+                reuse.fetch(request("select 1"), () -> result(calls));
+            }
+            assertEquals(4,calls.get());
+            try (var scope = QueryResultReuse.open(sharedChanged,21L,30L,40L,
+                    new DataPolicyRevision.CacheVersions(9,6,1))) {
+                reuse.fetch(request("select 1"), () -> result(calls));
+            }
+            assertEquals(5,calls.get());
+        } finally { EnterpriseIdentityContext.clear(); }
+    }
+
     @Test void concurrentDifferentUsersAndOrganizationsCannotJoinSameFlight() throws Exception {
         var reuse = new QueryResultReuse(new ObjectMapper(), true, 3000);
         var calls = new AtomicInteger();

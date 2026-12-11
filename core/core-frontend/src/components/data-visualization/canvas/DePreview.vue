@@ -152,7 +152,8 @@ const canvasRuntimeId = registerCanvasRuntime(
     canvasViewInfo: props.canvasViewInfo as Record<string, Chart>,
     dvInfo: props.dvInfo as { id: string; type: string }
   }),
-  !isMainCanvas(canvasId.value)
+  !isMainCanvas(canvasId.value),
+  () => showPosition.value === 'preview' && !!dvInfo.value?.id
 )
 const userViewEnlargeRef = ref(null)
 const searchCount = ref(0)

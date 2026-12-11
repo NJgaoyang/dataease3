@@ -102,7 +102,8 @@ const updatePublishStatus=async ()=>{
  if(opts.switchEditor) editorCurrent=false
  if(opts.switchAccount) auth=false
  if(opts.failPublish) return reply('/dataVisualization/updatePublishStatus',{code:70001})
- return reply('/dataVisualization/updatePublishStatus',{code:0,data:null},serverRevision,opts.unchanged?{'x-de-canvas-policy-impact':'unchanged'}:{})
+ if(opts.localPublication) localStorage.setItem('publication:'+state.id,String(Number(publicationVersion(state.id))+1))
+ return reply('/dataVisualization/updatePublishStatus',{code:0,data:null},serverRevision,(opts.unchanged||opts.localPublication)?{'x-de-canvas-policy-impact':'unchanged'}:{})
 }
 ${publish}
 const observer = new MutationObserver(()=>{
@@ -274,6 +275,27 @@ test('a scoped publication refreshes only the older link of that report, without
   await other.evaluate(()=>window.fixture.focus())
   await expect(other.locator('#ready')).toHaveText('ready 1')
   await expect(other.locator('#chart')).toHaveText('authorized data')
+  expect(await trace(other)).not.toContain('clear')
+  expect(await trace(page)).not.toContain('security-notice')
+})
+
+test('ten changed local publications keep the editor and unrelated link active',async({page,context})=>{
+  const other=await context.newPage()
+  const own=await context.newPage()
+  await open(page,{localPublication:true})
+  await open(other,{viewer:true,publicationScope:'42',route:'#/preview?dvId=42'})
+  await open(own,{viewer:true,publicationScope:'41',route:'#/preview?dvId=41'})
+  for(let i=0;i<10;i++){
+    await page.getByRole('button',{name:'保存',exact:true}).click()
+    await page.getByRole('button',{name:'发布',exact:true}).click()
+    await expect.poll(async()=>(await trace(page)).filter(v=>v==='publish-return').length).toBe(i+1)
+    await other.evaluate(()=>window.fixture.focus())
+    await expect(other.locator('#ready')).toHaveText('ready 1')
+    await expect(other.locator('#chart')).toHaveText('authorized data')
+  }
+  await own.evaluate(()=>window.fixture.focus())
+  await expect(own.locator('#ready')).toHaveText('ready 2')
+  await expect(page.locator('#ready')).toHaveText('ready 1')
   expect(await trace(other)).not.toContain('clear')
   expect(await trace(page)).not.toContain('security-notice')
 })

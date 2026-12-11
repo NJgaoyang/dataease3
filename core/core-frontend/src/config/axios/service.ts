@@ -327,7 +327,10 @@ service.interceptors.response.use(
       response.config.url === '/dataVisualization/findById' &&
       response.data?.code === result_code &&
       typeof publicationRevision === 'string' &&
-      !observeCanvasPublication(publicationRevision)
+      !observeCanvasPublication(
+        publicationRevision,
+        typeof revision === 'string' ? revision : undefined
+      )
     ) {
       return Promise.reject(new axios.CanceledError('Obsolete canvas publication', response.config))
     }

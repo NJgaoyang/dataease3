@@ -819,7 +819,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 || request.getStatus() > CommonConstants.DV_STATUS.SAVED_UNPUBLISHED) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
-        visualizationDraftManage.lockAndCheck(request);
+        stored = visualizationDraftManage.lockAndCheck(request);
         Long dvId = request.getId();
         Integer status = request.getStatus();
         if(status==CommonConstants.DV_STATUS.PUBLISHED)
@@ -833,15 +833,15 @@ public class DataVisualizationServer implements DataVisualizationApi {
         boolean unchanged = status == CommonConstants.DV_STATUS.PUBLISHED
                 && Objects.equals(stored.getName(), request.getName())
                 && coreVisualizationManage.publicationContentUnchanged(dvId, request.getMobileLayout());
-        boolean presentationOnly = !unchanged && status == CommonConstants.DV_STATUS.PUBLISHED
+        boolean scopeLocal = !unchanged && status == CommonConstants.DV_STATUS.PUBLISHED
                 && Objects.equals(stored.getName(), request.getName())
-                && coreVisualizationManage.publicationPresentationOnly(dvId, request.getMobileLayout());
+                && coreVisualizationManage.publicationScopeLocal(dvId, request.getMobileLayout());
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         visualizationInfo.setMobileLayout(request.getMobileLayout());
         visualizationInfo.setId(dvId);
         visualizationInfo.setName(request.getName());
         visualizationInfo.setStatus(status);
-        if (unchanged || presentationOnly) coreVisualizationManage.innerEditDraft(visualizationInfo);
+        if (unchanged || scopeLocal) coreVisualizationManage.innerEditLocalPublication(visualizationInfo);
         else coreVisualizationManage.innerEdit(visualizationInfo);
         if (status == CommonConstants.DV_STATUS.PUBLISHED) {
             Set<Long> activeViewIds = coreVisualizationManage.dvRestore(dvId);
@@ -854,7 +854,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         // The response is usable only after transaction success. Do not infer
         // unchanged authorization from the client request or snapshot alone:
         // the catalog update may itself have advanced the security generation.
-        if ((unchanged || presentationOnly) && previousSecurity == publicationPolicyRevision.securityCurrentInMutation()) {
+        if ((unchanged || scopeLocal) && previousSecurity == publicationPolicyRevision.securityCurrentInMutation()) {
             var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             if (attributes instanceof org.springframework.web.context.request.ServletRequestAttributes http
                     && http.getResponse() != null) {

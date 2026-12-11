@@ -49,6 +49,7 @@ class QueryPolicyBootstrapTest extends MessageSourceTestSupport {
         ReflectionTestUtils.setField(server, "resources", resources);
         ReflectionTestUtils.setField(server, "publicationRevisions", revisions);
         var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-DE-Canvas-Policy-Protocol", "2");
         request.addHeader("X-DE-Canvas-Publication-Scope", "41,42,41");
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
                 new org.springframework.web.context.request.ServletRequestAttributes(request));
@@ -71,6 +72,7 @@ class QueryPolicyBootstrapTest extends MessageSourceTestSupport {
         ReflectionTestUtils.setField(server, "resources", resources);
         ReflectionTestUtils.setField(server, "publicationRevisions", revisions);
         var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-DE-Canvas-Policy-Protocol", "2");
         request.addHeader("X-DE-Canvas-Publication-Scope", "42");
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
                 new org.springframework.web.context.request.ServletRequestAttributes(request));
@@ -78,6 +80,23 @@ class QueryPolicyBootstrapTest extends MessageSourceTestSupport {
                 DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
         assertThrows(DEException.class, server::revision);
         verifyNoInteractions(revisions);
+    }
+
+    @Test void preUpgradeBrowserUsesConservativeHeartbeatButNewBrowserKeepsGlobalBaseline() {
+        var revisions=mock(DataPolicyRevision.class);
+        ReflectionTestUtils.setField(server,"publicationRevisions",revisions);
+        var request=new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        when(revisions.legacyPublicationCurrent()).thenReturn(4L);
+        var legacy=server.revision();
+        assertEquals("7",legacy.get("revision"));
+        assertEquals("6",legacy.get("broad"));
+        request.addHeader("X-DE-Canvas-Policy-Protocol","2");
+        var modern=server.revision();
+        assertEquals("3",modern.get("revision"));
+        assertEquals("2",modern.get("broad"));
+        verify(revisions,times(1)).legacyPublicationCurrent();
     }
 
     private CurUserVO profile(long org) {

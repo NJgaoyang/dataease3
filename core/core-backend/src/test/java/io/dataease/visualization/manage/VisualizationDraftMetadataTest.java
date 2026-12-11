@@ -93,6 +93,26 @@ class VisualizationDraftMetadataTest extends MessageSourceTestSupport {
     }
 
     @Test
+    void nativePrivateChartQueryAndDatasetChangeIsLocalButResourceBoundariesRemainExact() {
+        var core = new io.dataease.dao.auto.entity.CoreChartView();
+        core.setId(1L); core.setSceneId(41L); core.setTableId(22L);
+        core.setChartType("private"); core.setDataFrom("dataset"); core.setCustomFilter("[]");
+        var next = io.dataease.utils.BeanUtils.copyBean(new io.dataease.dao.auto.entity.CoreChartView(), core);
+        next.setCustomFilter("[1]"); next.setTableId(23L);
+        assertTrue(VisualizationResourceStore.sameScopedChartRows(java.util.List.of(core),java.util.List.of(next)));
+        assertFalse(VisualizationResourceStore.sameRows(java.util.List.of(core),java.util.List.of(next),true));
+        next.setSceneId(42L);
+        assertFalse(VisualizationResourceStore.sameScopedChartRows(java.util.List.of(core),java.util.List.of(next)));
+        next.setSceneId(41L); next.setDataFrom("template");
+        assertFalse(VisualizationResourceStore.sameScopedChartRows(java.util.List.of(core),java.util.List.of(next)));
+        next.setDataFrom("dataset"); next.setCustomAttr("{\"map\":{\"id\":\"custom_1\"}}");
+        assertFalse(VisualizationResourceStore.sameScopedChartRows(java.util.List.of(core),java.util.List.of(next)));
+        next.setCustomAttr(null); next.setIsPlugin(true);
+        assertFalse(VisualizationResourceStore.sameScopedChartRows(java.util.List.of(core),java.util.List.of(next)));
+        assertFalse(VisualizationResourceStore.sameScopedChartRows(java.util.List.of(core),java.util.List.of()));
+    }
+
+    @Test
     void unchangedPublicationComparesChartContentsAndAssociationMultiplicity() {
         var core = new io.dataease.dao.auto.entity.CoreChartView();
         core.setId(1L); core.setSceneId(41L); core.setTableId(22L);

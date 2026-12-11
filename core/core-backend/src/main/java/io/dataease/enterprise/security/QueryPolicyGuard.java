@@ -29,9 +29,13 @@ public class QueryPolicyGuard {
     }
 
     public record Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
-                           long securityRevision,boolean permissionsOnly){
+                           long securityRevision,boolean permissionsOnly,long metadataRevision){
+        public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
+                        long securityRevision,boolean permissionsOnly){
+            this(revision,identity,link,securityRevision,permissionsOnly,revision);
+        }
         public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link){
-            this(revision,identity,link,revision,false);
+            this(revision,identity,link,revision,false,revision);
         }
     }
 
@@ -57,7 +61,8 @@ public class QueryPolicyGuard {
         var identity=link==null?EnterpriseIdentityContext.requireVerifiedActor():null;
         long global = permissionsOnly ? 0 : revision.current();
         long security = revision.securityCurrent();
-        var snapshot=new Snapshot(permissionsOnly ? security : global,identity,link,security,permissionsOnly);
+        long metadata = permissionsOnly ? 0 : revision.sharedMetadataCurrent();
+        var snapshot=new Snapshot(permissionsOnly ? security : global,identity,link,security,permissionsOnly,metadata);
         requireCurrent(snapshot);
         return snapshot;
     }
@@ -137,6 +142,13 @@ public class QueryPolicyGuard {
         var versions=revision.versions(datasets);
         if((!snapshot.permissionsOnly() && versions.global()!=snapshot.revision()) || versions.security()!=snapshot.securityRevision())throw stale();
         return versions;
+    }
+
+    public DataPolicyRevision.CacheVersions cacheVersions(Snapshot snapshot, Long canvasId){
+        if(snapshot==null||snapshot.permissionsOnly()||snapshot.link()!=null||canvasId==null||canvasId<=0)return null;
+        var versions=revision.cacheVersions(canvasId);
+        return versions!=null && versions.global()==snapshot.revision()
+                && versions.shared()==snapshot.metadataRevision()?versions:null;
     }
 
     private boolean matchesCurrent(Snapshot snapshot){
