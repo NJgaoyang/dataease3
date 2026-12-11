@@ -92,6 +92,7 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureSecurityColumn(lockConnection,"core_export_task","session_family","VARCHAR(64) NULL");
                 ensureTemplatePreviewTable(lockConnection);
                 ensureExternalLoginTable(lockConnection);
+                ensureAiReportHistoryTable(lockConnection);
                 configureActions(properties,null);
             }
         } catch (Exception e) {
@@ -136,6 +137,26 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
         }
         try (Statement statement=connection.createStatement()) {
             statement.executeUpdate("ALTER TABLE "+table+" ADD COLUMN "+column+" "+definition);
+        }
+    }
+
+    // The history entity is validated by Hibernate before CoreSqlBlock 2.62
+    // can run. Existing metadata databases must acquire this additive table
+    // under the startup advisory lock, before JPA validation.
+    static void ensureAiReportHistoryTable(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS core_ai_report_history (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        owner_id BIGINT NOT NULL,
+                        org_id BIGINT NOT NULL,
+                        created_at BIGINT NOT NULL,
+                        expires_at BIGINT NOT NULL,
+                        payload LONGTEXT NOT NULL,
+                        INDEX idx_ai_report_history_owner (owner_id, org_id, created_at),
+                        INDEX idx_ai_report_history_expiry (expires_at)
+                    )
+                    """);
         }
     }
 

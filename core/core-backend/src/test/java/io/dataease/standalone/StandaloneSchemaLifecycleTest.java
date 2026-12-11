@@ -69,4 +69,68 @@ class StandaloneSchemaLifecycleTest {
         assertTrue(StandaloneSchemaLifecycle.emptyDatabase(connection));
         assertFalse(StandaloneSchemaLifecycle.emptyDatabase(connection));
     }
+    @Test void existingMetadataUpgradeCreatesHistoryBeforeValidationAndPreservesRows() throws Exception {
+        try(var connection=java.sql.DriverManager.getConnection(
+                "jdbc:h2:mem:history_upgrade_"+java.util.UUID.randomUUID()+";MODE=MySQL");
+            var statement=connection.createStatement()){
+            statement.execute("CREATE TABLE core_resource(id BIGINT PRIMARY KEY)");
+            statement.execute("INSERT INTO core_resource VALUES (123)");
+            StandaloneSchemaLifecycle.ensureAiReportHistoryTable(connection);
+            statement.execute("INSERT INTO core_ai_report_history VALUES ('h1',7,10,100,200,'saved-plan')");
+            StandaloneSchemaLifecycle.ensureAiReportHistoryTable(connection);
+            try(var rows=statement.executeQuery("SELECT payload,owner_id,org_id FROM core_ai_report_history")){
+                assertTrue(rows.next());
+                assertEquals("saved-plan",rows.getString(1));
+                assertEquals(7L,rows.getLong(2));assertEquals(10L,rows.getLong(3));
+                assertFalse(rows.next());
+            }
+            try(var rows=statement.executeQuery("SELECT id FROM core_resource")){
+                assertTrue(rows.next());assertEquals(123L,rows.getLong(1));
+            }
+            var indexes=new java.util.HashSet<String>();
+            try(var rows=connection.getMetaData().getIndexInfo(null,null,"CORE_AI_REPORT_HISTORY",false,false)){
+                while(rows.next())if(rows.getString("INDEX_NAME")!=null)
+                    indexes.add(rows.getString("INDEX_NAME").toLowerCase(java.util.Locale.ROOT));
+            }
+            assertTrue(indexes.contains("idx_ai_report_history_owner"));
+            assertTrue(indexes.contains("idx_ai_report_history_expiry"));
+            var properties=new java.util.HashMap<String,Object>();
+            StandaloneSchemaLifecycle.configureActions(properties,null);
+            assertEquals("validate",properties.get("hibernate.hbm2ddl.auto"));
+        }
+    }
+
+    @Test void existingDatabaseLifecycleInvokesHistoryMigrationUnderStartupLock() throws Exception {
+        var datasource=org.mockito.Mockito.mock(javax.sql.DataSource.class);
+        var connection=org.mockito.Mockito.mock(java.sql.Connection.class);
+        var stmt=org.mockito.Mockito.mock(java.sql.Statement.class);
+        var prepared=org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+        var rows=org.mockito.Mockito.mock(java.sql.ResultSet.class);
+        org.mockito.Mockito.when(datasource.getConnection()).thenReturn(connection);
+        org.mockito.Mockito.when(connection.createStatement()).thenReturn(stmt);
+        org.mockito.Mockito.when(connection.prepareStatement(org.mockito.ArgumentMatchers.anyString())).thenReturn(prepared);
+        org.mockito.Mockito.when(stmt.executeQuery(org.mockito.ArgumentMatchers.anyString())).thenReturn(rows);
+        org.mockito.Mockito.when(prepared.executeQuery()).thenReturn(rows);
+        org.mockito.Mockito.when(rows.next()).thenReturn(true);
+        org.mockito.Mockito.when(rows.getString(1)).thenReturn("test-lock");
+        org.mockito.Mockito.when(rows.getInt(1)).thenReturn(1);
+        // Existing database, no recorded SQL migration history.
+        org.mockito.Mockito.when(rows.getLong(1)).thenReturn(1L,0L);
+        String oldHome=System.getProperty("dataease.home");
+        System.setProperty("dataease.home",dir.toString());
+        var lifecycle=new StandaloneSchemaLifecycle(datasource);
+        try{
+            var properties=new java.util.HashMap<String,Object>();
+            lifecycle.customize(properties);
+            assertTrue(lifecycle.holdsStartupLock());
+            assertEquals("validate",properties.get("hibernate.hbm2ddl.auto"));
+            var order=org.mockito.Mockito.inOrder(connection,prepared,stmt);
+            order.verify(connection).prepareStatement("SELECT GET_LOCK(?,60)");
+            order.verify(prepared).executeQuery();
+            order.verify(stmt).executeUpdate(org.mockito.ArgumentMatchers.contains("CREATE TABLE IF NOT EXISTS core_ai_report_history"));
+        }finally{
+            lifecycle.release();
+            if(oldHome==null)System.clearProperty("dataease.home");else System.setProperty("dataease.home",oldHome);
+        }
+    }
 }

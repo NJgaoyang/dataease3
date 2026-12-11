@@ -7,7 +7,10 @@ import lombok.Setter;
 @Getter
 @Setter
 @Entity
-@Table(name="core_ai_report_history")
+@Table(name="core_ai_report_history", indexes={
+        @Index(name="idx_ai_report_history_owner", columnList="owner_id,org_id,created_at"),
+        @Index(name="idx_ai_report_history_expiry", columnList="expires_at")
+})
 public class CoreAiReportHistory {
     @Id @Column(name="id",length=36,nullable=false)
     private String id;
