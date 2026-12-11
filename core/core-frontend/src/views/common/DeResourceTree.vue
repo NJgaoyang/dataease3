@@ -424,7 +424,7 @@ const afterTreeInit = (notOpen = false, isCurrent = () => true) => {
 
 const copyLoading = ref(false)
 const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
-const emit = defineEmits(['nodeClick'])
+const emit = defineEmits(['nodeClick', 'clearPreview'])
 
 const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
   if (cmd === 'delete') {
@@ -441,14 +441,50 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
       tip: msg,
       autofocus: false,
       showClose: false
-    }).then(() => {
-      deleteLogic({ id: data.id, busiFlag: curCanvasType.value, rootOrgNode: !!data.orgRoot }).then(
-        () => {
-          ElMessage.success(t('visualization.delete_success'))
-          getTree(true)
-        }
-      )
     })
+      .then(async () => {
+        const selected = selectedNodeKey.value || requestedResourceId() || dvInfo.value?.id
+        const deletingCurrent =
+          showPosition.value === 'preview' &&
+          !isEmbedded.value &&
+          !!selected &&
+          !!findSelectedResource([data], selected)
+        if (deletingCurrent) {
+          // Release chart policy listeners and cancel old preview reads before
+          // the deletion commits. Other previews keep their security guards.
+          emit('clearPreview')
+          await nextTick()
+        }
+        try {
+          await deleteLogic({
+            id: data.id,
+            busiFlag: curCanvasType.value,
+            rootOrgNode: !!data.orgRoot
+          })
+        } catch {
+          if (deletingCurrent && String(selectedNodeKey.value) === String(selected)) {
+            const previous = findSelectedResource(state.resourceTree, selected)
+            if (previous?.leaf) nodeClick(previous, { disabled: false })
+          }
+          return
+        }
+        if (deletingCurrent && String(selectedNodeKey.value) === String(selected)) {
+          selectedNodeKey.value = null
+          lastRequestedResource.value = null
+          returnMounted.value = false
+          const url = new URL(window.location.href)
+          const [path, query] = url.hash.split('?')
+          const params = new URLSearchParams(query)
+          if (params.get('dvId') === String(selected)) {
+            params.delete('dvId')
+            url.hash = path + (params.toString() ? '?' + params.toString() : '')
+            window.history.replaceState(window.history.state, '', url.href)
+          }
+        }
+        ElMessage.success(t('visualization.delete_success'))
+        await getTree(true)
+      })
+      .catch(() => undefined)
   } else if (cmd === 'cancelPublish') {
     const params = {
       id: data.id,

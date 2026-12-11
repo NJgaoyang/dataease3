@@ -163,3 +163,26 @@ test('menu bootstrap and verification use the same protocol after report publica
   const before = await api.readPermissionBootstrap()
   assert.equal(await api.readPermissionRevision(), before.broad)
 })
+
+test('resource generation changes alone retain identical authorized route snapshots', () => {
+  const { permissionRouteSnapshot } = load('src/api/permissionBootstrap.ts', {
+    '@/config/axios/policyService': {}
+  })
+  const baseline={broad:'7',menus:[{name:'panel',children:[{name:'index'}]}],
+    user:{id:'1',oid:'10',systemAdmin:false,orgAdmin:true}}
+  const copy=()=>JSON.parse(JSON.stringify(baseline))
+  const key=permissionRouteSnapshot(baseline,false)
+  let next=copy();next.broad='8'
+  assert.equal(permissionRouteSnapshot(next,false),key)
+  next=copy();next.menus[0].children=[]
+  assert.notEqual(permissionRouteSnapshot(next,false),key)
+  next=copy();next.user.orgAdmin=false
+  assert.notEqual(permissionRouteSnapshot(next,false),key)
+  next=copy();next.user.oid='11'
+  assert.notEqual(permissionRouteSnapshot(next,false),key)
+  assert.notEqual(permissionRouteSnapshot(baseline,true),key)
+  const code=fs.readFileSync('src/permission.ts','utf8')
+  assert.match(code,/if \(!keepRoutes\) clearPermissionState\(\)/)
+  assert.match(code,/await interactiveStore\.initInteractive\(true, isCurrent\)/)
+  assert.match(code,/if \(\(await readPermissionRevision\(\)\) !== revision\)/)
+})

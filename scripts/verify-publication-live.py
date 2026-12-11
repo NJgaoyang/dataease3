@@ -13,5 +13,5 @@ if __name__ == '__main__':
     script = Path(__file__).resolve().parent.parent / 'tests/browser/canvas-publication-live.mjs'
     raise SystemExit(subprocess.run(
         ['node', str(script)], input=json.dumps({'account': account, 'password': password}),
-        text=True, check=False
+        universal_newlines=True, check=False
     ).returncode)

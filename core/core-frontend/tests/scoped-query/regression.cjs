@@ -1273,3 +1273,22 @@ test('AI report reads use native request-scoped cancellation and never cancel re
   write.resolve({config:write.config,headers:{},data:{code:0,data:'700'}})
   assert.equal(await save,'700')
 })
+
+
+test('clearing a deleted report preview invalidates the old query before clearing the canvas', () => {
+  for (const file of ['src/views/dashboard/DashboardPreviewShow.vue', 'src/views/data-visualization/PreviewShow.vue']) {
+    const calls=[]
+    const context={loadSequence:7, canvasQuery:{invalidate:()=>calls.push('invalidate')},
+      state:{dvInfo:{id:'41'},canvasDataPreview:[1],canvasStylePreview:{},canvasViewInfoPreview:{}},
+      loadError:{value:true},dataInitState:{value:false},dvMainStore:{canvasDataInit:()=>calls.push('clear')}}
+    selectedMethods(file,['clearPreview'],context).clearPreview()
+    assert.deepEqual(calls,['invalidate','clear'])
+    assert.equal(context.loadSequence,8)
+    assert.equal(context.state.dvInfo,null)
+    assert.equal(context.state.canvasDataPreview,null)
+    assert.equal(context.state.canvasStylePreview,null)
+    assert.equal(context.state.canvasViewInfoPreview,null)
+    assert.equal(context.dataInitState.value,true)
+    assert.equal(context.loadError.value,false)
+  }
+})

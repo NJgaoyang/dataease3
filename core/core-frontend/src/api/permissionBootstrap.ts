@@ -31,6 +31,19 @@ export interface PermissionBootstrap {
   user: BootstrapUser
 }
 
+// Compare the complete authorized route snapshot, not just the broad data
+// generation. A report/dataset mutation can change that generation without
+// changing any menu. Never reuse a route snapshot across identities or roles.
+export const permissionRouteSnapshot = (bootstrap: PermissionBootstrap, isDesktop: boolean) =>
+  JSON.stringify([
+    isDesktop,
+    bootstrap.user.id,
+    bootstrap.user.oid,
+    bootstrap.user.systemAdmin,
+    bootstrap.user.orgAdmin,
+    bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
+  ])
+
 // Older servers may supply only the role flags. Keep the ordinary profile
 // request as a compatibility fallback rather than writing incomplete user data.
 export const hasBootstrapProfile = (user: BootstrapUser) =>

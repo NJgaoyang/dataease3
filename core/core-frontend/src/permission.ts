@@ -20,6 +20,7 @@ import { presentError } from '@/config/axios/errorPresenter'
 import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import {
   preparePermissionBootstrap,
+  permissionRouteSnapshot,
   recoverColdPermissionSession,
   readPermissionBootstrap,
   readPermissionRevision,
@@ -42,11 +43,13 @@ const embeddedRouteWhiteList = ['/dataset-embedded', '/dataset-form', '/dataset-
 let routeDisposers: (() => void)[] = []
 let permissionScope: (() => boolean) | undefined
 let permissionRevision: string | undefined
+let installedRouteSnapshot: string | undefined
 let permissionGeneration = 0
 let lastPermissionCheck = 0
 let permissionFlight: Promise<boolean> | undefined
 
 const clearPermissionState = () => {
+  installedRouteSnapshot = undefined
   routeDisposers.forEach(remove => remove())
   routeDisposers = []
   const path = permissionStore.getCurrentPath
@@ -90,21 +93,33 @@ const refreshPermissions = (
           return true
         }
       }
-      clearPermissionState()
       const bootstrap = initialBootstrap ?? (await readPermissionBootstrap())
       if (!isCurrent()) return false
       const revision = bootstrap.broad
+      const snapshot = permissionRouteSnapshot(bootstrap, isDesktop)
+      const keepRoutes = permissionStore.getIsAddRouters && installedRouteSnapshot === snapshot
+      if (!keepRoutes) clearPermissionState()
+      else {
+        // Invalidate old resource data and pending reads, without unregistering
+        // the verified menu routes. Existing tree watchers reload when ready.
+        permissionStore.setIsAddRouters(false)
+        interactiveStore.clear()
+      }
+      // Always refresh verified identity flags and resource trees. Only the
+      // identical authorized menu definitions may retain their mounted routes.
       await userStore.refreshRoleFlags(isCurrent, bootstrap.user)
       if (!isCurrent()) return false
-      const routers = bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
-      routers.forEach(item => {
-        item['top'] = true
-      })
-      await permissionStore.generateRoutes(routers)
-      if (!isCurrent()) return false
-      routeDisposers = permissionStore.getAddRouters.map(route =>
-        router.addRoute(route as unknown as RouteRecordRaw)
-      )
+      if (!keepRoutes) {
+        const routers = bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
+        routers.forEach(item => {
+          item['top'] = true
+        })
+        await permissionStore.generateRoutes(routers)
+        if (!isCurrent()) return false
+        routeDisposers = permissionStore.getAddRouters.map(route =>
+          router.addRoute(route as unknown as RouteRecordRaw)
+        )
+      }
       await interactiveStore.initInteractive(true, isCurrent)
       if (!isCurrent()) return false
       if ((await readPermissionRevision()) !== revision) {
@@ -112,6 +127,7 @@ const refreshPermissions = (
         return false
       }
       if (!isCurrent()) return false
+      installedRouteSnapshot = snapshot
       permissionRevision = revision
       lastPermissionCheck = Date.now()
       permissionStore.setIsAddRouters(true)
