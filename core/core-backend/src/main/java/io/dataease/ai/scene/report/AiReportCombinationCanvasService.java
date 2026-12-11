@@ -157,6 +157,25 @@ public class AiReportCombinationCanvasService {
         JdbcQueryCancellation.requireNotCancelled();
         return new Saved(initial.title(),result);
     }
+    public record Drill(String canvasId,String componentId,String groupKey,int operandIndex){}
+    private void requireDetail(Long canvas,Definition def){
+        guard.canvas(canvas,AuthEnum.EXPORT_DETAIL);
+        for(var id:datasetIds(def))guard.dataset(id,AuthEnum.EXPORT);
+    }
+    public AiReportPreviewService.Preview drill(Drill input) throws Exception{
+        if(input==null||input.groupKey()==null||input.operandIndex()<0)throw AiErrors.error("invalid");
+        Long canvas=AiReportDraftService.parseId(input.canvasId(),false);
+        AiReportDraftService.parseId(input.componentId(),false);
+        var snapshot=policy.capture();
+        var before=stored(canvas,input.componentId(),false);
+        requireDetail(canvas,before.definition());
+        var result=comparisons.drill(request(before.definition()),input.groupKey(),input.operandIndex());
+        if(!before.equals(stored(canvas,input.componentId(),false)))throw AiErrors.error("scope_changed");
+        requireDetail(canvas,before.definition());
+        policy.requireCurrentScoped(snapshot,datasetIds(before.definition()));
+        JdbcQueryCancellation.requireNotCancelled();
+        return result;
+    }
     /** Export only the displayed aggregate calculation, never operand detail or cached browser values. */
     public byte[] export(Read input) throws Exception{
         if(input==null||input.draft())throw AiErrors.error("invalid");

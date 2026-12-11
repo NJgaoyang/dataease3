@@ -288,4 +288,41 @@ class AiReportComparisonTest extends MessageSourceTestSupport {
             verify(previews,times(3)).query(any());
         }
     }
+    @Test void drillOnlyQueriesChosenPhysicalOperandAndExactSavedGroup() throws Exception{
+        var access=mock(AiAccess.class);when(access.capture()).thenReturn(OWNER);
+        var runtime=mock(AiRuntimeManage.class);when(runtime.usageRevision(OWNER)).thenReturn("1");
+        var reports=mock(AiReportCreateScene.class);var fields=mock(DatasetTableFieldManage.class);
+        when(fields.listFieldsWithPermissions(19L)).thenReturn(List.of(field(101,19,false),groupField(201,19,0,false)));
+        when(fields.listFieldsWithPermissions(20L)).thenReturn(List.of(field(102,20,false),groupField(202,20,0,false)));
+        var guard=mock(QueryPolicyGuard.class);when(guard.capture()).thenReturn(new QueryPolicyGuard.Snapshot(1,null,null));
+        var previews=mock(AiReportPreviewService.class);
+        var input=new AiReportCompareService.CombinationRequest(List.of(
+                new AiReportCompareService.CombinationOperand(operand("19","101"),"201"),
+                new AiReportCompareService.CombinationOperand(operand("20","102"),"202")),true,true,"A-B",request().appearance());
+        when(previews.query(any())).thenAnswer(call->{
+            ChartViewDTO view=call.getArgument(0);
+            assertEquals(20L,view.getTableId());assertEquals("table-info",view.getType());
+            assertEquals(List.of(202L,102L),view.getXAxis().stream().map(f->f.getId()).toList());
+            return new AiReportPreviewService.Preview("detail","table-info",
+                    List.of(new AiReportPreviewService.Column("202","key","none",false),
+                            new AiReportPreviewService.Column("102","metric","none",false)),
+                    List.of(List.of("East","123.01")),false);
+        });
+        var service=new AiReportCompareService(access,runtime,reports,fields,guard,previews,new AiReportQueryAdmission());
+        var ids=new AtomicLong(1000);
+        try(var mockIds=mockStatic(IDUtils.class)){
+            mockIds.when(IDUtils::snowID).thenAnswer(call->ids.incrementAndGet());
+            doThrow(AiErrors.error("forbidden")).when(reports).requireDataset(19L);
+            assertThrows(AiErrors.Failure.class,()->service.drill(input,"East",1));
+            verifyNoInteractions(previews);
+            doNothing().when(reports).requireDataset(19L);
+            assertEquals("123.01",service.drill(input,"East",1).rows().getFirst().getLast());
+            verify(previews,times(1)).query(any());
+            doReturn(new AiReportPreviewService.Preview("detail","table-info",
+                    List.of(new AiReportPreviewService.Column("202","key","none",false),
+                            new AiReportPreviewService.Column("102","metric","none",false)),
+                    List.of(List.of("east","100")),false)).when(previews).query(any());
+            assertThrows(AiErrors.Failure.class,()->service.drill(input,"East",1));
+        }
+    }
 }

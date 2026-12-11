@@ -434,6 +434,30 @@ export const joinAiReportDetails = (
     )
   )
 
+export interface AiReportNativeJoinResult {
+  leftColumns: { id: string; name: string }[]
+  rightColumns: { id: string; name: string }[]
+  rows: (string | null)[][]
+  limited: boolean
+}
+export const joinAiReportNative = (
+  left: AiReportDetailJoinSide,
+  right: AiReportDetailJoinSide,
+  mode: 'inner' | 'left',
+  confirmed: boolean,
+  signal?: AbortSignal
+) =>
+  scopedReportRead('ai-report-native-join', signal, queryRequest =>
+    data<AiReportNativeJoinResult>(
+      request.post({
+        url: '/ai/report/native-join',
+        data: { left, right, mode, confirmed },
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+
 export interface AiReportCombinationDefinition {
   operands: AiReportCombinationOperand[]
   grouped: boolean
@@ -486,6 +510,24 @@ export const exportAiReportCombination = (
           ...(groupKey !== undefined ? { groupKey } : {})
         },
         responseType: 'blob',
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+
+export const drillAiReportCombination = (
+  canvasId: string,
+  componentId: string,
+  groupKey: string,
+  operandIndex: number,
+  signal?: AbortSignal
+) =>
+  scopedReportRead('ai-report-combination-drill', signal, queryRequest =>
+    data<AiReportPreview>(
+      request.post({
+        url: '/ai/report/combination-canvas/drill',
+        data: { canvasId, componentId, groupKey, operandIndex },
         queryRequest,
         handleErrorLocally: true
       })

@@ -154,6 +154,58 @@ public class AiReportCompareService {
             return new CombinationResult(List.copyOf(input.operands()),input.grouped(),formula.source(),rows);
         }
     }
+    /** Drill a single stored operand, never join or infer its underlying rows.
+     * Canvas service separately checks detail-export grants for every operand. */
+    public AiReportPreviewService.Preview drill(CombinationRequest input,String selectedKey,int index) throws Exception{
+        validateShape(input);
+        if(!input.grouped()||selectedKey==null||selectedKey.isBlank()||selectedKey.length()>100||
+                index<0||index>=input.operands().size())throw AiErrors.error("invalid");
+        var owner=access.capture();String usage=runtime.usageRevision(owner);
+        try(var permit=admission.acquire(owner)){
+            var snapshot=policy.capture();
+            var prepared=prepareCombination(input,selectedKey);
+            var datasets=prepared.stream().map(Prepared::dataset).distinct().toList();
+            var item=prepared.get(index);var selected=input.operands().get(index);
+            var operand=item.operand();
+            var fresh=fields.listFieldsWithPermissions(item.dataset());
+            var allowed=AiReportFields.allowed(item.dataset(),fresh);
+            var dimensions=new ArrayList<String>();dimensions.add(selected.key());
+            dimensions.add(operand.fieldId());
+            if(operand.dateField()!=null&&!dimensions.contains(operand.dateField()))dimensions.add(operand.dateField());
+            for(var id:dimensions){
+                var f=allowed.get(id);
+                if(f==null||!Objects.equals(f.getExtField(),0))throw AiErrors.error("forbidden");
+            }
+            var filters=new ArrayList<>(dateFilters(operand));
+            filters.add(new AiReportPlan.Filter(selected.key(),"eq",selectedKey));
+            var plan=new AiReportPlan("分组指标明细",List.of(new AiReportPlan.Chart("table-info","指标明细",
+                    dimensions,List.of(),null,null,filters)));
+            var appearance=queryAppearance();
+            appearance.customAttr().put("basicStyle",new LinkedHashMap<>(Map.of("tablePageMode","scroll","showSummary",false)));
+            var create=new AiReportDraftService.Create("drill","drill","drill","drill","0",
+                    "{\"dvType\":\"dashboard\"}",List.of(appearance));
+            var view=AiReportDraftService.assemble(create,plan,item.dataset(),0L,fresh,IDUtils::snowID)
+                    .getCanvasViewInfo().values().iterator().next();
+            view.setSenior(Map.of());
+            verify(owner,usage,snapshot,datasets);
+            var preview=previews.query(view);
+            // A collation-expanded predicate cannot deliver details from a different group.
+            if(preview==null||!"table-info".equals(preview.type())||preview.columns().size()!=dimensions.size())
+                throw AiErrors.error("response_invalid");
+            for(int i=0;i<dimensions.size();i++)
+                if(preview.columns().get(i).metric()||!Objects.equals(dimensions.get(i),preview.columns().get(i).id()))
+                    throw AiErrors.error("response_invalid");
+            for(var row:preview.rows()){
+                if(row.size()!=dimensions.size())throw AiErrors.error("response_invalid");
+                String key=row.getFirst();
+                if(Set.of(2,3).contains(item.keyType()))key=AiReportNumbers.text(AiReportNumbers.number(key));
+                if(!selectedKey.equals(key))throw AiErrors.error("response_invalid");
+            }
+            verify(owner,usage,snapshot,datasets);
+            return preview;
+        }
+    }
+
     static AiReportCombinationFormula validateShape(CombinationRequest input){
         if(input==null||!input.comparable()||input.operands()==null||input.operands().size()<2||input.operands().size()>4)
             throw AiErrors.error("invalid");

@@ -128,4 +128,16 @@ class AiReportVerifiedNarrativeTest extends MessageSourceTestSupport {
         assertFalse(text.contains("South"));
         assertTrue(catalog.facts().stream().noneMatch(f->f.id().contains("total")));
     }
+    @Test void medianAndSignDistributionRemainExactAndExcludeMissing(){
+        var sample=new AiReportPreviewService.Preview("指标","bar",List.of(
+                new AiReportPreviewService.Column("1","指标","sum",true)),
+                List.of(List.of("-10"),List.of("0"),List.of("0.0000000000001"),List.of("100000000000000000000"),
+                        Collections.singletonList(null)),true);
+        var result=AiReportVerifiedNarrative.render(AiReportVerifiedNarrative.catalog(sample),
+                "{\"facts\":[\"sample_median\",\"sign_distribution\"]}");
+        assertTrue(result.contains("中位数为 0.00000000000005"));
+        assertTrue(result.contains("正值 2 行、零值 1 行、负值 1 行"));
+        assertTrue(result.contains("不是原始明细或全量中位数"));
+        assertTrue(result.contains("已截断"));
+    }
 }

@@ -26,9 +26,9 @@ def main():
     elif args.identity_scope:
         tests = 'CommunityAiIdentityTest'
     elif args.report:
-        tests = 'AiReport*Test,IndicatorPeriodBoundaryTest'
+        tests = 'AiReport*Test,IndicatorPeriodBoundaryTest,DatasetAuthorizedJoinQueryTest'
     elif not args.all_backend:
-        tests = 'AiReport*Test,CommunityAiIdentityTest,IndicatorPeriodBoundaryTest'
+        tests = 'AiReport*Test,CommunityAiIdentityTest,IndicatorPeriodBoundaryTest,DatasetAuthorizedJoinQueryTest,AiOutboundBoundaryTest'
     # SDK and backend build share the same lock with package.sh. Use the local
     # configured Maven repository, never unpack a historical fat JAR.
     command = ['bash','scripts/with-build-lock.sh','bash','-euo','pipefail','-c',

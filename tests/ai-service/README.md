@@ -11,7 +11,7 @@ python3 -B tests/ai-service/run.py --report
 python3 -B tests/ai-service/run.py --all-backend
 ```
 
-默认或 --runtime 运行当前 AI 报表、身份与指标卡权限回归。--conversation 使用真实 AiConversationServer / AiConversationManage / AiRuntimeManage / AiTransport、当前 CommunityAiIdentity，MVC 请求夹具、独立 H2 准入事务及仅绑定 127.0.0.1 随机端口的合成 SSE 模型；验证真实协议、幂等键、失败重试、多轮方案、用户隔离和撤权。资源仓库及授权服务由合成夹具提供，不等同于真实生产认证、StarRocks 数据权限或真实供应商模型测试。
+默认或 --runtime 运行当前 AI 报表、身份、指标卡权限、受控数据库 JOIN 和已迁移的模型地址边界回归。--report 同时包含原生 JOIN SQL 的隔离 H2 执行测试。--conversation 使用真实 AiConversationServer / AiConversationManage / AiRuntimeManage / AiTransport、当前 CommunityAiIdentity，MVC 请求夹具、独立 H2 准入事务及仅绑定 127.0.0.1 随机端口的合成 SSE 模型；验证真实协议、幂等键、失败重试、多轮方案、用户隔离和撤权。资源仓库及授权服务由合成夹具提供，不等同于真实生产认证、StarRocks 数据权限或真实供应商模型测试。
 
 入口通过 scripts/with-build-lock.sh 在本地 Maven 仓库离线安装 SDK 和运行当前后端测试，适配 Python 3.6+，不需要旧发行包，不启动 DataEase、不访问业务数据库、不调用配置的模型、不触发 CI、不生成或覆盖发行包。依赖未安装时真实失败退出。旧许可、任务集群、浏览器、审计迁移等参数不再接受；其历史夹具仍保留，待针对独立部署逐项重建。
 

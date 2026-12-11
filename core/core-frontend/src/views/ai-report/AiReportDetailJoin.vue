@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   getAiReportComparisonFields,
   joinAiReportDetails,
+  joinAiReportNative,
+  type AiReportNativeJoinResult,
   type AiConversationResource,
   type AiReportComparisonField,
   type AiReportDetailJoinSide,
@@ -28,6 +30,8 @@ const sides = reactive(
 const choices = ref<AiReportComparisonField[][]>([[], []])
 const loading = ref([false, false])
 const mode = ref<'inner' | 'left'>('inner')
+const engine = ref<'bounded' | 'native'>('bounded')
+const nativeResult = ref<AiReportNativeJoinResult>()
 const confirmed = ref(false)
 const result = ref<AiReportDetailJoinResult>()
 const busy = ref(false)
@@ -36,7 +40,11 @@ let epoch = 0
 let query: AbortController | undefined
 const requests: (AbortController | undefined)[] = []
 const physical = (index: number) =>
-  choices.value[index].filter(field => !field.calculated && [0, 2, 3, 5].includes(field.deType))
+  choices.value[index].filter(
+    field =>
+      !field.calculated &&
+      (engine.value === 'native' ? [0, 2, 3] : [0, 2, 3, 5]).includes(field.deType)
+  )
 const filterChoices = (index: number) => physical(index)
 const filterOperators = (index: number) => {
   const type = filterChoices(index).find(f => f.id === sides[index].filterField)?.deType
@@ -55,6 +63,7 @@ const invalidate = () => {
   query?.abort()
   query = undefined
   result.value = undefined
+  nativeResult.value = undefined
   busy.value = false
   confirmed.value = false
   error.value = ''
@@ -102,7 +111,7 @@ for (const index of [0, 1]) {
     }
   )
 }
-watch([sides, mode], invalidate, { deep: true, flush: 'sync' })
+watch([sides, mode, engine], invalidate, { deep: true, flush: 'sync' })
 const ready = computed(() => {
   const types = sides.map(
     (side, index) => physical(index).find(field => field.id === side.key)?.deType
@@ -151,14 +160,34 @@ const run = async () => {
   query = controller
   busy.value = true
   result.value = undefined
+  nativeResult.value = undefined
   error.value = ''
   try {
-    const value = await joinAiReportDetails(input(0), input(1), mode.value, true, controller.signal)
-    if (current === epoch && identity() && !controller.signal.aborted) result.value = value
+    if (engine.value === 'native') {
+      const value = await joinAiReportNative(
+        input(0),
+        input(1),
+        mode.value,
+        true,
+        controller.signal
+      )
+      if (current === epoch && identity() && !controller.signal.aborted) nativeResult.value = value
+    } else {
+      const value = await joinAiReportDetails(
+        input(0),
+        input(1),
+        mode.value,
+        true,
+        controller.signal
+      )
+      if (current === epoch && identity() && !controller.signal.aborted) result.value = value
+    }
   } catch {
     if (current === epoch && identity() && !controller.signal.aborted)
       error.value =
-        '关联失败。请检查字段权限、键类型、空关联键，并缩小筛选范围（每侧最多49行，输出最多200行）。'
+        engine.value === 'native'
+          ? '数据库关联失败。仅支持同一 StarRocks 数据源、原始同类型字段和无变量的受支持数据集，请检查权限及筛选。'
+          : '关联失败。请检查字段权限、键类型、空关联键，并缩小筛选范围（每侧最多49行，输出最多200行）。'
   } finally {
     if (current === epoch) busy.value = false
   }
@@ -177,8 +206,16 @@ onBeforeUnmount(() => {
       <strong>跨数据集明细关联</strong>
       <el-button text @click="emit('close')">返回对话</el-button>
     </div>
-    <p>
+    <el-radio-group v-model="engine" :disabled="busy">
+      <el-radio-button value="bounded">小规模独立查询</el-radio-button>
+      <el-radio-button value="native">StarRocks 数据库 JOIN</el-radio-button>
+    </el-radio-group>
+    <p v-if="engine === 'bounded'">
       两个已授权数据集独立查询后按相同类型字段精确关联，不上传数据给模型、不写入报表。每侧必须完整且少于50行，输出最多200行；请先缩小筛选范围。
+    </p>
+    <p v-else>
+      同一 StarRocks 数据源内执行
+      JOIN，两侧分别应用行列权限后关联。只预览最多200行，不保存或发送给模型；无排序保证。
     </p>
     <el-radio-group v-model="mode" :disabled="busy">
       <el-radio-button value="inner">内连接 INNER JOIN</el-radio-button>
@@ -247,8 +284,12 @@ onBeforeUnmount(() => {
     <el-checkbox v-model="confirmed" :disabled="busy"
       >我已确认关联字段含义一致，允许按匹配行重复展开</el-checkbox
     >
-    <p>
+    <p v-if="engine === 'bounded'">
       文字区分大小写与空格，数值按十进制精确比较；原生明细查询无法区分的空键将拒绝关联。独立查询不保证共享数据库事务快照。
+    </p>
+    <p v-else>
+      按数据库自身等值规则关联；NULL
+      不匹配。无需先将每侧限制在49行内。仅支持物理文本、数值字段，且字段原始类型一致。
     </p>
     <div class="heading">
       <el-button type="primary" :disabled="!ready" :loading="busy" @click="run"
@@ -257,6 +298,32 @@ onBeforeUnmount(() => {
       <el-button v-if="busy" @click="invalidate">取消</el-button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
+    <template v-if="nativeResult">
+      <strong>数据库关联预览 {{ nativeResult.rows.length }} 行</strong>
+      <p v-if="nativeResult.limited">
+        结果超过200行，仅展示无排序保证的预览子集，不能用来计算完整汇总。
+      </p>
+      <el-table :data="nativeResult.rows" max-height="440">
+        <el-table-column
+          v-for="(column, index) in nativeResult.leftColumns"
+          :key="'nl' + column.id"
+          :label="'左 · ' + column.name"
+          min-width="110"
+        >
+          <template #default="{ row }">{{ row[index] ?? 'NULL' }}</template>
+        </el-table-column>
+        <el-table-column
+          v-for="(column, index) in nativeResult.rightColumns"
+          :key="'nr' + column.id"
+          :label="'右 · ' + column.name"
+          min-width="110"
+        >
+          <template #default="{ row }">{{
+            row[nativeResult.leftColumns.length + index] ?? 'NULL'
+          }}</template>
+        </el-table-column>
+      </el-table>
+    </template>
     <template v-if="result">
       <strong
         >左侧 {{ result.leftRows }} 行 · 右侧 {{ result.rightRows }} 行 · 关联结果

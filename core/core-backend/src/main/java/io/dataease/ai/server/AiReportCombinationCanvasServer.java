@@ -17,6 +17,10 @@ public class AiReportCombinationCanvasServer {
     public AiReportCombinationCanvasService.Saved query(@RequestBody AiReportCombinationCanvasService.Read input) throws Exception{
         return service.query(input);
     }
+    @PostMapping("/drill")
+    public io.dataease.ai.scene.report.AiReportPreviewService.Preview drill(@RequestBody AiReportCombinationCanvasService.Drill input) throws Exception{
+        return service.drill(input);
+    }
     @PostMapping(value="/export",produces="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     public org.springframework.http.ResponseEntity<byte[]> export(@RequestBody AiReportCombinationCanvasService.Read input) throws Exception{
         return org.springframework.http.ResponseEntity.ok()

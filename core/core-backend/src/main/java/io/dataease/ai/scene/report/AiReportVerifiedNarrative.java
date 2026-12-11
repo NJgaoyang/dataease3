@@ -95,6 +95,16 @@ final class AiReportVerifiedNarrative {
                             if(n.compareTo(maximum)==0)maxRows.add(label(row.get(dimension)));
                         }
                     }
+                    var sorted=numeric.stream().sorted().toList();
+                    int size=sorted.size(),middle=size/2;
+                    var median=size%2==0?sorted.get(middle-1).add(sorted.get(middle)).divide(java.math.BigDecimal.valueOf(2)):
+                            sorted.get(middle);
+                    facts.add(new Fact("sample_median",name+"在返回有效汇总行中的中位数为 "+
+                            AiReportNumbers.text(median)+unit+"（不是原始明细或全量中位数）。"));
+                    long positive=numeric.stream().filter(n->n.signum()>0).count();
+                    long negative=numeric.stream().filter(n->n.signum()<0).count();
+                    facts.add(new Fact("sign_distribution",name+"在返回有效行中：正值 "+positive+" 行、零值 "+
+                            (size-positive-negative)+" 行、负值 "+negative+" 行；不包含缺失行。"));
                     var mean=total.divide(java.math.BigDecimal.valueOf(stats.numericRows()),12,java.math.RoundingMode.HALF_UP);
                     facts.add(new Fact("sample_mean",name+"在返回有效汇总行中的等权算术均值为 "+
                             AiReportNumbers.text(mean)+unit+"（不是原始明细的加权均值或全量均值）。"));

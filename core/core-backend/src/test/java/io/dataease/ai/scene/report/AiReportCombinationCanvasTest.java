@@ -141,6 +141,22 @@ class AiReportCombinationCanvasTest extends MessageSourceTestSupport {
             assertEquals("=1+1",book.getSheetAt(0).getRow(3).getCell(0).getStringCellValue());
         }
     }
+    @Test void drillCannotBypassDetailOrDatasetExportPermissions() throws Exception{
+        var compare=mock(AiReportCompareService.class);var guard=mock(VisualizationResourceGuard.class);
+        var policy=mock(QueryPolicyGuard.class);when(policy.capture()).thenReturn(new QueryPolicyGuard.Snapshot(1,null,null));
+        var service=new AiReportCombinationCanvasService(compare,guard,mock(SnapshotDataVisualizationInfoRepository.class),policy);
+        var canvas=canvas(data("A-B"));
+        when(guard.canvas(100L,AuthEnum.READ)).thenReturn(canvas);
+        var input=new AiReportCombinationCanvasService.Drill("100","101","East",0);
+        try(var identity=mockStatic(EnterpriseIdentityContext.class)){
+            identity.when(EnterpriseIdentityContext::requireVerifiedActor).thenReturn(actor());
+            when(guard.canvas(100L,AuthEnum.EXPORT_DETAIL)).thenThrow(AiErrors.error("forbidden"));
+            assertThrows(AiErrors.Failure.class,()->service.drill(input));verifyNoInteractions(compare);
+            doReturn(canvas).when(guard).canvas(100L,AuthEnum.EXPORT_DETAIL);
+            doThrow(AiErrors.error("forbidden")).when(guard).dataset(20L,AuthEnum.EXPORT);
+            assertThrows(AiErrors.Failure.class,()->service.drill(input));verifyNoInteractions(compare);
+        }
+    }
     private static EnterpriseIdentityContext.Identity actor(){return new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true);}
     private static DataVisualizationInfo canvas(String componentData){
         var canvas=new DataVisualizationInfo();canvas.setId(100L);canvas.setType("dashboard");canvas.setNodeType("leaf");
