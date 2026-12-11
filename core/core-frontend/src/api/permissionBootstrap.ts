@@ -100,10 +100,11 @@ export const readPermissionBootstrap = async (): Promise<PermissionBootstrap> =>
 // installed by the caller. Never install a response from an obsolete login.
 export const preparePermissionBootstrap = async (
   isCurrent: () => boolean,
-  hydrate: (user?: BootstrapUser) => Promise<boolean>
+  hydrate: (user?: BootstrapUser) => Promise<boolean>,
+  initialBootstrap?: PermissionBootstrap
 ): Promise<PermissionBootstrap | undefined> => {
   if (!isCurrent()) return
-  const bootstrap = await readPermissionBootstrap()
+  const bootstrap = initialBootstrap ?? (await readPermissionBootstrap())
   if (!isCurrent()) return
   // Initial profile installation intentionally advances the auth generation.
   // hydrate owns the pre-commit check and post-commit identity validation.

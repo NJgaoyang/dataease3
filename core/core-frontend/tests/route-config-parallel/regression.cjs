@@ -16,6 +16,10 @@ assert.ok(start >= 0 && end > start)
 const code = ts.transpileModule(`(async () => { ${statements.slice(start, end).map(node => node.getText(ast)).join('\n')} })()`, {
   compilerOptions: { target: ts.ScriptTarget.ES2020 }
 }).outputText
+const helpers = {exports:{},console:{warn:()=>{}}}
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/utils/startupRecovery.ts','utf8'),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+}).outputText,helpers)
 const setup = (path = '/dashboard') => {
   const calls = []
   const pending = []
@@ -26,6 +30,7 @@ const setup = (path = '/dashboard') => {
   }
   const result = vm.runInNewContext(code, {
     to: { path },
+    optionalStartupConfig: helpers.exports.optionalStartupConfig,
     appearanceStore: { setAppearance: request('appearance'), setFontList: request('fonts') },
     appStore: { setCommunityCapabilities: request('capabilities') },
     getDefaultSettings: request('defaults'),
@@ -60,17 +65,31 @@ test('missing settings retain existing fallback values', async () => {
     ['TreeSort-backend', '1'], ['open-backend', '0'], ['embeddedExportMode-backend', 'sync']
   ])
 })
-for (const failing of ['appearance', 'fonts', 'capabilities', 'defaults']) {
-  test(`${failing} failure rejects initialization without applying partial defaults`, async () => {
+for (const failing of ['appearance', 'fonts', 'defaults']) {
+  test(failing+' optional configuration failure uses safe presentation defaults', async () => {
     const ctx = setup()
-    const error = new Error(`${failing} failed`)
-    const rejected = assert.rejects(ctx.result, error)
-    ctx.pending.forEach(item => item.name === failing ? item.reject(error) : item.resolve({}))
-    await rejected
-    assert.deepEqual(ctx.writes, [])
+    ctx.pending.forEach(item => item.name === failing ? item.reject(new Error('unavailable')) : item.resolve({}))
+    await ctx.result
+    assert.deepEqual(ctx.writes, [['TreeSort-backend','1'],['open-backend','0'],['embeddedExportMode-backend','sync']])
   })
 }
-
+for (const failing of ['appearance', 'fonts', 'capabilities', 'defaults']) {
+  test(failing+' authentication rejection does not apply partial defaults', async () => {
+    const ctx=setup()
+    const error={httpStatus:401,category:'UNAUTHENTICATED'}
+    const rejected=assert.rejects(ctx.result,e=>e===error)
+    ctx.pending.forEach(item=>item.name===failing?item.reject(error):item.resolve({}))
+    await rejected
+    assert.deepEqual(ctx.writes,[])
+  })
+}
+test('capability failure is never treated as an optional presentation setting',async()=>{
+  const ctx=setup()
+  const rejected=assert.rejects(ctx.result,/capability unavailable/)
+  ctx.pending.forEach(item=>item.name==='capabilities'?item.reject(new Error('capability unavailable')):item.resolve({}))
+  await rejected
+  assert.deepEqual(ctx.writes,[])
+})
 test('workbench and login do not load the custom font list', async () => {
   for (const path of ['/workbranch/index', '/login', '/401']) {
     const ctx = setup(path)
