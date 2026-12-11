@@ -22,6 +22,9 @@ public class CoreAiReportHistory {
     private Long createdAt;
     @Column(name="expires_at",nullable=false)
     private Long expiresAt;
-    @Lob @Column(name="payload",nullable=false)
+    // Match MySQL LONGTEXT and Connector/J LONGVARCHAR metadata. @Lob
+    // without an explicit length resolves to TINYTEXT on MySQL.
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.LONGVARCHAR)
+    @Column(name="payload",nullable=false,length=org.hibernate.Length.LONG32,columnDefinition="LONGTEXT")
     private String payload;
 }

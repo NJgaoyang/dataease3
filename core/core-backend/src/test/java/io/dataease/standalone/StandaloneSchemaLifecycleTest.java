@@ -133,4 +133,33 @@ class StandaloneSchemaLifecycleTest {
             if(oldHome==null)System.clearProperty("dataease.home");else System.setProperty("dataease.home",oldHome);
         }
     }
+    @Test void historyMappingMatchesMySqlLongtextAndRoundTripsLargePayload() throws Exception {
+        String url="jdbc:h2:mem:history_mapping_"+java.util.UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1";
+        try(var connection=java.sql.DriverManager.getConnection(url)){
+            StandaloneSchemaLifecycle.ensureAiReportHistoryTable(connection);
+        }
+        var registry=new org.hibernate.boot.registry.StandardServiceRegistryBuilder()
+                .applySetting("hibernate.connection.url",url)
+                .applySetting("hibernate.connection.driver_class","org.h2.Driver")
+                .applySetting("hibernate.dialect","org.hibernate.dialect.MySQLDialect")
+                .applySetting("hibernate.hbm2ddl.auto","validate").build();
+        try{
+            var metadata=new org.hibernate.boot.MetadataSources(registry)
+                    .addAnnotatedClass(io.dataease.ai.dao.entity.CoreAiReportHistory.class).buildMetadata();
+            var mapping=metadata.getEntityBinding(io.dataease.ai.dao.entity.CoreAiReportHistory.class.getName());
+            var column=(org.hibernate.mapping.Column)mapping.getProperty("payload").getValue().getSelectables().getFirst();
+            assertEquals("LONGTEXT",column.getSqlType(metadata).toUpperCase(java.util.Locale.ROOT));
+            assertEquals(java.sql.Types.LONGVARCHAR,column.getSqlTypeCode(metadata));
+            try(var factory=metadata.buildSessionFactory()){
+                String payload="历史报表方案".repeat(30000);
+                factory.inTransaction(session->{
+                    var entry=new io.dataease.ai.dao.entity.CoreAiReportHistory();
+                    entry.setId("fixture");entry.setOwnerId(7L);entry.setOrgId(10L);
+                    entry.setCreatedAt(100L);entry.setExpiresAt(200L);entry.setPayload(payload);
+                    session.persist(entry);
+                });
+                factory.inSession(session->assertEquals(payload,session.find(io.dataease.ai.dao.entity.CoreAiReportHistory.class,"fixture").getPayload()));
+            }
+        }finally{org.hibernate.boot.registry.StandardServiceRegistryBuilder.destroy(registry);}
+    }
 }
