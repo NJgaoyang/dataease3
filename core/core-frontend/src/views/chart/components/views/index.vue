@@ -794,7 +794,15 @@ const performCalcData = (params, autoRefresh = false, queuedAt = performance.now
       rect.top < window.innerHeight &&
       rect.left < window.innerWidth
     if (!view.value.isPlugin) {
-      activeMonitor = beginChartPerformance(params.sceneId, params.id, queuedAt, visible)
+      const desktopPreview =
+        visible && showPosition.value === 'preview' && !inMobile.value && !mobileInPc.value
+      activeMonitor = beginChartPerformance(
+        params.sceneId,
+        params.id,
+        queuedAt,
+        visible,
+        desktopPreview ? canvasRuntime?.() : undefined
+      )
       params.monitorQueryId = activeMonitor
     }
     isAutoRefreshing.value = autoRefresh

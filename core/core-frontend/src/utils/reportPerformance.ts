@@ -1,6 +1,7 @@
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { useCache } from '@/hooks/web/useCache'
 import { isLink } from '@/utils/utils'
+import type { CanvasRuntime } from '@/hooks/web/useChartRuntimeCache'
 
 const { wsCache } = useCache()
 type FirstScreen = {
@@ -202,13 +203,27 @@ type ChartTiming = {
   success: boolean
   stages: Stages
   first: boolean
+  directFirst: boolean
+}
+// Classify by the whole dashboard, never by how many requests reached the queue so far.
+const isTablePair = (canvas: CanvasRuntime, reportId: string, chartId: string) => {
+  if (canvas.dvInfo?.type !== 'dashboard' || String(canvas.dvInfo.id) !== reportId) return false
+  const views = canvas.canvasViewInfo
+  if (!views?.[chartId] || views[chartId].type === 'VQuery') return false
+  const ids = Object.keys(views).filter(id => views[id]?.type !== 'VQuery')
+  return (
+    ids.length === 2 &&
+    ids.every(id => views[id]?.type && !views[id].isPlugin) &&
+    ids.some(id => views[id].type === 'table-normal')
+  )
 }
 const charts = new Map<string, ChartTiming>()
 export const beginChartPerformance = (
   report: unknown,
   chart: unknown,
   queuedAt: number,
-  visible: boolean
+  visible: boolean,
+  desktopPreview?: CanvasRuntime
 ) => {
   const reportId = String(report)
   const chartId = String(chart)
@@ -234,13 +249,28 @@ export const beginChartPerformance = (
     start,
     success: true,
     stages: { viewport: millis(start - queuedAt) },
-    first
+    first,
+    directFirst:
+      first &&
+      scope.first.total <= 2 &&
+      !!desktopPreview &&
+      isTablePair(desktopPreview, reportId, chartId)
   })
   return id
 }
 const getChart = (id: unknown) => (typeof id === 'string' ? charts.get(id) : undefined)
 export const chartMonitorTrace = (id: unknown) => getChart(id)?.scope.trace
 export const chartMonitorFirst = (id: unknown) => getChart(id)?.first === true
+export const preferDirectFirst = (id: unknown, report: unknown, chart: unknown) => {
+  const timing = getChart(id)
+  return (
+    timing?.directFirst === true &&
+    timing.reportId === String(report) &&
+    timing.chartId === String(chart) &&
+    timing.scope === traces.get(timing.reportId) &&
+    timing.scope.current()
+  )
+}
 export const chartRequestStarted = (id: unknown) => {
   const chart = getChart(id)
   if (chart) chart.request = performance.now()
