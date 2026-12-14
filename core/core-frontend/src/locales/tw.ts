@@ -3787,6 +3787,7 @@ export default {
     the_tree_structure: '點選進行樹狀結構設計',
     time_granularity: '時間粒度',
     the_time_granularity: '請選擇時間粒度',
+    option_sort: '選項排序',
     option_value_source: '選項值來源',
     manual_input: '手動輸入',
     query_field: '查詢欄位',

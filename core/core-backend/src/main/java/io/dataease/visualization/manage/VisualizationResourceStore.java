@@ -83,15 +83,15 @@ class VisualizationResourceStore {
         if (draft == null || !samePublicationIdentity(published, draft)
                 || !sameSafeComponents(published.getComponentData(), draft.getComponentData())
                 || !sameSafeCanvasStyle(published.getCanvasStyleData(), draft.getCanvasStyleData())) return false;
-        Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
-        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(activeChartIds));
+        Set<Long> canvasViewIds = VisualizationUtils.canvasViewIds(draft.getComponentData());
+        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(canvasViewIds));
         if (!sameScopedChartRows(readRows(resourceId, charts.target()), charts.rows())) return false;
         return samePublicationAssociations(resourceId);
     }
 
     private boolean samePublicationRows(Long resourceId, SnapshotDataVisualizationInfo draft) {
-        Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
-        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(activeChartIds));
+        Set<Long> canvasViewIds = VisualizationUtils.canvasViewIds(draft.getComponentData());
+        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(canvasViewIds));
         if (!sameRows(readRows(resourceId, charts.target()), charts.rows(), true)) return false;
         return samePublicationAssociations(resourceId);
     }
@@ -246,7 +246,9 @@ class VisualizationResourceStore {
         }
 
         Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
-        replaceRelations(resourceId, false, activeChartIds);
+        // Filter presentation records belong to the canvas snapshot too, but
+        // must not be treated as data-bearing charts by callers.
+        replaceRelations(resourceId, false, VisualizationUtils.canvasViewIds(draft.getComponentData()));
 
         // 保留主表行及资源身份，原地替换版本化字段，显式同步可空值。
         DataVisualizationInfo published = requireResource(resourceId);
@@ -262,7 +264,7 @@ class VisualizationResourceStore {
 
     void restoreDraft(Long resourceId) {
         DataVisualizationInfo published = requireResource(resourceId);
-        replaceRelations(resourceId, true, VisualizationUtils.activeChartIds(published.getComponentData()));
+        replaceRelations(resourceId, true, VisualizationUtils.canvasViewIds(published.getComponentData()));
 
         SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
         if (draft == null) {

@@ -260,12 +260,12 @@ const setCustomStyle = val => {
   } = val
   customStyle.background = bgColor || ''
   customStyle.border = borderColor || ''
-  customStyle.btnList = [...btnList]
+  customStyle.btnList = Array.isArray(btnList) ? [...btnList] : ['sure']
   customStyle.layout = layout
   customStyle.placeholderShow = placeholderShow ?? true
   customStyle.placeholderSize = placeholderSize ?? 14
   nextTick(() => {
-    vQueryRef.value.style.setProperty(
+    vQueryRef.value?.style.setProperty(
       '--ed-component-size',
       `${customStyle.placeholderSize + 18}px`
     )
@@ -1139,7 +1139,7 @@ const autoStyle = computed(() => {
               v-if="customStyle.btnList.includes('reset')"
               plain
             >
-              {{ t('chart.reset') }}
+              {{ t('commons.adv_search.reset') }}
             </el-button>
             <el-button
               @click.stop="queryData"

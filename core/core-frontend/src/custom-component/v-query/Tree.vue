@@ -14,7 +14,8 @@ import {
   shallowRef
 } from 'vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
-import { cloneDeep, sortBy } from 'lodash-es'
+import { cloneDeep } from 'lodash-es'
+import { sortOptions } from './option-sort'
 import { getFieldTree } from '@/api/dataset'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import type { QueryRequest } from '@/config/axios/queryScope'
@@ -38,6 +39,8 @@ interface SelectConfig {
   placeholder: string
   checkedFields: string[]
   treeFieldList: Array<any>
+  optionOrder?: string
+  sortList?: string[]
   dataset: {
     id: string
   }
@@ -250,7 +253,7 @@ const dfs = arr => {
     const children = ele.children?.length ? dfs(ele.children) : []
     return { ...ele, value: ele.id, label, children }
   })
-  return sortBy(mapped, node => (node.label ?? '').toLowerCase())
+  return sortOptions(mapped, { ...config.value, displayType: '9' }, node => node.label)
 }
 const cascade = computed(() => {
   return cascadeList() || []
@@ -429,6 +432,13 @@ watch(
       getTreeOption()
     }
   }
+)
+watch(
+  [() => config.value.optionOrder, () => config.value.sortList],
+  () => {
+    getTreeOption()
+  },
+  { deep: true }
 )
 const fakeValue = ref()
 const treeValue = ref()

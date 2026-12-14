@@ -48,8 +48,8 @@ test.beforeAll(async () => {
     'Empty.vue': '<template><span /></template>',
     'store.ts': `import { createPinia, defineStore } from 'pinia';
 export const pinia=createPinia(); const useStore=defineStore('fixture',{state:()=>({curComponent:{id:''},canvasViewInfo:{},mobileInPc:false,firstLoadMap:[],editMode:'preview',dvInfo:{type:'dataV'},componentData:[],componentDataMultiply:[],canvasStyleData:{popupAvailable:true}}),actions:{setFirstLoadMap(v){this.firstLoadMap=v}}}); export const dvMainStoreWithOut=()=>useStore(pinia)`,
-    'bridge.ts': `import {ref} from 'vue'; export const useI18n=()=>({t:k=>new URLSearchParams(location.search).has('layout')?({'commons.adv_search.search':'查询','commons.clear':'清空','chart.reset':'重置'}[k]||k):k}); export const snapshotStoreWithOut=()=>({recordSnapshotCache(){}});export const isMobile=()=>false;export const isISOMobile=()=>false;export const mixColor=()=>'';export const colorStringToHex=v=>v;export const getCSSVariable=()=> '#3370ff';export const comInfo=()=>({datasetFieldList:ref([{id:'rich',tableId:'ds',title:'rich'},{id:'parent-chart',tableId:'ds',title:'parent-chart'}])});export const infoFormat=v=>v;export {splitConditionValues} from '@/custom-component/v-query/condition-utils';`,
-    'api.ts': `export const enumValueObj=async(data,signal)=>{const r=await fetch('/fixture/enum',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal});return r.json()};export const getEnumValue=async()=>[];`,
+    'bridge.ts': `import {ref} from 'vue'; export const useI18n=()=>({t:k=>new URLSearchParams(location.search).has('layout')?({'commons.adv_search.search':'查询','commons.clear':'清空','commons.adv_search.reset':'重置'}[k]||k):k}); export const snapshotStoreWithOut=()=>({recordSnapshotCache(){}});export const isMobile=()=>false;export const isISOMobile=()=>false;export const mixColor=()=>'';export const colorStringToHex=v=>v;export const getCSSVariable=()=> '#3370ff';export const comInfo=()=>({datasetFieldList:ref([{id:'rich',tableId:'ds',title:'rich'},{id:'parent-chart',tableId:'ds',title:'parent-chart'}])});export const infoFormat=v=>v;export {splitConditionValues} from '@/custom-component/v-query/condition-utils';`,
+    'api.ts': `export const enumValueObj=async(data,signal)=>{const r=await fetch('/fixture/enum',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal});return r.json()};export const getEnumValue=async(data,signal)=>{const r=await fetch('/fixture/auto',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal});return r.json()};`,
     'main.ts': `import {createApp,reactive,ref,h,onBeforeUnmount} from 'vue';
 import ElementPlus from 'element-plus-secondary'; import 'element-plus-secondary/dist/index.css';
 import Query from '@/custom-component/v-query/Component.vue';
@@ -67,6 +67,11 @@ if(params.has('layout')){
   if(count>3)Object.assign(conditions[3],{displayType:'8',name:'备注',conditionType:1,conditionValueOperatorF:'eq',conditionValueOperatorS:'like',defaultConditionValueOperatorF:'eq',defaultConditionValueOperatorS:'like',optionValueSource:0});
  }
 }
+if(params.has('sorttest')){
+ const source=Number(params.get('source')||0);
+ Object.assign(conditions[0],{optionValueSource:source,displayType:'2',sort:'desc',optionOrder:'desc',valueSource:['2','10','1','-2'],sortList:['2','1']});
+}
+window.setFilterOrder=order=>{element.propValue[0].optionOrder=order;element.propValue[0].sort=order};
 if(params.has('split')) for(const c of conditions.filter(c=>c.id!=='person')){c.checkedFields=['parent-chart'];c.checkedFieldsMap={'parent-chart':c.id}}
 const element=reactive({id:'query',component:'VQuery',innerType:'VQuery',propValue:conditions,cascade:[conditions.map(c=>({datasetId:'ds--'+c.id+'--'+c.id,selectValue:c.defaultMapValue}))]});
 const view=reactive({customStyle:{component:{btnList:params.has('layout')?(params.has('noactions')?[]:params.has('allactions')?['reset','clear','sure']:['sure']):withButton?['reset','clear','sure']:['reset','clear'],queryConditionWidth:230,labelShow:!params.has('nolabel'),layout:params.has('layout')&&!params.has('vertical')?'horizontal':'vertical',queryConditionHeight:Number(params.get('height')||32),queryConditionSpacing:16,titleShow:params.has('title'),title:params.has('title')?'筛选条件':''}}});
@@ -162,6 +167,8 @@ const open = async (page, query = '') => {
   page.on('pageerror', e => errors.push(e.message))
   await page.route('**/fixture/enum', async route => {
     const data = route.request().postDataJSON()
+    if (query.includes('sorttest') && data.queryId === 'dept')
+      return route.fulfill({ json: [{ dept: '2' }, { dept: '10' }, { dept: '1' }, { dept: '-2' }] })
     let filtered = records.filter(r =>
       (data.filter || []).every(f => !f.value?.length || f.value.includes(r[f.fieldId]))
     )
@@ -175,6 +182,9 @@ const open = async (page, query = '') => {
       await new Promise(r => setTimeout(r, 180))
     await route.fulfill({ json: filtered })
   })
+  await page.route('**/fixture/auto', route =>
+    route.fulfill({ json: query.includes('sorttest') ? ['2', '10', '1', '-2'] : [] })
+  )
   await page.route('**/fixture/chart', async route => {
     const data = route.request().postDataJSON()
     const filtered = records.filter(r =>
@@ -187,7 +197,10 @@ const open = async (page, query = '') => {
     await expect(page.locator('.query-item').first().getByRole('combobox')).toBeVisible()
   else
     await expect(
-      page.locator('.query-item').first().getByText('部门A', { exact: true })
+      page
+        .locator('.query-item')
+        .first()
+        .getByText(query.includes('sorttest') ? '10' : '部门A', { exact: true })
     ).toBeVisible()
   return errors
 }
@@ -220,7 +233,7 @@ test('默认值重置：改选后反复重置均恢复完整三级默认值', as
   await choose(page, 1, '人员丙')
   await choose(page, 2, '项目三')
   for (let i = 0; i < 2; i++) {
-    await page.getByRole('button', { name: 'chart.reset', exact: true }).click()
+    await page.getByRole('button', { name: 'commons.adv_search.reset', exact: true }).click()
     await expect
       .poll(async () => {
         const s = await state(page)
@@ -244,7 +257,7 @@ test('查询按钮：级联改选与重置只更新条件，点击查询后才�
   await page.getByRole('button', { name: 'commons.adv_search.search', exact: true }).click()
   await expect(page.getByTestId('richtext')).toHaveText('人员丙')
   const after = await page.getByTestId('query-count').textContent()
-  await page.getByRole('button', { name: 'chart.reset', exact: true }).click()
+  await page.getByRole('button', { name: 'commons.adv_search.reset', exact: true }).click()
   await page.waitForTimeout(900)
   expect(await page.getByTestId('query-count').textContent()).toBe(after)
   await page.getByRole('button', { name: 'commons.adv_search.search', exact: true }).click()
@@ -446,5 +459,40 @@ test('日期、数值和文本组合筛选：保留真实控件且窄容器不�
     .toBeLessThanOrEqual(2)
   await page.locator('main').evaluate(e => (e.style.width = '320px'))
   await expect.poll(async () => (await layout(page)).overflow).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
+})
+
+for (const source of [0, 1, 2]) {
+  test(
+    'source ' +
+      source +
+      ' real select applies descending, ascending, custom and default option order',
+    async ({ page }) => {
+      const errors = await open(page, '?sorttest&source=' + source)
+      const values = () =>
+        page.locator('.query-item').first().locator('.select-item').allTextContents()
+      await expect.poll(values).toEqual(['10', '2', '1', '-2'])
+      await page.evaluate(() => window.setFilterOrder('asc'))
+      await expect.poll(values).toEqual(['-2', '1', '2', '10'])
+      await page.evaluate(() => window.setFilterOrder('customSort'))
+      await expect.poll(values).toEqual(['2', '1', '10', '-2'])
+      await page.evaluate(() => window.setFilterOrder('default'))
+      await expect.poll(values).toEqual(['2', '10', '1', '-2'])
+      expect(errors).toEqual([])
+    }
+  )
+}
+test('published filter view renders the exact configured button list, including none', async ({
+  page
+}) => {
+  const errors = await open(page, '?layout&dropdown&allactions')
+  const buttons = page.locator('.query-button button')
+  await expect(buttons).toHaveText(['清空', '重置', '查询'])
+  await page.evaluate(() => window.setFilterButtons(['reset']))
+  await expect(buttons).toHaveText(['重置'])
+  await page.evaluate(() => window.setFilterButtons(['clear', 'reset']))
+  await expect(buttons).toHaveText(['清空', '重置'])
+  await page.evaluate(() => window.setFilterButtons([]))
+  await expect(buttons).toHaveCount(0)
   expect(errors).toEqual([])
 })

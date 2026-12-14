@@ -665,7 +665,7 @@ const onPlaceholderChange = () => {
                     class="checkbox-with_icon"
                     :effect="themes"
                     size="small"
-                    label="sure"
+                    value="sure"
                   >
                     {{ t('commons.adv_search.search') }}
                     <el-tooltip
@@ -681,11 +681,11 @@ const onPlaceholderChange = () => {
                     </el-tooltip>
                   </el-checkbox>
                   <br />
-                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" label="clear">
+                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" value="clear">
                     {{ t('commons.clear') }}
                   </el-checkbox>
                   <br />
-                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" label="reset">
+                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" value="reset">
                     {{ t('commons.adv_search.reset') }}
                   </el-checkbox>
                 </el-checkbox-group>

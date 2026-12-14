@@ -3957,6 +3957,7 @@ export default {
     the_tree_structure: 'Click to design the tree structure',
     time_granularity: 'Time granularity',
     the_time_granularity: 'Please select the time granularity',
+    option_sort: 'Option order',
     option_value_source: 'Option value source',
     manual_input: 'Manual input',
     query_field: 'Query field',

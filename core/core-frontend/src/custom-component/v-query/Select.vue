@@ -30,6 +30,7 @@ import { ElMessage } from 'element-plus-secondary'
 import { filterValueEquals } from '@/utils/componentUtils'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { createCandidateLoader } from './candidate-loader'
+import { sortOptions, getOptionOrder } from './option-sort'
 
 interface SelectConfig {
   selectValue: any
@@ -43,6 +44,7 @@ interface SelectConfig {
   showEmpty: boolean
   id: string
   sortList?: string[]
+  optionOrder?: string
   queryConditionWidth: number
   placeholder: string
   resultMode: number
@@ -323,6 +325,7 @@ const handleFieldIdDefaultChange = (val: string[], delay = 0) => {
         })
         .then(() => {
           if (!isCurrent()) return
+          applyOptionSort()
           if (config.value.defaultValueCheck) {
             selectValue.value = Array.isArray(config.value.defaultValue)
               ? [...config.value.defaultValue]
@@ -340,23 +343,13 @@ const handleFieldIdDefaultChange = (val: string[], delay = 0) => {
   )
 }
 
-const customSort = () => {
-  if (config.value.sortList?.length && config.value.sort === 'customSort') {
-    options.value = [
-      ...options.value
-        .sort(a => {
-          if (config.value.sortList.indexOf(a.value) !== -1) {
-            return -1
-          }
-        })
-        .sort((a, b) => {
-          if (config.value.sortList.indexOf(a.value) === -1) {
-            return 0
-          }
-          return config.value.sortList.indexOf(a.value) - config.value.sortList.indexOf(b.value)
-        })
-    ]
-  }
+const applyOptionSort = () => {
+  options.value = sortOptions(
+    options.value,
+    config.value,
+    option => option.label,
+    option => option.value === '_empty_$'
+  )
 }
 
 const handleFieldIdChange = (val: EnumValue, delay = 0) => {
@@ -396,7 +389,7 @@ const handleFieldIdChange = (val: EnumValue, delay = 0) => {
                 checked: oldArr.includes(ele)
               }
             })
-          customSort()
+          applyOptionSort()
           if (!res?.length) {
             options.value = []
             change =
@@ -632,18 +625,23 @@ watch(
     () => config.value.field.id,
     () => config.value.displayId,
     () => config.value.sort,
-    () => config.value.sortId
+    () => config.value.sortId,
+    () => config.value.optionOrder
   ],
   val => {
     if (!val) return
-    debounceOptions(1)
+    debounceOptions(config.value.optionValueSource)
   }
 )
 
-watch([() => config.value.sortList], val => {
-  if (!val?.length || config.value.sort !== 'customSort') return
-  customSort()
-})
+watch(
+  () => config.value.sortList,
+  () => {
+    if (getOptionOrder(config.value) !== 'customSort') return
+    applyOptionSort()
+  },
+  { deep: true }
+)
 
 watch(
   () => config.value.optionValueSource,
@@ -740,8 +738,8 @@ const setOptions = (num: number) => {
           {
             queryId: field.id,
             displayId: displayId || field.id,
-            sort: sort === 'customSort' ? 'asc' : sort,
-            sortId: sort === 'customSort' ? '' : sortId,
+            sort: sort === 'desc' ? 'desc' : 'asc',
+            sortId: ['asc', 'desc'].includes(sort) ? sortId : '',
             resultMode: config.value.resultMode || 0,
             searchText: searchText.value,
             filter: getCascadeFieldId()
@@ -777,6 +775,7 @@ const setOptions = (num: number) => {
             }
           })
       )
+      applyOptionSort()
       requiredComp()
       setEmptyData()
       break

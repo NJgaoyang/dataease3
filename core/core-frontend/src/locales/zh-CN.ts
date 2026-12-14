@@ -3806,6 +3806,7 @@ export default {
     the_tree_structure: '点击进行树结构设计',
     time_granularity: '时间粒度',
     the_time_granularity: '请选择时间粒度',
+    option_sort: '选项排序',
     option_value_source: '选项值来源',
     manual_input: '手动输入',
     query_field: '查询字段',
