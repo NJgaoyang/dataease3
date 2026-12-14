@@ -83,6 +83,12 @@ export DATAEASE_DB_PASSWORD='change-me'
 - `jwt-secret`：会话签名主密钥
 - `encryption-secret`：业务敏感配置加密主密钥（独立备份；旧部署首次升级沿用旧加密密钥，不要直接替换）
 
+同一实例升级时，先备份元数据库和旧安装目录。停服后可在源码仓库根目录运行
+`bash scripts/preserve-standalone-state.sh "$OLD_HOME" "$NEW_HOME"`。
+`OLD_HOME` 指向旧安装目录，`NEW_HOME` 指向刚解压且尚未启动的新目录。
+脚本复制原有的 `conf/application.yml`（含 SSO 配置）、签名及加密密钥文件、`share-secret.json` 和 `data/`，
+保留旧目录。使用环境变量提供密钥的实例，升级和启动时需继续提供原值。启动前核对新模板中需要合并的配置项。
+
 文件权限会尽量设置为 `0600`。第一次初始化空库时会创建 `admin` 管理员，默认初始密码为
 `DataEase@123456`（与 DataEase V3 社区版一致），首次登录必须修改密码。可在首次初始化前通过
 `DATAEASE_BOOTSTRAP_ADMIN_PASSWORD` 覆盖默认值。请在受控网络完成首次登录并立即修改密码。

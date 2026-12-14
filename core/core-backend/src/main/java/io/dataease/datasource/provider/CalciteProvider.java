@@ -2367,7 +2367,7 @@ public class CalciteProvider extends Provider {
             if (!ProviderFactory.isCalciteDatasource(coreDatasource.getType())) {
                 continue;
             }
-            coreDatasource.setConfiguration((String) EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
+            // The JPA converters have already decrypted both datasource and engine configurations.
             Map<Long, DatasourceSchemaDTO> dsMap = new HashMap<>();
             DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
             BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);

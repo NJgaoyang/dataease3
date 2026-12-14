@@ -122,19 +122,18 @@ public class ExcelUtils {
     public static Map<String, String> getTableNamesMap(String type, String configuration) throws DEException {
         Map<String, String> result = new HashMap<>();
         JsonNode rootNode = null;
-        // 兼容历史未加密信息
-        String sheets = configuration;
         try {
             if (type.equalsIgnoreCase("ExcelRemote")) {
-                sheets = objectMapper.readTree(configuration).get("sheets").toString();
-            }
-            rootNode = objectMapper.readTree((String) EncryptUtils.aesDecrypt(sheets));
-        } catch (Exception e) {
-            try {
+                JsonNode remote = objectMapper.readTree(configuration);
+                rootNode = remote.isArray() ? remote : remote.get("sheets");
+            } else {
+                // Imported legacy apps may contain encrypted sheets. JPA returns the JSON array.
+                String sheets = configuration.stripLeading().startsWith("[")
+                        ? configuration : (String) EncryptUtils.aesDecrypt(configuration);
                 rootNode = objectMapper.readTree(sheets);
-            } catch (Exception ex) {
-                DEException.throwException(ex);
             }
+        } catch (Exception e) {
+            DEException.throwException(e);
         }
         if (rootNode != null) {
             for (int i = 0; i < rootNode.size(); i++) {
@@ -153,13 +152,9 @@ public class ExcelUtils {
         }
         JsonNode rootNode = null;
         try {
-            rootNode = objectMapper.readTree((String) EncryptUtils.aesDecrypt(datasource.getConfiguration()));
+            rootNode = objectMapper.readTree(datasource.getConfiguration());
         } catch (Exception e) {
-            try {
-                rootNode = objectMapper.readTree(datasource.getConfiguration());
-            } catch (Exception ex) {
-                DEException.throwException(ex);
-            }
+            DEException.throwException(e);
         }
         if (rootNode != null) {
             for (int i = 0; i < rootNode.size(); i++) {

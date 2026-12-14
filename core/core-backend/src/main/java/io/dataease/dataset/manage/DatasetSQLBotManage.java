@@ -251,7 +251,7 @@ public class DatasetSQLBotManage {
             String datasourceId = row.get("cd_id").toString();
             DataSQLBotAssistantVO vo = dsFlagMap.get(datasourceId);
             if (ObjectUtils.isEmpty(vo)) {
-                vo = buildDs(row);
+                vo = buildDs(row, Boolean.TRUE.equals(model));
                 if (ObjectUtils.isEmpty(vo))
                     continue;
                 dsFlagMap.put(datasourceId, vo);
@@ -569,7 +569,7 @@ public class DatasetSQLBotManage {
         return field;
     }
 
-    private DataSQLBotAssistantVO buildDs(Map<String, Object> row) {
+    private DataSQLBotAssistantVO buildDs(Map<String, Object> row, boolean externalProjection) {
         String datasourceId = row.get("cd_id").toString();
         Object dsConfig = row.get("cd_configuration");
         if (ObjectUtils.isEmpty(dsConfig) || StringUtils.isBlank(dsConfig.toString())) {
@@ -583,14 +583,17 @@ public class DatasetSQLBotManage {
         String config_json;
         Configuration config;
         if (dsType.contains(DatasourceConfiguration.DatasourceType.Excel.name()) || dsType.contains(DatasourceConfiguration.DatasourceType.API.name())) {
-            config_json = EncryptUtils.aesDecrypt(getDeEngine().getConfiguration()).toString();
+            config_json = getDeEngine().getConfiguration();
             config = JsonUtil.parseObject(config_json, Configuration.class);
             if (StringUtils.isNotBlank(dsHost) && ObjectUtils.isNotEmpty(config)) {
                 config.setHost(dsHost);
             }
             dsType = getDeEngine().getType();
         } else {
-            config_json = EncryptUtils.aesDecrypt(dsConfig.toString()).toString();
+            // DataSetAssistantMapper selects the converted JPA attribute directly.
+            config_json = externalProjection
+                    ? EncryptUtils.aesDecrypt(dsConfig.toString()).toString()
+                    : dsConfig.toString();
             config = JsonUtil.parseObject(config_json, Configuration.class);
             config.convertJdbcUrl();
         }
