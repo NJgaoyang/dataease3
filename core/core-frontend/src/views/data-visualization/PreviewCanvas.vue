@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const canvasQuery = useLatestQuery('canvas-load')
+import { createReportRefreshTimer } from '@/utils/reportRefreshTimer'
+import { reloadPage } from '@/utils/pageReload'
 import request from '@/config/axios'
 import { queryDefaultSnapshot } from '@/utils/queryDefaultSnapshot'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -46,6 +48,8 @@ const linkStore = useLinkStoreWithOut()
 const { t } = useI18n()
 const embeddedStore = useEmbedded()
 const appStore = useAppStoreWithOut()
+const reportRefreshTimer = createReportRefreshTimer()
+onUnmounted(reportRefreshTimer.dispose)
 const previewCanvasContainer = ref(null)
 const downloadStatus = ref(false)
 const state = reactive({
@@ -85,6 +89,7 @@ onUnmounted(() => {
   if (reportDefaultsKey) delete window[reportDefaultsKey]
 })
 const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
+  const refreshOwner = reportRefreshTimer.begin()
   if (reportDefaultsKey) delete window[reportDefaultsKey]
   reportDefaultsKey = undefined
   const jumpInfoParam = embeddedStore.jumpInfoParam || router.currentRoute.value.query.jumpInfoParam
@@ -139,16 +144,6 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
     }
   }
 
-  const initBrowserTimer = () => {
-    if (state.canvasStylePreview.refreshBrowserEnable && isLink()) {
-      const gap = state.canvasStylePreview.refreshBrowserUnit === 'minute' ? 60 : 1
-      const browserRefreshTime = state.canvasStylePreview.refreshBrowserTime * gap * 1000
-      setTimeout(() => {
-        window.location.reload()
-      }, browserRefreshTime)
-    }
-  }
-
   await initCanvasData(
     dvId,
     {
@@ -165,12 +160,14 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
       canvasViewInfoPreview,
       curPreviewGap
     }) {
+      if (!refreshOwner.current()) return
       state.dvInfo = dvInfo
       if (state.dvInfo.status) {
         if (jumpParam || (!ignoreParams && attachParam)) {
           await filterEnumMapSync(canvasDataResult)
         }
       }
+      if (!refreshOwner.current()) return
       state.canvasDataPreview = canvasDataResult
       if (router.currentRoute.value.query.taskId) {
         reportDefaultsKey = `de-report-query-defaults-${dvId}`
@@ -198,7 +195,11 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
         document.title = dvInfo.name
         setTitle(dvInfo.name)
       }
-      initBrowserTimer()
+      refreshOwner.schedule(
+        !!canvasStyleResult.refreshBrowserEnable && isLink(),
+        canvasStyleResult.refreshBrowserTime,
+        canvasStyleResult.refreshBrowserUnit
+      )
       await nextTick(() => {
         onInitReady({ resourceId: dvId })
       })
@@ -221,7 +222,7 @@ const downloadH2 = type => {
 watch(
   () => ({ path: routeWatch.path, params: routeWatch.params }),
   () => {
-    location.reload() // 重新加载浏览器页面
+    reloadPage('preview-route-change')
   },
   { deep: true }
 )

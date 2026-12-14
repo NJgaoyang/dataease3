@@ -28,6 +28,7 @@ const setup = (service = () => Promise.reject(new Error('unavailable')), preserv
     setInterval: () => ++intervals,
     clearInterval: () => cleared++,
     require: name => {
+      if (name === '@/utils/pageReload') return {reloadPage: () => window.location.reload()}
       if (name === './policyService') return {getPolicyService: async () => service}
       if (name === '@/hooks/web/useCache') return {useCache:()=>({wsCache:{get:key=>storage.get(key)}})}
       if (name === '@/utils/preserveEditorDraft') return {preserveEditorDraft:preserve}

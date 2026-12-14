@@ -1,5 +1,6 @@
 import { useCache } from '@/hooks/web/useCache'
 import { getPolicyService } from './policyService'
+import { reloadPage } from '@/utils/pageReload'
 
 // Shared by mounted built-in chart runtimes, not by persisted draft data.
 const listeners = new Set<() => void>()
@@ -291,7 +292,7 @@ const invalidate = (reason = 'unknown', persist = true, observedRevision?: strin
     if (noticeTitle) noticeTitle.textContent = '正在重新加载报表'
     if (noticeMessage) noticeMessage.textContent = '正在重新验证当前报表的访问权限。'
     if (noticeActions) noticeActions.style.display = 'none'
-    window.location.reload()
+    reloadPage(reason === '当前报表发布版本变化' ? 'report-publication' : 'policy-generation')
     return
   }
   showPublicationProgress(!!publication?.current() && publicationVersionChange(reason))
@@ -319,7 +320,7 @@ export const revalidateAfterPublication = async (isCurrent: () => boolean) => {
   try {
     const { preserveEditorDraft } = await import('@/utils/preserveEditorDraft')
     if (isCurrent() && (await preserveEditorDraft()) && isCurrent()) {
-      window.location.reload()
+      reloadPage('publication-recovery')
       return true
     }
   } catch {

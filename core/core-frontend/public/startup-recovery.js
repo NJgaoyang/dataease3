@@ -3,6 +3,22 @@
   var root = document.getElementById('de-startup-status')
   var app = document.getElementById('app')
   if (!root || !app) return
+  try {
+    var pendingReload = sessionStorage.getItem('de-pending-auto-reload')
+    sessionStorage.removeItem('de-pending-auto-reload')
+    var reloadRecord = JSON.parse(pendingReload || 'null')
+    var knownReloadReasons = ['policy-generation', 'report-publication', 'publication-recovery',
+      'share-authorization', 'session-refresh-rejected', 'locale-change', 'report-timer',
+      'preview-route-change', 'preview-history-change']
+    if (reloadRecord && knownReloadReasons.indexOf(reloadRecord.reason) >= 0 &&
+        typeof reloadRecord.at === 'number' && Date.now() - reloadRecord.at >= 0 &&
+        Date.now() - reloadRecord.at < 120000) {
+      sessionStorage.setItem('de-last-auto-reload', JSON.stringify({ reason: reloadRecord.reason, at: reloadRecord.at }))
+      console.warn('[DataEase automatic reload]', reloadRecord.reason)
+    }
+  } catch {
+    // Diagnostics are optional.
+  }
   var title = document.getElementById('de-startup-title')
   var detail = document.getElementById('de-startup-detail')
   var actions = document.getElementById('de-startup-actions')

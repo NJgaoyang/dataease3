@@ -1,3 +1,4 @@
+import { reloadPage } from '@/utils/pageReload'
 import { embeddedErrorMessage } from './embeddedError'
 import {
   isCanvasPublicationAck,
@@ -162,7 +163,7 @@ const revalidateLink = (requestConfig: InternalAxiosRequestConfig) => {
   // 保留当前 URL 和用户登录缓存，并合并并发图表请求触发的刷新。
   if (!reloadingLink) {
     reloadingLink = true
-    window.location.reload()
+    reloadPage('share-authorization')
   }
   return true
 }
@@ -634,7 +635,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
         }
       })
       window.history.replaceState(null, '', login.href)
-      window.location.reload()
+      reloadPage('session-refresh-rejected')
     } else {
       router.push(`/login?redirect=${queryRedirectPath}`)
     }

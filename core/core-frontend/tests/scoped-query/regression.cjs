@@ -126,7 +126,7 @@ function environment() {
         if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ts'))
         if (name === '@/config/axios') return load('src/config/axios/index.ts')
         if (name.startsWith('@/config/axios/')) return load('src/' + name.slice(2) + '.ts')
-        if (['@/utils/errorToastDedupe', '@/utils/locale', '@/utils/miniProgramNavigation'].includes(name)) return load('src/' + name.slice(2) + '.ts')
+        if (['@/utils/errorToastDedupe', '@/utils/locale', '@/utils/miniProgramNavigation', '@/utils/pageReload'].includes(name)) return load('src/' + name.slice(2) + '.ts')
         return require(name)
       }
     }

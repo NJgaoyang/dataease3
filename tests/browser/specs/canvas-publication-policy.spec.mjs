@@ -66,6 +66,7 @@ const getPolicyService = async () => async req => {
 }
 const requireFixture = name => {
  if(name==='@/hooks/web/useCache') return {useCache:()=>({wsCache})}
+ if(name==='@/utils/pageReload') return {reloadPage: reason=>{trace('reload-'+reason);window.location.reload()}}
  if(name==='./policyService') return {getPolicyService}
  if(name==='@/utils/preserveEditorDraft') return preserveExports
  if(name==='@/utils/authSessionScope') return {captureAuthScope}

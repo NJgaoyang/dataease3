@@ -111,3 +111,19 @@ for(const mobile of [false,true]){
     await expect(page.locator('#app')).toBeHidden()
   })
 }
+
+test('automatic reload reason survives navigation and is consumed only once',async({page})=>{
+  await fixture(page)
+  const seen=[]
+  page.on('console',msg=>{if(msg.text().includes('[DataEase automatic reload]'))seen.push(msg.text())})
+  await page.evaluate(()=>sessionStorage.setItem('de-pending-auto-reload',JSON.stringify({reason:'policy-generation',at:Date.now()})))
+  await page.reload()
+  await expect(page.locator('#app')).toHaveText('authorized workbench')
+  const record=await page.evaluate(()=>({last:JSON.parse(sessionStorage.getItem('de-last-auto-reload')),pending:sessionStorage.getItem('de-pending-auto-reload')}))
+  expect(record.last.reason).toBe('policy-generation')
+  expect(record.pending).toBeNull()
+  expect(seen).toHaveLength(1)
+  await page.reload()
+  await expect(page.locator('#app')).toHaveText('authorized workbench')
+  expect(seen).toHaveLength(1)
+})
