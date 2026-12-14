@@ -23,6 +23,7 @@
     failed = true
     clearTimeout(timer)
     reason = Object.prototype.hasOwnProperty.call(reasons, reason) ? reason : 'startup'
+    root.dataset.state = 'error'
     root.hidden = false
     app.classList.add('de-startup-hidden')
     title.textContent = '暂时无法打开页面'

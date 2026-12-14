@@ -86,3 +86,28 @@ test('stalled startup displays recovery on deadline without automatic reload',as
   await expect(page.locator('#app')).toBeHidden()
   expect(state.loads()).toBe(1)
 })
+
+for(const mobile of [false,true]){
+  test((mobile?'mobile':'desktop')+' ordinary loading delays the compact indicator, errors bypass that delay',async({page})=>{
+    await fixture(page,{mode:'hanging',mobile})
+    const section=page.locator('#de-startup-status section')
+    const initial=await section.evaluate(el=>{
+      const animation=el.getAnimations().find(a=>a.animationName==='de-startup-reveal')
+      const delay=animation.effect.getTiming().delay
+      animation.pause();animation.currentTime=0
+      const style=getComputedStyle(el)
+      return {delay,visibility:style.visibility,border:style.borderTopWidth,background:getComputedStyle(el.parentElement).backgroundColor}
+    })
+    expect(initial).toEqual({delay:800,visibility:'hidden',border:'0px',background:'rgb(255, 255, 255)'})
+    await section.evaluate(el=>{el.getAnimations().find(a=>a.animationName==='de-startup-reveal').currentTime=900})
+    await expect(page.locator('#de-startup-title')).toHaveText('正在加载…')
+    await expect(page.locator('#de-startup-title')).toBeVisible()
+    await expect(page.getByRole('button',{name:'重新加载'})).toBeHidden()
+    await page.evaluate(()=>window.__deStartupRecovery.fail('permission'))
+    await expect(page.locator('#de-startup-status')).toHaveAttribute('data-state','error')
+    await expect(page.locator('#de-startup-title')).toBeVisible()
+    await expect(page.locator('#de-startup-title')).toHaveText('暂时无法打开页面')
+    await expect(page.getByRole('button',{name:'重新加载'})).toBeVisible()
+    await expect(page.locator('#app')).toBeHidden()
+  })
+}
