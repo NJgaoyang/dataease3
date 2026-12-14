@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { openReportEditor } from '@/utils/openReportEditor'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const treeQuery = useLatestQuery('resource-tree')
 import dvDashboardSpineMobile from '@/assets/svg/dv-dashboard-spine-mobile.svg'
@@ -540,7 +541,7 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
           )
           return
         }
-        const newWindow = window.open(baseUrl, openType)
+        const newWindow = openReportEditor(baseUrl, curCanvasType.value, data.data, openType)
         initOpenHandler(newWindow)
       })
       .finally(() => {
@@ -612,7 +613,12 @@ const resourceEdit = resourceId => {
     return
   }
 
-  const newWindow = window.open(baseUrl + resourceId, openType)
+  const newWindow = openReportEditor(
+    baseUrl + resourceId,
+    curCanvasType.value,
+    resourceId,
+    openType
+  )
   initOpenHandler(newWindow)
 }
 

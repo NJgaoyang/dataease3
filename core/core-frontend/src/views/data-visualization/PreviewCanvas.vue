@@ -3,6 +3,7 @@ import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const canvasQuery = useLatestQuery('canvas-load')
 import { createReportRefreshTimer } from '@/utils/reportRefreshTimer'
 import { reloadPage } from '@/utils/pageReload'
+import { stablePreviewParams } from '@/utils/previewRouteKey'
 import request from '@/config/axios'
 import { queryDefaultSnapshot } from '@/utils/queryDefaultSnapshot'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -217,15 +218,11 @@ const downloadH2 = type => {
     })
   })
 }
-// 监听路由变化
-// 监听路由变化
-watch(
-  () => ({ path: routeWatch.path, params: routeWatch.params }),
-  () => {
-    reloadPage('preview-route-change')
-  },
-  { deep: true }
-)
+// Permission-driven route registration can replace route objects without
+// changing their semantic destination. Do not reload on that no-op.
+watch([() => routeWatch.path, () => stablePreviewParams(routeWatch.params)], () => {
+  reloadPage('preview-route-change')
+})
 
 let p = null
 let p1 = null

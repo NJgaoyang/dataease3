@@ -637,6 +637,7 @@
 </template>
 
 <script lang="ts" setup>
+import { openReportEditor } from '@/utils/openReportEditor'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 import { presentError } from '@/config/axios/errorPresenter'
 import { iconChartMap } from '@/components/icon-group/chart-list'
@@ -1260,7 +1261,12 @@ const resourceEdit = async resourceId => {
     )
     return
   }
-  const newWindow = window.open(baseUrl + resourceId, openType)
+  const newWindow = openReportEditor(
+    baseUrl + resourceId,
+    busiFlagResult === 'dataV' ? 'dataV' : 'dashboard',
+    resourceId,
+    openType
+  )
   initOpenHandler(newWindow)
 }
 

@@ -24,6 +24,41 @@ let blocked = false
 let timer: ReturnType<typeof setInterval> | undefined
 let pendingGeneration: number | undefined
 let generation = 0
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retryCount = 0
+
+const cancelFastRetry = () => {
+  if (retryTimer !== undefined) clearTimeout(retryTimer)
+  retryTimer = undefined
+}
+const retryableHeartbeat = (error: unknown) => {
+  const failure = error as
+    | {
+        httpStatus?: number
+        code?: unknown
+        transportCode?: string
+      }
+    | undefined
+  if (!failure) return false
+  return (
+    (failure.httpStatus === 409 && String(failure.code) === '50005') ||
+    [502, 503, 504].includes(failure.httpStatus ?? 0) ||
+    ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(
+      failure.transportCode || String(failure.code || '')
+    )
+  )
+}
+const scheduleFastRetry = () => {
+  if (blocked || !suspended || retryTimer !== undefined || retryCount >= 2) return
+  const started = generation
+  const delay = retryCount++ === 0 ? 250 : 750
+  const handle = setTimeout(() => {
+    if (retryTimer !== handle) return
+    retryTimer = undefined
+    if (started === generation && listeners.size && suspended && !blocked) void poll()
+  }, delay)
+  retryTimer = handle
+}
 
 let suspended = false
 let suspendedIdentity: unknown[] | undefined
@@ -276,6 +311,7 @@ const invalidate = (reason = 'unknown', persist = true, observedRevision?: strin
   const reloadPreview =
     publicationVersionChange(reason) && reservePreviewRecovery(observedRevision, reason)
   blocked = true
+  cancelFastRetry()
   blockedReason = reason
   console.warn('[DataEase policy] verification blocked:', reason)
   suspended = false
@@ -501,6 +537,7 @@ export const observeCanvasPublication = (
 
 const poll = async () => {
   if (!listeners.size || pendingGeneration === generation || blocked) return
+  cancelFastRetry()
   const started = generation
   const requestIdentity = identity()
   let retryRotatedSession = false
@@ -592,6 +629,7 @@ const poll = async () => {
     if (deletionRevision !== undefined && !validRevision(response.data?.deletions))
       throw new Error('Missing deletion revision')
     if (blocked || !observeDeletion(response.data?.deletions, true)) return
+    retryCount = 0
     if (suspended) resumeEditor()
     // Let the navigation/menus consume the same authenticated heartbeat.
     // Older servers without a broad version still work, but cannot share it.
@@ -625,6 +663,7 @@ const poll = async () => {
         invalidate('服务端拒绝会话或权限验证')
       } else {
         suspendEditor()
+        if (retryableHeartbeat(error)) scheduleFastRetry()
       }
     }
   } finally {
@@ -680,6 +719,8 @@ export const retainPolicyRuntime = (clear: () => void, readOnlyPreview?: () => b
     // trustworthy new baseline. Keep the fail-closed recovery screen.
     if (suspended) invalidate('验证期间图表已卸载')
     generation++
+    cancelFastRetry()
+    retryCount = 0
     revision = undefined
     runtimeIdentity = undefined
     broadRevision = undefined

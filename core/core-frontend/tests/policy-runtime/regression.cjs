@@ -9,6 +9,8 @@ const setup = (service = () => Promise.reject(new Error('unavailable')), preserv
   const events = new Map()
   const heartbeats = []
   let reloads = 0, intervals = 0, cleared = 0
+  let timerId=0
+  const retryTimers=new Map()
   const storage = new Map([['user.uid','1'],['user.oid','1'],['user.token','first']])
   const document = {
     body: null, hidden: false,
@@ -25,6 +27,8 @@ const setup = (service = () => Promise.reject(new Error('unavailable')), preserv
   const context = {
     exports: {}, document, window, URLSearchParams,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail } },
+    setTimeout: (run,ms) => { retryTimers.set(++timerId,{run,ms}); return timerId },
+    clearTimeout: id => retryTimers.delete(id),
     setInterval: () => ++intervals,
     clearInterval: () => cleared++,
     require: name => {
@@ -38,7 +42,7 @@ const setup = (service = () => Promise.reject(new Error('unavailable')), preserv
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/config/axios/policyRuntime.ts','utf8'),{
     compilerOptions: {target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}
   }).outputText,context)
-  return {...context.exports, window, storage, events, heartbeats, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
+  return {...context.exports, window, storage, events, heartbeats, retryTimers, reloads:()=>reloads, intervals:()=>intervals, cleared:()=>cleared}
 }
 
 test('mounted charts are invalidated only once when revision changes', () => {
@@ -376,4 +380,89 @@ test('independent deletion keeps verified unrelated preview but blocks deleted s
   assert.equal(other.observePolicyRevision('7',undefined,'1'),false)
   assert.equal(other.observePolicyRevision('7',undefined,'2'),true)
   assert.ok(other.heartbeats.includes('5'))
+})
+
+
+test('transient policy conflicts retry quickly in place only after a complete verified heartbeat', async()=>{
+  let failure=true, requests=0, clears=0
+  const c=setup(()=>{requests++;return failure?Promise.reject({httpStatus:409,code:50005}):Promise.resolve({data:{revision:'7'}})})
+  const flush=()=>new Promise(resolve=>setImmediate(resolve))
+  const release=c.retainPolicyRuntime(()=>clears++)
+  await flush()
+  assert.equal(c.policyRuntimeBlocked(),true)
+  assert.equal(c.observePolicyRevision('7'),false)
+  assert.equal(c.retryTimers.size,1)
+  const first=[...c.retryTimers.entries()][0]
+  assert.equal(first[1].ms,250)
+  c.retryTimers.delete(first[0]);first[1].run()
+  await flush()
+  const second=[...c.retryTimers.entries()][0]
+  assert.equal(second[1].ms,750)
+  failure=false
+  c.retryTimers.delete(second[0]);second[1].run()
+  await flush()
+  assert.equal(requests,3)
+  assert.equal(c.policyRuntimeBlocked(),false)
+  assert.equal(clears,0)
+  assert.equal(c.reloads(),0)
+  assert.equal(c.retryTimers.size,0)
+  release()
+})
+
+test('fast heartbeat retries stop after two failures and do not bypass real revocation',async()=>{
+  let error={httpStatus:409,code:50005},clears=0
+  const c=setup(()=>Promise.reject(error))
+  const flush=()=>new Promise(resolve=>setImmediate(resolve))
+  const release=c.retainPolicyRuntime(()=>clears++)
+  await flush()
+  for(const ms of [250,750]){
+    const [id,timer]=[...c.retryTimers.entries()][0]
+    assert.equal(timer.ms,ms)
+    c.retryTimers.delete(id);timer.run();await flush()
+  }
+  assert.equal(c.retryTimers.size,0)
+  assert.equal(c.policyRuntimeBlocked(),true)
+  assert.equal(clears,0)
+  error={httpStatus:403}
+  c.events.get('focus')();await flush()
+  assert.equal(clears,1)
+  assert.equal(c.policyRuntimeBlocked(),true)
+  assert.equal(c.retryTimers.size,0)
+  assert.equal(c.reloads(),0)
+  release()
+})
+
+test('unmount or denial cancels queued fast policy retry',async()=>{
+  for(const deny of [false,true]){
+    let error={httpStatus:503},requests=0
+    const c=setup(()=>{requests++;return Promise.reject(error)})
+    const release=c.retainPolicyRuntime(()=>{})
+    const flush=()=>new Promise(resolve=>setImmediate(resolve))
+    await flush()
+    const [,timer]=[...c.retryTimers.entries()][0]
+    if(deny){error={httpStatus:401};c.events.get('focus')();await flush()}
+    else release()
+    assert.equal(c.retryTimers.size,0)
+    const prior=requests
+    timer.run();await flush()
+    assert.equal(requests,prior)
+    if(deny)release()
+  }
+})
+
+test('a canceled fast retry cannot run or cancel the replacement after a focus poll',async()=>{
+  let requests=0
+  const c=setup(()=>{requests++;return Promise.reject({httpStatus:409,code:50005})})
+  const release=c.retainPolicyRuntime(()=>{})
+  const flush=()=>new Promise(resolve=>setImmediate(resolve))
+  await flush()
+  const stale=[...c.retryTimers.values()][0]
+  c.events.get('focus')();await flush()
+  const replacement=[...c.retryTimers.values()][0]
+  assert.notEqual(stale,replacement)
+  assert.equal(replacement.ms,750)
+  stale.run();await flush()
+  assert.equal(requests,2)
+  assert.deepEqual([...c.retryTimers.values()],[replacement])
+  release()
 })
