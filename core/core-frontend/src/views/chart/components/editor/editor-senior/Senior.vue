@@ -66,15 +66,15 @@ const props = defineProps({
     required: true
   },
   quotaData: {
-    type: Array,
+    type: Array<Axis>,
     required: true
   },
   quotaExtData: {
-    type: Array,
+    type: Array<Axis>,
     required: true
   },
   fieldsData: {
-    type: Array,
+    type: Array<Axis>,
     required: true
   },
   themes: {
@@ -258,7 +258,7 @@ const removeJumpSenior = () => {
       <el-row class="de-collapse-style">
         <el-collapse v-model="state.attrActiveNames" class="style-collapse">
           <el-collapse-item
-            :effect="themes"
+            :effect="themes === 'dark' ? 'dark' : 'light'"
             v-if="showProperties('function-cfg')"
             name="function"
             :title="t('chart.function_cfg')"
@@ -273,7 +273,7 @@ const removeJumpSenior = () => {
           </el-collapse-item>
 
           <el-collapse-item
-            :effect="themes"
+            :effect="themes === 'dark' ? 'dark' : 'light'"
             v-if="showProperties('map-mapping')"
             name="mapMapping"
             :title="t('chart.place_name_mapping')"
@@ -473,7 +473,7 @@ const removeJumpSenior = () => {
             :themes="themes"
           ></carousel-setting>
           <el-collapse-item
-            :effect="themes"
+            :effect="themes === 'dark' ? 'dark' : 'light'"
             name="events"
             :title="t('visualization.event')"
             v-if="eventsShow"

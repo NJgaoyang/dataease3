@@ -6,6 +6,7 @@ export const readPermissionRevision = async () => {
     url: '/community/query-policy/scoped-revision',
     method: 'post',
     data: [],
+    headers: { 'X-DE-Canvas-Policy-Protocol': '2' },
     timeout: 8000,
     handleErrorLocally: true
   })
@@ -26,9 +27,44 @@ export interface BootstrapUser {
 
 export interface PermissionBootstrap {
   broad: string
+  policyBroad?: string
+  security?: string
+  deletions?: string
   menus: AppCustomRouteRecordRaw[]
   user: BootstrapUser
 }
+
+// Compare the complete authorized route snapshot, not just the broad data
+// generation. A report/dataset mutation can change that generation without
+// changing any menu. Never reuse a route snapshot across identities or roles.
+export const permissionRouteSnapshot = (bootstrap: PermissionBootstrap, isDesktop: boolean) =>
+  JSON.stringify([
+    isDesktop,
+    bootstrap.user.id,
+    bootstrap.user.oid,
+    bootstrap.user.systemAdmin,
+    bootstrap.user.orgAdmin,
+    bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
+  ])
+
+// Catalog-only refresh is allowed only when the authenticated server proves
+// that neither general permissions nor dataset security changed.
+export const isCatalogOnlyRefresh = (
+  previous: PermissionBootstrap | undefined,
+  next: PermissionBootstrap
+) =>
+  !!previous &&
+  [
+    previous.policyBroad,
+    previous.security,
+    previous.deletions,
+    next.policyBroad,
+    next.security,
+    next.deletions
+  ].every(value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)) &&
+  previous.policyBroad === next.policyBroad &&
+  previous.security === next.security &&
+  BigInt(next.deletions!) > BigInt(previous.deletions!)
 
 // Older servers may supply only the role flags. Keep the ordinary profile
 // request as a compatibility fallback rather than writing incomplete user data.
@@ -40,6 +76,7 @@ export const readPermissionBootstrap = async (): Promise<PermissionBootstrap> =>
   const result = await service<{ data: PermissionBootstrap }, { data: PermissionBootstrap }>({
     url: '/community/query-policy/bootstrap',
     method: 'get',
+    headers: { 'X-DE-Canvas-Policy-Protocol': '2' },
     timeout: 8000,
     handleErrorLocally: true
   })
@@ -63,10 +100,11 @@ export const readPermissionBootstrap = async (): Promise<PermissionBootstrap> =>
 // installed by the caller. Never install a response from an obsolete login.
 export const preparePermissionBootstrap = async (
   isCurrent: () => boolean,
-  hydrate: (user?: BootstrapUser) => Promise<boolean>
+  hydrate: (user?: BootstrapUser) => Promise<boolean>,
+  initialBootstrap?: PermissionBootstrap
 ): Promise<PermissionBootstrap | undefined> => {
   if (!isCurrent()) return
-  const bootstrap = await readPermissionBootstrap()
+  const bootstrap = initialBootstrap ?? (await readPermissionBootstrap())
   if (!isCurrent()) return
   // Initial profile installation intentionally advances the auth generation.
   // hydrate owns the pre-commit check and post-commit identity validation.

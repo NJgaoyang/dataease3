@@ -19,7 +19,7 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 
 const props = defineProps({
   fields: {
-    type: Array,
+    type: Array<{ id: string; name: string }>,
     default: () => []
   },
   element: {

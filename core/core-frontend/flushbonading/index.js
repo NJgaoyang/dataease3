@@ -1,6 +1,6 @@
 import { WritableStream } from 'htmlparser2/lib/WritableStream'
 import fs from 'node:fs'
-import pkg from '../package.json' with { type: "json" };
+const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const suffix = `${pkg.version}-${pkg.name}`
 
 const eleArr = []
@@ -8,7 +8,7 @@ const eleArr = []
 function produceTag(obj, name) {
   eleArr.push({
     name,
-    attributes: obj,
+    attributes: obj
   })
 }
 const parserStream = new WritableStream({
@@ -77,6 +77,6 @@ htmlStream.pipe(parserStream).on('finish', () => {
   })
   document.documentElement.insertBefore(head, document.querySelector('body'))`
 
-  fs.writeFile(`../dist/js/div_import_0.0.0-dataease.js`, templateJs, err => {
-  })
+  fs.mkdirSync('../dist/js', { recursive: true })
+  fs.writeFileSync('../dist/js/div_import_0.0.0-dataease.js', templateJs)
 })

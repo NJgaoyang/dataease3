@@ -70,9 +70,9 @@ const desktop = wsCache.get('app.desktop')
 onUnmounted(() => {
   clearInterval(timer)
 })
-const handleClick = tab => {
+const handleClick = (tab?: Pick<import('element-plus-secondary').TabsPaneContext, 'paneName'>) => {
   if (tab) {
-    activeName.value = tab.paneName
+    activeName.value = String(tab.paneName)
   }
   clearInterval(timer)
   if (activeName.value === 'IN_PROGRESS' && !isDataEaseBi.value && !appStore.getIsIframe) {

@@ -2,7 +2,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import { deepCopy } from '@/utils/utils'
 const { t } = useI18n()
 const isEnLocal = false
-export const formatterItem = {
+export const formatterItem: BaseFormatter = {
   type: 'auto', // auto,value,percent
   unitLanguage: isEnLocal ? 'en' : 'ch',
   unit: 1, // 换算单位
@@ -444,6 +444,7 @@ export const DEFAULT_LABEL: ChartLabelAttr = {
     color: '#000',
     fontSize: 12,
     formatterCfg: {
+      ...formatterItem,
       decimalCount: 2
     }
   }

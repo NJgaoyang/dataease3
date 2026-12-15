@@ -61,7 +61,7 @@ const contentInnerClass = computed(() => {
   }
 })
 
-const outerStyle = computed(() => {
+const outerStyle = computed<import('vue').CSSProperties>(() => {
   return {
     flexDirection: props.canvasStylePreview.screenAdaptor === 'heightFirst' ? 'row' : 'column'
   }

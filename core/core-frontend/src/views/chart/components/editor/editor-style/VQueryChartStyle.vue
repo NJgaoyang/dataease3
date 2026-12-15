@@ -254,7 +254,7 @@ const initParams = () => {
       fontStyleBtn: '',
       queryConditionWidth: 227,
       nameboxSpacing: 8,
-      queryConditionSpacing: 16,
+      queryConditionSpacing: 8,
       labelColorBtn: '#ffffff',
       btnColor: '#3370ff'
     }
@@ -302,7 +302,7 @@ const onPlaceholderChange = () => {
         hidden
         @click="
           e => {
-            e.target.value = ''
+            (e.target as HTMLInputElement).value = ''
           }
         "
         @change="reUpload"
@@ -665,7 +665,7 @@ const onPlaceholderChange = () => {
                     class="checkbox-with_icon"
                     :effect="themes"
                     size="small"
-                    label="sure"
+                    value="sure"
                   >
                     {{ t('commons.adv_search.search') }}
                     <el-tooltip
@@ -681,11 +681,11 @@ const onPlaceholderChange = () => {
                     </el-tooltip>
                   </el-checkbox>
                   <br />
-                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" label="clear">
+                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" value="clear">
                     {{ t('commons.clear') }}
                   </el-checkbox>
                   <br />
-                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" label="reset">
+                  <el-checkbox style="margin-top: 8px" :effect="themes" size="small" value="reset">
                     {{ t('commons.adv_search.reset') }}
                   </el-checkbox>
                 </el-checkbox-group>

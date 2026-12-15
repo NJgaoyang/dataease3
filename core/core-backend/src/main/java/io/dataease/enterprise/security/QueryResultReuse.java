@@ -49,6 +49,7 @@ public class QueryResultReuse {
     }
 
     public record ScopeKey(EnterpriseIdentityContext.Identity identity, long revision,
+                           long publicationRevision, boolean scoped,
                            Long sceneId, Long chartId, Long datasetId) {}
     public record Payload(List<TableField> fields, List<String[]> data) {}
     private record Cached(long stored, byte[] bytes) {}
@@ -58,12 +59,20 @@ public class QueryResultReuse {
     }
 
     public static Scope open(QueryPolicyGuard.Snapshot snapshot, Long scene, Long chart, Long dataset) {
+        return open(snapshot,scene,chart,dataset,null);
+    }
+
+    public static Scope open(QueryPolicyGuard.Snapshot snapshot, Long scene, Long chart, Long dataset,
+                             DataPolicyRevision.CacheVersions versions) {
         ScopeKey previous = CURRENT.get();
         var identity = snapshot.identity();
         if (snapshot.link() == null && identity != null && identity.sessionId() != null
                 && identity.mfaVerified() && V3UserUtil.getLink() == null && !V3UserUtil.getProxy().isProxy()
                 && scene != null && scene > 0 && chart != null && chart > 0 && dataset != null && dataset > 0) {
-            CURRENT.set(new ScopeKey(identity, snapshot.revision(), scene, chart, dataset));
+            boolean scoped=versions!=null && versions.global()==snapshot.revision()
+                    && versions.shared()==snapshot.metadataRevision();
+            CURRENT.set(new ScopeKey(identity, scoped?versions.shared():snapshot.revision(),
+                    scoped?versions.publication():0L,scoped,scene,chart,dataset));
         } else CURRENT.remove();
         return () -> { if (previous == null) CURRENT.remove(); else CURRENT.set(previous); };
     }

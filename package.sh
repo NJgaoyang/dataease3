@@ -8,7 +8,10 @@ VERSION="$(sed -n 's/.*<dataease.version>\([^<]*\)<\/dataease.version>.*/\1/p' "
 FRONT="$ROOT/core/core-frontend"
 BACK="$ROOT/core/core-backend"
 # One production build; database initialization belongs to runtime startup.
-[[ $# == 0 ]] || { echo "Usage: $0" >&2; exit 2; }
+MODE="${1:-}"
+[[ $# == 0 || ( $# == 1 && "$MODE" == --full ) ]] || { echo "Usage: $0 [--full]" >&2; exit 2; }
+SECONDS=0
+source "$ROOT/scripts/package-functions.sh"
 FINAL_DIST_ROOT="$ROOT/target/dataease-$VERSION"
 ARCHIVE="$ROOT/target/dataease-$VERSION-bin.tar.gz"
 
@@ -25,8 +28,12 @@ flock -n 8 || { echo "Another package or local build is running; retry after it 
 # Never leave an earlier successful archive at the canonical output path while
 # a new build is running or after it fails. Keep the previous release for recovery.
 PREVIOUS_ARCHIVE_DIR=""
+backend_pid=""
 report_package_failure() {
   local code="$1"
+  if [[ -n "$backend_pid" ]]; then
+    wait "$backend_pid" || true
+  fi
   if (( code != 0 )); then
     echo "Packaging failed (exit=$code). Do not deploy a previous release as the new build." >&2
     if [[ -n "$PREVIOUS_ARCHIVE_DIR" ]]; then
@@ -47,7 +54,6 @@ if [[ -e "$ARCHIVE" || -L "$ARCHIVE" || -e "$ARCHIVE.sha256" || -L "$ARCHIVE.sha
 fi
 echo "Building source revision: $(git -C "$ROOT" rev-parse HEAD)"
 
-
 java_version="$(java -version 2>&1)"
 grep -qE 'version "21([."]|$)' <<< "$java_version" || { echo "Java 21 is required" >&2; exit 1; }
 maven_version="$(mvn -version 2>&1)"
@@ -55,7 +61,7 @@ grep -qE 'Apache Maven (3\.(9|[1-9][0-9])\.|[4-9][0-9]*\.)' <<< "$maven_version"
 node -e 'const [a,b]=process.versions.node.split(".").map(Number);if (!(a===20&&b>=19||a===22&&b>=12||a>=24)) {console.error("Node 20.19+, 22.12+, or 24+ required");process.exit(1)}'
 
 # Always perform the offline source checks before resolving dependencies.
-bash "$ROOT/scripts/verify-standalone-source.sh"
+bash "$ROOT/scripts/verify-standalone-source.sh" --release
 bash "$ROOT/scripts/test-standalone-lineage.sh"
 # Local vendor JDBC inputs: fail before expensive frontend/backend builds.
 DRIVER_DIR="$ROOT/drivers"
@@ -78,28 +84,43 @@ for name in "${BUILTIN_DRIVER_NAMES[@]}"; do
     exit 1
   }
 done
-echo "[1/6] prepare frontend dependencies"
-if [[ ! -f "$FRONT/package-lock.json" || ! -f "$FRONT/flushbonading/package-lock.json" ]]; then
-  echo "Frontend lockfiles are required. Run scripts/generate-frontend-locks.sh locally and commit both lockfiles." >&2
-  exit 1
-fi
-bash "$ROOT/scripts/verify-standalone-source.sh" --release
-(cd "$FRONT" && npm ci --include=dev --no-audit --no-fund)
-[[ -x "$FRONT/node_modules/.bin/vite" ]] || {
-  echo "Vite was not installed under $FRONT/node_modules/.bin" >&2
-  exit 1
+echo "Source checks: ${SECONDS}s"
+build_backend() {
+  local start=$SECONDS
+  local -a goals=(install)
+  if [[ "$MODE" == --full ]]; then goals=(clean install); fi
+  echo "[3/6] install SDK artifacts"
+  mvn -f "$ROOT/sdk/pom.xml" "${goals[@]}" -Dcheckstyle.skip=true
+  echo "SDK: $((SECONDS - start))s"
+  start=$SECONDS
+  echo "[4/6] build plain backend jar"
+  mvn -f "$BACK/pom.xml" clean package -Dcheckstyle.skip=true -Dspring-boot.repackage.skip=true
+  echo "Backend: $((SECONDS - start))s"
 }
 
-echo "[2/6] check and build frontend"
-# Check committed source before expensive bundling; never rewrite source during packaging.
-(cd "$FRONT" && npm run lint:check && npm run build:base)
+# Standalone Maven packages a plain JAR. It does not consume the Vite output.
+# Give smaller machines and constrained containers the sequential path.
+if [[ "$MODE" != --full ]] && node -e '
+  const os = require("node:os")
+  const mem = Math.min(os.totalmem(), process.constrainedMemory?.() || Infinity)
+  process.exit(os.availableParallelism() >= 4 && mem >= 12 * 1024 ** 3 ? 0 : 1)
+'; then
+  echo "Running frontend and backend in parallel"
+  build_backend &
+  backend_pid=$!
+fi
+echo "[1/6] prepare frontend dependencies"
+(cd "$FRONT" && prepare_frontend "$MODE" "$ROOT/target/.package-cache")
+if [[ -n "$backend_pid" ]]; then
+  backend_status=0
+  wait "$backend_pid" || backend_status=$?
+  backend_pid=""
+  if (( backend_status != 0 )); then exit "$backend_status"; fi
+else
+  build_backend
+fi
 
-echo "[3/6] install SDK artifacts"
-mvn -f "$ROOT/sdk/pom.xml" install -Dcheckstyle.skip=true
-
-echo "[4/6] build plain backend jar"
-mvn -f "$BACK/pom.xml" clean package -Dcheckstyle.skip=true -Dspring-boot.repackage.skip=true
-
+assembly_start=$SECONDS
 echo "[5/6] assemble distribution"
 # Assemble beside the final release; the previous successful archive has already
 # been preserved outside the canonical output path.
@@ -197,9 +218,15 @@ chmod +x "$DIST_ROOT"/bin/*.sh
 
 # Verify the staged layout before publishing. This does not start the application.
 "$DIST_ROOT/bin/check-env.sh"
+echo "Assembly and checks: $((SECONDS - assembly_start))s"
+archive_start=$SECONDS
 echo "[6/6] create archive"
 archive_name="$(basename "$ARCHIVE")"
-tar -czf "$STAGING/$archive_name" -C "$STAGING" "dataease-$VERSION"
+if command -v pigz >/dev/null; then
+  tar -cf - -C "$STAGING" "dataease-$VERSION" | pigz -c > "$STAGING/$archive_name"
+else
+  tar -czf "$STAGING/$archive_name" -C "$STAGING" "dataease-$VERSION"
+fi
 ( cd "$STAGING" && sha256sum "$archive_name" > "$archive_name.sha256" && sha256sum --check --strict "$archive_name.sha256" )
 # Refuse to replace an existing symlink or an actual running installation.
 [[ ! -L "$FINAL_DIST_ROOT" ]] || { echo "Refusing to replace symlink: $FINAL_DIST_ROOT" >&2; exit 1; }
@@ -243,3 +270,9 @@ mv -f -- "$STAGING/$archive_name.sha256" "$ARCHIVE.sha256"
 echo "Created: $ARCHIVE"
 echo "Source revision:"
 cat "$FINAL_DIST_ROOT/SOURCE-REVISION"
+echo "Archive and checksum: $((SECONDS - archive_start))s"
+# The new pair is complete. Failure of housekeeping must never roll it back.
+trap - EXIT INT TERM
+cleanup_package
+prune_package_history "$ROOT/target"
+echo "Packaging completed in ${SECONDS}s"

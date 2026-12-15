@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const canvasQuery = useLatestQuery('canvas-load')
+import { createReportRefreshTimer } from '@/utils/reportRefreshTimer'
+import { reloadPage } from '@/utils/pageReload'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { onMounted, onUnmounted, reactive, defineAsyncComponent, ref } from 'vue'
 import DePreview from '@/components/data-visualization/canvas/DePreview.vue'
@@ -23,6 +25,8 @@ const NewWindowHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/NewWindowHandler.vue')
 )
 const appStore = useAppStoreWithOut()
+const reportRefreshTimer = createReportRefreshTimer()
+onUnmounted(reportRefreshTimer.dispose)
 
 const dvMainStore = dvMainStoreWithOut()
 const { t } = useI18n()
@@ -52,6 +56,7 @@ const props = defineProps({
 })
 
 const loadCanvasDataAsync = async (dvId, dvType) => {
+  const refreshOwner = reportRefreshTimer.begin()
   const jumpInfoParam = embeddedStore.jumpInfoParam || router.currentRoute.value.query.jumpInfoParam
   let jumpParam
   // 获取外部跳转参数
@@ -121,6 +126,7 @@ const loadCanvasDataAsync = async (dvId, dvType) => {
       canvasViewInfoPreview,
       curPreviewGap
     }) {
+      if (!refreshOwner.current()) return
       close()
 
       if (!dvInfo.mobileLayout && dvType === 'dashboard') {
@@ -133,6 +139,7 @@ const loadCanvasDataAsync = async (dvId, dvType) => {
           await filterEnumMapSync(canvasDataResult)
         }
       }
+      if (!refreshOwner.current()) return
       state.canvasDataPreview = canvasDataResult
       state.canvasStylePreview = canvasStyleResult
       state.canvasViewInfoPreview = canvasViewInfoPreview
@@ -151,7 +158,11 @@ const loadCanvasDataAsync = async (dvId, dvType) => {
         document.title = dvInfo.name
         setTitle(dvInfo.name)
       }
-      initBrowserTimer()
+      refreshOwner.schedule(
+        !!canvasStyleResult.refreshBrowserEnable,
+        canvasStyleResult.refreshBrowserTime,
+        canvasStyleResult.refreshBrowserUnit
+      )
     }
   )
 }
@@ -175,18 +186,8 @@ onMounted(async () => {
   window.addEventListener('popstate', handlePopState)
 })
 
-const initBrowserTimer = () => {
-  if (state.canvasStylePreview.refreshBrowserEnable) {
-    const gap = state.canvasStylePreview.refreshBrowserUnit === 'minute' ? 60 : 1
-    const browserRefreshTime = state.canvasStylePreview.refreshBrowserTime * gap * 1000
-    setTimeout(() => {
-      window.location.reload()
-    }, browserRefreshTime)
-  }
-}
-
 const handlePopState = () => {
-  window.location.reload()
+  reloadPage('preview-history-change')
 }
 
 onUnmounted(() => {

@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { openReportEditor } from '@/utils/openReportEditor'
 import dvFolder from '@/assets/svg/dv-folder.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
 import { ref, reactive, computed, watch, toRefs, nextTick } from 'vue'
@@ -356,7 +357,7 @@ const saveResource = () => {
                 curCanvasType.value === 'dataV'
                   ? '#/dvCanvas?opt=copy&dvId='
                   : '#/dashboard?opt=copy&resourceId='
-              window.open(baseUrl + data.data, openType)
+              openReportEditor(baseUrl + data.data, curCanvasType.value, data.data, openType)
             }
           })
           .finally(() => {

@@ -126,6 +126,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Resource
     private ChartDataManage chartDataManage;
+    @Resource
+    private io.dataease.ai.scene.report.AiReportFormulaCommitService aiReportFormulaCommit;
+    // Resolve only when a canvas actually contains a combination component.
+    // The AI draft service itself depends on this native visualization API.
+    @Autowired
+    private org.springframework.beans.factory.ObjectProvider<io.dataease.ai.scene.report.AiReportCombinationCanvasService> aiCombinationCanvas;
 
     @Resource
     private VisualizationTemplateRepository visualizationTemplateRepository;
@@ -178,6 +184,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private io.dataease.dataset.manage.DatasetTableFieldManage datasetTableFieldManage;
     @Resource
     private io.dataease.enterprise.security.QueryPolicyGuard queryPolicy;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.DataPolicyRevision publicationPolicyRevision;
     @Resource
     private io.dataease.enterprise.service.PerformanceMonitor performanceMonitor;
     @Resource
@@ -228,6 +236,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         request.setResourceTable(resourceTable);
+        boolean publishedRead = CommonConstants.RESOURCE_TABLE.CORE.equals(resourceTable)
+                && !DataVisualizationConstants.QUERY_SOURCE.MAIN_EDIT.equals(request.getSource());
+        long publicationBefore = publishedRead ? publicationPolicyRevision.publicationCurrent(dvId) : 0;
         DataVisualizationInfo visible = requireVisualizationPermission(dvId, AuthEnum.READ);
         busiFlag = visible.getType();
         request.setBusiFlag(busiFlag);
@@ -300,6 +311,14 @@ public class DataVisualizationServer implements DataVisualizationApi {
             result.setWeight(weight);
             long canvasDecorated=System.nanoTime();
             queryPolicy.requireCurrent(permissionSnapshot);
+            if (publishedRead) {
+                if (publicationBefore != publicationPolicyRevision.publicationCurrent(dvId))
+                    throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_version_conflict");
+                var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+                if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes http
+                        && http.getResponse() != null)
+                    http.getResponse().setHeader("X-DE-Canvas-Publication-Revision", dvId + ":" + publicationBefore);
+            }
             long canvasFinished=System.nanoTime();
             LogUtil.info("Canvas load id="+dvId+" auth_ms="+(canvasAuthorized-canvasStarted)/1_000_000
                     +" read_ms="+(canvasRead-canvasAuthorized)/1_000_000
@@ -336,10 +355,21 @@ public class DataVisualizationServer implements DataVisualizationApi {
         return resourceGuard.canvas(id, permission);
     }
 
+    private void validateCombinationCanvas(String data,String type,boolean appImport){
+        if(!io.dataease.ai.scene.report.AiReportCombinationCanvasService.definitions(data).isEmpty())
+            aiCombinationCanvas.getObject().validateCanvas(data,type,appImport);
+    }
     private void requireCanvasDatasetReferences(Long scene,Long org,boolean draft){
         Set<Long> datasets=new HashSet<>();
         if(draft)snapshotCoreChartViewRepository.findBySceneId(scene).forEach(chart->{if(chart.getTableId()!=null&&chart.getTableId()>0)datasets.add(chart.getTableId());});
         else coreChartViewRepository.findBySceneId(scene).forEach(chart->{if(chart.getTableId()!=null&&chart.getTableId()>0)datasets.add(chart.getTableId());});
+        if(draft){
+            snapshotDataVisualizationInfoRepository.findById(scene).ifPresent(snapshot->
+                    validateCombinationCanvas(snapshot.getComponentData(),snapshot.getType(),false));
+        }else{
+            dataVisualizationInfoRepository.findById(scene).ifPresent(canvas->
+                    validateCombinationCanvas(canvas.getComponentData(),canvas.getType(),false));
+        }
         for(Long id:datasets){
             resourceGuard.dataset(id,AuthEnum.READ);
             resourceAuthorization.requireReferenceOrganization(BusiResourceEnum.DATASET,id,org);
@@ -382,7 +412,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
         resourceAuthorization.lockBusinessMutation();
         if (request == null) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        if(io.dataease.ai.scene.report.AiReportFormulaCommitService.hasTickets(request))
+            throw DEException.of(ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
         checkSaveDestination(request);
+        validateCombinationCanvas(request.getComponentData(),request.getType(),request.getAppData()!=null);
         if (!DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())
                 && request.getAppData() == null) {
             request.setId(resourceGuard.initialTemplateCanvasId(request.getId(),
@@ -735,7 +768,13 @@ public class DataVisualizationServer implements DataVisualizationApi {
             DatasetUtils.viewDecode(ele.getValue());
         }
         Long dvId = request.getId();
+        validateCombinationCanvas(request.getComponentData(),request.getType(),false);
         Set<Long> viewIds = VisualizationUtils.canvasViewIds(request.getComponentData());
+        boolean stagedAiFields=io.dataease.ai.scene.report.AiReportFormulaCommitService.hasTickets(request);
+        if(stagedAiFields&&!Boolean.TRUE.equals(request.getCheckHistory()))
+            throw DEException.of(ErrorCategory.CONFLICT,"i18n_error_conflict");
+        var generated=stagedAiFields?aiReportFormulaCommit.prepare(request,viewIds):
+                java.util.List.<io.dataease.extensions.view.dto.ChartViewFieldDTO>of();
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         BeanUtils.copyBean(visualizationInfo, request);
         if (request.getSelfWatermarkStatus() != null && request.getSelfWatermarkStatus()) {
@@ -764,6 +803,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         coreVisualizationManage.innerEditDraft(visualizationInfo);
         //保存图表信息
         chartDataManage.saveChartViewFromVisualization(viewIds, dvId, request.getCanvasViewInfo());
+        if(!generated.isEmpty())aiReportFormulaCommit.persist(generated);
         return new DataVisualizationVO(visualizationInfo.getStatus());
     }
 
@@ -779,7 +819,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 || request.getStatus() > CommonConstants.DV_STATUS.SAVED_UNPUBLISHED) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
-        visualizationDraftManage.lockAndCheck(request);
+        stored = visualizationDraftManage.lockAndCheck(request);
         Long dvId = request.getId();
         Integer status = request.getStatus();
         if(status==CommonConstants.DV_STATUS.PUBLISHED)
@@ -789,17 +829,37 @@ public class DataVisualizationServer implements DataVisualizationApi {
             throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
         }
 
+        long previousSecurity = publicationPolicyRevision.securityCurrentInMutation();
+        boolean unchanged = status == CommonConstants.DV_STATUS.PUBLISHED
+                && Objects.equals(stored.getName(), request.getName())
+                && coreVisualizationManage.publicationContentUnchanged(dvId, request.getMobileLayout());
+        boolean scopeLocal = !unchanged && status == CommonConstants.DV_STATUS.PUBLISHED
+                && Objects.equals(stored.getName(), request.getName())
+                && coreVisualizationManage.publicationScopeLocal(dvId, request.getMobileLayout());
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         visualizationInfo.setMobileLayout(request.getMobileLayout());
         visualizationInfo.setId(dvId);
         visualizationInfo.setName(request.getName());
         visualizationInfo.setStatus(status);
-        coreVisualizationManage.innerEdit(visualizationInfo);
+        if (unchanged || scopeLocal) coreVisualizationManage.innerEditLocalPublication(visualizationInfo);
+        else coreVisualizationManage.innerEdit(visualizationInfo);
         if (status == CommonConstants.DV_STATUS.PUBLISHED) {
             Set<Long> activeViewIds = coreVisualizationManage.dvRestore(dvId);
             chartViewManege.publishThreshold(dvId, new ArrayList<>(activeViewIds));
         } else if (status == CommonConstants.DV_STATUS.UNPUBLISHED) {
             chartViewManege.publishThreshold(dvId, List.of());
+        }
+        // A publication version is committed atomically with its published snapshot.
+        if (!unchanged) publicationPolicyRevision.bumpPublication(dvId);
+        // The response is usable only after transaction success. Do not infer
+        // unchanged authorization from the client request or snapshot alone:
+        // the catalog update may itself have advanced the security generation.
+        if ((unchanged || scopeLocal) && previousSecurity == publicationPolicyRevision.securityCurrentInMutation()) {
+            var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            if (attributes instanceof org.springframework.web.context.request.ServletRequestAttributes http
+                    && http.getResponse() != null) {
+                http.getResponse().setHeader("X-DE-Canvas-Policy-Impact", "unchanged");
+            }
         }
     }
 
@@ -820,7 +880,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
         visualizationInfo.setName(current.getName());
         visualizationInfo.setContentId(UUID.randomUUID().toString());
         visualizationInfo.setStatus(CommonConstants.DV_STATUS.PUBLISHED);
-        coreVisualizationManage.innerEdit(visualizationInfo);
+        coreVisualizationManage.innerEditDraft(visualizationInfo);
     }
 
     /**

@@ -99,13 +99,15 @@ const state = reactive({
 })
 
 const editorRoutePath = router.currentRoute.value.path
+const queryValue = (value: string | string[]) => (Array.isArray(value) ? value[0] : value)
 const editorLocation = () => ({
-  id: embeddedStore.resourceId || router.currentRoute.value.query.resourceId,
+  id: embeddedStore.resourceId || queryValue(router.currentRoute.value.query.resourceId),
   type: router.currentRoute.value.path === editorRoutePath ? 'dashboard' : '',
-  opt: embeddedStore.opt || router.currentRoute.value.query.opt,
-  template: embeddedStore.templateParams || router.currentRoute.value.query.templateParams,
-  parent: embeddedStore.pid || router.currentRoute.value.query.pid,
-  createType: embeddedStore.createType || router.currentRoute.value.query.createType
+  opt: embeddedStore.opt || queryValue(router.currentRoute.value.query.opt),
+  template:
+    embeddedStore.templateParams || queryValue(router.currentRoute.value.query.templateParams),
+  parent: embeddedStore.pid || queryValue(router.currentRoute.value.query.pid),
+  createType: embeddedStore.createType || queryValue(router.currentRoute.value.query.createType)
 })
 const editorSession = useCanvasEditSession(dvMainStore, editorLocation, () => dvInfo.value)
 

@@ -22,6 +22,7 @@ export interface InnerInteractive {
 interface InteractiveState {
   data: Record<number, InnerInteractive>
   generation: number
+  catalogGeneration: number
   requestEpochs: Record<number, number>
 }
 
@@ -34,6 +35,7 @@ export const interactiveStore = defineStore('interactive', {
   state: (): InteractiveState => ({
     data: {},
     generation: 0,
+    catalogGeneration: 0,
     requestEpochs: {}
   }),
   getters: {
@@ -162,6 +164,9 @@ export const interactiveStore = defineStore('interactive', {
           isCurrent
         )
       }
+    },
+    notifyCatalogChanged() {
+      this.catalogGeneration++
     },
     clear() {
       this.generation++

@@ -383,7 +383,7 @@ const unbindMfa = () => {
         ]
       )
     ])
-  const boxOption = {
+  const boxOption: import('element-plus-secondary').ElMessageBoxOptions = {
     confirmButtonType: 'danger',
     type: 'warning',
     confirmButtonText: t('commons.unbind'),

@@ -407,7 +407,7 @@ class G2TooltipCarousel {
    * @param encode
    * @private
    */
-  private groupByField<T>(data: T[], encode: T) {
+  private groupByField<T>(data: T[], encode: { x?: string; color?: string }) {
     const groups: Record<string, T[]> = {}
     data.forEach(item => {
       const key = String(item[encode?.x || encode?.color])
@@ -1256,7 +1256,9 @@ class G2TooltipCarousel {
             2
         return { offsetX, offsetY }
       } else {
-        const xElement = Array.from(elements).find(ele => ele.__data__?.title === x)
+        const xElement = Array.from<{ __data__?: { title?: string; points?: number[][] } }>(
+          elements
+        ).find(ele => ele.__data__?.title === x)
         if (!xElement || !xElement.__data__?.points) return {}
         const points = xElement.__data__.points
         const offsetX = plotPaddingLeft + (points[0][0] + points[1][0]) / 2

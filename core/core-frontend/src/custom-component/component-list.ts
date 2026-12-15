@@ -328,10 +328,10 @@ const list = [
     x: 1,
     y: 1,
     sizeX: 72,
-    sizeY: 4,
+    sizeY: 3,
     style: {
       width: 400,
-      height: 100
+      height: 72
     },
     request: {
       method: 'GET',
@@ -698,7 +698,7 @@ const list = [
 
 for (let i = 0, len = list.length; i < len; i++) {
   const item = list[i]
-  item.style = { ...commonStyle, ...item.style }
+  Object.assign(item, { style: { ...commonStyle, ...item.style } })
   item['commonBackground'] = deepCopy(COMMON_COMPONENT_BACKGROUND_BASE)
   item['state'] = 'prepare'
   list[i] = { ...commonAttr, ...item }

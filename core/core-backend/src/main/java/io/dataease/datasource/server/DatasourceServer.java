@@ -741,7 +741,7 @@ public class DatasourceServer implements DatasourceApi {
 
             datasourceTaskServer.deleteByDSId(datasourceId);
         }
-        datasourceMetadataAccess.deleteDatasource(datasourceId);
+        datasourceMetadataAccess.deleteDatasource(datasourceId,true);
         if (notFullDs.stream().allMatch(e -> !coreDatasource.getType().contains(e))) {
             calciteProvider.delete(coreDatasource);
         }

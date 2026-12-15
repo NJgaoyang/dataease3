@@ -1,11 +1,5 @@
 <template>
-  <el-table
-    ref="tableRef"
-    v-bind="$attrs"
-    :data="visibleData"
-    class="virtual-table-content"
-    v-on="$listeners"
-  >
+  <el-table ref="tableRef" v-bind="$attrs" :data="visibleData" class="virtual-table-content">
     <slot></slot>
   </el-table>
 </template>
@@ -31,7 +25,7 @@ const props = defineProps({
 const id = ref('')
 const emit = defineEmits(['scroll'])
 
-const tableRef = ref<InstanceType<typeof ElTable> | null>(null)
+const tableRef = ref<import('element-plus-secondary').TableInstance | null>(null)
 const scrollTop = ref(0)
 const containerHeight = ref(0)
 
@@ -45,10 +39,7 @@ const startIndex = computed(() => {
 
 const endIndex = computed(() => {
   const visibleRowCount = Math.ceil(containerHeight.value / props.rowHeight)
-  return Math.min(
-    props.data.length - 1,
-    startIndex.value + visibleRowCount + props.buffer * 2
-  )
+  return Math.min(props.data.length - 1, startIndex.value + visibleRowCount + props.buffer * 2)
 })
 
 const offsetY = computed(() => startIndex.value * props.rowHeight)
@@ -63,14 +54,13 @@ const handleScroll = (e: Event) => {
   scrollTop.value = target.scrollTop
 }
 
-
 // 更新容器高度
 const updateContainerHeight = () => {
   if (tableRef.value) {
     containerHeight.value = tableRef.value.$el.clientHeight
     const virtualDom = document.getElementById(id.value)
     if (virtualDom) {
-      virtualDom.setAttribute('style',`height: ${totalHeight.value}px;` )
+      virtualDom.setAttribute('style', `height: ${totalHeight.value}px;`)
       if (virtualDom.parentElement) {
         virtualDom.parentElement.style.height = `${totalHeight.value}px`
       }
@@ -96,11 +86,11 @@ const exposeTableMethods = () => {
   return {}
 }
 const generateUUID = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    var r = Math.random() * 16 | 0,
-        v = c === 'x' ? r : (r & 0x3 | 0x8);
-    return v.toString(16);
-  });
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+    var r = (Math.random() * 16) | 0,
+      v = c === 'x' ? r : (r & 0x3) | 0x8
+    return v.toString(16)
+  })
 }
 
 const createVirtualDom = () => {
@@ -108,7 +98,7 @@ const createVirtualDom = () => {
   const scollerDom = el.querySelector('.ed-scrollbar__view')
   const virtualDom = document.createElement('div')
   virtualDom.setAttribute('id', id.value)
-  virtualDom.setAttribute('style',`height: ${totalHeight.value}px;` )
+  virtualDom.setAttribute('style', `height: ${totalHeight.value}px;`)
   virtualDom.classList.add('virtual-table-placeholder')
   scollerDom.appendChild(virtualDom)
   scollerDom.style.height = `${totalHeight.value}px`
@@ -127,25 +117,30 @@ onMounted(() => {
   createVirtualDom()
 })
 
-watch(() => props.data, () => {
-  nextTick(updateContainerHeight)
-})
-watch(() => offsetY.value, () => {
-  const virtualDom = document.getElementById(id.value)
-  if (virtualDom) {
-    const parent = virtualDom.parentElement
-    if (parent) {
-      const bodyDom = parent.querySelector('.ed-table__body')
-      if (bodyDom) {
-        bodyDom.style.transform = `translateY(${offsetY.value}px)`
+watch(
+  () => props.data,
+  () => {
+    nextTick(updateContainerHeight)
+  }
+)
+watch(
+  () => offsetY.value,
+  () => {
+    const virtualDom = document.getElementById(id.value)
+    if (virtualDom) {
+      const parent = virtualDom.parentElement
+      if (parent) {
+        const bodyDom = parent.querySelector<HTMLElement>('.ed-table__body')
+        if (bodyDom) {
+          bodyDom.style.transform = `translateY(${offsetY.value}px)`
+        }
       }
     }
   }
-})
+)
 </script>
 
 <style lang="less" scoped>
-
 .virtual-table-content {
   :deep(.ed-scrollbar__view) {
     position: relative;

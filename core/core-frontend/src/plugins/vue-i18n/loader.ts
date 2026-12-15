@@ -1,4 +1,3 @@
-import type { LocaleMessageObject, VueMessageType } from 'vue-i18n'
 import type { LocaleDropdownType } from 'types/localeDropdown'
 import { PATH_URL } from '@/config/axios/service'
 import { DEFAULT_LOCALE, resolveLocale } from '@/utils/locale'
@@ -9,7 +8,7 @@ export const loadLocaleMessages = async (language: string, options: LocaleDropdo
     options.map(item => item.lang)
   )
   const option = options.find(item => item.lang === locale)
-  let messages: { default?: LocaleMessageObject<VueMessageType> }
+  let messages: { default?: typeof import('../../locales/zh-CN')['default'] }
   if (option?.custom) {
     const name = option.lang.replace('-', '_')
     const path =

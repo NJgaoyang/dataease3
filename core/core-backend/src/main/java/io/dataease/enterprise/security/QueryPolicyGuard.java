@@ -8,6 +8,8 @@ import io.dataease.permission.template.LinkTokenVerifier;
 import io.dataease.permission.util.V3UserUtil;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -29,13 +31,24 @@ public class QueryPolicyGuard {
     }
 
     public record Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
-                           long securityRevision,boolean permissionsOnly){
+                           long securityRevision,boolean permissionsOnly,long metadataRevision,long deletionRevision){
+        public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
+                        long securityRevision,boolean permissionsOnly,long metadataRevision){
+            this(revision,identity,link,securityRevision,permissionsOnly,metadataRevision,0);
+        }
+        public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link,
+                        long securityRevision,boolean permissionsOnly){
+            this(revision,identity,link,securityRevision,permissionsOnly,revision,0);
+        }
         public Snapshot(long revision,EnterpriseIdentityContext.Identity identity,LinkIdentity link){
-            this(revision,identity,link,revision,false);
+            this(revision,identity,link,revision,false,revision);
         }
     }
 
-    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    // Suspend any caller transaction so checks cannot reuse its persistence context.
+    // Revision reads already use REQUIRES_NEW. Holding another connection here can
+    // exhaust the metadata pool while every caller waits for its first revision read.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Snapshot capture(){
         var batch = ChartBatchContext.current();
         if (batch != null) {
@@ -46,7 +59,7 @@ public class QueryPolicyGuard {
     }
 
     /** Menu and heartbeat responses depend on authorization, not draft content. */
-    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Snapshot capturePermissions(){
         return capture(true);
     }
@@ -55,15 +68,14 @@ public class QueryPolicyGuard {
         var link=V3UserUtil.getLink();
         if (V3UserUtil.getProxy().isProxy() || (link != null && EnterpriseIdentityContext.get() != null)) throw denied();
         var identity=link==null?EnterpriseIdentityContext.requireVerifiedActor():null;
-        long global = permissionsOnly ? 0 : revision.current();
-        long security = revision.securityCurrent();
-        var snapshot=new Snapshot(permissionsOnly ? security : global,identity,link,security,permissionsOnly);
+        var versions = revision.queryVersions();
+        var snapshot = new Snapshot(permissionsOnly ? versions.security() : versions.global(), identity, link,
+                versions.security(), permissionsOnly, permissionsOnly ? 0 : versions.metadata(), versions.deletion());
         requireCurrent(snapshot);
         return snapshot;
     }
 
-    // Fresh persistence context: do not reuse session/user entities read before the SQL ran.
-    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void requireCurrent(Snapshot snapshot){
         verifyCurrent(snapshot,java.util.List.of(),false);
     }
@@ -102,6 +114,7 @@ public class QueryPolicyGuard {
         var response=servlet == null ? null : servlet.getResponse();
         if(response!=null) {
             response.setHeader("X-DE-Data-Policy-Revision",Long.toString(snapshot.securityRevision()));
+            response.setHeader("X-DE-Data-Policy-Deletion-Revision",Long.toString(snapshot.deletionRevision()));
             if(versions!=null && !versions.datasets().isEmpty()) {
                 String scopes=versions.datasets().entrySet().stream()
                         .map(entry->entry.getKey()+":"+entry.getValue())
@@ -114,17 +127,17 @@ public class QueryPolicyGuard {
 
     /** A scoped response is published only after the same global generation is rechecked.
      * The global guard remains authoritative for SQL and exports. */
-    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void requireCurrent(Snapshot snapshot, Long datasetId){
         requireCurrentScoped(snapshot,datasetId==null||datasetId<=0?java.util.List.of():java.util.List.of(datasetId));
     }
 
-    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void requireCurrentScoped(Snapshot snapshot, java.util.Collection<Long> datasetIds){
         verifyCurrent(snapshot,datasetIds,false);
     }
 
-    @org.springframework.transaction.annotation.Transactional(readOnly=true,propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public DataPolicyRevision.Versions requireStreamCurrent(Snapshot snapshot,java.util.Collection<Long> datasetIds){
         if(snapshot==null||snapshot.link()!=null||snapshot.permissionsOnly()||datasetIds==null||datasetIds.size()>256)
             throw denied();
@@ -139,10 +152,18 @@ public class QueryPolicyGuard {
         return versions;
     }
 
+    public DataPolicyRevision.CacheVersions cacheVersions(Snapshot snapshot, Long canvasId){
+        if(snapshot==null||snapshot.permissionsOnly()||snapshot.link()!=null||canvasId==null||canvasId<=0)return null;
+        var versions=revision.cacheVersions(canvasId);
+        return versions!=null && versions.global()==snapshot.revision()
+                && versions.shared()==snapshot.metadataRevision()?versions:null;
+    }
+
     private boolean matchesCurrent(Snapshot snapshot){
         // All security writes also advance the global generation in the same transaction.
         // For normal data queries this is sufficient; menu/heartbeat use the narrower one.
         return snapshot.permissionsOnly() ? snapshot.securityRevision()==revision.securityCurrent()
+                && snapshot.deletionRevision()==revision.deletionCurrent()
                 : snapshot.revision()==revision.current();
     }
 

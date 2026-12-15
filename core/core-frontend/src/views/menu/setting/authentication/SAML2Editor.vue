@@ -11,6 +11,7 @@ const samlForm = ref<FormInstance>()
 interface SamlForm {
   idpMetaUrl?: string
   primaryKey?: string
+  privateKey?: string
   certificate?: string
   wantAuthnRequestsSigned: boolean
   wantAssertionsSigned: boolean

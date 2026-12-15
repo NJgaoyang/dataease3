@@ -40,7 +40,7 @@ const emits = defineEmits(['trackClick'])
 
 const props = defineProps({
   trackMenu: {
-    type: Array,
+    type: Array<string>,
     required: true
   },
   isDataVMobile: {

@@ -1,3 +1,7 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import {
   flow,
@@ -35,7 +39,7 @@ import {
 } from './common'
 import { useI18n } from '@/hooks/web/useI18n'
 import { addExtremumText, extremumEvt } from '@/views/chart/components/js/extremumUitl'
-import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { Chart as G2Chart } from '@antv/g2'
 import { DEFAULT_YAXIS_STYLE } from '@/views/chart/components/editor/util/chart'
 import {
   ASSIST_LINE_STYLE,
@@ -72,7 +76,8 @@ const getPointRangePadding = (chart: Chart, lineSymbolSize: number) => {
   if (symbolSize <= 0) {
     return 0
   }
-  const containerWidth = chart.container?.clientWidth || 0
+  const containerWidth =
+    (chart.container && document.getElementById(chart.container)?.clientWidth) || 0
   if (!containerWidth) {
     return MIN_POINT_RANGE_PADDING
   }
@@ -676,7 +681,7 @@ export class Area extends G2ChartView {
           mount: createTooltipWrapper(chart),
           css: tooltipCss(tooltipAttr),
           enterable: true,
-          render: (_e, { title, items: originalItems }) => {
+          render: (_e, { title, items: originalItems }: PanelTooltip) => {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)
             // G2 折线默认只返回当前命中的线段，按维度补齐同一 x 下的系列项
             const fullItems = getLineTooltipSameDimensionItems(
@@ -973,7 +978,7 @@ export class StackArea extends Area {
           mount: createTooltipWrapper(chart),
           css: tooltipCss(tooltipAttr),
           enterable: true,
-          render: (e, { title, items }) => {
+          render: (e, { title, items }: PanelTooltip) => {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)
             const result = []
             // G2 折线默认只返回当前命中的线段，按维度补齐同一 x 下的系列项

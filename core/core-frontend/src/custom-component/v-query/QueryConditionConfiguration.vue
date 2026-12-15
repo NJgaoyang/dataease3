@@ -24,7 +24,8 @@ import {
   unref
 } from 'vue'
 import { storeToRefs } from 'pinia'
-import { enumValueObj } from '@/api/dataset'
+import { enumValueObj, getEnumValue, getFieldTree } from '@/api/dataset'
+import { getOptionOrder } from './option-sort'
 import { getFieldByDQ, type Field } from '@/api/chart'
 import CustomSortFilter from './CustomSortFilter.vue'
 import { addQueryCriteriaConfig, attributes, splitConditionValues } from './options'
@@ -586,7 +587,7 @@ const fieldClear = () => {
   })
 }
 
-const setParameters = field => {
+const setParameters = (field: DatasetDetail) => {
   const fieldArr = Object.values(curComponent.value.checkedFieldsMap).filter(ele => !!ele)
   curComponent.value.parameters = duplicateRemoval(
     Object.values(field?.fields || {})
@@ -1898,14 +1899,14 @@ const getOptions = (id, component) => {
 const handleSortChange = () => {
   handleFieldChange()
   curComponent.value.sortList = []
-  if (sortComputed.value) {
-    curComponent.value.sort = ''
+  if (sortComputed.value && curComponent.value.sort === 'customSort') {
+    curComponent.value.sort = 'asc'
   }
 }
 
 const resetSort = () => {
-  if (sortComputed.value) {
-    curComponent.value.sort = ''
+  if (sortComputed.value && curComponent.value.sort === 'customSort') {
+    curComponent.value.sort = 'asc'
   }
   if (!curComponent.value.defaultValueCheck) return
   curComponent.value.defaultValue = curComponent.value.multiple ? [] : undefined
@@ -1913,18 +1914,114 @@ const resetSort = () => {
 
 const customSortFilterRef = ref()
 
+let customSortTarget: typeof curComponent.value
+let customSortSignature = ''
+const candidateSignature = condition =>
+  JSON.stringify([
+    condition.id,
+    condition.displayType,
+    condition.optionValueSource,
+    condition.field?.id,
+    condition.displayId,
+    condition.sortId,
+    condition.checkedFieldsMap,
+    condition.treeFieldList,
+    condition.valueSource,
+    condition.resultMode,
+    condition.optionFilter
+  ])
 const sortSave = list => {
-  curComponent.value.sortList = cloneDeep(list)
+  const target = customSortTarget
+  customSortTarget = undefined
+  if (
+    dialogVisible.value &&
+    curComponent.value === target &&
+    target &&
+    candidateSignature(target) === customSortSignature &&
+    optionOrder.value === 'customSort'
+  ) {
+    target.sortList = cloneDeep(list)
+  }
 }
 
-const handleCustomClick = async () => {
-  if (sortComputed.value || curComponent.value.sort !== 'customSort') return
-  let list = cloneDeep(curComponent.value.sortList || [])
-  if (!list.length) {
-    const arr = await enumValueObj({ queryId: curComponent.value.sortId, searchText: '' })
-    list = arr.map(ele => ele[curComponent.value.sortId])
+const optionOrder = computed({
+  get: () => getOptionOrder(curComponent.value || {}),
+  set: value => {
+    const condition = curComponent.value
+    if (condition.displayType === '9' || condition.optionValueSource !== 1) {
+      condition.optionOrder = value
+    } else {
+      condition.sort = value
+    }
   }
-  customSortFilterRef.value.sortInit([...new Set(list)])
+})
+
+const handleCustomClick = async () => {
+  const condition = curComponent.value
+  if (
+    !condition ||
+    optionOrder.value !== 'customSort' ||
+    (condition.displayType !== '9' && condition.optionValueSource === 1 && sortComputed.value)
+  )
+    return
+  const before = candidateSignature(condition)
+  customSortTarget = undefined
+  let values: unknown[] = []
+  try {
+    if (condition.displayType === '9') {
+      const ids = condition.treeFieldList?.map(field => field.id) || []
+      if (ids.length) {
+        const tree = await getFieldTree({
+          fieldIds: ids,
+          resultMode: condition.resultMode || 0,
+          filter: []
+        })
+        const visit = nodes =>
+          (nodes || []).forEach(node => {
+            values.push(node.text)
+            visit(node.children)
+          })
+        visit(tree)
+      }
+    } else if (condition.optionValueSource === 2) {
+      values = condition.valueSource || []
+    } else if (condition.optionValueSource === 0) {
+      const ids = (condition.checkedFields || [])
+        .map(id => condition.checkedFieldsMap?.[id])
+        .filter(Boolean)
+      if (ids.length)
+        values = await getEnumValue({ fieldIds: ids, resultMode: condition.resultMode || 0 })
+    } else {
+      const queryId = condition.field?.id
+      if (queryId) {
+        const displayId = condition.displayId || queryId
+        const rows = await enumValueObj({
+          queryId,
+          displayId,
+          searchText: '',
+          resultMode: condition.resultMode || 0
+        })
+        values = (rows || []).map(row => row[displayId])
+      }
+    }
+    if (
+      !dialogVisible.value ||
+      curComponent.value !== condition ||
+      before !== candidateSignature(condition) ||
+      optionOrder.value !== 'customSort'
+    )
+      return
+    const candidates = [...new Set((values || []).filter(value => value != null).map(String))]
+    const previous = (condition.sortList || [])
+      .map(String)
+      .filter(value => candidates.includes(value))
+    customSortTarget = condition
+    customSortSignature = before
+    customSortFilterRef.value.sortInit([...new Set([...previous, ...candidates])])
+  } catch {
+    // The authorized enumeration API presents its own failure. Never replace
+    // it with unfiltered values or a stale custom list.
+  }
 }
 
 const sortComputed = computed(() => {
@@ -3052,6 +3149,20 @@ defineExpose({
               </div>
               <TreeFieldDialog ref="treeDialog" @save-tree="saveTree"></TreeFieldDialog>
             </div>
+            <div class="list-item" v-if="curComponent.displayType === '9'">
+              <div class="label">{{ t('v_query.option_sort') }}</div>
+              <div class="value">
+                <el-select v-model="optionOrder">
+                  <el-option :label="t('chart.default')" value="default" />
+                  <el-option :label="t('chart.asc')" value="asc" />
+                  <el-option :label="t('chart.desc')" value="desc" />
+                  <el-option :label="t('v_query.custom_sort')" value="customSort" />
+                </el-select>
+                <el-button v-if="optionOrder === 'customSort'" text @click="handleCustomClick">{{
+                  t('common.edit')
+                }}</el-button>
+              </div>
+            </div>
             <div class="list-item" v-if="['1', '7'].includes(curComponent.displayType)">
               <div :title="t('v_query.time_granularity')" class="label ellipsis">
                 {{ t('v_query.time_granularity') }}
@@ -3319,21 +3430,6 @@ defineExpose({
                           </div>
                         </el-option>
                       </el-select>
-                      <el-select
-                        class="sort-type"
-                        v-model="curComponent.sort"
-                        @change="handleFieldChange"
-                      >
-                        <el-option :label="t('chart.asc')" value="asc" />
-                        <el-option :label="t('chart.desc')" value="desc" />
-                        <el-option
-                          @click="handleCustomClick"
-                          :title="sortComputed ? $t('v_query.display_sort') : ''"
-                          :disabled="sortComputed"
-                          :label="t('v_query.custom_sort')"
-                          value="customSort"
-                        />
-                      </el-select>
                     </div>
                   </div>
                 </template>
@@ -3413,6 +3509,22 @@ defineExpose({
                     {{ t('v_query.configured') }}
                   </div>
                 </div>
+              </div>
+              <div class="label" style="margin-top: 10px">{{ t('v_query.option_sort') }}</div>
+              <div class="value">
+                <el-select v-model="optionOrder">
+                  <el-option :label="t('chart.default')" value="default" />
+                  <el-option :label="t('chart.asc')" value="asc" />
+                  <el-option :label="t('chart.desc')" value="desc" />
+                  <el-option
+                    :label="t('v_query.custom_sort')"
+                    value="customSort"
+                    :disabled="curComponent.optionValueSource === 1 && sortComputed"
+                  />
+                </el-select>
+                <el-button v-if="optionOrder === 'customSort'" text @click="handleCustomClick">{{
+                  t('common.edit')
+                }}</el-button>
               </div>
               <template v-if="['0', '2', '5'].includes(curComponent.displayType)">
                 <div

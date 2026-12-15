@@ -105,6 +105,37 @@ class PerformanceMonitorTest {
         org.mockito.Mockito.verify(pool,org.mockito.Mockito.never()).getConnection();
     }
 
+    @Test
+    void flushCatchesUpInBoundedBatchesAndStopsOnWriteFailure() {
+        var jdbc = mock(JdbcTemplate.class);
+        var monitor = new PerformanceMonitor(jdbc, mock(EnterpriseAccessService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(monitor, "ready", true);
+        var batches = new java.util.ArrayList<Integer>();
+        doAnswer(call -> {
+            java.util.List<?> values = call.getArgument(1);
+            batches.add(values.size());
+            if (batches.size() == 5) throw new IllegalStateException("write failed");
+            return new int[values.size()];
+        }).when(jdbc).batchUpdate(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
+        var previous = EnterpriseIdentityContext.get();
+        try {
+            EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L, 10L, true, false, "test", true));
+            for (int i = 0; i < 800; i++) monitor.report(100L, TRACE, 50L, true);
+            monitor.flush();
+            assertEquals(java.util.List.of(128, 128, 128, 128), batches);
+            monitor.flush();
+            assertEquals(5, batches.size());
+            monitor.flush();
+            assertEquals(java.util.List.of(128, 128, 128, 128, 128, 128, 32), batches);
+            var dropped = (java.util.concurrent.atomic.AtomicLong) org.springframework.test.util.ReflectionTestUtils
+                    .getField(monitor, "dropped");
+            assertEquals(128L, dropped.get());
+        } finally {
+            if (previous == null) EnterpriseIdentityContext.clear();
+            else EnterpriseIdentityContext.set(previous);
+        }
+    }
+
     @Test void retentionBacklogContinuesOnNextFlushWithoutWaitingOneMinute() {
         var jdbc = mock(JdbcTemplate.class);
         var monitor = new PerformanceMonitor(jdbc, mock(EnterpriseAccessService.class));

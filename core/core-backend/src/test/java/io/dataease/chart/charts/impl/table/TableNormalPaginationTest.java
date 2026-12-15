@@ -4,7 +4,11 @@ import io.dataease.engine.sql.SQLProvider;
 import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.enterprise.security.EnterpriseIdentityContext;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import java.util.List;
@@ -77,18 +81,49 @@ class TableNormalPaginationTest {
                 List.of(new String[]{"a","3"},new String[]{"b","4"})));
     }
 
-    @Test void deferredCountOnlyRunsExactlyOneAuthorizedCountAndNoDataQuery() {
-        var handler=new TableNormalHandler();
-        org.springframework.test.util.ReflectionTestUtils.setField(handler,"asyncCountEnabled",true);
+    @ParameterizedTest
+    @CsvSource({
+            ",      defer-first, true,  21, pending",
+            ",      defer,       true,  21, sync",
+            ",      only,        true,   0, count",
+            "auto,  defer-first, true,  21, pending",
+            "auto,  defer-first, true,  20, exact",
+            "auto,  defer-first, false, 21, sync",
+            "auto,  defer,       true,  21, sync",
+            "false, defer-first, true,  21, sync",
+            "true,  defer,       true,  21, pending",
+            "true,  defer-first, true,  21, pending",
+            "auto,  only,        true,   0, count",
+            "true,  only,        true,   0, count",
+            "false, only,        true,   0, denied",
+            "auto,  only,        false,  0, denied"
+    })
+    void firstPageCountPolicy(String setting, String mode, boolean verified, int rows, String expected) {
+        var handler = new TableNormalHandler();
+        if (setting != null) handler.configureAsyncCount(setting);
         var source=new io.dataease.extensions.datasource.dto.DatasourceSchemaDTO();source.setType("StarRocks");
         var provider=org.mockito.Mockito.mock(io.dataease.extensions.datasource.provider.Provider.class);
         var ds=java.util.Map.of(1L,source);
         org.mockito.Mockito.when(provider.rebuildSQL(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.eq(false),org.mockito.ArgumentMatchers.eq(ds)))
                 .thenAnswer(invocation->invocation.getArgument(0));
+        var statements = new java.util.ArrayList<String>();
         org.mockito.Mockito.when(provider.fetchResultField(org.mockito.ArgumentMatchers.any()))
-                .thenReturn(java.util.Map.of("data",List.<String[]>of(new String[]{"42"})));
-        var view=new ChartViewDTO();view.setType("table-normal");view.setPaginationCountMode("only");
+                .thenAnswer(invocation -> {
+                    DatasourceRequest request = invocation.getArgument(0);
+                    String sql = request.getQuery();
+                    statements.add(sql);
+                    return java.util.Map.of("data", sql.startsWith("SELECT COUNT(*) FROM (")
+                            ? List.<String[]>of(new String[]{"42"})
+                            : java.util.Collections.nCopies(rows, new String[]{"item"}));
+                });
+        var view = new ChartViewDTO();
+        view.setType("table-normal");
+        view.setPaginationCountMode(mode);
+        view.setCustomAttr(java.util.Map.of("basicStyle", java.util.Map.of()));
+        view.setSenior(java.util.Map.of());
+        view.setExtLabel(List.of());
+        view.setExtTooltip(List.of());
         var ext=new io.dataease.extensions.view.dto.ChartExtRequest();ext.setGoPage(1L);ext.setPageSize(20L);view.setChartExtRequest(ext);
         var dataset=new io.dataease.api.dataset.union.DatasetGroupInfoDTO();dataset.setIsCross(false);
         var context=new java.util.HashMap<String,Object>();
@@ -97,18 +132,42 @@ class TableNormalPaginationTest {
                 io.dataease.extensions.view.dto.ChartAxis.xAxis,List.of(),io.dataease.extensions.view.dto.ChartAxis.yAxis,List.of()),context);
         var filters=new io.dataease.extensions.view.dto.CustomFilterResult(List.of(),context);
         var meta=new SQLMeta();meta.setTable(SQLObj.builder().tableName("sales").tableAlias("s").build());
-        io.dataease.enterprise.security.EnterpriseIdentityContext.set(
-                new io.dataease.enterprise.security.EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true));
-        try{
-            var result=handler.calcChartResult(view,axes,filters,java.util.Map.of("dsMap",ds),meta,provider);
-            assertEquals(42L,view.getTotalItems());
-            assertEquals(3L,view.getTotalPage());
-            assertEquals(Boolean.FALSE,view.getPaginationCountPending());
-            assertEquals(Boolean.TRUE,result.getContext().get("countOnly"));
-            var request=org.mockito.ArgumentCaptor.forClass(io.dataease.extensions.datasource.dto.DatasourceRequest.class);
-            org.mockito.Mockito.verify(provider,org.mockito.Mockito.times(1)).fetchResultField(request.capture());
-            assertTrue(request.getValue().getQuery().startsWith("SELECT COUNT(*) FROM ("));
-        }finally{io.dataease.enterprise.security.EnterpriseIdentityContext.clear();}
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(1L, 2L, false, false, "session", verified));
+        try {
+            if ("denied".equals(expected)) {
+                try (var translations = org.mockito.Mockito.mockStatic(io.dataease.i18n.Translator.class)) {
+                    var failure = assertThrows(io.dataease.exception.DEException.class, () ->
+                            handler.calcChartResult(view, axes, filters, java.util.Map.of("dsMap", ds), meta, provider));
+                    assertEquals(io.dataease.exception.ErrorCategory.VALIDATION, failure.getCategory());
+                }
+                assertTrue(statements.isEmpty());
+                return;
+            }
+            var result = handler.calcChartResult(view, axes, filters, java.util.Map.of("dsMap", ds), meta, provider);
+            assertEquals("sync".equals(expected) ? 2 : 1, statements.size());
+            if ("count".equals(expected)) {
+                assertEquals(Boolean.FALSE, view.getPaginationCountPending());
+                assertEquals(Boolean.TRUE, result.getContext().get("countOnly"));
+            } else {
+                assertTrue(statements.getFirst().contains("LIMIT 21 OFFSET 0"));
+                assertEquals(20, result.getOriginData().size());
+                if ("pending".equals(expected)) {
+                    assertEquals(Boolean.TRUE, view.getPaginationCountPending());
+                    assertEquals(0L, view.getTotalItems());
+                    return;
+                }
+                assertNull(view.getPaginationCountPending());
+                if ("exact".equals(expected)) {
+                    assertEquals(20L, view.getTotalItems());
+                    return;
+                }
+            }
+            assertTrue(statements.getLast().startsWith("SELECT COUNT(*) FROM ("));
+            assertEquals(42L, view.getTotalItems());
+            assertEquals(3L, view.getTotalPage());
+        } finally {
+            EnterpriseIdentityContext.clear();
+        }
     }
 
     @Test void fullPageLookaheadAndCustomCapNeverGuessTotals() {

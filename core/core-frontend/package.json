@@ -11,7 +11,7 @@
     "build:base": "NODE_OPTIONS=--max_old_space_size=8192 vite build --mode base && npm run build:flush",
     "build:distributed": "NODE_OPTIONS=--max_old_space_size=8192 vite build --mode distributed && npm run build:flush",
     "lint": "eslint . --ext .vue,.js,.ts,.jsx,.tsx --fix",
-    "lint:check": "eslint \"src/**/*.{ts,tsx,vue,js,jsx}\" && eslint --no-ignore src/views/component/login/InvalidPwd.vue",
+    "lint:check": "eslint --cache --cache-strategy content --cache-location node_modules/.cache/dataease-eslint \"src/**/*.{ts,tsx,vue,js,jsx}\" && eslint --no-ignore src/views/component/login/InvalidPwd.vue",
     "lint:stylelint": "stylelint --fix \"**/*.{vue,less,postcss,css,scss}\" --cache --cache-location node_modules/.cache/stylelint/",
     "preview": "vite preview"
   },

@@ -32,12 +32,12 @@ const fixtureState={
 const fixtureEmbedded={baseUrl:${JSON.stringify(baseUrl)},token:'test-only-token'};
 const fixtureStore={...fixtureState,setMobileInPc(){},setCurComponent(){},setCurComponentMobileConfig:value=>fixtureEvents.push('select')};
 const dvMainStoreWithOut=()=>fixtureStore,storeToRefs=()=>fixtureState,useEmbedded=()=>fixtureEmbedded;
-const fixtureSnapshot={recordSnapshotCacheToMobile:()=>fixtureEvents.push('sync'),resetStyleChangeTimes(){}};
+const fixtureSnapshot={recordSnapshotCache:()=>fixtureEvents.push('style'),recordSnapshotCacheToMobile:()=>fixtureEvents.push('sync'),resetStyleChangeTimes(){}};
 const snapshotStoreWithOut=()=>fixtureSnapshot,useEmitt=()=>{},useI18n=()=>({t:key=>key});
 const canvasSave=callback=>{fixtureEvents.push('save');callback()},backCanvasData=()=>{},findComponentById=id=>fixtureState.componentData.value.find(c=>c.id===id);
 const ElMessage={success(){}},ElMessageBox={confirm:()=>Promise.resolve()};
 ${script}
-globalThis.fixture={state:fixtureState,events:fixtureEvents,embedded:fixtureEmbedded,mounted:fixtureMounted,unmounted:fixtureUnmounted,handler:hanedleMessage,newWindow,mobileStatusChange,origin:iframeOrigin};
+globalThis.fixture={changeMetricCards,changeTimes,state:fixtureState,events:fixtureEvents,embedded:fixtureEmbedded,mounted:fixtureMounted,unmounted:fixtureUnmounted,handler:hanedleMessage,newWindow,mobileStatusChange,origin:iframeOrigin};
 `
 
 module.exports = { fixtureScript, filename, descriptor }

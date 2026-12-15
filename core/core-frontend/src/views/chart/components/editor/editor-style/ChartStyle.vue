@@ -274,7 +274,7 @@ watch(
         <el-row class="de-collapse-style">
           <el-collapse v-model="state.attrActiveNames" class="style-collapse">
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="position"
               :title="t('visualization.position')"
               v-if="positionComponentShow"
@@ -282,7 +282,7 @@ watch(
               <component-position :themes="themes" />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="basicStyle"
               :title="t('chart.basic_style')"
               v-if="showProperties('basic-style-selector')"
@@ -296,7 +296,7 @@ watch(
               />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="basicStyle"
               :title="t('chart.basic_style')"
               v-if="showProperties('dual-basic-style-selector')"
@@ -310,7 +310,11 @@ watch(
               />
             </el-collapse-item>
             <div v-if="showProperties('bullet-graph-selector')">
-              <el-collapse-item :effect="themes" name="bullet" :title="t('chart.progress_target')">
+              <el-collapse-item
+                :effect="themes === 'dark' ? 'dark' : 'light'"
+                name="bullet"
+                :title="t('chart.progress_target')"
+              >
                 <bullet-target-selector
                   :themes="themes"
                   :chart="chart"
@@ -320,7 +324,7 @@ watch(
                 />
               </el-collapse-item>
               <el-collapse-item
-                :effect="themes"
+                :effect="themes === 'dark' ? 'dark' : 'light'"
                 name="measure"
                 :title="t('chart.progress_current')"
               >
@@ -334,7 +338,7 @@ watch(
               </el-collapse-item>
               <el-collapse-item
                 style="margin-bottom: 0 !important"
-                :effect="themes"
+                :effect="themes === 'dark' ? 'dark' : 'light'"
                 name="range"
                 :title="t('chart.range_bg')"
               >
@@ -383,7 +387,7 @@ watch(
               />
             </collapse-switch-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="background"
               :title="t('visualization.background')"
               v-if="showProperties('background-overall-component') && commonBackgroundPop"
@@ -398,7 +402,7 @@ watch(
             <collapse-switch-item
               v-if="showProperties('border-style') && commonBorderPop && !batchOptStatus"
               v-model="commonBorderPop.borderActive"
-              @modelChange="val => onActiveChange(val)"
+              @modelChange="onActiveChange"
               :themes="themes"
               :title="t('visualization.board')"
               name="borderSetting"
@@ -412,7 +416,7 @@ watch(
             </collapse-switch-item>
 
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="symbolicStyle"
               :title="t('chart.symbolic')"
               v-if="showProperties('symbolic-style-selector')"
@@ -426,7 +430,7 @@ watch(
               />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               v-if="showProperties('indicator-value-selector')"
               name="indicator-value"
               :title="t('chart.indicator_value')"
@@ -461,7 +465,7 @@ watch(
               />
             </collapse-switch-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               v-if="showProperties('misc-selector') && !chart.type.includes('mix')"
               name="size"
               :title="t('visualization.component_size')"
@@ -478,7 +482,7 @@ watch(
               />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               v-if="showProperties('misc-style-selector')"
               name="size"
               :title="selectorSpec['misc-style-selector']?.title || t('chart.tooltip_axis')"
@@ -564,7 +568,7 @@ watch(
               />
             </collapse-switch-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="tableCell"
               :title="t('chart.table_cell')"
               v-if="showProperties('table-cell-selector')"
@@ -577,7 +581,7 @@ watch(
               />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="tableTotal"
               :title="t('chart.table_total')"
               v-if="showProperties('table-total-selector')"
@@ -590,7 +594,7 @@ watch(
               />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="quadrant"
               :title="t('chart.quadrant')"
               v-if="showProperties('quadrant-selector')"
@@ -604,7 +608,7 @@ watch(
               />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="flowMapLineSelector"
               :title="t('chart.line')"
               v-if="showProperties('flow-map-line-selector')"
@@ -619,7 +623,7 @@ watch(
               />
             </el-collapse-item>
             <el-collapse-item
-              :effect="themes"
+              :effect="themes === 'dark' ? 'dark' : 'light'"
               name="flowMapPointSelector"
               :title="t('visualization.component_annotation')"
               v-if="showProperties('flow-map-point-selector')"

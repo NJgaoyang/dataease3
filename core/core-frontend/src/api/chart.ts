@@ -19,7 +19,8 @@ import {
   chartResponseReceived,
   chartResponseDecoded,
   chartMonitorTrace,
-  chartMonitorFirst
+  chartMonitorFirst,
+  preferDirectFirst
 } from '@/utils/reportPerformance'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { useCache } from '@/hooks/web/useCache'
@@ -31,6 +32,7 @@ import { cloneDeep } from 'lodash-es'
 import { Base64 } from 'js-base64'
 import { ElMessage } from 'element-plus-secondary'
 export interface Field {
+  variableName?: string
   id: number | string
   datasourceId: number | string
   datasetTableId: number | string
@@ -106,6 +108,8 @@ export const deleteChartField = async (id): Promise<IResponse> => {
 
 // 通过图表对象获取数据
 const chartRequests = createChartRequestScheduler(() => (isMobile() ? 4 : 6))
+// A fork shares the page request's signal, including retries. A fresh query has a new one.
+const directCounts = new WeakSet<AbortSignal>()
 const streamCharts = createChartStreamTransport(async (items, signal) => {
   const response = await request.post({
     url: '/chartData/getData/batch/stream',
@@ -181,7 +185,14 @@ export const getData = async (
   queryRequest?: QueryRequest,
   schedule = false,
   prepared = false
-): Promise<IResponse> => {
+): Promise<
+  Partial<IResponse> &
+    Partial<Pick<Chart, 'render' | 'type' | 'totalItems' | 'drill' | 'drillFilters'>> & {
+      totalPage?: number
+      paginationCountPending?: boolean
+      chartExtRequest?: { linkageFilters?: unknown[] }
+    }
+> => {
   // Never retain result rows in request snapshots or mutate the caller's chart.
   const query = { ...data }
   delete query.data
@@ -307,14 +318,34 @@ export const getData = async (
         return execute()
       })
     const positiveId = (id: unknown) => /^[1-9][0-9]{0,18}$/.test(String(id))
-    const batchable =
-      useAppStoreWithOut().communityCapabilities.chartQueryBatch === true &&
+    const capabilities = useAppStoreWithOut().communityCapabilities
+    const ordinary =
       positiveId(copyData.id) &&
       positiveId(copyData.sceneId) &&
       positiveId(copyData.tableId) &&
       !copyData.isPlugin &&
       !copyData.isExcelExport &&
       String(copyData.dataFrom).toLowerCase() !== 'template'
+    const directFirst =
+      ordinary &&
+      capabilities.chartQueryProgressive === true &&
+      capabilities.chartQueryStream !== true &&
+      preferDirectFirst(monitorId, copyData.sceneId, copyData.id) &&
+      !isMobile()
+    if (
+      directFirst &&
+      copyData.type === 'table-normal' &&
+      copyData.paginationCountMode === 'defer'
+    ) {
+      copyData.paginationCountMode = 'defer-first'
+      directCounts.add(queryRequest.signal)
+    }
+    const directCount =
+      copyData.paginationCountMode === 'only' &&
+      queryRequest.purpose === 'chart-page-count' &&
+      directCounts.has(queryRequest.signal)
+    const batchable =
+      capabilities.chartQueryBatch === true && ordinary && !directFirst && !directCount
     const response = batchable
       ? await chartBatcher.run(
           copyData,

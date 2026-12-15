@@ -1,5 +1,11 @@
+import { reloadPage } from '@/utils/pageReload'
 import { embeddedErrorMessage } from './embeddedError'
-import { observePolicyRevision, policyRuntimeBlocked } from './policyRuntime'
+import {
+  isCanvasPublicationAck,
+  observePolicyRevision,
+  observeCanvasPublication,
+  policyRuntimeBlocked
+} from './policyRuntime'
 import { registerPolicyService } from './policyService'
 import axios, {
   AxiosInstance,
@@ -157,7 +163,7 @@ const revalidateLink = (requestConfig: InternalAxiosRequestConfig) => {
   // 保留当前 URL 和用户登录缓存，并合并并发图表请求触发的刷新。
   if (!reloadingLink) {
     reloadingLink = true
-    window.location.reload()
+    reloadPage('share-authorization')
   }
   return true
 }
@@ -291,8 +297,21 @@ service.interceptors.response.use(
     if (response.config.queryRequest && !response.config.queryRequest.isCurrent()) {
       return Promise.reject(new axios.CanceledError('Obsolete query', response.config))
     }
+    const publicationAck =
+      !response.config.shareRoute &&
+      !response.config.queryRequest &&
+      typeof AxiosHeaders.from(response.config.headers).get('X-DE-TOKEN') === 'string' &&
+      isCanvasPublicationAck(
+        response.config.method,
+        response.config.url,
+        response.status,
+        response.data
+      )
     const revision = response.headers['x-de-data-policy-revision']
+    const deletionHeader = response.headers['x-de-data-policy-deletion-revision']
+    const deletion = typeof deletionHeader === 'string' ? deletionHeader : undefined
     if (
+      !publicationAck &&
       typeof revision === 'string' &&
       !response.config.url?.includes('/community/query-policy/') &&
       !/^\/?(?:menu\/query|dataVisualization\/interactiveTree|user\/info)(?:\?|$)/.test(
@@ -300,16 +319,32 @@ service.interceptors.response.use(
       )
     ) {
       const scope = response.headers['x-de-data-policy-scope']
-      if (!observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined)) {
+      if (
+        !observePolicyRevision(revision, typeof scope === 'string' ? scope : undefined, deletion)
+      ) {
         return Promise.reject(
           new axios.CanceledError('Obsolete data permission revision', response.config)
         )
       }
     }
+    const publicationRevision = response.headers['x-de-canvas-publication-revision']
+    if (
+      response.config.url === '/dataVisualization/findById' &&
+      response.data?.code === result_code &&
+      typeof publicationRevision === 'string' &&
+      !observeCanvasPublication(
+        publicationRevision,
+        typeof revision === 'string' ? revision : undefined,
+        deletion
+      )
+    ) {
+      return Promise.reject(new axios.CanceledError('Obsolete canvas publication', response.config))
+    }
     // A quarantined data response must not render, but the refresh that allows
     // a heartbeat to complete must never be rejected by the data guard itself.
     if (
       policyRuntimeBlocked() &&
+      !publicationAck &&
       !/^\/community\/query-policy\/(?:scoped-revision|revision)$/.test(
         response.config.url || ''
       ) &&
@@ -352,6 +387,12 @@ service.interceptors.response.use(
         return rejectBusinessResponse({ ...response, data: body })
       })
     } else if (response.data.code === result_code || response.data.code === 50002) {
+      if (publicationAck) {
+        return {
+          ...response.data,
+          canvasPolicyUnchanged: response.headers['x-de-canvas-policy-impact'] === 'unchanged'
+        }
+      }
       return response.data
     } else if (response.config.url.match(/^\/map|geo\/\d{3}\/\d+\.json$/)) {
       //   TODO 处理静态文件
@@ -594,7 +635,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
         }
       })
       window.history.replaceState(null, '', login.href)
-      window.location.reload()
+      reloadPage('session-refresh-rejected')
     } else {
       router.push(`/login?redirect=${queryRedirectPath}`)
     }

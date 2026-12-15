@@ -60,6 +60,8 @@ import java.util.stream.Collectors;
 public class DatasetGroupManage {
     @Resource
     private io.dataease.enterprise.service.ResourceAuthorizationService communityCatalog;
+    @jakarta.annotation.Resource
+    private io.dataease.enterprise.security.ResourceDeletionIsolation deletionIsolation;
     @Resource
     private io.dataease.enterprise.service.LineageInputIndex lineageInputIndex;
 
@@ -261,7 +263,8 @@ public class DatasetGroupManage {
             if (!seen.add(current) || seen.size() > 10000)
                 throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
             if (chartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), current))
-                    || snapshotChartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), current))) return true;
+                    || snapshotChartViews.exists((root, query, cb) -> cb.equal(root.get("tableId"), current))
+                    || (deletionIsolation!=null && deletionIsolation.hasAiDatasetReference(current))) return true;
             coreDatasetGroupRepository.findAll((root,query,cb)->cb.equal(root.get("pid"),current))
                     .forEach(child -> pending.addLast(child.getId()));
         }
@@ -288,8 +291,9 @@ public class DatasetGroupManage {
     }
 
     private void recursionDel(Long id) {
+        boolean isolated=deletionIsolation!=null && deletionIsolation.independentDatasetOrDatasource(id);
         coreDatasetGroupRepository.deleteById(id);
-        communityCatalog.forgetPersisted(BusiResourceEnum.DATASET,id);
+        communityCatalog.forgetPersisted(BusiResourceEnum.DATASET,id,isolated);
         lineageInputIndex.invalidateDataset(id);
         datasetTableManage.deleteByDatasetGroupDelete(id);
         datasetTableFieldManage.deleteByDatasetGroupDelete(id);

@@ -138,3 +138,23 @@ npm --prefix tests/browser test -- --config=playwright.plugin-axios.config.mjs
 ```
 
 夹具监听 `127.0.0.1:4196`，加载实际插件 Axios 适配层及 HMAC V2 客户端，通过合成 RSA-OAEP/AES-GCM 密钥信封和独立的服务端 HMAC 计算验证请求签名。认证 Store、刷新与提示边界使用合成状态，不连接业务后端。覆盖旧插件拦截器之后签名、响应结构、CAS/OIDC 路径、div 嵌入和代理/分享上下文、绝对地址与嵌套实例、HMAC 关闭及初始化失败、外部地址隔离、上传/Blob、自定义 adapter 和取消。该回归不替代实际部署后的完整登录刷新及全部第三方插件兼容验证。
+
+## 已部署服务保存发布专项验收
+
+在 node1 的测试环境（默认 `http://127.0.0.1:8100`）执行：
+
+```sh
+python3 scripts/verify-publication-live.py
+```
+
+终端交互输入已授权测试管理员账号和密码；密码不写入文件、命令行参数或日志。使用真实 Chromium 登录，创建两个独立的空白测试仪表板、测试大屏及数据集和数据源文件夹，检查发布后菜单版本一致性、真实编辑页连续十次保存发布、布局变更后的独立发布、旧链接重新打开、无关仪表板心跳及冷导航，并检查独立资源删除后无关报表保持挂载。仅清理由本次创建且名称一致的测试资源；文件夹存在子项时拒绝清理。失败输出阶段与保留的测试资源 ID，不保留截图、trace 或响应数据。需要已安装 Playwright 与 Chromium。此验收会写入临时测试资源，不能直接用于未经授权的生产环境；不覆盖原生数据集图表查询、真实小程序或持续压力测试。
+
+真实环境发布验收结束后生成 `tests/browser/output/publication-live-last.json`（不提交 Git）。报告记录每个测试阶段、浏览器主文档导航、权限验证原因、心跳请求协议与版本，以及保存发布前后的安全版本和报表版本。它不会记录登录密码、Token、完整响应、截图或业务数据。无关报表的整页刷新自第一次保存发布开始检查，使用文档导航和 performance.timeOrigin 区分整页刷新与同文档路由变化。
+
+资源删除隔离使用服务端依赖检查：确定独立的资源使用独立删除版本；存在外部引用、材料依赖或未知引用时保留全局安全失效。只有经过授权范围验证的普通只读报表可忽略无关删除；分享、嵌入及无法验证范围的场景保守重新校验。所有删除仍推进数据查询保护版本。上述真实验收不替代实际图表查询及并发压力测试；后者使用 `python3 scripts/verify-permissions.py --write-tests --extended --workers 4 --soak-seconds 300`，仅在授权测试环境执行。
+
+权限验收脚本 scripts/verify-permissions.py 完成或异常退出时写入 tests/browser/output/permission-live-last.json（本地权限 0600，原子替换）。记录断言名称、通过/失败、固定 HTTP 状态与耗时、扩展覆盖和退出码，不记录请求/响应正文、登录凭据或分享链接。并发失败附带 HTTP/业务状态分布，便于区分权限拒绝、版本冲突和返回数据断言错误。每次覆盖上一份报告；如需保留历史，请在本地复制报告。
+
+### 工作台白屏和启动恢复专项
+
+运行 `cd tests/browser && ./node_modules/.bin/playwright test --config playwright.startup-recovery.config.mjs`。测试使用真实入口 HTML 和启动恢复脚本、隔离的模拟入口资源，覆盖十次页面刷新、资源缺失、启动失败、版本/权限错误、网络异常、超时与编辑器防误刷新。不访问实际业务报表。源码测试 `cd core/core-frontend && node --test tests/startup-recovery/regression.cjs tests/route-config-parallel/regression.cjs` 覆盖真实权限刷新代码的版本校验和有限重试；部署后仍需验证真实登录及工作台入口。

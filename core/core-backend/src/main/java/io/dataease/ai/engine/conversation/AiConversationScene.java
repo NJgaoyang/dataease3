@@ -13,6 +13,8 @@ public interface AiConversationScene {
     /** Trusted scene declaration after current business authorization and canonical metadata resolution. */
     record ResourceClaim(String datasourceId, String table, String operation) { }
     default List<ResourceClaim> resourceClaims(Context context) { return List.of(); }
+    /** Complete server-owned dataset scope for report archive authorization. */
+    default List<String> reportArchiveDatasets(Context context){return List.of(context.resourceId());}
     record ResourceRevision(String id, String revision, boolean isCross) {}
     interface SceneState { }
     record Context(String resourceId, String resourceName, String revision, String instruction, List<String> selectedTables, boolean isCross, ResourceRevision editorResource, SceneState sceneState) {
@@ -44,6 +46,8 @@ public interface AiConversationScene {
     default int toolBatchOrder(String tool) { return 0; }
     /** A formal editor presents and retains each answer and its author-visible process. */
     default boolean editorConversation() { return false; }
+    /** A verified-result scene must not expose unvalidated model text in streaming events or history. */
+    default boolean streamUnverifiedText(){return true;}
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,
                           String result, String error) {

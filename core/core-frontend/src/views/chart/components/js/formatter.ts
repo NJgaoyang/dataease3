@@ -14,7 +14,7 @@ const parseChartConfig = <T>(value: T | JSONString<T>): T => {
 
 export const isEnLocal = !['zh', 'zh-cn', 'zh-CN', 'tw'].includes(getLocale())
 
-export const formatterItem = {
+export const formatterItem: BaseFormatter = {
   type: 'auto', // auto,value,percent
   unitLanguage: isEnLocal ? 'en' : 'ch',
   unit: 1, // 换算单位

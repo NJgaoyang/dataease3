@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useQueryRows } from '@/custom-component/v-query/query-row'
 import { provideQueryScope, useLatestQuery } from '@/hooks/web/useQueryScope'
 const refreshQuery = useLatestQuery('canvas-refresh')
 import { registerCanvasRuntime } from '@/hooks/web/useChartRuntimeCache'
@@ -35,7 +36,12 @@ import EmptyBackground from '../../empty-background/src/EmptyBackground.vue'
 import LinkOptBar from '@/components/data-visualization/canvas/LinkOptBar.vue'
 import { isDesktop } from '@/utils/ModelUtil'
 import { isMobile } from '@/utils/utils'
-import { isMobileReportPreview } from '@/utils/mobileReportLayout'
+import {
+  isMobileReportPreview,
+  mobileFilterLayout,
+  mobileCardSlot
+} from '@/utils/mobileReportLayout'
+import MobileFilterDrawer from '@/views/mobile/panel/MobileFilterDrawer.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAppStoreWithOut } from '@/store/modules/app'
 const OpenHandler = defineAsyncComponent(
@@ -46,7 +52,7 @@ const appStore = useAppStoreWithOut()
 const { pcMatrixCount, curComponent, mobileInPc, canvasState, inMobile } = storeToRefs(dvMainStore)
 const openHandler = ref(null)
 const customDatasetParamsRef = ref(null)
-const emits = defineEmits(['onResetLayout'])
+const emits = defineEmits(['onResetLayout', 'filtersApplied'])
 const fullScreeRef = ref(null)
 const isOverSize = ref(false)
 const isDesktopFlag = isDesktop()
@@ -78,6 +84,7 @@ const props = defineProps({
     type: String,
     default: 'preview'
   },
+  designerPreview: Boolean,
   previewActive: {
     type: Boolean,
     default: true
@@ -152,7 +159,8 @@ const canvasRuntimeId = registerCanvasRuntime(
     canvasViewInfo: props.canvasViewInfo as Record<string, Chart>,
     dvInfo: props.dvInfo as { id: string; type: string }
   }),
-  !isMainCanvas(canvasId.value)
+  !isMainCanvas(canvasId.value),
+  () => showPosition.value === 'preview' && !!dvInfo.value?.id
 )
 const userViewEnlargeRef = ref(null)
 const searchCount = ref(0)
@@ -205,6 +213,16 @@ const baseComponentData = computed(() =>
   )
 )
 
+const mobileLayout = computed(() =>
+  dashboardActive.value &&
+  isMainCanvas(canvasId.value) &&
+  (props.designerPreview || isMobileReportPreview()) &&
+  inMobile.value &&
+  showPosition.value === 'preview'
+    ? mobileFilterLayout(baseComponentData.value)
+    : null
+)
+
 const dataVTransformFlag = computed(() => {
   return (
     dvInfo.value.type === 'dataV' &&
@@ -216,7 +234,7 @@ const canvasStyleInner = computed(() => {
   if (dataVTransformFlag.value) {
     const curScale = scaleMin.value / 100
     return {
-      position: 'absolute',
+      position: 'absolute' as const,
       height: 100 / curScale + '%!important',
       width: 100 / curScale + '%!important',
       left: 50 * (1 - 1 / curScale) + '%', // 放大余量 除以 2
@@ -228,9 +246,9 @@ const canvasStyleInner = computed(() => {
   }
 })
 const canvasStyle = computed(() => {
-  let style = {}
+  let style: import('vue').CSSProperties = {}
   if (isMainCanvas(canvasId.value) && !isDashboard()) {
-    style['overflowY'] = 'hidden !important'
+    style['overflowY'] = 'hidden'
   }
   if (canvasStyleData.value && canvasStyleData.value.width && isMainCanvas(canvasId.value)) {
     style = getCanvasStyle(canvasStyleData.value)
@@ -405,13 +423,45 @@ const restore = () => {
   resetLayout()
 }
 
+const fitQueryRows = useQueryRows(
+  () =>
+    dashboardActive.value && isMainCanvas(canvasId.value) && !mobileInPc.value && !inMobile.value
+      ? baseComponentData.value
+      : [],
+  () => cellHeight.value,
+  () => curGap.value
+)
+
+const cardSlots = computed(() => {
+  const slots = new Map<string, string>()
+  const layout = mobileLayout.value
+  if (!layout || canvasStyleData.value.mobileSetting?.metricCards !== true) return slots
+  for (const item of layout.charts) {
+    const type = canvasViewInfo.value[item.id]?.type
+    if (type !== 'table-normal' && type !== 'table-info') continue
+    const slot = mobileCardSlot(item, layout.charts)
+    if (slot) slots.set(item.id, slot)
+  }
+  return slots
+})
+
 const getShapeItemShowStyle = item => {
-  return getShapeItemStyle(item, {
-    dvModel: dvInfo.value.type,
-    cellWidth: cellWidth.value,
-    cellHeight: cellHeight.value,
-    curGap: curGap.value
-  })
+  const offset = !item.isPlayer && mobileLayout.value?.offsets.get(item.y)
+  const style = fitQueryRows(
+    item,
+    getShapeItemStyle(offset ? { ...item, y: item.y - offset } : item, {
+      dvModel: dvInfo.value.type,
+      cellWidth: cellWidth.value,
+      cellHeight: cellHeight.value,
+      curGap: curGap.value
+    })
+  )
+  if (!cardSlots.value.has(item.id)) return style
+  return {
+    ...style,
+    padding: `var(--mobile-card-gap, ${curGap.value || 0}px)!important`,
+    '--mobile-card-top': style.top
+  }
 }
 
 const curGap = computed(() => {
@@ -462,7 +512,6 @@ const initWatermark = (waterDomId = 'preview-canvas-main') => {
 // 目标校验： 需要校验targetSourceId 是否是当前可视化资源ID
 const winMsgHandle = event => {
   const msgInfo = event.data
-  console.info('Received Message: ' + JSON.stringify(msgInfo))
   if (msgInfo?.targetSourceId === dvInfo.value.id + '' && isMainCanvas(canvasId.value))
     if (msgInfo.type === 'attachParams') {
       winMsgOuterParamsHandle(msgInfo)
@@ -587,7 +636,9 @@ const scrollPreview = () => {
   state.scrollMain = previewCanvas.value.scrollTop
 }
 
-const showUnpublishFlag = computed(() => dvInfo.value?.status === 0 && isMainCanvas(canvasId.value))
+const showUnpublishFlag = computed(
+  () => !props.designerPreview && dvInfo.value?.status === 0 && isMainCanvas(canvasId.value)
+)
 
 const isFixedFlag = computed(
   () => isOverSize.value && canvasStyleData.value?.screenAdaptor !== 'keep'
@@ -609,6 +660,7 @@ defineExpose({
     :style="canvasStyle"
     :class="{
       'de-download-custom': downloadStatus,
+      'mobile-filter-enabled': mobileLayout?.filters.length,
       'datav-preview': dataVPreview,
       'datav-preview-unpublish': showUnpublishFlag
     }"
@@ -640,8 +692,16 @@ defineExpose({
         :is-fixed="isFixedFlag"
       ></canvas-opt-bar>
       <template v-if="renderReady && !showUnpublishFlag">
+        <mobile-filter-drawer
+          v-if="mobileLayout?.filters.length"
+          :key="dvInfo.id"
+          :report-id="String(dvInfo.id)"
+          :filters="mobileLayout.filters"
+          @applied="emits('filtersApplied')"
+          :views="canvasViewInfo"
+        />
         <component-wrapper
-          v-for="(item, index) in baseComponentData"
+          v-for="(item, index) in mobileLayout?.charts ?? baseComponentData"
           :active="item.id === (curComponent || {})['id']"
           :canvas-id="canvasId"
           :canvas-style-data="canvasStyleData"
@@ -650,6 +710,7 @@ defineExpose({
           :view-info="canvasViewInfo[item.id]"
           :key="index"
           :config="item"
+          :data-card-slot="cardSlots.get(item.id)"
           :style="getShapeItemShowStyle(item)"
           :cur-style="getShapeItemShowStyle(item)"
           :show-position="showPosition"
@@ -690,6 +751,34 @@ defineExpose({
 </template>
 
 <style lang="less" scoped>
+// 贴边按钮只在卡片内部给右对齐数字让位，卡片背景仍然铺满。
+.mobile-filter-enabled {
+  --mobile-filter-inset: 28px;
+}
+// 仅在指标卡实际渲染后去掉画布间距，回退普通表格时保留设计稿的样式。
+.canvas-container :deep([data-card-slot]:has(.mobile-table-cards)) {
+  --mobile-card-gap: 0px;
+  box-sizing: border-box;
+  &:not([data-card-slot='shared']) {
+    left: 0 !important;
+    width: 100% !important;
+  }
+  &[data-card-slot='single'] {
+    top: 0 !important;
+    height: 100% !important;
+  }
+  &[data-card-slot='last'] {
+    min-height: calc(100% - var(--mobile-card-top));
+  }
+  > .wrapper-inner {
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }
+  .title-container {
+    box-sizing: border-box;
+    padding: 10px 12px 0;
+  }
+}
 .canvas-container {
   background-size: 100% 100% !important;
   width: 100%;

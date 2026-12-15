@@ -770,7 +770,7 @@ const renderG2 = async (
   return new Promise<boolean>(resolve => {
     finishG2Schedule = () => resolve(false)
     let rendered = true
-    g2Timer = setTimeout(
+    g2Timer = window.setTimeout(
       () => {
         finishG2Schedule = undefined
         chartRenderQueue = chartRenderQueue
@@ -934,7 +934,7 @@ const renderL7Plot = async (
   }
   const renderVersion = ++chartRenderVersion
   mapTimer && clearTimeout(mapTimer)
-  mapTimer = setTimeout(
+  mapTimer = window.setTimeout(
     () => {
       chartRenderQueue = chartRenderQueue
         .then(async () => {
@@ -994,7 +994,7 @@ const renderL7 = async (
 ) => {
   const renderVersion = ++chartRenderVersion
   mapL7Timer && clearTimeout(mapL7Timer)
-  mapL7Timer = setTimeout(
+  mapL7Timer = window.setTimeout(
     () => {
       chartRenderQueue = chartRenderQueue
         .then(async () => {
@@ -1437,7 +1437,7 @@ onMounted(() => {
         renderChart(curView)
       } else {
         g2ResizeTimer && clearTimeout(g2ResizeTimer)
-        g2ResizeTimer = setTimeout(() => {
+        g2ResizeTimer = window.setTimeout(() => {
           G2TooltipCarousel.enqueueResize(containerId, async () => {
             const chartView = chartViewManager.getChartView(curView.render, curView.type)
             const chartInstance = myChart

@@ -8,14 +8,14 @@
     width="300px"
   >
     <div>
-      <draggable :list="sortList" animation="300" class="drag-list">
+      <draggable :list="sortList" item-key="value" animation="300" class="drag-list">
         <template #item="{ element }">
-          <span :key="element.name" class="item-dimension" :title="element">
+          <span class="item-dimension" :title="element.value">
             <el-icon size="20px">
               <Icon name="drag"><drag class="svg-icon" /></Icon>
             </el-icon>
             <span class="item-span">
-              {{ element }}
+              {{ element.value }}
             </span>
           </span>
         </template>
@@ -33,17 +33,16 @@
 <script setup lang="ts">
 import drag from '@/assets/svg/drag.svg'
 import draggable from 'vuedraggable'
-import { ref, unref } from 'vue'
-import { cloneDeep } from 'lodash-es'
+import { ref } from 'vue'
 
-const sortList = ref([])
+const sortList = ref<{ value: string }[]>([])
 const dialogShow = ref(false)
 const sortInit = list => {
   init(list)
   dialogShow.value = true
 }
 const init = list => {
-  sortList.value = cloneDeep(list)
+  sortList.value = [...new Set<string>(list.map(String))].map(value => ({ value }))
 }
 
 const emits = defineEmits(['save'])
@@ -51,7 +50,10 @@ const closeDialog = () => {
   dialogShow.value = false
 }
 const save = () => {
-  emits('save', unref(sortList))
+  emits(
+    'save',
+    sortList.value.map(item => item.value)
+  )
   closeDialog()
 }
 

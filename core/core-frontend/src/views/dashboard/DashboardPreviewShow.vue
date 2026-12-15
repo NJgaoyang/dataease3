@@ -211,6 +211,18 @@ const reload = id => {
   loadCanvasData(id, state.dvInfo.weight, state.dvInfo.ext)
 }
 
+const clearPreview = () => {
+  loadSequence++
+  canvasQuery.invalidate()
+  state.dvInfo = null
+  state.canvasDataPreview = null
+  state.canvasStylePreview = null
+  state.canvasViewInfoPreview = null
+  loadError.value = false
+  dataInitState.value = true
+  dvMainStore.canvasDataInit()
+}
+
 const resourceNodeClick = data => {
   loadCanvasData(data.id, data.weight, data.ext)
   if (showPosition.value === 'multiplexing') {
@@ -281,6 +293,7 @@ defineExpose({
         :show-position="showPosition"
         :resource-table="resourceTable"
         @node-click="resourceNodeClick"
+        @clear-preview="clearPreview"
       />
     </el-aside>
     <el-container

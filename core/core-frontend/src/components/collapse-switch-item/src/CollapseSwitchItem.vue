@@ -44,7 +44,11 @@ const switchValue = computed({
 })
 </script>
 <template>
-  <el-collapse-item ref="collapseItem" :effect="themes" v-bind="$attrs">
+  <el-collapse-item
+    ref="collapseItem"
+    :effect="themes === 'dark' ? 'dark' : 'light'"
+    v-bind="$attrs"
+  >
     <template #title>
       <div class="collapse-header">
         <span>
@@ -54,7 +58,7 @@ const switchValue = computed({
           <el-switch
             v-show="showSwitch"
             v-model="switchValue"
-            :effect="themes"
+            :effect="themes === 'dark' ? 'dark' : 'light'"
             size="small"
             @click.stop="onSwitchChange"
           />

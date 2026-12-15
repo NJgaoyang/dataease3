@@ -26,6 +26,7 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import { PluginComponent } from '@/components/plugin'
 
 export interface Field {
+  deExtractType?: number
   name: string
   length: number
   value: Array<{}>
@@ -85,12 +86,17 @@ let credentialSourceId: string | number | undefined
 let fields = reactive<Field[]>([])
 
 let apiItem = reactive<ApiItem>({
+  appToken: '',
+  tableId: '',
+  viewId: '',
+  copy: false,
   status: '',
   name: '',
   type: 'table',
   url: '',
   method: 'GET',
   request: {
+    page: { pageType: 'empty', requestData: [], responseData: [] },
     changeId: '',
     rest: [],
     headers: [],
@@ -125,7 +131,9 @@ const columns = shallowRef([])
 const valueList = shallowRef([])
 const tableData = shallowRef([])
 const apiItemBasicInfo = ref<FormInstance>()
-const xpackApiItemBasicInfo = ref<FormInstance>()
+const xpackApiItemBasicInfo = ref<{
+  invokeMethod(input: { methodName: string; args: unknown[] }): void
+}>()
 const isSupportSetKey = ref(false)
 const isNumber = (rule, value, callback) => {
   if (!value) {
@@ -287,7 +295,7 @@ const showApiData = () => {
           if (query.isCurrent()) loading.value = false
         })
     } else {
-      return false
+      return
     }
   })
 }

@@ -12,7 +12,7 @@ const assistLineVisibilitySources = new WeakMap<object, unknown>()
 
 /** 指标通过 ID 绑定，图例通过实际数据的 category 映射，兼容别名和子维度。 */
 export const createAssistLineVisibility = (chart: Chart) => {
-  const lines: AssistLine[] = parseJson(chart.senior)?.assistLineCfg?.assistLine ?? []
+  const lines: DeepPartial<AssistLine>[] = parseJson(chart.senior)?.assistLineCfg?.assistLine ?? []
   const series = new Map<string, Set<string>>()
   const collect = (data: Record<string, any>[], fields: Axis[], axis: string) => {
     data?.forEach(row => {
@@ -82,7 +82,7 @@ export const createAssistLineVisibility = (chart: Chart) => {
  * 在 render 前接入辅助线显隐，仅局部更新实例跨渲染保留图例选择
  */
 export const installG2AssistLineVisibility = (instance: G2Chart, chart: Chart) => {
-  const lines: AssistLine[] = parseJson(chart.senior)?.assistLineCfg?.assistLine ?? []
+  const lines: DeepPartial<AssistLine>[] = parseJson(chart.senior)?.assistLineCfg?.assistLine ?? []
   const followsLegend = lines.some(line => line.followField)
   const incremental = isInstanceDataRefreshEnabled(instance)
   if (!followsLegend && !incremental) return () => undefined

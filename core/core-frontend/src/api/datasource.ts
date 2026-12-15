@@ -3,6 +3,7 @@ import request from '@/config/axios'
 import { nameTrim } from '@/utils/utils'
 
 export interface DatasetOrFolder {
+  orgRoot?: boolean
   name: string
   id?: number | string
   pid?: number | string
@@ -165,7 +166,7 @@ export const getDsTree = async (data = {}): Promise<IResponse> => {
 export const deleteById = (data: { id: number; rootOrgNode?: boolean }) =>
   request.post({ url: '/datasource/delete', data })
 
-export const getById = (id: number) => request.get({ url: '/datasource/get/' + id })
+export const getById = (id: number | string) => request.get({ url: '/datasource/get/' + id })
 
 export const getHidePwById = (id: number) => request.get({ url: '/datasource/hidePw/' + id })
 

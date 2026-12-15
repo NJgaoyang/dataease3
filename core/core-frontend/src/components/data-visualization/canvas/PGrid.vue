@@ -13,7 +13,7 @@ import { computed, toRefs } from 'vue'
 
 const props = defineProps({
   positionBox: {
-    type: Array
+    type: Array<{ el?: HTMLElement }[]>
   },
   matrixStyle: {
     type: Object

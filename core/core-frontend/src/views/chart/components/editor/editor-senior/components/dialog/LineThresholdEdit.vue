@@ -109,17 +109,17 @@ const valueOptions = computed(() => {
 const predefineColors = COLOR_PANEL
 
 const state = reactive({
-  thresholdArr: [] as LineThreshold[],
+  thresholdArr: [] as TableThreshold[],
   fields: [],
   thresholdObj: {
     fieldId: '',
     field: {},
     conditions: []
-  } as LineThreshold
+  } as TableThreshold
 })
 
 const init = () => {
-  state.thresholdArr = JSON.parse(JSON.stringify(props.threshold)) as LineThreshold[]
+  state.thresholdArr = JSON.parse(JSON.stringify(props.threshold)) as TableThreshold[]
   initFields()
 }
 const initOptions = (item, fieldObj) => {

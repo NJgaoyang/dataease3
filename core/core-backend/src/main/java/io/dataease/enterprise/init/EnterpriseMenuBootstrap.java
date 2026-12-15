@@ -31,6 +31,7 @@ public class EnterpriseMenuBootstrap implements ApplicationRunner {
     public static final long AUTHENTICATION = 920010L;
     public static final long LINEAGE = 920012L;
     public static final long PERFORMANCE = 920013L;
+    public static final long AI_REPORT = 920014L;
     public static final long REMOVED_PLUGIN_MENU = 28L;
     public static final long REMOVED_SPREADSHEET_MENU = 100L;
     public static final java.util.Set<Long> RETIRED_MENUS = java.util.Set.of(REMOVED_PLUGIN_MENU, REMOVED_SPREADSHEET_MENU);
@@ -50,7 +51,8 @@ public class EnterpriseMenuBootstrap implements ApplicationRunner {
                 menu(AUTH, ROOT, 2, "auth", "menu/system/auth", 40, null, "auth", false, true, true),
                 menu(VARIABLE, ROOT, 2, "sysVariable", "menu/setting/variable", 50, null, "variable", false, true, true),
                 menu(LINEAGE, 0L, 2, "lineage", "visualized/data/lineage", 5, null, "/lineage", false, true, true),
-                menu(PERFORMANCE, 0L, 2, "performance", "performance", 45, null, "/performance", false, true, true)
+                menu(PERFORMANCE, 0L, 2, "performance", "performance", 45, null, "/performance", false, true, true),
+                menu(AI_REPORT, 0L, 2, "ai-report", "ai-report", 6, "dv-ai", "/ai-report", false, true, true)
         ).forEach(this::upsert);
         // Keep underlying authentication/audit safety services, but remove their additional product menus.
         for(Long id:EXCLUDED_EXTENSION_MENUS)menus.findById(id).ifPresent(menu->{menu.setHidden(true);menus.save(menu);});

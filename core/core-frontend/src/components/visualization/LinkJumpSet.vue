@@ -637,6 +637,7 @@
 </template>
 
 <script lang="ts" setup>
+import { openReportEditor } from '@/utils/openReportEditor'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 import { presentError } from '@/config/axios/errorPresenter'
 import { iconChartMap } from '@/components/icon-group/chart-list'
@@ -716,8 +717,8 @@ const state = reactive({
   activeCollapse: 'view',
   loading: false,
   showSelected: false,
-  curJumpViewInfo: {},
-  curDatasetInfo: {},
+  curJumpViewInfo: {} as Partial<Chart>,
+  curDatasetInfo: {} as { name?: string },
   tempId: null,
   initState: false,
   viewId: null,
@@ -1120,7 +1121,7 @@ const loadTargetDetails = async targetId => {
         { id: '1000001', name: t('visualization.out_params_no_select') }
       ]
     })
-    JSON.parse(rsp.data.bashComponentData).forEach(componentItem => {
+    JSON.parse(String(rsp.data.bashComponentData)).forEach(componentItem => {
       if (componentItem.component === 'VQuery' && componentItem.propValue instanceof Array) {
         componentItem.propValue.forEach(filterItem => {
           state.currentLinkPanelViewArray.push({
@@ -1260,7 +1261,12 @@ const resourceEdit = async resourceId => {
     )
     return
   }
-  const newWindow = window.open(baseUrl + resourceId, openType)
+  const newWindow = openReportEditor(
+    baseUrl + resourceId,
+    busiFlagResult === 'dataV' ? 'dataV' : 'dashboard',
+    resourceId,
+    openType
+  )
   initOpenHandler(newWindow)
 }
 

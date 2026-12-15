@@ -115,3 +115,22 @@ test('生产 SFC 脚本和模板可编译', () => {
   })
   assert.deepEqual(result.errors, [])
 })
+
+test('PC 展示优化开关只改变移动配置，预览快照与保存值一致', () => {
+  const f = setup()
+  const style = f.state.canvasStyleData.value
+  style.mobileSetting = { customSetting: true }
+  f.changeMetricCards(true)
+  assert.equal(f.changeTimes.value, 1)
+  assert.equal(f.replies[0][0].type, 'setCanvasStyle')
+  assert.equal(f.replies[0][0].value.mobileSetting.metricCards, true)
+  f.handler(f.event({ type: 'mobileSaveFromMobile', value: {} }))
+  assert.equal(style.mobileSetting.metricCards, true)
+  assert.equal(style.mobileSetting.customSetting, true)
+  assert.equal(style.width, 100)
+  assert.deepEqual(Array.from(f.events), ['style', 'save'])
+  f.changeMetricCards(false)
+  assert.equal(style.mobileSetting.metricCards, false)
+  assert.equal(f.replies[0][0].value.mobileSetting.metricCards, true)
+  assert.equal(f.replies[1][0].value.mobileSetting.metricCards, false)
+})

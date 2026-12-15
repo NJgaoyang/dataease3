@@ -3,12 +3,7 @@ import { propTypes } from '@/utils/propTypes'
 import { reactive, watch } from 'vue'
 
 const props = defineProps({
-  optionList: propTypes.arrayOf(
-    propTypes.shape({
-      id: propTypes.string,
-      name: propTypes.string
-    })
-  ),
+  optionList: Array as import('vue').PropType<import('../../drawer-main/types').DrawerOption[]>,
   title: propTypes.string,
   modelValue: propTypes.arrayOf(propTypes.oneOfType([propTypes.string, propTypes.number])).def([])
 })
@@ -25,7 +20,7 @@ watch(
   { immediate: true }
 )
 
-const nodeChange = (id: string | number) => {
+const nodeChange = (id: string | number | boolean) => {
   const len = state.activeStatus.indexOf(id)
   if (len >= 0) {
     state.activeStatus.splice(len, 1)
@@ -49,7 +44,7 @@ defineExpose({
     <div class="filter-item">
       <span
         v-for="ele in props.optionList"
-        :key="ele.id"
+        :key="String(ele.id)"
         class="item"
         :class="[state.activeStatus.includes(ele.id) ? 'active' : '']"
         @click="nodeChange(ele.id)"

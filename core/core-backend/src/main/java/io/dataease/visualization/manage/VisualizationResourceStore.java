@@ -25,6 +25,12 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.HashMap;
+import java.util.Map;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Set;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
@@ -56,6 +62,179 @@ class VisualizationResourceStore {
     @PersistenceContext
     private EntityManager entityManager;
 
+    private static final ObjectMapper PUBLICATION_COMPARE = new ObjectMapper();
+
+    // A repeat publication is not a permission change only when the entire
+    // data-bearing snapshot (including chart and association rows) is unchanged.
+    // Never infer equivalence merely from chart IDs or dataset IDs.
+    boolean publicationContentUnchanged(Long resourceId, Boolean mobileLayout) {
+        DataVisualizationInfo published = requireResource(resourceId);
+        SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
+        if (!samePublishedCanvas(published, draft, mobileLayout)) return false;
+        return samePublicationRows(resourceId, draft);
+    }
+
+    // A published private native chart can change its data query without
+    // changing the canvas ACL or another report. Keep structural/material/share
+    // dependencies exact; unknown chart fields still fall back to broad invalidation.
+    boolean publicationScopeLocal(Long resourceId, Boolean mobileLayout) {
+        DataVisualizationInfo published = requireResource(resourceId);
+        SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
+        if (draft == null || !samePublicationIdentity(published, draft)
+                || !sameSafeComponents(published.getComponentData(), draft.getComponentData())
+                || !sameSafeCanvasStyle(published.getCanvasStyleData(), draft.getCanvasStyleData())) return false;
+        Set<Long> canvasViewIds = VisualizationUtils.canvasViewIds(draft.getComponentData());
+        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(canvasViewIds));
+        if (!sameScopedChartRows(readRows(resourceId, charts.target()), charts.rows())) return false;
+        return samePublicationAssociations(resourceId);
+    }
+
+    private boolean samePublicationRows(Long resourceId, SnapshotDataVisualizationInfo draft) {
+        Set<Long> canvasViewIds = VisualizationUtils.canvasViewIds(draft.getComponentData());
+        var charts = loadTransfer(resourceId, CHARTS.draft(), CHARTS.published(), DRAFT_CHART.id.in(canvasViewIds));
+        if (!sameRows(readRows(resourceId, charts.target()), charts.rows(), true)) return false;
+        return samePublicationAssociations(resourceId);
+    }
+
+    private boolean samePublicationAssociations(Long resourceId) {
+        for (Relation<?, ?> relation : RELATIONS) {
+            var transfer = loadTransfer(resourceId, relation, false);
+            if (!sameRows(readRows(resourceId, transfer.target()), transfer.rows(), false)) return false;
+        }
+        return true;
+    }
+
+    private List<?> readRows(long resourceId, ResourceTable<?> table) {
+        return queryFactory.selectFrom(table.entity()).where(table.scope().apply(resourceId)).fetch();
+    }
+
+    static boolean samePublishedCanvas(DataVisualizationInfo published, SnapshotDataVisualizationInfo draft, Boolean mobileLayout) {
+        return samePublicationBoundary(published, draft)
+                && Objects.equals(published.getCanvasStyleData(), draft.getCanvasStyleData())
+                && Objects.equals(published.getMobileLayout(), mobileLayout != null ? mobileLayout : draft.getMobileLayout());
+    }
+
+    private static boolean samePublicationBoundary(DataVisualizationInfo published, SnapshotDataVisualizationInfo draft) {
+        return samePublicationIdentity(published, draft)
+                && Objects.equals(published.getComponentData(), draft.getComponentData());
+    }
+
+    private static boolean samePublicationIdentity(DataVisualizationInfo published, SnapshotDataVisualizationInfo draft) {
+        if (published == null || draft == null || Boolean.TRUE.equals(published.getDeleteFlag())
+                || Boolean.TRUE.equals(draft.getDeleteFlag()) || !Objects.equals(published.getId(), draft.getId())
+                || !Objects.equals(published.getOrgId(), draft.getOrgId())
+                || !Objects.equals(published.getPid(), draft.getPid())
+                || !Objects.equals(published.getType(), draft.getType())
+                || !Objects.equals(published.getNodeType(), draft.getNodeType())
+                || !Objects.equals(published.getCreateBy(), draft.getCreateBy())
+                || !Objects.equals(published.getName(), draft.getName())
+                || !(Objects.equals(published.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
+                    || Objects.equals(published.getStatus(), CommonConstants.DV_STATUS.SAVED_UNPUBLISHED))) return false;
+        return StringUtils.isNotBlank(draft.getComponentData())
+                && Objects.equals(published.getSelfWatermarkStatus(), draft.getSelfWatermarkStatus())
+                && Objects.equals(published.getCheckVersion(), draft.getCheckVersion());
+    }
+
+    // Permit only existing numeric geometry on top-level components; never
+    // strip IDs, visibility, filters, data sources, material refs or nested groups.
+    static boolean sameSafeComponents(String before, String after) {
+        if (Objects.equals(before, after)) return true;
+        try {
+            JsonNode a = PUBLICATION_COMPARE.readTree(before), b = PUBLICATION_COMPARE.readTree(after);
+            if (!a.isArray() || !b.isArray() || a.size() != b.size()) return false;
+            for (int i = 0; i < a.size(); i++) {
+                if (!(a.get(i) instanceof ObjectNode left) || !(b.get(i) instanceof ObjectNode right)) return false;
+                if (left.get("style") instanceof ObjectNode ls && right.get("style") instanceof ObjectNode rs) {
+                    if (!stripNumericGeometry(ls, rs, List.of("top", "left", "width", "height"))) return false;
+                }
+            }
+            return a.equals(b);
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
+
+    private static boolean stripNumericGeometry(ObjectNode left, ObjectNode right, List<String> keys) {
+        for (String key : keys) {
+            JsonNode x = left.get(key), y = right.get(key);
+            if (!Objects.equals(x, y) && (x == null || y == null || !x.isNumber() || !y.isNumber())) return false;
+            left.remove(key);
+            right.remove(key);
+        }
+        return true;
+    }
+
+    static boolean sameSafeCanvasStyle(String before, String after) {
+        if (Objects.equals(before, after)) return true;
+        try {
+            JsonNode a = PUBLICATION_COMPARE.readTree(before);
+            JsonNode b = PUBLICATION_COMPARE.readTree(after);
+            if (!(a instanceof ObjectNode left) || !(b instanceof ObjectNode right)) return false;
+            // Opening a legacy report fills missing rendering defaults. The
+            // first save must not be confused with a change of data access.
+            // Preserve unknown keys and explicit non-default values.
+            PublicationStyleCompatibility.normalize(left);
+            PublicationStyleCompatibility.normalize(right);
+            return stripNumericGeometry(left, right, List.of("width", "height", "scale", "scaleWidth", "scaleHeight",
+                    "tScale", "tScaleWidth", "tScaleHeight")) && left.equals(right);
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
+
+    static boolean sameScopedChartRows(List<?> published, List<?> next) {
+        if (sameRows(published, next, true)) return true;
+        if (published.size() != next.size()) return false;
+        Map<Long, CoreChartView> originals = new HashMap<>();
+        for (Object row : published) {
+            if (!(row instanceof CoreChartView chart) || chart.getId() == null
+                    || originals.put(chart.getId(), chart) != null) return false;
+        }
+        for (Object row : next) {
+            if (!(row instanceof CoreChartView chart) || chart.getId() == null) return false;
+            CoreChartView previous = originals.remove(chart.getId());
+            if (previous == null) return false;
+            if (sameRows(List.of(previous), List.of(chart), true)) continue;
+            // Existing private dataset charts only. Do not broaden sharing of
+            // template data, plugin content, map resources or copied chart IDs.
+            if (!nativePrivateDataset(previous) || !nativePrivateDataset(chart)) return false;
+            ObjectNode a = PUBLICATION_COMPARE.valueToTree(previous);
+            ObjectNode b = PUBLICATION_COMPARE.valueToTree(chart);
+            List<String> local = List.of("updateTime", "title", "tableId", "resultCount", "resultMode",
+                    "xAxis", "xAxisExt", "yAxis", "yAxisExt", "extStack", "extBubble",
+                    "extLabel", "extTooltip", "customFilter", "drillFields", "viewFields",
+                    "sortPriority", "extColor", "aggregate", "refreshViewEnable", "refreshUnit", "refreshTime");
+            a.remove(local);
+            b.remove(local);
+            if (!a.equals(b)) return false;
+        }
+        return originals.isEmpty();
+    }
+
+    private static boolean nativePrivateDataset(CoreChartView chart) {
+        return chart.getSceneId() != null && chart.getSceneId() > 0
+                && chart.getTableId() != null && chart.getTableId() > 0
+                && "private".equalsIgnoreCase(chart.getChartType())
+                && "dataset".equalsIgnoreCase(chart.getDataFrom())
+                && !Boolean.TRUE.equals(chart.getIsPlugin())
+                && chart.getCopyFrom() == null && chart.getCopyId() == null;
+    }
+
+    static boolean sameRows(List<?> published, List<?> next, boolean chartRows) {
+        if (published.size() != next.size()) return false;
+        return rowCounts(published, chartRows).equals(rowCounts(next, chartRows));
+    }
+
+    private static Map<JsonNode, Integer> rowCounts(List<?> rows, boolean chartRows) {
+        Map<JsonNode, Integer> counts = new HashMap<>();
+        for (Object row : rows) {
+            JsonNode node = PUBLICATION_COMPARE.valueToTree(row);
+            if (chartRows && node instanceof ObjectNode object) object.remove("updateTime");
+            counts.merge(node, 1, Integer::sum);
+        }
+        return counts;
+    }
+
     Set<Long> publishDraft(Long resourceId) {
         requireResource(resourceId);
         SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
@@ -67,7 +246,9 @@ class VisualizationResourceStore {
         }
 
         Set<Long> activeChartIds = VisualizationUtils.activeChartIds(draft.getComponentData());
-        replaceRelations(resourceId, false, activeChartIds);
+        // Filter presentation records belong to the canvas snapshot too, but
+        // must not be treated as data-bearing charts by callers.
+        replaceRelations(resourceId, false, VisualizationUtils.canvasViewIds(draft.getComponentData()));
 
         // 保留主表行及资源身份，原地替换版本化字段，显式同步可空值。
         DataVisualizationInfo published = requireResource(resourceId);
@@ -83,7 +264,7 @@ class VisualizationResourceStore {
 
     void restoreDraft(Long resourceId) {
         DataVisualizationInfo published = requireResource(resourceId);
-        replaceRelations(resourceId, true, VisualizationUtils.activeChartIds(published.getComponentData()));
+        replaceRelations(resourceId, true, VisualizationUtils.canvasViewIds(published.getComponentData()));
 
         SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
         if (draft == null) {

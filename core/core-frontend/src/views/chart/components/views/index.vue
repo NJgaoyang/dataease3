@@ -794,7 +794,15 @@ const performCalcData = (params, autoRefresh = false, queuedAt = performance.now
       rect.top < window.innerHeight &&
       rect.left < window.innerWidth
     if (!view.value.isPlugin) {
-      activeMonitor = beginChartPerformance(params.sceneId, params.id, queuedAt, visible)
+      const desktopPreview =
+        visible && showPosition.value === 'preview' && !inMobile.value && !mobileInPc.value
+      activeMonitor = beginChartPerformance(
+        params.sceneId,
+        params.id,
+        queuedAt,
+        visible,
+        desktopPreview ? canvasRuntime?.() : undefined
+      )
       params.monitorQueryId = activeMonitor
     }
     isAutoRefreshing.value = autoRefresh
@@ -920,7 +928,7 @@ const checkFieldIsAllowEmpty = (allField?) => {
       // 如果有限制长度，且字段长度不足，标记为空并跳出
       if (
         value['limit'] &&
-        (!view.value?.[key] || view.value?.[key]?.length < parseInt(value['limit']))
+        (!view.value?.[key] || view.value?.[key]?.length < Number(value['limit']))
       ) {
         showEmpty.value = true
         break
@@ -1286,7 +1294,7 @@ const titleIconStyle = computed(() => {
   const borderColor = modifyAlpha(true)
   // 不显示标题时，图标的样式
   const style = {
-    position: 'absolute',
+    position: 'absolute' as const,
     border: `1px solid ${borderColor}`,
     'background-color': bgColor,
     'border-radius': '2px',
@@ -1378,7 +1386,7 @@ const clearG2Tooltip = () => {
   const g2TooltipWrapper = document.getElementById('g2-tooltip-wrapper')
   if (g2TooltipWrapper) {
     for (const ele of g2TooltipWrapper.children) {
-      ele.style.display = 'none'
+      if (ele instanceof HTMLElement) ele.style.display = 'none'
     }
   }
 }

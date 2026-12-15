@@ -29,8 +29,8 @@ const props = defineProps({
     required: false,
     default: 'main'
   },
-  componentData: [],
-  tabElement: {}
+  componentData: Array<LayerItem>,
+  tabElement: Object as import('vue').PropType<{ id: string }>
 })
 
 const { componentData, tabElement } = toRefs(props)

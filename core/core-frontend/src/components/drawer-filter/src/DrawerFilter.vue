@@ -5,12 +5,7 @@ import { computed, reactive } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 const props = defineProps({
-  optionList: propTypes.arrayOf(
-    propTypes.shape({
-      id: propTypes.string,
-      name: propTypes.string
-    })
-  ),
+  optionList: Array as import('vue').PropType<import('../../drawer-main/types').DrawerOption[]>,
   title: propTypes.string,
   property: {
     type: Object,

@@ -101,7 +101,7 @@ const props = defineProps({
     required: true
   },
   templateCategories: {
-    type: Array,
+    type: Array<{ id: string; name: string }>,
     required: true
   },
   optType: {

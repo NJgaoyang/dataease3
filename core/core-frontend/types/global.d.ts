@@ -1,6 +1,14 @@
 export {}
 declare global {
   interface Window {
+    _AMapSecurityConfig?: { securityJsCode?: string; serviceHost?: string }
+    AMap?: { Map: new (id: string, options: Record<string, unknown>) => unknown }
+    TMap?: {
+      Map: new (container: HTMLElement, options: Record<string, unknown>) => unknown
+      LatLng: new (lat: number, lng: number) => unknown
+      constants: { DEFAULT_CONTROL_ID: Record<'ZOOM' | 'ROTATION' | 'SCALE', string> }
+    }
+    T?: { Map: new (id: string) => unknown; LngLat: new (lng: number, lat: number) => unknown }
     DataEaseBi: any
     _de_get_time_out: number
   }
@@ -47,7 +55,11 @@ declare global {
   }
 
   type DeepPartial<T> = {
-    [P in keyof T]?: T[P] extends object ? DeepPartial<T[P]> : T[P]
+    [P in keyof T]?: T[P] extends (...args: never[]) => unknown
+      ? T[P]
+      : T[P] extends object
+      ? DeepPartial<T[P]>
+      : T[P]
   }
 
   type JSONString<T> = string & {

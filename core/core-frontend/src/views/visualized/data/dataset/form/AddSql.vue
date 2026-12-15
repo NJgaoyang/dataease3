@@ -71,6 +71,7 @@ const props = defineProps({
 })
 
 const { sqlNode } = toRefs(props)
+const aiWorkbenchLaunchMode = inject<Ref<'sql' | 'calc' | ''>>('aiWorkbenchLaunchMode', ref(''))
 const { toClipboard } = useClipboard()
 const { t } = useI18n()
 const activeName = ref('')
@@ -648,7 +649,7 @@ const handleShowLeft = () => {
   LeftWidth.value = showLeft.value ? 240 : 0
 }
 
-const dsChange = debounce((val: string) => {
+const dsChange = debounce((val?: string) => {
   dsLoading.value = true
   getTables({ datasourceId: val })
     .then(res => {
@@ -789,6 +790,7 @@ const mousedownDrag = () => {
       <DatasetEditorAssistant
         v-if="assistantHost && codeCom"
         :host="assistantHost"
+        :auto-open="aiWorkbenchLaunchMode === 'sql'"
         :is-cross="isCross"
         :system-variable-names="systemVariableNames"
         :resource-id="String(sqlNode.datasourceId ?? '')"

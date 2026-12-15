@@ -14,7 +14,7 @@ const props = defineProps({
     class="svg-container svg-icon"
     v-if="staticContent"
     v-dompurify-html="staticContent"
-    :class="svgClass"
+    :class="className"
     aria-hidden="true"
   ></div>
   <slot v-else />

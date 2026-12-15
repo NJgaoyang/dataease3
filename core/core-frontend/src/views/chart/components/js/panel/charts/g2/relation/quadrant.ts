@@ -1,3 +1,7 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import {
   flow,
@@ -13,7 +17,7 @@ import {
 } from '../../../common/common_antv'
 import { useI18n } from '@/hooks/web/useI18n'
 import { defaultsDeep, escape, isEmpty } from 'lodash-es'
-import { ChartEvent, Chart as G2Chart, G2Spec } from '@antv/g2'
+import { ChartEvent, Chart as G2Chart } from '@antv/g2'
 import { valueFormatter } from '../../../../formatter'
 import { createTooltipWrapper } from '../bar/barUtil'
 import { bubbleValue, createBubbleRadius } from './quadrant-bubble'
@@ -653,7 +657,7 @@ export class Quadrant extends G2ChartView {
               'font-size': `${tooltipAttr.fontSize}px`
             }
           },
-          render: (_, { items }) => {
+          render: (_, { items }: PanelTooltip) => {
             const head = items[0]
             const title = head.field
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)

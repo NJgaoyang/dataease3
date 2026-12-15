@@ -44,6 +44,8 @@ export function getEdgeValuesStyle(edgeValues: EdgeValues | number | undefined, 
   const left = (edgeValues.left ?? 0) * scale
   if (mode === 'uniform') {
     return `${top}px`
+  } else if (mode === 'axis') {
+    return `${top}px ${left}px`
   } else if (mode === 'per_edge') {
     return `${top}px ${right}px ${bottom}px ${left}px`
   }

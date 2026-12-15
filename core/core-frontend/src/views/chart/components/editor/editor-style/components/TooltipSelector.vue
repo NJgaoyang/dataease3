@@ -330,7 +330,7 @@ const tableDisplayFields = computed({
   }
 })
 
-function changeUnitLanguage(cfg: BaseFormatter, lang, prop: string) {
+function changeUnitLanguage(cfg: Partial<BaseFormatter>, lang, prop: string) {
   onChangeFormatCfgUnitLanguage(cfg, lang)
   changeTooltipAttr(prop)
 }

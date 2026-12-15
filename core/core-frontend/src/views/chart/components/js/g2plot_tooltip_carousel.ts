@@ -1,6 +1,32 @@
 /**
  * 使用 Map 来存储实例，键为 chart.container 对象
  */
+import { parseJson } from './util'
+
+type PlotRow = Record<string, string | number>
+interface PlotView {
+  scale(): {
+    getGeometries(): {
+      type: string
+      elements: { data: { field: string }; model: { x: number; y: number } }[]
+    }[]
+  }
+}
+interface CarouselPlot {
+  options: { data: PlotRow[] | [PlotRow[], PlotRow[]] }
+  chart: PlotView & {
+    ele: HTMLElement
+    views?: PlotView[]
+    showTooltip(point: { x: number; y: number }): void
+    getTooltipItems(point: { x: number; y: number }): { data: { field: string } }[]
+    getController(type: 'tooltip'): {
+      update(): void
+      tooltip?: { cfg?: { container?: HTMLElement } }
+    }
+  }
+  setState(name: string, test: (row: PlotRow) => boolean, enabled: boolean): void
+}
+
 export const CAROUSEL_MANAGER_INSTANCES = new Map<string, ChartCarouselTooltip>()
 /**
  * 支持的图表类型
@@ -67,7 +93,7 @@ type CarouselConfig = {
  * 图表轮播提示管理类
  * */
 class ChartCarouselTooltip {
-  private plot: Plot | DualAxes
+  private plot: CarouselPlot
   private config: Required<CarouselConfig>
   private currentIndex = 0
   private values: string[] = []
@@ -81,7 +107,7 @@ class ChartCarouselTooltip {
   // 图表是否在可视范围内
   private chartIsVisible: boolean
 
-  private constructor(plot: Plot | DualAxes, private chart: Chart, config: CarouselConfig) {
+  private constructor(plot: CarouselPlot, private chart: Chart, config: CarouselConfig) {
     this.plot = plot
     this.config = { ...DEFAULT_CAROUSEL_CONFIG, ...config }
     this.init()
@@ -90,7 +116,7 @@ class ChartCarouselTooltip {
   /**
    * 创建或更新实例
    * */
-  static manage(plot: Plot | DualAxes, chart: Chart, config: CarouselConfig) {
+  static manage(plot: CarouselPlot, chart: Chart, config: CarouselConfig) {
     if (!isSupport(chart.type)) return null
     const container = chart.container
     let instance = CAROUSEL_MANAGER_INSTANCES.get(container)
@@ -207,10 +233,7 @@ class ChartCarouselTooltip {
    * 获取图表唯一值集合
    * */
   private getUniqueValues() {
-    const data =
-      this.plot instanceof DualAxes
-        ? [...this.plot.options.data[0], ...this.plot.options.data[1]]
-        : this.plot.options.data
+    const data = this.plot.options.data.flat()
 
     return [...new Set(data.map(item => item[this.config.xField]))]
   }
@@ -265,8 +288,8 @@ class ChartCarouselTooltip {
    *  判断是否满足启动条件' */
   private shouldStart() {
     return (
-      this.chart.customAttr?.tooltip?.show &&
-      this.chart.customAttr?.tooltip?.carousel?.enable &&
+      parseJson(this.chart.customAttr)?.tooltip?.show &&
+      parseJson(this.chart.customAttr)?.tooltip?.carousel?.enable &&
       this.values.length > 0 &&
       this.chartIsVisible
     )
@@ -304,7 +327,7 @@ class ChartCarouselTooltip {
     if (CHART_CATEGORY.PIE.includes(this.chart.type)) {
       return this.getPieTooltipPosition(view, value)
     }
-    if (this.plot instanceof DualAxes) {
+    if (Array.isArray(this.plot.options.data[0])) {
       return this.getDualAxesTooltipPosition(view, value)
     }
     const types = view
@@ -566,7 +589,7 @@ class ChartCarouselTooltip {
   /**
    * 更新配置
    * */
-  private update(plot: Plot | DualAxes, chart: Chart, config: CarouselConfig) {
+  private update(plot: CarouselPlot, chart: Chart, config: CarouselConfig) {
     this.stop()
     this.plot = plot
     this.chart = chart

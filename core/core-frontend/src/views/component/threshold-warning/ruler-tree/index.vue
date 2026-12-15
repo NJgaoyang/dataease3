@@ -1,118 +1,95 @@
 <script lang="ts" setup>
-import { ref, computed, inject, type Ref } from "vue";
-import { useI18n } from "@/hooks/web/useI18n";
-import AuthTree from "./AuthTree.vue";
-import type { Item } from "./FilterFiled.vue";
-import type { Relation } from "./AuthTree.vue";
+import { ref, computed, inject, type Ref } from 'vue'
+import { useI18n } from '@/hooks/web/useI18n'
+import AuthTree from './AuthTree.vue'
+import type { Item } from './FilterFiled.vue'
+import type { Relation } from './AuthTree.vue'
 
-const { t } = useI18n();
+const { t } = useI18n()
 
-interface ElementField extends Item {
-  logic: string;
-  child: FieldItem[];
-  items?: FieldItem;
+type StoredRule = Partial<Item> & {
+  subTree?: { logic: string; items: StoredRule[] }
+  type: 'tree' | 'item'
 }
-
-interface FieldItem extends Item {
-  subTree?: ElementField;
-  type?: string;
-}
-const filedList =
-  inject<Ref<{ name: string; id: string; deType: number }[]>>("filedList")!;
-const errorMessage = ref("");
-const logic = ref<"or" | "and">("or");
-const relationList = ref<Array<Relation>>([]);
+const filedList = inject<Ref<{ name: string; id: string; deType: number }[]>>('filedList')!
+const errorMessage = ref('')
+const logic = ref<'or' | 'and'>('or')
+const relationList = ref<Array<Relation>>([])
 
 const svgRealinePath = computed(() => {
-  const lg = relationList.value.length;
-  let a = { x: 0, y: 0, child: relationList.value };
-  a.y = Math.floor(dfsXY(a, 0) / 2);
-  if (!lg) return "";
-  let path = calculateDepth(a);
-  return path;
-});
+  const lg = relationList.value.length
+  let a = { x: 0, y: 0, child: relationList.value }
+  a.y = Math.floor(dfsXY(a, 0) / 2)
+  if (!lg) return ''
+  let path = calculateDepth(a)
+  return path
+})
 
 const svgDashinePath = computed(() => {
-  const lg = relationList.value.length;
-  let a = { x: 0, y: 0, child: relationList.value };
-  a.y = Math.floor(dfsXY(a, 0) / 2);
-  if (!lg) return `M48 20 L68 20`;
-  let path = calculateDepthDash(a);
-  return path;
-});
+  const lg = relationList.value.length
+  let a = { x: 0, y: 0, child: relationList.value }
+  a.y = Math.floor(dfsXY(a, 0) / 2)
+  if (!lg) return `M48 20 L68 20`
+  let path = calculateDepthDash(a)
+  return path
+})
 
-const init = (expressionTree) => {
-  const { logic: lg = "or", items = [] } = expressionTree;
-  logic.value = lg;
-  relationList.value = dfsInit(items);
-};
+const init = expressionTree => {
+  const { logic: lg = 'or', items = [] } = expressionTree
+  logic.value = lg
+  relationList.value = dfsInit(items)
+}
 const submit = () => {
-  errorMessage.value = "";
-  emits("save", {
+  errorMessage.value = ''
+  emits('save', {
     logic: logic.value,
     items: dfsSubmit(relationList.value),
-    errorMessage: errorMessage.value,
-  });
-};
-const errorDetected = ({
-  enumValue,
-  deType,
-  filterType,
-  term,
-  value,
-  name,
-}) => {
+    errorMessage: errorMessage.value
+  })
+}
+const errorDetected = ({ enumValue, deType, filterType, term, value, name }) => {
   if (!name) {
-    errorMessage.value = "过滤字段不能为空";
-    return;
+    errorMessage.value = '过滤字段不能为空'
+    return
   }
-  if (filterType === "logic") {
+  if (filterType === 'logic') {
     if (!term) {
-      errorMessage.value = "规则条件不能为空";
-      return;
+      errorMessage.value = '规则条件不能为空'
+      return
     }
     if (
-      !term.includes("null") &&
-      !term.includes("empty") &&
-      ["", null, undefined].includes(value)
+      !term.includes('null') &&
+      !term.includes('empty') &&
+      ['', null, undefined].includes(value)
     ) {
-      errorMessage.value = t("chart.filter_value_can_null");
-      return;
+      errorMessage.value = t('chart.filter_value_can_null')
+      return
     }
     if ([2, 3].includes(deType)) {
-      if (parseFloat(value).toString() === "NaN") {
-        errorMessage.value = t("chart.filter_value_can_not_str");
-        return;
+      if (parseFloat(value).toString() === 'NaN') {
+        errorMessage.value = t('chart.filter_value_can_not_str')
+        return
       }
     }
   }
-  if (filterType === "enum") {
+  if (filterType === 'enum') {
     if (enumValue.length < 1) {
-      errorMessage.value = t("chart.enum_value_can_not_null");
-      return;
+      errorMessage.value = t('chart.enum_value_can_not_null')
+      return
     }
   }
-};
-const dfsInit = (arr) => {
-  const elementList: Array<ElementField | FieldItem> = [];
-  arr.forEach((ele) => {
-    const { subTree } = ele;
+}
+const dfsInit = arr => {
+  const elementList: Relation[] = []
+  arr.forEach(ele => {
+    const { subTree } = ele
     if (subTree) {
-      const { items, logic } = subTree;
-      const child = dfsInit(items);
-      elementList.push({ logic, child } as ElementField);
+      const { items, logic } = subTree
+      const child = dfsInit(items)
+      elementList.push({ logic, child })
     } else {
-      const {
-        enumValue,
-        fieldId,
-        filterType,
-        term,
-        valueType,
-        timeType,
-        value,
-      } = ele;
-      const { name, deType } =
-        filedList.value.find((ele) => ele.id === fieldId) || {};
+      const { enumValue, fieldId, filterType, term, valueType, timeType, value } = ele
+      const { name, deType } = filedList.value.find(ele => ele.id === fieldId) || {}
       elementList.push({
         enumValue,
         fieldId,
@@ -122,43 +99,33 @@ const dfsInit = (arr) => {
         timeType,
         value,
         name,
-        deType,
-      });
+        deType
+      })
     }
-  });
-  return elementList;
-};
-const dfsSubmit = (arr) => {
-  const items: Array<Element | FieldItem> = [];
-  arr.forEach((ele) => {
-    const { child = [] } = ele;
+  })
+  return elementList
+}
+const dfsSubmit = arr => {
+  const items: StoredRule[] = []
+  arr.forEach(ele => {
+    const { child = [] } = ele
     if (child.length) {
-      const { logic } = ele;
-      const subTree = dfsSubmit(child);
+      const { logic } = ele
+      const subTree = dfsSubmit(child)
       items.push({
         enumValue: [],
-        fieldId: "",
-        filterType: "",
-        term: "",
-        timeType: "year",
-        valueType: "",
-        type: "tree",
+        fieldId: '',
+        filterType: '',
+        term: '',
+        timeType: 'year',
+        valueType: '',
+        type: 'tree',
         value: null,
-        subTree: { logic, items: subTree },
-      });
+        subTree: { logic, items: subTree }
+      })
     } else {
-      const {
-        enumValue,
-        fieldId,
-        valueType,
-        filterType,
-        deType,
-        timeType,
-        term,
-        value,
-        name,
-      } = ele;
-      errorDetected({ deType, enumValue, filterType, term, value, name });
+      const { enumValue, fieldId, valueType, filterType, deType, timeType, term, value, name } = ele
+      errorDetected({ deType, enumValue, filterType, term, value, name })
       if (fieldId) {
         items.push({
           enumValue,
@@ -168,78 +135,77 @@ const dfsSubmit = (arr) => {
           term,
           timeType,
           value,
-          type: "item",
-          subTree: null,
-        });
+          type: 'item',
+          subTree: null
+        })
       }
     }
-  });
-  return items;
-};
+  })
+  return items
+}
 const removeRelationList = () => {
-  relationList.value = [];
-};
-const getY = (arr) => {
-  const [a] = arr;
+  relationList.value = []
+}
+const getY = arr => {
+  const [a] = arr
   if (a.child?.length) {
-    return getY(a.child);
+    return getY(a.child)
   }
-  return a.y;
-};
-const calculateDepthDash = (obj) => {
-  const lg = obj.child?.length;
-  let path = "";
+  return a.y
+}
+const calculateDepthDash = obj => {
+  const lg = obj.child?.length
+  let path = ''
   if (!lg && Array.isArray(obj.child)) {
-    const { x, y } = obj;
-    path += `M${48 + x * 68} ${y * 41.4 + 20} L${88 + x * 68} ${y * 41.4 + 20}`;
+    const { x, y } = obj
+    path += `M${48 + x * 68} ${y * 41.4 + 20} L${88 + x * 68} ${y * 41.4 + 20}`
   } else if (obj.child?.length) {
-    let y = Math.max(dfsY(obj, 0), dfs(obj.child, 0) + getY(obj.child) - 1);
-    let parent = (dfs(obj.child, 0) * 41.4) / 2 + (getY(obj.child) || 0) * 41.4;
-    const { x } = obj;
-    path += `M${24 + x * 68} ${parent} L${24 + x * 68} ${y * 41.4 + 20} L${
-      64 + x * 68
-    } ${y * 41.4 + 20}`;
-    obj.child.forEach((item) => {
-      path += calculateDepthDash(item);
-    });
+    let y = Math.max(dfsY(obj, 0), dfs(obj.child, 0) + getY(obj.child) - 1)
+    let parent = (dfs(obj.child, 0) * 41.4) / 2 + (getY(obj.child) || 0) * 41.4
+    const { x } = obj
+    path += `M${24 + x * 68} ${parent} L${24 + x * 68} ${y * 41.4 + 20} L${64 + x * 68} ${
+      y * 41.4 + 20
+    }`
+    obj.child.forEach(item => {
+      path += calculateDepthDash(item)
+    })
   }
 
-  return path;
-};
-const calculateDepth = (obj) => {
-  const lg = obj.child.length;
-  if (!lg) return "";
-  let path = "";
-  const { x: depth, y } = obj;
+  return path
+}
+const calculateDepth = obj => {
+  const lg = obj.child.length
+  if (!lg) return ''
+  let path = ''
+  const { x: depth, y } = obj
   obj.child.forEach((item, index) => {
-    const { y: siblingLg, z } = item;
+    const { y: siblingLg, z } = item
     if (item.child?.length) {
-      let parent =
-        (dfs(obj.child, 0) * 41.4) / 2 + (getY(obj.child) || 0) * 41.4;
-      let children = (dfs(item.child, 0) * 41.4) / 2 + getY(item.child) * 41.4;
-      let path1 = 0;
-      let path2 = 0;
+      let parent = (dfs(obj.child, 0) * 41.4) / 2 + (getY(obj.child) || 0) * 41.4
+      let children = (dfs(item.child, 0) * 41.4) / 2 + getY(item.child) * 41.4
+      let path1 = 0
+      let path2 = 0
       if (parent < children) {
-        path1 = parent;
-        path2 = children;
+        path1 = parent
+        path2 = children
       } else {
-        [path1, path2] = [children, parent];
+        ;[path1, path2] = [children, parent]
       }
       if (y >= siblingLg) {
-        path1 = parent;
-        path2 = children;
+        path1 = parent
+        path2 = children
       }
       path += `M${24 + depth * 68} ${path1} L${24 + depth * 68} ${path2} L${
         68 + depth * 68
-      } ${path2}`;
+      } ${path2}`
       // path += a;
-      path += calculateDepth(item);
+      path += calculateDepth(item)
     }
     if (!item.child?.length) {
       if (siblingLg >= y) {
         path += `M${24 + depth * 68} ${y * 40} L${24 + depth * 68} ${
           (siblingLg + 1) * 41.4 - 20.69921875
-        } L${68 + depth * 68} ${(siblingLg + 1) * 41.4 - 20.69921875}`;
+        } L${68 + depth * 68} ${(siblingLg + 1) * 41.4 - 20.69921875}`
       } else {
         path += `M${24 + depth * 68} ${
           (siblingLg +
@@ -249,98 +215,94 @@ const calculateDepth = (obj) => {
           20 +
           (lg === 1 && index === 0 ? 26 : 0)
         } L${24 + depth * 68} ${
-          (siblingLg + 1) * 41.4 -
-          20.69921875 -
-          (lg === 1 && index === 0 ? (z || 0) * 1.4 : 0)
+          (siblingLg + 1) * 41.4 - 20.69921875 - (lg === 1 && index === 0 ? (z || 0) * 1.4 : 0)
         } L${68 + depth * 68} ${
-          (siblingLg + 1) * 41.4 -
-          20.69921875 -
-          (lg === 1 && index === 0 ? (z || 0) * 1.4 : 0)
-        }`;
+          (siblingLg + 1) * 41.4 - 20.69921875 - (lg === 1 && index === 0 ? (z || 0) * 1.4 : 0)
+        }`
       }
     }
-  });
-  return path;
-};
+  })
+  return path
+}
 const changeAndOrDfs = (arr, logic) => {
-  arr.forEach((ele) => {
+  arr.forEach(ele => {
     if (ele.child) {
-      ele.logic = logic === "and" ? "or" : "and";
-      changeAndOrDfs(ele.child, ele.logic);
+      ele.logic = logic === 'and' ? 'or' : 'and'
+      changeAndOrDfs(ele.child, ele.logic)
     }
-  });
-};
+  })
+}
 const dfs = (arr, count) => {
-  arr.forEach((ele) => {
+  arr.forEach(ele => {
     if (ele.child?.length) {
-      count = dfs(ele.child, count);
+      count = dfs(ele.child, count)
     } else {
-      count += 1;
+      count += 1
     }
-  });
-  count += 1;
-  return count;
-};
+  })
+  count += 1
+  return count
+}
 const dfsY = (obj, count) => {
-  obj.child.forEach((ele) => {
+  obj.child.forEach(ele => {
     if (ele.child?.length) {
-      count = dfsY(ele, count);
+      count = dfsY(ele, count)
     } else {
-      count = Math.max(count, ele.y, obj.y);
+      count = Math.max(count, ele.y, obj.y)
     }
-  });
-  return count;
-};
+  })
+  return count
+}
 const dfsXY = (obj, count) => {
-  obj.child.forEach((ele) => {
-    ele.x = obj.x + 1;
+  obj.child.forEach(ele => {
+    ele.x = obj.x + 1
     if (ele.child?.length) {
-      let l = dfs(ele.child, 0);
-      ele.y = Math.floor(l / 2) + count;
-      count = dfsXY(ele, count);
+      let l = dfs(ele.child, 0)
+      ele.y = Math.floor(l / 2) + count
+      count = dfsXY(ele, count)
     } else {
-      count += 1;
-      ele.y = count - 1;
+      count += 1
+      ele.y = count - 1
     }
-  });
-  count += 1;
-  return count;
-};
+  })
+  count += 1
+  return count
+}
 const addCondReal = (type, logic) => {
   relationList.value.push(
-    type === "condition"
+    type === 'condition'
       ? {
-          fieldId: "",
+          fieldId: '',
           value: null,
           enumValue: [],
-          term: "",
-          timeType: "year",
-          filterType: "logic",
-          valueType: "fixed",
-          name: "",
-          deType: 0,
+          term: '',
+          timeType: 'year',
+          filterType: 'logic',
+          valueType: 'fixed',
+          name: '',
+          deType: 0
         }
       : { child: [], logic }
-  );
-};
-const del = (index) => {
-  relationList.value.splice(index, 1);
-};
+  )
+}
+const del = index => {
+  relationList.value.splice(index, 1)
+}
 
 defineExpose({
   init,
-  submit,
-});
-const emits = defineEmits(["save"]);
+  submit
+})
+const emits = defineEmits(['save'])
 </script>
 
 <template>
   <div class="rowAuth">
     <auth-tree
-      @del="(idx) => del(idx)"
+      @del="idx => del(idx)"
       @addCondReal="addCondReal"
       @removeRelationList="removeRelationList"
-      @changeAndOrDfs="(type) => changeAndOrDfs(relationList, type)"
+      @changeAndOrDfs="type => changeAndOrDfs(relationList, type)"
       :relationList="relationList"
       v-model:logic="logic"
     />

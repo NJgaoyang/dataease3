@@ -13,7 +13,7 @@ import CodeMirror from '@/views/visualized/data/dataset/form/CodeMirror.vue'
 const myCm = ref(null)
 const mirror = ref(null)
 const props = defineProps({
-  linkJumpInfoArray: Array,
+  linkJumpInfoArray: Array<{ sourceFieldName: string }>,
   linkJumpInfo: Object
 })
 

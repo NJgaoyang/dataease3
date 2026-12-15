@@ -1,5 +1,14 @@
 <script setup lang="ts">
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import {
+  getAiReportAvailability,
+  type AiReportEditorPatch,
+  type AiReportMetricPatch
+} from '@/api/aiConversation'
+import { appendReportPatch, independentChart } from '@/views/ai-report/appendReport'
+import { appendMetricExtension, metricExtensionTarget } from '@/views/ai-report/extendMetrics'
+import { relayoutAroundFixed, relayoutNestedReport } from '@/views/ai-report/relayoutReport'
 import { CopyDocument, Delete, EditPen } from '@element-plus/icons-vue'
 import dvBatch from '@/assets/svg/dv-batch.svg'
 import dvDashboard from '@/assets/svg/dv-dashboard.svg'
@@ -86,6 +95,187 @@ const {
 } = storeToRefs(dvMainStore)
 const dvModel = 'dashboard'
 const MultiplexingCanvasShow = ref(false)
+const AiReportAssistant = defineAsyncComponent(
+  () => import('@/views/ai-report/AiReportAssistant.vue')
+)
+const aiReportVisible = ref(false)
+const aiReportTarget = ref('')
+let aiReportScope: ReturnType<typeof captureCanvasSave>
+let aiReportAuth: ReturnType<typeof captureAuthScope>
+const aiChartDependencies = () => [
+  dvMainStore.nowPanelTrackInfo,
+  dvMainStore.nowPanelJumpInfo,
+  dvMainStore.nowPanelJumpInfoTargetPanel,
+  dvMainStore.nowPanelOuterParamsInfoV2,
+  dvMainStore.nowPanelOuterParamsBaseInfoV2
+]
+const aiReportCharts = computed(() =>
+  componentData.value.flatMap(component => {
+    const id = String(component.id)
+    let mode: 'replace' | 'extend' = 'replace'
+    try {
+      independentChart(componentData.value, canvasViewInfo.value, id, aiChartDependencies())
+    } catch {
+      try {
+        metricExtensionTarget(componentData.value, canvasViewInfo.value, id)
+        mode = 'extend'
+      } catch {
+        return []
+      }
+    }
+    const view = canvasViewInfo.value[id]
+    if (!view?.tableId) return []
+    return [
+      {
+        id,
+        title: String(view.title || component.name || id),
+        type: String(view.type),
+        datasetId: String(view.tableId),
+        mode
+      }
+    ]
+  })
+)
+const editorCurrent = () =>
+  aiReportScope?.isCurrent() &&
+  aiReportAuth?.() &&
+  editMode.value === 'edit' &&
+  String(dvInfo.value.id) === aiReportTarget.value &&
+  !linkageSettingStatus.value &&
+  !batchOptStatus.value
+
+const openAiReport = async () => {
+  const scope = captureCanvasSave(dvMainStore, () => dvInfo.value)
+  const identity = captureAuthScope()
+  if (!scope || !dvInfo.value.id) {
+    ElMessage.warning('请先保存仪表板，再使用 AI 追加图表。')
+    return
+  }
+  try {
+    if (!(await getAiReportAvailability()).available) {
+      ElMessage.warning('AI 服务未启用或不可用。')
+      return
+    }
+    if (!identity() || !scope.isCurrent() || editMode.value !== 'edit') return
+    aiReportScope = scope
+    aiReportAuth = identity
+    aiReportTarget.value = String(dvInfo.value.id)
+    aiReportVisible.value = true
+  } catch {
+    ElMessage.warning('暂时无法访问 AI 服务。')
+  }
+}
+const appendAiReport = (patch: AiReportEditorPatch) => {
+  if (!editorCurrent()) {
+    ElMessage.warning('仪表板已切换或处于其他编辑模式，未应用 AI 图表。')
+    return
+  }
+  try {
+    const next = appendReportPatch(
+      componentData.value,
+      canvasViewInfo.value,
+      patch,
+      aiChartDependencies()
+    )
+    if (
+      patch.replaceId &&
+      !Object.prototype.hasOwnProperty.call(patch.canvasViewInfo, patch.replaceId)
+    ) {
+      const target = independentChart(
+        componentData.value,
+        canvasViewInfo.value,
+        patch.replaceId,
+        aiChartDependencies()
+      )
+      dvMainStore.deleteComponentById(target.id)
+    }
+    dvMainStore.setComponentData(next.components)
+    dvMainStore.setCanvasViewInfo(next.views)
+    dvMainStore.setCurComponent({ component: null, index: null })
+    snapshotStore.recordSnapshotCache('renderChart')
+    eventBus.emit('matrix-canvasInit', false)
+    aiReportVisible.value = false
+    const pendingFormula = Object.values(patch.canvasViewInfo).some(view =>
+      view.yAxis?.some(field => field.aiFormulaTicket)
+    )
+    const combination = JSON.parse(patch.componentData).some(
+      item => item.component === 'AiCombination'
+    )
+    ElMessage.success(
+      combination
+        ? '实时组合指标已追加，保存后可查询，发布后其他授权用户可见。'
+        : pendingFormula
+        ? 'AI 计算指标已暂存，保存仪表板后才能取数。'
+        : patch.replaceId
+        ? 'AI 图表已原地替换，保存后生效。'
+        : 'AI 图表已追加，保存后生效。'
+    )
+  } catch {
+    ElMessage.error('AI 图表应用失败，未覆盖已有图表。')
+  }
+}
+
+const extendAiReport = (patch: AiReportMetricPatch) => {
+  if (!editorCurrent()) return
+  try {
+    const next = appendMetricExtension(componentData.value, canvasViewInfo.value, patch)
+    dvMainStore.setCanvasViewInfo(next)
+    dvMainStore.setCurComponent({ component: null, index: null })
+    snapshotStore.recordSnapshotCache('renderChart')
+    eventBus.emit('matrix-canvasInit', false)
+    aiReportVisible.value = false
+    ElMessage.success('新指标已追加，原联动及筛选配置保持不变，保存后生效。')
+  } catch {
+    ElMessage.warning('原图表配置已变化或不支持追加指标，未修改图表。')
+  }
+}
+
+const relayoutAiReport = (columns: number, nested = false) => {
+  if (!editorCurrent()) return
+  try {
+    const next = (nested ? relayoutNestedReport : relayoutAroundFixed)(
+      componentData.value,
+      canvasViewInfo.value,
+      columns
+    )
+    dvMainStore.setComponentData(next)
+    dvMainStore.setCurComponent({ component: null, index: null })
+    snapshotStore.recordSnapshotCache('renderChart')
+    eventBus.emit('matrix-canvasInit', false)
+    aiReportVisible.value = false
+    ElMessage.success(
+      nested
+        ? '桌面及可重排嵌套布局已调整，保存后生效，可撤销。'
+        : '桌面布局已重排；固定及嵌套组件保持不变，保存后生效，可撤销。'
+    )
+  } catch {
+    ElMessage.warning('布局包含不支持的几何位置、浮动组件或没有可移动图表，已保留原布局。')
+  }
+}
+const removeAiReportChart = (id: string) => {
+  if (!editorCurrent()) return
+  try {
+    const target = independentChart(
+      componentData.value,
+      canvasViewInfo.value,
+      id,
+      aiChartDependencies()
+    )
+    dvMainStore.deleteComponentById(target.id)
+    // Native deletion removes linkage tracking; remove the inactive view definition too.
+    const nextViews = { ...canvasViewInfo.value }
+    delete nextViews[id]
+    dvMainStore.setCanvasViewInfo(nextViews)
+    dvMainStore.setCurComponent({ component: null, index: null })
+    snapshotStore.recordSnapshotCache('deleteComponent')
+    eventBus.emit('matrix-canvasInit', false)
+    aiReportVisible.value = false
+    ElMessage.success('已删除选中图表，保存后生效。')
+  } catch {
+    ElMessage.warning('图表存在关联组件或已变更，不能自动删除。')
+  }
+}
+
 import MultiplexingCanvas from '@/views/common/MultiplexingCanvas.vue'
 
 import OuterParamsSet from '@/components/visualization/OuterParamsSet.vue'
@@ -673,6 +863,20 @@ const userGroupShow = ref(false)
       </template>
 
       <div class="right-area" v-if="!batchOptStatus && !linkageSettingStatus">
+        <el-button v-if="editMode === 'edit' && !desktop && !isIframe" text @click="openAiReport"
+          >✦ AI 助手</el-button
+        >
+        <AiReportAssistant
+          v-if="aiReportVisible"
+          v-model="aiReportVisible"
+          :target-id="aiReportTarget"
+          :target-charts="aiReportCharts"
+          @append="appendAiReport"
+          @extend-metrics="extendAiReport"
+          @remove="removeAiReportChart"
+          @relayout="relayoutAiReport"
+        />
+
         <template v-if="editMode !== 'preview'">
           <el-tooltip
             effect="dark"

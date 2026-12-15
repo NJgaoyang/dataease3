@@ -23,6 +23,8 @@ public class PerformanceMonitor implements ApplicationRunner {
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(PerformanceMonitor.class);
     private static final ThreadLocal<Context> CURRENT = new ThreadLocal<>();
     private static final int SQL_LIMIT = 8192;
+    private static final int BATCH_SIZE = 128;
+    private static final int MAX_BATCHES_PER_FLUSH = 4;
     private static final long BOOT_NANOS=System.nanoTime();
     private static final AtomicLong CHART_SEQUENCE=new AtomicLong();
     private final JdbcTemplate jdbc;
@@ -233,10 +235,15 @@ public class PerformanceMonitor implements ApplicationRunner {
     public void flush() {
         if (!ready) return;
         samplePool(System.currentTimeMillis());
-        List<Event> batch = new ArrayList<>(128);
-        queue.drainTo(batch,128);
-        try {
-            if (!batch.isEmpty()) {
+        // Bound work per tick even if producers keep filling the queue during a flush.
+        int remaining = Math.min(queue.size(), BATCH_SIZE * MAX_BATCHES_PER_FLUSH);
+        List<Event> batch = new ArrayList<>(BATCH_SIZE);
+        while (remaining > 0) {
+            batch.clear();
+            int count = queue.drainTo(batch, Math.min(remaining, BATCH_SIZE));
+            if (count == 0) break;
+            remaining -= count;
+            try {
                 List<Object[]> values = batch.stream().map(e -> new Object[]{
                     e.id(),e.kind(),e.at(),e.uid(),e.oid(),e.report(),e.chart(),e.source(),e.trace(),
                     e.sql(),e.truncated(),e.elapsed(),e.pool(),e.execute(),e.read(),e.rows(),e.success(),e.queryId(),e.timingJson()
@@ -247,10 +254,11 @@ public class PerformanceMonitor implements ApplicationRunner {
                      truncated,elapsed_ms,pool_ms,execute_ms,read_ms,row_count,success,query_id,timing_json)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """, values);
+            } catch (RuntimeException failure) {
+                dropped.addAndGet(count);
+                LOG.warn("Performance monitoring batch discarded: {}", failure.getClass().getSimpleName());
+                break;
             }
-        } catch (RuntimeException failure) {
-            dropped.addAndGet(batch.size());
-            LOG.warn("Performance monitoring batch discarded: {}",failure.getClass().getSimpleName());
         }
         long now = System.currentTimeMillis();
         if (now >= nextCleanup) {

@@ -8,12 +8,12 @@ import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.type.H2;
 import io.dataease.datasource.type.StarRocks;
+import io.dataease.enterprise.init.DemoResourceBootstrap;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
-import io.dataease.permission.util.V3UserUtil;
 import io.dataease.result.ResultMessage;
 import io.dataease.template.dao.auto.entity.DeTemplateVersion;
 import io.dataease.template.dao.auto.mapper.DeTemplateVersionRepository;
@@ -52,7 +52,7 @@ public class EngineManage {
     private CommonThreadPool commonThreadPool;
     private final Set<String> pendingPoolRefresh = java.util.concurrent.ConcurrentHashMap.newKeySet();
     @Resource
-    private DataSourceManage dataSourceManage;
+    private DemoResourceBootstrap demoResourceBootstrap;
     @Value("${dataease.path.engine:jdbc:h2:${dataease.path.data:${dataease.home:${user.dir}}/data}/desktop_data;AUTO_SERVER=TRUE;AUTO_RECONNECT=TRUE;MODE=MySQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DATABASE_TO_UPPER=FALSE}")
     private String engineUrl;
 
@@ -253,7 +253,7 @@ public class EngineManage {
             configuration.put("dataBase", "PUBLIC");
             configuration.put("username", env.getProperty("spring.datasource.username"));
             configuration.put("password", env.getProperty("spring.datasource.password"));
-            saveDemoDatasource(configuration, "h2");
+            demoResourceBootstrap.installDemoDatasource("h2", (String) JsonUtil.toJSONString(configuration));
             return;
         }
 
@@ -272,7 +272,8 @@ public class EngineManage {
                 return;
             }
 
-            saveDemoDatasource(configuration, configuration.get("type"));
+            if (!demoResourceBootstrap.installDemoDatasource(configuration.get("type"),
+                    (String) JsonUtil.toJSONString(configuration))) return;
 
             DeTemplateVersion version = new DeTemplateVersion();
             version.setVersion("985188400292302848");
@@ -281,28 +282,6 @@ public class EngineManage {
             version.setSuccess(true);
             version.setInstalledRank(IDUtils.snowID());
             deTemplateVersionRepository.saveAndFlush(version);
-        }
-    }
-
-    private void saveDemoDatasource(Map<String, String> configuration, String type) {
-        DatasourceDTO initDatasource = new DatasourceDTO();
-        initDatasource.setId(985188400292302848L);
-        initDatasource.setName("Demo");
-        initDatasource.setPid(0L);
-        initDatasource.setType(type);
-        initDatasource.setConfiguration((String) JsonUtil.toJSONString(configuration));
-        initDatasource.setCreateTime(System.currentTimeMillis());
-        initDatasource.setUpdateTime(System.currentTimeMillis());
-        initDatasource.setCreateBy("1");
-        initDatasource.setUpdateBy(1L);
-        initDatasource.setStatus("success");
-        initDatasource.setTaskStatus("WaitingForExecution");
-        Long previousUid = V3UserUtil.getUid();
-        try {
-            V3UserUtil.setUid(1L);
-            dataSourceManage.innerSave(initDatasource);
-        } finally {
-            V3UserUtil.setUid(previousUid);
         }
     }
 

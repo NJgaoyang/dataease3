@@ -117,7 +117,7 @@ class CustomTableColCell extends TableColCell {
         textStyle.textAlign = align
       }
     }
-    if (textStyle.textAlign === 'custom') {
+    if (String(textStyle.textAlign) === 'custom') {
       textStyle.textAlign = 'left'
     }
     return textStyle

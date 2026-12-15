@@ -147,3 +147,52 @@ test('cold permission recovery clears only the current explicitly rejected login
   assert.equal(recoverColdPermissionSession({ category: 'UNAUTHENTICATED' }, () => true, clear), true)
   assert.equal(clears, 2)
 })
+
+test('menu bootstrap and verification use the same protocol after report publication', async () => {
+  const user = {id:'1',oid:'10',name:'User',language:'zh-CN',systemAdmin:true,orgAdmin:false}
+  const api = load('src/api/permissionBootstrap.ts', {
+    '@/config/axios/policyService': {
+      getPolicyService: async () => async config => {
+        assert.equal(config.headers?.['X-DE-Canvas-Policy-Protocol'], '2')
+        return {data: config.url.endsWith('/bootstrap')
+          ? {broad:'7',menus:[],user}
+          : {broad:config.headers?.['X-DE-Canvas-Policy-Protocol']==='2'?'7':'8'}}
+      }
+    }
+  })
+  const before = await api.readPermissionBootstrap()
+  assert.equal(await api.readPermissionRevision(), before.broad)
+})
+
+test('resource generation changes alone retain identical authorized route snapshots', () => {
+  const { permissionRouteSnapshot } = load('src/api/permissionBootstrap.ts', {
+    '@/config/axios/policyService': {}
+  })
+  const baseline={broad:'7',menus:[{name:'panel',children:[{name:'index'}]}],
+    user:{id:'1',oid:'10',systemAdmin:false,orgAdmin:true}}
+  const copy=()=>JSON.parse(JSON.stringify(baseline))
+  const key=permissionRouteSnapshot(baseline,false)
+  let next=copy();next.broad='8'
+  assert.equal(permissionRouteSnapshot(next,false),key)
+  next=copy();next.menus[0].children=[]
+  assert.notEqual(permissionRouteSnapshot(next,false),key)
+  next=copy();next.user.orgAdmin=false
+  assert.notEqual(permissionRouteSnapshot(next,false),key)
+  next=copy();next.user.oid='11'
+  assert.notEqual(permissionRouteSnapshot(next,false),key)
+  assert.notEqual(permissionRouteSnapshot(baseline,true),key)
+  const code=fs.readFileSync('src/permission.ts','utf8')
+  assert.match(code,/if \(!keepRoutes\) clearPermissionState\(\)/)
+  assert.match(code,/await interactiveStore\.initInteractive\(true, isCurrent\)/)
+  assert.match(code,/if \(\(await readPermissionRevision\(\)\) !== revision\)/)
+})
+
+test('catalog-only refresh requires unchanged actual security and broad scope',()=>{
+  const {isCatalogOnlyRefresh}=load('src/api/permissionBootstrap.ts',{'@/config/axios/policyService':{}})
+  const before={broad:'7',policyBroad:'4',security:'6',deletions:'3'}
+  const next={...before,broad:'8',deletions:'4'}
+  assert.equal(isCatalogOnlyRefresh(before,next),true)
+  assert.equal(isCatalogOnlyRefresh(before,{...next,security:'7'}),false)
+  assert.equal(isCatalogOnlyRefresh(before,{...next,policyBroad:'5'}),false)
+  assert.equal(isCatalogOnlyRefresh(before,{...next,deletions:undefined}),false)
+})

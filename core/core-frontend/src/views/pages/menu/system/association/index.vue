@@ -188,7 +188,7 @@ const typeList = ref([
   }
 ])
 
-const resRef = shallowRef({})
+const resRef = shallowRef<{ data?: unknown }>({})
 const getChartData = () => {
   const { type, value } = associationFrom
   tableLoading.value = true
@@ -335,7 +335,7 @@ const dfsTreeFlip = (arr = [], { label }) => {
     if (subRelation?.length) {
       dfsTreeFlip(subRelation, { label: name })
     } else if (type === 'dataset') {
-      const obj = {}
+      const obj: Record<string, string> = {}
       obj[type] = name
       obj.datasource = label
       obj[associationFrom.type] = current.value.label
@@ -346,7 +346,7 @@ const dfsTreeFlip = (arr = [], { label }) => {
 const dfsTree = (arr = [], { queryType, label }, item) => {
   arr.forEach(ele => {
     const { name, type, subRelation = [] } = ele
-    const obj = {}
+    const obj: Record<string, string> = {}
     obj[type] = name
     obj[queryType] = label
     if (subRelation?.length) {
@@ -357,7 +357,7 @@ const dfsTree = (arr = [], { queryType, label }, item) => {
   })
 }
 const getChartSize = debounce(function () {
-  const dom = document.querySelector(
+  const dom = document.querySelector<HTMLElement>(
     activeIcon.value === 'list' ? '.association-table_content' : '.association-tree_content'
   )
   if (!dom) return

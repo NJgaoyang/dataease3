@@ -15,8 +15,7 @@ import {
   calcTreeWidth,
   getStartPosition,
   mapKeyToField,
-  setupColumnTitle,
-  getS2Renderer
+  setupColumnTitle
 } from '@/views/chart/components/js/panel/common/common_table'
 import { S2ChartView, S2DrawOptions } from '@/views/chart/components/js/panel/types/impl/s2'
 import { parseJson } from '@/views/chart/components/js/util'
@@ -62,7 +61,7 @@ class CustomTableColCell extends TableColCell {
         textStyle.textAlign = align
       }
     }
-    if (textStyle.textAlign === 'custom') {
+    if (String(textStyle.textAlign) === 'custom') {
       textStyle.textAlign = 'left'
     }
     return textStyle

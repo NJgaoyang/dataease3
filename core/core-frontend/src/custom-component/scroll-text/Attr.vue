@@ -8,7 +8,7 @@ const dvMainStore = dvMainStoreWithOut()
 const { curComponent } = storeToRefs(dvMainStore)
 const props = defineProps({
   themes: {
-    type: String,
+    type: String as import('vue').PropType<EditorTheme>,
     default: 'dark'
   }
 })

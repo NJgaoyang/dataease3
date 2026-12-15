@@ -11,10 +11,12 @@ import io.dataease.enterprise.repository.UserRepository;
 import io.dataease.enterprise.security.DataPolicyRevision;
 import io.dataease.utils.IDUtils;
 import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -33,6 +35,7 @@ class DemoResourceBootstrapTest {
     private final OrganizationRepository organizations = mock(OrganizationRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final DataPolicyRevision policy = mock(DataPolicyRevision.class);
+    private final EntityManager entityManager = mock(EntityManager.class);
     private final Map<String, ResourceEntity> registered = new HashMap<>();
     private MockedStatic<IDUtils> ids;
     private final DemoResourceBootstrap bootstrap =
@@ -40,6 +43,7 @@ class DemoResourceBootstrapTest {
 
     @BeforeEach
     void setup() {
+        ReflectionTestUtils.setField(bootstrap, "entityManager", entityManager);
         when(organizations.existsById(1L)).thenReturn(true);
         when(users.existsById(1L)).thenReturn(true);
         when(resources.findByResourceTypeAndResourceId(anyString(), anyLong()))
@@ -54,6 +58,33 @@ class DemoResourceBootstrapTest {
         AtomicLong sequence = new AtomicLong(1000L);
         ids = mockStatic(IDUtils.class);
         ids.when(IDUtils::snowID).thenAnswer(invocation -> sequence.incrementAndGet());
+    }
+
+    @Test
+    void freshInstallationRegistersOnlyTheFixedSourceWithoutAnInteractiveSession() {
+        assertTrue(bootstrap.installDemoDatasource("mysql", "{}"));
+        verify(entityManager).persist(argThat((CoreDatasource source) ->
+                source.getId().equals(DemoResourceBootstrap.SOURCE) && source.getPid() == 0L
+                        && "Demo".equals(source.getName()) && "1".equals(source.getCreateBy())));
+        var row = registered.get("datasource:" + DemoResourceBootstrap.SOURCE);
+        assertEquals(1L, row.getOrganizationId());
+        assertEquals(1L, row.getOwnerId());
+        verify(policy).bump();
+        assertFalse(bootstrap.installDemoDatasource("mysql", "{}"));
+        verifyNoMoreInteractions(entityManager);
+    }
+
+    @Test
+    void bootstrapDoesNotAdoptExistingOrForeignSources() {
+        when(sources.existsById(DemoResourceBootstrap.SOURCE)).thenReturn(true, false);
+        assertFalse(bootstrap.installDemoDatasource("mysql", "{}"));
+        var foreign = new ResourceEntity();
+        foreign.setOrganizationId(2L);
+        registered.put("datasource:" + DemoResourceBootstrap.SOURCE, foreign);
+        assertFalse(bootstrap.installDemoDatasource("mysql", "{}"));
+        assertEquals(2L, foreign.getOrganizationId());
+        verifyNoInteractions(entityManager);
+        verify(policy, never()).bump();
     }
 
     @AfterEach

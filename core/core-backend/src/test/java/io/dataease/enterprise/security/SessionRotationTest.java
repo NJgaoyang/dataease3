@@ -1,5 +1,6 @@
 package io.dataease.enterprise.security;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.enterprise.repository.UserSessionRepository;
 import io.dataease.enterprise.service.SecuritySettingService;
 import io.dataease.exception.DEException;
@@ -7,7 +8,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class SessionRotationTest {
+class SessionRotationTest extends MessageSourceTestSupport {
     @Test void consumedSessionCannotCreateAnotherSuccessor(){
         var sessions=mock(UserSessionRepository.class);
         var settings=mock(SecuritySettingService.class);

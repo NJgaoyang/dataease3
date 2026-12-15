@@ -49,7 +49,7 @@ watch(
   () => props.color,
   () => {
     clearTimeout(debounceTimer)
-    debounceTimer = setTimeout(mergeColor, 50)
+    debounceTimer = window.setTimeout(mergeColor, 50)
   },
   { immediate: true }
 )

@@ -502,12 +502,18 @@ public class ExportCenterManage implements BaseExportApi {
     }
 
     @Scheduled(fixedRate = 60 * 60 * 1000)
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public void checkDownLoadInfos() {
-        coreExportDownloadTaskRepository.findAll().forEach(downLoadInfo -> {
-            if (System.currentTimeMillis() - downLoadInfo.getCreateTime() > downLoadInfo.getValidTime() * 60 * 1000) {
-                coreExportDownloadTaskRepository.deleteById(downLoadInfo.getId());
+        long now = System.currentTimeMillis();
+        Pageable batch = PageRequest.of(0, 500);
+        List<String> ids;
+        do {
+            ids = coreExportDownloadTaskRepository.expiredIds(now, batch);
+            if (!ids.isEmpty()) {
+                // A link may have been renewed since the SELECT. Recheck expiry in the DELETE.
+                coreExportDownloadTaskRepository.deleteExpired(ids, now);
             }
-        });
+        } while (ids.size() == batch.getPageSize());
     }
 
     @Data

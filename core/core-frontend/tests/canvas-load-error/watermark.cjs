@@ -47,6 +47,8 @@ test('实际画布初始化：坏水印仍回调，坏组件JSON继续拒绝', a
   }
   vm.runInNewContext(code, {
     module: mod,
+    performance,
+    beginReportPerformance: () => undefined,
     normalizeCanvasWatermark: normalize,
     dvMainStore: {},
     findById: async () => ({ data: response }),

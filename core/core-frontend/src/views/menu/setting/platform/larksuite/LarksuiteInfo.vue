@@ -6,26 +6,16 @@
           <el-icon>
             <Icon name="logo_lark"><logo_lark class="svg-icon" /></Icon>
           </el-icon>
-          <span>{{ t("system.international_feishu") }}</span>
+          <span>{{ t('system.international_feishu') }}</span>
         </div>
-        <div
-          v-if="existInfo"
-          class="lead-left-status"
-          :class="{ invalid: !info.valid }"
-        >
+        <div v-if="existInfo" class="lead-left-status" :class="{ invalid: !info.valid }">
           <span>{{
-            info.valid
-              ? t("datasource.valid")
-              : info.appId
-              ? t("datasource.invalid")
-              : ""
+            info.valid ? t('datasource.valid') : info.appId ? t('datasource.invalid') : ''
           }}</span>
         </div>
       </div>
       <div v-if="existInfo" class="platform-setting-head-right">
-        <span>{{
-          info.enable ? t("system.enabled") : t("system.close")
-        }}</span>
+        <span>{{ info.enable ? t('system.enabled') : t('system.close') }}</span>
         <el-switch
           v-if="info.valid"
           class="status-switch"
@@ -48,9 +38,7 @@
         </el-tooltip>
       </div>
       <div v-else class="platform-setting-head-right-btn">
-        <el-button type="primary" @click="edit">{{
-          t("system.access")
-        }}</el-button>
+        <el-button type="primary" @click="edit">{{ t('system.access') }}</el-button>
       </div>
     </div>
   </div>
@@ -66,100 +54,109 @@
   />
   <div v-if="existInfo" class="platform-foot-container">
     <el-button type="primary" @click="edit">
-      {{ t("commons.edit") }}
+      {{ t('commons.edit') }}
     </el-button>
     <el-button
       secondary
       :disabled="!info.appId || !info.appSecret || !info.callBack"
       @click="validate"
-      >{{ t("commons.validate") }}</el-button
+      >{{ t('commons.validate') }}</el-button
     >
   </div>
   <larksuite-edit ref="editor" @saved="search" />
 </template>
 
 <script lang="ts" setup>
-import logo_lark from "@/assets/svg/logo_lark.svg";
-import { ref, reactive } from "vue";
-import InfoTemplate from "@/views/system/common/InfoTemplate.vue";
-import LarksuiteEdit from "./LarksuiteEdit.vue";
-import request from "@/config/axios";
-import { useI18n } from "@/hooks/web/useI18n";
-import { ElMessage } from "element-plus-secondary";
-const { t } = useI18n();
+import logo_lark from '@/assets/svg/logo_lark.svg'
+import { ref, reactive } from 'vue'
+import InfoTemplate from '@/views/system/common/InfoTemplate.vue'
+import LarksuiteEdit from './LarksuiteEdit.vue'
+import request from '@/config/axios'
+import { useI18n } from '@/hooks/web/useI18n'
+import { ElMessage } from 'element-plus-secondary'
+const { t } = useI18n()
 
-const existInfo = ref(false);
-const editor = ref();
-const copyList = ["APP Key", "APP Secret"];
+const existInfo = ref(false)
+const editor = ref()
+const copyList = ['APP Key', 'APP Secret']
 const settingList = reactive([
   {
-    pkey: "APP Key",
-    pval: "smtp.exmail.qq.com",
-    type: "text",
-    sort: 1,
+    pkey: 'APP Key',
+    pval: 'smtp.exmail.qq.com',
+    type: 'text',
+    sort: 1
   },
   {
-    pkey: "APP Secret",
-    pval: "smtp.exmail.qq.com",
-    type: "pwd",
-    sort: 2,
+    pkey: 'APP Secret',
+    pval: 'smtp.exmail.qq.com',
+    type: 'pwd',
+    sort: 2
   },
   {
-    pkey: t("system.callback_domain_name"),
-    pval: "https://de.fit2cloud.com",
-    type: "text",
-    sort: 3,
-  },
-]);
-const info = ref({});
-const mappingArray = ["appId", "appSecret", "callBack", "enable"];
+    pkey: t('system.callback_domain_name'),
+    pval: 'https://de.fit2cloud.com',
+    type: 'text',
+    sort: 3
+  }
+])
+const info = ref<{
+  valid?: boolean
+  enable?: boolean
+  appId?: string
+  agentId?: string
+  corpId?: string
+  appKey?: string
+  appSecret?: string
+  callBack?: string
+}>({})
+const mappingArray = ['appId', 'appSecret', 'callBack', 'enable']
 const search = () => {
-  const url = "/larksuite/info";
-  request.get({ url }).then((res) => {
-    info.value = res.data;
-    existInfo.value = info.value["appId"];
+  const url = '/larksuite/info'
+  request.get({ url }).then(res => {
+    info.value = res.data
+    existInfo.value = Boolean(info.value.appId)
     for (let index = 0; index < settingList.length; index++) {
-      const element = settingList[index];
-      const key = mappingArray[index];
+      const element = settingList[index]
+      const key = mappingArray[index]
       if (index === 3) {
-        element["pval"] = res.data[key] ? t("chart.open") : t("chart.close");
+        element['pval'] = res.data[key] ? t('chart.open') : t('chart.close')
       } else {
-        element["pval"] = res.data[key] || "-";
+        element['pval'] = res.data[key] || '-'
       }
     }
-  });
-};
+  })
+}
 
-const switchEnableApi = (enable) => {
-  const url = "/larksuite/switchEnable";
-  const data = { enable };
+const switchEnableApi = enable => {
+  const url = '/larksuite/switchEnable'
+  const data = { enable }
   request.post({ url, data }).catch(() => {
-    info.value.enable = false;
-  });
-};
+    info.value.enable = false
+  })
+}
 const edit = () => {
-  editor?.value.edit(info.value);
-};
+  editor?.value.edit(info.value)
+}
 const validate = () => {
   if (info.value?.appId && info.value?.appSecret && info.value?.callBack) {
-    validateHandler();
+    validateHandler()
   }
-};
+}
 const validateHandler = () => {
-  const url = "/larksuite/validate";
-  const data = info.value;
+  const url = '/larksuite/validate'
+  const data = info.value
   request
     .post({ url, data, loading: true })
     .then(() => {
-      info.value.valid = true;
-      ElMessage.success(t("datasource.validate_success"));
+      info.value.valid = true
+      ElMessage.success(t('datasource.validate_success'))
     })
     .catch(() => {
-      info.value.enable = false;
-      info.value.valid = false;
-    });
-};
-search();
+      info.value.enable = false
+      info.value.valid = false
+    })
+}
+search()
 </script>
 
 <style lang="less" scoped>
@@ -190,7 +187,7 @@ search();
       }
       span {
         margin-left: 4px;
-        font-family: var(--de-custom_font, "PingFang");
+        font-family: var(--de-custom_font, 'PingFang');
         font-size: 16px;
         font-style: normal;
         font-weight: 500;

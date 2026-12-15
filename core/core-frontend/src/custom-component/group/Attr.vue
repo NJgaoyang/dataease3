@@ -5,7 +5,7 @@ import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 const props = defineProps({
   themes: {
-    type: String,
+    type: String as import('vue').PropType<EditorTheme>,
     default: 'dark'
   }
 })

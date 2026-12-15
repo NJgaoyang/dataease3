@@ -3,6 +3,12 @@ import { beginReportPerformance } from '@/utils/reportPerformance'
 import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import {
+  beginPublicationRecovery,
+  policyRuntimeBlocked,
+  revalidateAfterPublication
+} from '@/config/axios/policyRuntime'
 import {
   clearCanvasLinkageFilters,
   clearCanvasViewLinkageFilters,
@@ -581,7 +587,7 @@ export function refreshOtherComponent(dvId, busiFlag, context?) {
       .then(rsp => {
         if (context?.queryRequest && !context.queryRequest.isCurrent()) return
         const canvasInfo = rsp.data
-        const canvasDataResult = JSON.parse(canvasInfo.componentData)
+        const canvasDataResult = JSON.parse(String(canvasInfo.componentData))
         const canvasDataResultMap = canvasDataResult.reduce((acc, comp) => {
           acc[comp.id] = comp
           return acc
@@ -625,7 +631,9 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
   const method = copyFlag ? findCopyResource : findById
   const reportMonitor =
     !copyFlag && params.resourceTable !== 'snapshot' ? beginReportPerformance(dvId) : undefined
-  let attachInfo = { source: params.source ? params.source : 'main' }
+  let attachInfo: { source: string; taskId?: string } = {
+    source: params.source ? params.source : 'main'
+  }
   if (dvMainStore.canvasAttachInfo && !!dvMainStore.canvasAttachInfo.taskId) {
     attachInfo = { source: 'report', taskId: dvMainStore.canvasAttachInfo.taskId }
     const showWatermarkExist =
@@ -669,8 +677,8 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
       attachInfo['dvType'] = canvasInfo.type
       const canvasVersion = canvasInfo.version
 
-      const canvasDataResult = JSON.parse(canvasInfo.componentData)
-      const canvasStyleResult = JSON.parse(canvasInfo.canvasStyleData)
+      const canvasDataResult = JSON.parse(String(canvasInfo.componentData))
+      const canvasStyleResult = JSON.parse(String(canvasInfo.canvasStyleData))
       const canvasViewInfoPreview = canvasInfo.canvasViewInfo
       const decoded = performance.now()
       canvasStages.canvasDecode = Math.round(decoded - received)
@@ -972,12 +980,35 @@ export async function changeCanvasPublishStatus(
   target = getCanvasPublishTarget(curDvInfo.value, componentData.value)
 ) {
   const { contentId, ...data } = target
-  await updatePublishStatus({ ...data, status, ...checkCanvasRevision(contentId) })
-  if (isCurrentCanvasRevision(target)) {
-    dvMainStore.updateDvInfoCall(status)
-    ElMessage.success(
-      t(status ? 'visualization.published_success' : 'visualization.cancel_publish_tips')
-    )
+  const isAuthCurrent = captureAuthScope()
+  const originalHash = window.location.hash
+  const currentEditor = captureCanvasSave(dvMainStore, () => curDvInfo.value)
+  const isCurrent = () =>
+    isAuthCurrent() &&
+    window.location.hash === originalHash &&
+    isCurrentCanvasRevision(target) &&
+    !!currentEditor?.isCurrent()
+  // Only the existing editor bound to this exact resource owns automatic recovery.
+  const [path, query] = originalHash.split('?')
+  const parameter = path === '#/dashboard' ? 'resourceId' : path === '#/dvCanvas' ? 'dvId' : ''
+  const params = new URLSearchParams(query)
+  const ownsRecovery =
+    !!parameter && !params.get('opt') && params.get(parameter) === String(target.id) && isCurrent()
+  const endRecovery = ownsRecovery ? beginPublicationRecovery(isCurrent) : undefined
+  let reloading = false
+  try {
+    const result = await updatePublishStatus({ ...data, status, ...checkCanvasRevision(contentId) })
+    if (isCurrent() && result?.code === 0) {
+      dvMainStore.updateDvInfoCall(status)
+      ElMessage.success(
+        t(status ? 'visualization.published_success' : 'visualization.cancel_publish_tips')
+      )
+      if (ownsRecovery && (result.canvasPolicyUnchanged !== true || policyRuntimeBlocked())) {
+        reloading = await revalidateAfterPublication(isCurrent)
+      }
+    }
+  } finally {
+    endRecovery?.(reloading)
   }
 }
 
@@ -1054,7 +1085,7 @@ export async function canvasSaveWithParams(params, callBack) {
     })
   }
   if (!save.isCurrent()) return
-  return saveWithConflict(canvasInfo, method, () =>
+  return saveWithConflict<typeof canvasInfo, IResponse>(canvasInfo, method, () =>
     ElMessageBox.confirm(
       (curDvInfo.value.type === 'dashboard'
         ? t('work_branch.dashboard')
@@ -1436,11 +1467,11 @@ export async function decompressionPre(params, callBack, isCurrent = () => true)
   const response = await decompression(params)
   if (!isCurrent()) return
   const deTemplateDataTemp = response.data
-  const sourceComponentData = JSON.parse(deTemplateDataTemp['componentData'])
+  const sourceComponentData = JSON.parse(String(deTemplateDataTemp['componentData']))
   const canvasViewInfo = deTemplateDataTemp['canvasViewInfo']
   clearCanvasViewLinkageFilters(canvasViewInfo)
   const appData = deTemplateDataTemp['appData']
-  const sourceCanvasStyle = JSON.parse(deTemplateDataTemp['canvasStyleData'])
+  const sourceCanvasStyle = JSON.parse(String(deTemplateDataTemp['canvasStyleData']))
   sourceComponentData.forEach(componentItem => {
     // 2 为基础版本 此处需要增加仪表板矩阵密度
     if (

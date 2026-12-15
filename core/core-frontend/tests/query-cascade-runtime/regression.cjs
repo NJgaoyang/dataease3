@@ -83,7 +83,7 @@ const setup = (extra = {}, { button = false, isConfig = false } = {}) => {
     isEmptyCascadeValue: value =>
       Array.isArray(value) ? value.length === 0 : value == null || value === '',
     enumValueObj: async () => records,
-    customSort() {
+    applyOptionSort() {
       return undefined
     },
     releaseSelect() {

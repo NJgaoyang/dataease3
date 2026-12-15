@@ -1,5 +1,6 @@
 package io.dataease.enterprise.service;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.enterprise.domain.UserEntity;
 import io.dataease.enterprise.domain.UserSecurityEntity;
 import io.dataease.enterprise.repository.*;
@@ -18,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
-class ExternalLoginServiceTest {
+class ExternalLoginServiceTest extends MessageSourceTestSupport {
     private static final String SECRET="test-only-secret-012345678901234567890123456789";
     private static final String APP="external-system", ACCOUNT="13800138001", NONCE="1234567890abcdef";
     private UserRepository users;

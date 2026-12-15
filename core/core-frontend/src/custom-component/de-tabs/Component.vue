@@ -307,7 +307,7 @@ const handleMouseLeave = () => {
 }
 const state = reactive({
   activeTabName: '',
-  curItem: {},
+  curItem: {} as { title?: string },
   textarea: '',
   dialogVisible: false,
   tabShow: true,
@@ -360,7 +360,7 @@ const calcTabLength = () => {
       )
       if (containerDom) {
         tabsAreaScroll.value =
-          containerDom?.parentNode?.clientWidth > tabComponentRef.value.clientWidth - 100
+          containerDom?.parentElement?.clientWidth > tabComponentRef.value.clientWidth - 100
       }
     } else {
       tabsAreaScroll.value = false

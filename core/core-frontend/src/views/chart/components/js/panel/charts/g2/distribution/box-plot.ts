@@ -552,7 +552,7 @@ export class BoxPlot extends Bar {
     const showDetails = tooltipAttr.showBoxPlotDetails === true
     const tooltipFontSize = Number(tooltipAttr.fontSize) || 12
     // V2 tooltip 默认使用 20px 行高和 4px 行间距，字号变大时再同步扩展行高
-    const tooltipSeriesIndex = new Map(
+    const tooltipSeriesIndex = new Map<string, number>(
       (options.scale?.color?.domain ?? []).map((series, index) => [String(series), index])
     )
     const formatValue = value =>
@@ -761,7 +761,8 @@ export class BoxPlot extends Bar {
 
   protected configXAxis(chart: Chart, options: ViewSpec): ViewSpec {
     const result = super.configXAxis(chart, options)
-    const axis = result.children[0].axis.x as any
+    const axes = result.children[0].axis
+    const axis = typeof axes === 'object' && axes.x
     if (axis) {
       const formatter = axis.labelFormatter
       axis.labelFormatter = key => (formatter ? formatter(keyLabel(key)) : keyLabel(key))

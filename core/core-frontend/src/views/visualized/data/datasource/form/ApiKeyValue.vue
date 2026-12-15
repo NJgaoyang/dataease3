@@ -9,6 +9,7 @@ import { KeyValue } from './ApiTestModel.js'
 import draggable from 'vuedraggable'
 
 export interface Item {
+  nameType?: string
   name: string
   value: string
   description: string

@@ -1,4 +1,12 @@
 import router from './router/mobile'
+import { isNavigationFailure, NavigationFailureType } from 'vue-router_2'
+import {
+  startupFailed,
+  startupReady,
+  startupIsReady,
+  retryStartupRead,
+  optionalStartupConfig
+} from '@/utils/startupRecovery'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useNProgress } from '@/hooks/web/useNProgress'
 import { usePageLoading } from '@/hooks/web/usePageLoading'
@@ -110,8 +118,7 @@ const initializePermissionState = async (
   // 交互初始化完成后再校验，会话已变则不回写完成标志
   if (!isCurrent()) return
   if ((await readPermissionRevision()) !== bootstrap.broad) {
-    if (isCurrent()) invalidatePermissionInitialization()
-    throw new Error('Permission revision changed during initialization')
+    throw { httpStatus: 409, code: 50005 }
   }
   if (!isCurrent()) return
   // 全部初始化成功后再置位，避免中途失败被误判为已完成
@@ -177,8 +184,11 @@ router.beforeEach(async (to, from, next) => {
   }
   const appearanceStore = useAppearanceStoreWithOut()
   if (!appearanceLoaded) {
-    await Promise.all([appearanceStore.setAppearance(), appStore.setCommunityCapabilities()])
-    appearanceLoaded = true
+    await Promise.all([
+      optionalStartupConfig(() => appearanceStore.setAppearance(), undefined),
+      appStore.setCommunityCapabilities()
+    ])
+    appearanceLoaded = appearanceStore.getLoaded
   } else if (!appStore.communityCapabilitiesLoaded) {
     await appStore.setCommunityCapabilities()
   }
@@ -191,8 +201,11 @@ router.beforeEach(async (to, from, next) => {
       const isCurrent = captureAuthScope()
       try {
         if (!['/login', '/index', '/panel/mobile'].includes(to.path)) {
-          initialBootstrap = await preparePermissionBootstrap(isCurrent, user =>
-            userStore.setUser(user)
+          const bootstrap = await retryStartupRead(readPermissionBootstrap, isCurrent)
+          initialBootstrap = await preparePermissionBootstrap(
+            isCurrent,
+            user => userStore.setUser(user),
+            bootstrap
           )
           if (!initialBootstrap) {
             done()
@@ -221,6 +234,7 @@ router.beforeEach(async (to, from, next) => {
           return
         }
         presentError(error)
+        if (!startupIsReady()) startupFailed('permission')
         next(false)
         return
       }
@@ -231,8 +245,25 @@ router.beforeEach(async (to, from, next) => {
       // Mobile report routes authorize directly through the server; no full resource tree.
       next()
     } else {
-      await ensurePermissionInitialized(initialBootstrap)
-      next()
+      const isCurrent = captureAuthScope()
+      let firstAttempt = true
+      try {
+        await retryStartupRead(async () => {
+          const bootstrap = firstAttempt ? initialBootstrap : undefined
+          firstAttempt = false
+          await ensurePermissionInitialized(bootstrap)
+          if (!permissionStore.getIsAddRouters)
+            throw new Error('Permission initialization incomplete')
+        }, isCurrent)
+        next()
+      } catch (error) {
+        if (recoverColdPermissionSession(error, isCurrent, () => userStore.clear())) {
+          next(isMiniProgramView() ? '/session-expired' : { path: '/login', replace: true })
+          return
+        }
+        if (isCurrent()) startupFailed('permission', true)
+        next(false)
+      }
     }
   } else {
     invalidatePermissionInitialization()
@@ -247,7 +278,15 @@ router.beforeEach(async (to, from, next) => {
   }
 })
 
-router.afterEach(() => {
+router.afterEach((to, _from, failure) => {
   done()
   loadDone()
+  if (!failure && to.matched.length) startupReady()
+  else if (!startupIsReady() && isNavigationFailure(failure, NavigationFailureType.aborted))
+    startupFailed('permission')
+})
+router.onError(() => {
+  done()
+  loadDone()
+  startupFailed('navigation')
 })

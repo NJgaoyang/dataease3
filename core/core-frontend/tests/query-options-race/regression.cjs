@@ -87,7 +87,7 @@ const setup = () => {
     enumValueObj: fetch,
     requiredComp: () => effects.push('required'),
     setEmptyData: () => effects.push('empty'),
-    customSort() {
+    applyOptionSort() {
       return undefined
     },
     setDefaultMapValue: () => [],

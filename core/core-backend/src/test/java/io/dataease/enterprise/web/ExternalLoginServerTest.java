@@ -1,5 +1,6 @@
 package io.dataease.enterprise.web;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.enterprise.service.ExternalLoginService;
 import io.dataease.enterprise.security.ExternalLoginCredentials;
 import io.dataease.exception.GlobalExceptionHandler;
@@ -13,7 +14,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-class ExternalLoginServerTest {
+class ExternalLoginServerTest extends MessageSourceTestSupport {
     @Test void tokenAndExchangeUseNormalResponseEnvelopeAndNoStore() throws Exception {
         var service=mock(ExternalLoginService.class);
         when(service.token(eq("external-system"),any(),any()))

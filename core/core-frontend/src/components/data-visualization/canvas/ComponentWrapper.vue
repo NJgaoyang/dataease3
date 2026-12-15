@@ -23,11 +23,7 @@ import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { activeWatermarkCheckUser, removeActiveWatermark } from '@/components/watermark/watermark'
 import { isMobile } from '@/utils/utils'
 import { isDashboard, isMainCanvas } from '@/utils/canvasUtils'
-import {
-  isBlurBgEnabled,
-  getBlurBgStyle,
-  getComponentBackgroundStyle
-} from '@/utils/backgroundStyleUtils'
+import { isBlurBgEnabled, getBlurBgStyle } from '@/utils/backgroundStyleUtils'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import DePreviewPopDialog from '@/components/visualization/DePreviewPopDialog.vue'
 import Icon from '../../icon-custom/src/Icon.vue'

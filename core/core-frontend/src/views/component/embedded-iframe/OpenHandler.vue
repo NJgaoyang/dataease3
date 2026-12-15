@@ -112,7 +112,8 @@ onMounted(() => {
   if (embeddedStore.getToken && (appStore.getIsIframe || appStore.getIsDataEaseBi)) {
     if (appStore.getIsDataEaseBi && !window['originOpen']) {
       window['originOpen'] = window.open
-      window['open'] = proxyOpen
+      const embeddedWindow: { open: typeof window.open | typeof proxyOpen } = window
+      embeddedWindow.open = proxyOpen
     }
     window['uuid'] = window['uuid'] || new Date().getTime()
     window.addEventListener('message', initOpenListener)

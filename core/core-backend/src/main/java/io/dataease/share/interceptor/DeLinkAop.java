@@ -6,7 +6,6 @@ import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.auth.DeLinkPermit;
 import io.dataease.exception.DEException;
-import io.dataease.utils.LogUtil;
 import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.ObjectUtils;
@@ -89,12 +88,7 @@ public class DeLinkAop {
                 }
             }
         }
-        try {
-            return point.proceed(params);
-        } catch (Exception e) {
-            LogUtil.error(e.getMessage());
-            throw e;
-        }
+        return point.proceed(params);
     }
 
     private void checkChart(ChartViewDTO view, Long resourceId) {

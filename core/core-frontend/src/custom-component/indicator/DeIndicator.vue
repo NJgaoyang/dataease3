@@ -21,6 +21,8 @@ import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
 import { ElMessage } from 'element-plus-secondary'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 
+import { useI18n } from '@/hooks/web/useI18n'
+const { t } = useI18n()
 const props = defineProps({
   // 公共参数集
   commonParams: {

@@ -798,7 +798,10 @@ export function setupSeriesColor(chart: ChartObj, data?: any[]): ChartBasicStyle
   return result
 }
 
-export function getGroupColor<O extends PickOptions = Options>(chart: Chart, options: O) {
+export function getGroupColor(
+  chart: Chart,
+  options: { data?: { category?: string; field?: string }[] }
+) {
   const { basicStyle } = parseJson(chart.customAttr)
   const { seriesColor } = basicStyle
   if (!seriesColor?.length) {
@@ -809,7 +812,7 @@ export function getGroupColor<O extends PickOptions = Options>(chart: Chart, opt
     return p
   }, {})
   const { yAxis, xAxisExt } = chart
-  const { data } = options as unknown as Options
+  const { data } = options
   if (xAxisExt?.length) {
     const seriesSet = new Set()
     data?.forEach(d => d.category !== null && seriesSet.add(d.category))
@@ -876,7 +879,10 @@ export function setUpGroupSeriesColor(
   return result
 }
 
-export function getStackColor<O extends PickOptions = Options>(chart: Chart, options: O) {
+export function getStackColor(
+  chart: Chart,
+  options: { data?: { category?: string; field?: string }[] }
+) {
   const { basicStyle } = parseJson(chart.customAttr)
   const { seriesColor } = basicStyle
   if (!seriesColor?.length) {
@@ -887,7 +893,7 @@ export function getStackColor<O extends PickOptions = Options>(chart: Chart, opt
     return p
   }, {})
   const { yAxis, extStack } = chart
-  const { data } = options as unknown as Options
+  const { data } = options
   if (extStack?.length) {
     const seriesSet = new Set()
     data?.forEach(d => d.category !== null && seriesSet.add(d.category))
@@ -954,7 +960,10 @@ export function setUpStackSeriesColor(
   return result
 }
 
-export function getSingleDimensionColor<O extends PickOptions = Options>(chart: Chart, options: O) {
+export function getSingleDimensionColor(
+  chart: Chart,
+  options: { data?: { category?: string; field?: string }[] }
+) {
   const { basicStyle } = parseJson(chart.customAttr)
   const { seriesColor } = basicStyle
   if (!seriesColor?.length) {
@@ -965,7 +974,7 @@ export function getSingleDimensionColor<O extends PickOptions = Options>(chart: 
     return p
   }, {})
   const { xAxis, yAxis } = chart
-  const { data } = options as unknown as Options
+  const { data } = options
   if (xAxis?.length && yAxis?.length) {
     const seriesSet = new Set()
     data?.forEach(d => d.field !== null && seriesSet.add(d.field))

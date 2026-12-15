@@ -340,8 +340,8 @@ const snapshotStore = snapshotStoreWithOut()
 const state = reactive({
   sourceLinkageInfo: {},
   showSelected: false,
-  curLinkageViewInfo: {},
-  curDatasetInfo: {},
+  curLinkageViewInfo: {} as Partial<Chart>,
+  curDatasetInfo: {} as { name?: string },
   initState: false,
   viewId: null,
   tableId: null,

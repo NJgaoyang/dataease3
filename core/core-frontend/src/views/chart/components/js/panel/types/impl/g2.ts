@@ -90,7 +90,9 @@ const LARGE_DATA_DISABLE_HIGHLIGHT_CHARTS = new Set(['bar'])
 
 // 用于遍历最终 G2 Spec 的内部结构类型
 // children 兼容静态子 mark 数组和 G2 支持的函数形式，data 兼容不同的内联数据写法
-type LargeDataSpec = G2Spec & {
+type LargeDataSpec = Omit<G2Spec, 'children'> & {
+  state?: Record<string, unknown>
+  encode?: Record<string, unknown>
   children?: LargeDataSpec[] | ((...args: any[]) => LargeDataSpec)
   data?: unknown
   labels?: Record<string, any>[]
@@ -450,7 +452,7 @@ const createSampledLabelMarks = (
 ): LargeDataSpec[] | undefined => {
   const labels = Array.isArray(mark.labels) ? mark.labels : []
   if (
-    !labelMarkTypes.has(mark.type) ||
+    !labelMarkTypes.has(String(mark.type)) ||
     !data ||
     labels.length === 0 ||
     data.length * labels.length <= LARGE_DATA_LABEL_RENDER_COUNT
@@ -588,7 +590,7 @@ export const isLargeDataLabelMark = (markKey: unknown): boolean =>
 const getLargeDataRenderCount = (spec: LargeDataSpec, inheritedDataLength = 0): number => {
   const dataLength = getInlineDataLength(spec.data) ?? inheritedDataLength
   const labelCount = Array.isArray(spec.labels) ? spec.labels.length : 0
-  const markCount = LARGE_DATA_MARK_TYPES.has(spec.type) ? dataLength * (1 + labelCount) : 0
+  const markCount = LARGE_DATA_MARK_TYPES.has(String(spec.type)) ? dataLength * (1 + labelCount) : 0
   const children = Array.isArray(spec.children) ? spec.children : []
   return children.reduce(
     (count, child) => count + getLargeDataRenderCount(child, dataLength),
@@ -622,7 +624,7 @@ const optimizeLargeDataSpec = (
     disableElementHighlight && spec.interaction && spec.interaction.elementHighlight !== undefined
       ? { ...spec.interaction, elementHighlight: false }
       : spec.interaction
-  const isLargeDataMark = LARGE_DATA_MARK_TYPES.has(spec.type)
+  const isLargeDataMark = LARGE_DATA_MARK_TYPES.has(String(spec.type))
   const disableAnimation = isLargeDataMark && spec.animate !== false
   if (children === spec.children && interaction === spec.interaction && !disableAnimation) {
     return spec
@@ -768,6 +770,11 @@ export interface G2DrawOptions<O> extends AntVDrawOptions<O> {
   quadrantDefaultBaseline?: (...args: any) => void
 }
 
+const hasParsedChartOptions = (chart: Chart): chart is ChartObj =>
+  typeof chart.customAttr === 'object' &&
+  typeof chart.customStyle === 'object' &&
+  typeof chart.senior === 'object'
+
 export abstract class G2ChartView<
   O extends G2Spec = G2Spec,
   P extends G2Chart = G2Chart
@@ -780,7 +787,8 @@ export abstract class G2ChartView<
    * 首次渲染前校验图表及样式能力，登记图元身份和实例快照
    * 不支持的组合直接返回，不改变原有图表配置
    */
-  protected configureDataRefresh(instance: P, chart: ChartObj, options: G2Spec): void {
+  protected configureDataRefresh(instance: P, chart: Chart, options: G2Spec): void {
+    if (!hasParsedChartOptions(chart)) return
     const adapter = getChartRefreshAdapter(this.name)
     if (
       chart.type !== this.name ||
@@ -804,6 +812,7 @@ export abstract class G2ChartView<
     prepareOptions?: () => void
   ): Promise<boolean> {
     const adapter = getChartRefreshAdapter(this.name)
+    if (!hasParsedChartOptions(chart)) return false
     const previous = this.refreshCharts.get(chartObj)
     if (
       !previous ||
@@ -841,7 +850,7 @@ export abstract class G2ChartView<
   /** Avoid expensive mark entrance animation for mobile/reduced-motion first paint. */
   public optimizeInitialAnimation(chart: P): void {
     if (!getChartRefreshAdapter(this.name)) return
-    chart.options(optimizeLargeDataSpec(chart.options() as LargeDataSpec, false))
+    chart.options(optimizeLargeDataSpec(chart.options() as LargeDataSpec, false) as G2Spec)
   }
 
   /** 在首次渲染前统一应用视图主题字体 */
@@ -849,7 +858,7 @@ export abstract class G2ChartView<
     if (!chart || !fontFamily || fontFamily === 'inherit') {
       return
     }
-    chart.options(applyG2FontFamily(chart.options() as G2FontSpec, fontFamily))
+    chart.options(applyG2FontFamily(chart.options() as G2FontSpec, fontFamily) as G2Spec)
   }
 
   /**
@@ -881,7 +890,7 @@ export abstract class G2ChartView<
       preparedOptions,
       LARGE_DATA_DISABLE_HIGHLIGHT_CHARTS.has(this.name)
     )
-    chart.options(optimizedOptions)
+    chart.options(optimizedOptions as G2Spec)
   }
 
   /**

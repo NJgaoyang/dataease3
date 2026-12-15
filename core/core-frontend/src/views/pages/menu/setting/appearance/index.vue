@@ -362,7 +362,7 @@ import mobileDeTop from '@/assets/img/mobile-de-top.png'
 import {
   type FormInstance,
   type FormRules,
-  type UploadUserFile,
+  type UploadRawFile,
   ElMessage
 } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -404,7 +404,7 @@ const COLOR_PANEL = [
 ]
 const basePath = import.meta.env.VITE_API_BASEPATH
 const baseUrl = basePath + '/appearance/image/'
-const fileList = ref<UploadUserFile[]>([])
+const fileList = ref<UploadRawFile[]>([])
 const navigateBg = ref('dark')
 const themeColor = ref('default')
 const customColor = ref('#307eff')
@@ -658,7 +658,7 @@ const customColorChange = val => {
 }
 const setPageCustomColor = val => {
   document
-    .getElementsByClassName('appearance-table__content')[0]
+    .querySelector<HTMLElement>('.appearance-table__content')
     ?.style.setProperty('--ed-color-primary', val)
 }
 const resetLoginForm = (reset2Default?: boolean) => {

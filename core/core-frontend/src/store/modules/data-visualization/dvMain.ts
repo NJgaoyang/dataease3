@@ -98,7 +98,7 @@ const filterCopyCanvasViewIdMap = (component, idMap) => {
 export const dvMainStore = defineStore('dataVisualization', {
   state: () => {
     return {
-      canvasAttachInfo: {}, // 仪表板附加信息
+      canvasAttachInfo: {} as { taskId?: string; showWatermark?: string }, // 仪表板附加信息
       fullscreenFlag: false, // 全屏启用标识
       staticResourcePath: '/static-resource/',
       canvasCollapse: {
@@ -147,6 +147,13 @@ export const dvMainStore = defineStore('dataVisualization', {
           materialBundle?: MaterialBundle
           materialSourceTemplateId?: string
           templatePreviewId?: string
+          creatorName?: string
+          updateName?: string
+          createTime?: number
+          updateTime?: number
+          weight?: number
+          datasetFolderPid?: string
+          datasetFolderName?: string
         }),
         dataState: null,
         optType: null,
@@ -155,7 +162,7 @@ export const dvMainStore = defineStore('dataVisualization', {
         pid: null,
         status: null,
         selfWatermarkStatus: null,
-        watermarkInfo: {},
+        watermarkInfo: {} as { settingContent?: { enable?: boolean; enablePanelCustom?: boolean } },
         type: null,
         mobileLayout: false
       },
@@ -486,7 +493,13 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
 
     setShapeStyle(
-      { top, left, width, height, rotate },
+      {
+        top,
+        left,
+        width,
+        height,
+        rotate
+      }: Partial<Record<'top' | 'left' | 'width' | 'height' | 'rotate', number>>,
       areaDataComponents = [],
       moveType = 'move',
       baseGroupComponentsRadio = {}
@@ -684,7 +697,7 @@ export const dvMainStore = defineStore('dataVisualization', {
             nameboxSpacing: 8,
             placeholderShow: true,
             placeholderSize: 14,
-            queryConditionSpacing: 16,
+            queryConditionSpacing: 8,
             queryConditionHeight: 32,
             labelColorBtn: '#ffffff',
             btnColor: '#3370ff'
@@ -1809,7 +1822,7 @@ export const dvMainStore = defineStore('dataVisualization', {
         pid: null,
         status: null,
         selfWatermarkStatus: null,
-        watermarkInfo: {},
+        watermarkInfo: {} as { settingContent?: { enable?: boolean; enablePanelCustom?: boolean } },
         type: null,
         mobileLayout: false,
         contentId: 0
@@ -1885,7 +1898,7 @@ export const dvMainStore = defineStore('dataVisualization', {
         this.canvasState[key] = value
       }
     },
-    createInit(dvType, resourceId?, pid?, watermarkInfo?, preName) {
+    createInit(dvType, resourceId?, pid?, watermarkInfo?, preName?) {
       const optName =
         dvType === 'dashboard' ? t('visualization.new_dashboard') : t('visualization.new_screen')
       const name = preName ? preName : optName
@@ -1995,7 +2008,7 @@ export const dvMainStore = defineStore('dataVisualization', {
         pid: null,
         status: null,
         selfWatermarkStatus: null,
-        watermarkInfo: {},
+        watermarkInfo: {} as { settingContent?: { enable?: boolean; enablePanelCustom?: boolean } },
         type: null,
         mobileLayout: false,
         contentId: '0'

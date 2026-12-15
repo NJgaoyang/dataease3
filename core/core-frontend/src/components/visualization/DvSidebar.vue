@@ -17,8 +17,9 @@ const snapshotStore = snapshotStoreWithOut()
 const { t } = useI18n()
 const props = defineProps({
   element: {
+    type: Object as PropType<{ id?: string; name?: string; label?: string }>,
     required: false,
-    default: {}
+    default: () => ({})
   },
   scrollWidth: {
     required: false,

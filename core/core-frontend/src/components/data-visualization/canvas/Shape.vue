@@ -485,7 +485,14 @@ const getPointStyle = point => {
     marginLeft: '-4px',
     marginTop: '-4px',
     left: `${newLeft}px`,
-    top: `${newTop}px`,
+    top:
+      dashboardActive.value && element.value.component === 'VQuery'
+        ? hasT
+          ? '0%'
+          : hasB
+          ? '100%'
+          : '50%'
+        : `${newTop}px`,
     cursor: cursors.value[point]
   }
 
@@ -493,31 +500,20 @@ const getPointStyle = point => {
 }
 
 const getCursor = () => {
-  const rotate = mod360(curComponent.value.style.rotate) // 取余 360
+  // Generated and legacy components may omit rotation. Never search an
+  // unbounded angle range: NaN would otherwise block the browser main thread.
+  const raw = Number(curComponent.value?.style?.rotate ?? 0)
+  const rotate = Number.isFinite(raw) ? ((raw % 360) + 360) % 360 : 0
   const result = {}
-  let lastMatchIndex = -1 // 从上一个命中的角度的索引开始匹配下一个，降低时间复杂度
-
   pointList.forEach(point => {
-    const angle = mod360(initialAngle[point] + rotate)
-    const len = angleToCursor.length
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      lastMatchIndex = (lastMatchIndex + 1) % len
-      const angleLimit = angleToCursor[lastMatchIndex]
-      if (angle < 23 || angle >= 338) {
-        result[point] = 'nw-resize'
-
-        return
-      }
-
-      if (angleLimit.start <= angle && angle < angleLimit.end) {
-        result[point] = angleLimit.cursor + '-resize'
-
-        return
-      }
-    }
+    const angle = (initialAngle[point] + rotate) % 360
+    const match = angleToCursor.find(range =>
+      range.start > range.end
+        ? angle >= range.start || angle < range.end
+        : angle >= range.start && angle < range.end
+    )
+    result[point] = (match?.cursor ?? 'nw') + '-resize'
   })
-
   return result
 }
 
@@ -805,6 +801,15 @@ const handleMouseDownOnPoint = (point, e) => {
   e.preventDefault()
   const { tOffsetX, tOffsetY, tOffsetSpeed, tScale } = getTransformParams()
   const style = { ...defaultStyle.value }
+  // The grid stores unshifted positions. Convert both pointer samples back to that space.
+  let rowOffset = 0
+  if (dashboardActive.value && isMainCanvas(canvasId.value)) {
+    const renderedTop = parseFloat(shapeInnerRef.value.style.top)
+    if (Number.isFinite(renderedTop)) rowOffset = renderedTop - style.top
+    if (element.value.component === 'VQuery' && /[tb]/.test(point)) {
+      style.height = shapeInnerRef.value.offsetHeight
+    }
+  }
 
   // 组件宽高比
   const proportion = style['width'] / style['height']
@@ -832,7 +837,8 @@ const handleMouseDownOnPoint = (point, e) => {
     y: Math.round(
       (pointRect.top - editorRectInfo.top) * tOffsetSpeed +
         e.target.offsetHeight / 2 +
-        offsetGapAdaptor('y', point) / 2
+        offsetGapAdaptor('y', point) / 2 -
+        rowOffset
     )
   }
 
@@ -876,7 +882,8 @@ const handleMouseDownOnPoint = (point, e) => {
         offsetGapAdaptor('x', point),
       y:
         (moveEvent.clientY - Math.round(editorRectInfo.top)) * tOffsetSpeed +
-        offsetGapAdaptor('y', point)
+        offsetGapAdaptor('y', point) -
+        rowOffset
     }
     calculateComponentPositionAndSize(point, style, curPosition, proportion, needLockProportion, {
       center,
@@ -1072,7 +1079,7 @@ const settingAttribute = () => {
 }
 
 const tabMoveInCheck = async () => {
-  const curNode = document.querySelector('#' + domId.value)
+  const curNode = document.querySelector<HTMLElement>('#' + domId.value)
   const width = curNode.offsetWidth
   const height = curNode.offsetHeight
   const left = curNode.offsetLeft
@@ -1084,7 +1091,9 @@ const tabMoveInCheck = async () => {
     isTabMoveCheck.value &&
     !state.ignoreTabMoveComponent.includes(element.value.component)
   ) {
-    const nodes = Array.from(parentNode.value.childNodes) // 获取当前父节点下所有子节点
+    const nodes = Array.from<ChildNode>(parentNode.value.childNodes).filter(
+      (node): node is HTMLElement => node instanceof HTMLElement
+    ) // 获取当前父节点下所有子节点
     for (const item of nodes) {
       if (
         item.className !== undefined &&

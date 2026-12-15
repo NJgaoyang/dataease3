@@ -124,7 +124,7 @@ const selfMoreList = [
   }
 ]
 
-const moreHandler = (cmd: string, row: Org) => {
+const moreHandler = (cmd: string, row: { id: string | number; name: string; account: string }) => {
   if (cmd === 'delete') {
     delHandler(row)
     return

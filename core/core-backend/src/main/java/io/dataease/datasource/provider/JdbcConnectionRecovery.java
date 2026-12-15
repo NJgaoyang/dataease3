@@ -51,6 +51,10 @@ final class JdbcConnectionRecovery {
     enum Failure { CONNECTION, TIMEOUT, CANCELLED, AUTHENTICATION, SQL, OTHER }
 
     static Failure category(Throwable error) {
+        return classify(error, false);
+    }
+
+    private static Failure classify(Throwable error, boolean forLogging) {
         boolean connection = false, timeout = false, cancelled = false, auth = false, sql = false;
         var pending = new ArrayDeque<Throwable>();
         Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -76,10 +80,12 @@ final class JdbcConnectionRecovery {
             cancelled |= next instanceof InterruptedException || next instanceof java.util.concurrent.CancellationException;
             if (next.getCause() != null) pending.add(next.getCause());
         }
-        if (cancelled) return Failure.CANCELLED;
+        // Cancellation always vetoes replay. For diagnostics retain any accompanying infrastructure failure.
+        if (cancelled && !forLogging) return Failure.CANCELLED;
         if (auth) return Failure.AUTHENTICATION;
         if (timeout) return Failure.TIMEOUT;
         if (connection) return Failure.CONNECTION;
+        if (cancelled) return Failure.CANCELLED;
         return sql ? Failure.SQL : Failure.OTHER;
     }
 
@@ -107,7 +113,12 @@ final class JdbcConnectionRecovery {
 
     static void logFailure(Long source, String stage, Throwable error) {
         // Do not include the SQL, JDBC URL or credentials in the structured message.
-        LogUtil.error("JDBC failure source=" + source + " stage=" + stage + " category=" + category(error), error);
+        Failure failure = classify(error, true);
+        if (failure == Failure.CANCELLED) {
+            LogUtil.info("JDBC cancelled source={} stage={}", source, stage);
+            return;
+        }
+        LogUtil.error("JDBC failure source=" + source + " stage=" + stage + " category=" + failure, error);
     }
 
     static final class DispatchState {

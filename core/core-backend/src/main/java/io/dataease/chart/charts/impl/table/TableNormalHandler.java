@@ -30,6 +30,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -47,8 +48,19 @@ public class TableNormalHandler extends DefaultChartHandler {
     // Opt-in until the real StarRocks workload has been benchmarked.
     @org.springframework.beans.factory.annotation.Value("${dataease.query.starrocks.window-count:false}")
     private boolean windowCountEnabled;
-    @org.springframework.beans.factory.annotation.Value("${dataease.query.starrocks.async-count:false}")
-    private boolean asyncCountEnabled;
+    private enum AsyncCount { OFF, FIRST_SCREEN, ALL }
+    private AsyncCount asyncCount = AsyncCount.FIRST_SCREEN;
+
+    @org.springframework.beans.factory.annotation.Value("${dataease.query.starrocks.async-count:auto}")
+    void configureAsyncCount(String setting) {
+        if ("auto".equalsIgnoreCase(setting.trim())) {
+            asyncCount = AsyncCount.FIRST_SCREEN;
+        } else {
+            // Keep the existing Spring boolean configuration, including explicit opt-out.
+            Boolean enabled = DefaultConversionService.getSharedInstance().convert(setting, Boolean.class);
+            asyncCount = Boolean.TRUE.equals(enabled) ? AsyncCount.ALL : AsyncCount.OFF;
+        }
+    }
 
     @Override
     public <T extends CustomFilterResult> T customFilter(ChartViewDTO view, List<ChartExtFilterDTO> filterList, AxisFormatResult formatResult) {
@@ -149,13 +161,14 @@ public class TableNormalHandler extends DefaultChartHandler {
         Long customLimit=StringUtils.equalsIgnoreCase(view.getResultMode(),"custom") ? view.getResultCount().longValue():null;
         var mode=view.getPaginationCountMode();
         boolean countOnly="only".equals(mode);
-        boolean deferred=asyncCountEnabled && pageFirst && "defer".equals(mode)
-                && io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor()!=null;
+        boolean canDefer = asyncCount != AsyncCount.OFF && pageFirst
+                && io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor() != null;
+        boolean deferred = canDefer && ("defer-first".equals(mode)
+                || (asyncCount == AsyncCount.ALL && "defer".equals(mode)));
         boolean windowCount=windowCountEnabled && pageFirst && !countOnly;
         view.setPaginationCountPending(null);
         if(countOnly) {
-            if(!asyncCountEnabled || !pageFirst
-                    || io.dataease.enterprise.security.EnterpriseIdentityContext.verifiedActor()==null)
+            if (!canDefer)
                 throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION,"i18n_error_invalid_parameter");
             io.dataease.enterprise.service.PerformanceMonitor.stage("tableBuild",System.nanoTime()-buildStarted);
             countPage(view,pageInfo,sqlMeta,crossDs,dsMap,provider,datasourceRequest);

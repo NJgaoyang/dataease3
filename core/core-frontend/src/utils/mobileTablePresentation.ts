@@ -1,4 +1,4 @@
-// Presentation of authorized table results only. No data requests or inferred totals.
+// Presentation of authorized table results only. No data requests.
 export interface MobileField {
   id: string
   key: string
@@ -7,14 +7,16 @@ export interface MobileField {
   date: boolean
   rank: boolean
   city: boolean
+  additive: boolean
   formatter?: BaseFormatter
 }
 type Row = Record<string, unknown>
 export interface MobileTableModel {
-  mode: 'table' | 'kpi-grid' | 'ranking-list' | 'card-list'
+  mode: 'table' | 'empty' | 'kpi-grid' | 'ranking-list' | 'card-list'
   dimensions: MobileField[]
   measures: MobileField[]
   rank?: MobileField
+  cityKey?: string
   rows: Row[]
 }
 const table = (): MobileTableModel => ({ mode: 'table', dimensions: [], measures: [], rows: [] })
@@ -23,17 +25,74 @@ const numeric = (value: unknown) =>
     ? Number.isFinite(value)
     : typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))
 
-export const resolveMobileTable = (chart: ChartObj, total?: number): MobileTableModel => {
+export type MetricCardStyle = 'color' | 'focus' | 'simple'
+export interface MetricCardSettings {
+  metricCards?: boolean
+  metricCardStyle?: MetricCardStyle
+  primaryMetrics?: Record<string, string>
+}
+
+const isRank = (label: string) => /rank|ranking|排名|名次/i.test(label)
+const numericField = (axis: Axis) => [2, 3, 4].includes(axis.deType)
+
+// 设计器没有结果行。仅列出可用轴字段，实际突出项仍由查看者拿到的可见指标决定。
+export const primaryMetricOptions = (chart: Chart) => {
+  if (!['table-normal', 'table-info'].includes(chart.type) || chart.drill) return []
+  const attr = chart.customAttr
+  if (typeof attr === 'object' && (attr?.tableHeader?.headerGroup || attr?.basicStyle?.showSummary))
+    return []
+  const axes = [...(chart.xAxis || []), ...(chart.yAxis || [])]
+  if (axes.some(axis => !axis.hide && axis.deType === 7)) return []
+  const options = new Map<string, string>()
+  for (const axis of axes) {
+    const label = axis.chartShowName || axis.name || axis.dataeaseName
+    if (axis.hide || axis.id == null || isRank(label)) continue
+    if (chart.yAxis?.includes(axis) || (chart.type === 'table-info' && numericField(axis))) {
+      options.set(String(axis.id), label)
+    }
+  }
+  return Array.from(options, ([id, label]) => ({ id, label }))
+}
+
+export const metricCardLayout = (
+  measures: MobileField[],
+  settings: MetricCardSettings | undefined,
+  chartId: string
+) => {
+  const style = settings?.metricCards === true ? settings.metricCardStyle || 'color' : 'plain'
+  if (style !== 'focus')
+    return { style: style === 'simple' || style === 'plain' ? style : 'color', measures }
+  const id = settings?.primaryMetrics?.[chartId]
+  const primary = measures.find(field => field.id === id) || measures[0]
+  return { style, primary, measures: measures.filter(field => field !== primary) }
+}
+
+export const resolveMobileTable = (
+  chart: ChartObj,
+  total?: number,
+  metricCards?: boolean
+): MobileTableModel => {
+  if (metricCards === false) return table()
   if (!['table-info', 'table-normal'].includes(chart.type) || chart.drill) return table()
   const fields = chart.data?.fields || []
   const rows = (chart.data?.tableRow || []) as Row[]
-  // A page or top-N subset is not a complete summary. Keep the original table.
-  if (!rows.length || rows.length > 100 || (total != null && total > rows.length)) return table()
+  if (!rows.length) {
+    // 空结果可能连字段列表也没有。只用配置判断能否展示卡片，不生成任何数据或字段标签。
+    // 总数仍为正时可能只是当前页为空，保留原表的翻页能力。
+    if (metricCards !== true || Number(total) > 0 || !primaryMetricOptions(chart).length)
+      return table()
+    return { mode: 'empty', dimensions: [], measures: [], rows: [] }
+  }
   const attr = chart.customAttr
-  if (attr?.basicStyle?.tablePageMode === 'page' && Number(total) !== rows.length) return table()
+  // 未配置的旧报表保留原自动识别规则。显式启用后，分批取齐城市数据再汇总。
+  if (!metricCards) {
+    if (rows.length > 100 || (total != null && total > rows.length)) return table()
+    if (attr?.basicStyle?.tablePageMode === 'page' && Number(total) !== rows.length) return table()
+  }
   if (
     attr?.tableHeader?.headerGroup ||
-    attr?.tableCell?.mergeCells ||
+    // 合并只影响 S2 的绘制，卡片可以直接按原始行展示重复的维度。
+    (!metricCards && attr?.tableCell?.mergeCells) ||
     attr?.basicStyle?.showSummary
   )
     return table()
@@ -46,12 +105,15 @@ export const resolveMobileTable = (chart: ChartObj, total?: number): MobileTable
     if (axis.hide === true) continue
     if (axis.deType === 7) return table()
     const key = field.dataeaseName
+    if (visible.some(item => item.key === key)) continue
     if (!key || !rows.every(row => Object.prototype.hasOwnProperty.call(row, key))) return table()
     const label = axis.chartShowName || field.chartShowName || field.name || key
-    const rank = /rank|ranking|排名|名次/i.test(label)
+    const rank = isRank(label)
     const measure =
       (chart.yAxis || []).some(item => item.dataeaseName === key) ||
-      ([2, 3, 4].includes(axis.deType) && rows.every(row => row[key] == null || numeric(row[key])))
+      ((!metricCards || chart.type === 'table-info') &&
+        numericField(axis) &&
+        rows.every(row => row[key] == null || numeric(row[key])))
     visible.push({
       id: String(field.id),
       key,
@@ -59,9 +121,27 @@ export const resolveMobileTable = (chart: ChartObj, total?: number): MobileTable
       measure: measure && !rank,
       date: axis.deType === 1,
       rank,
-      city: /city|城市/i.test(label),
+      city: [label, axis.name, field.name].some(name => /城市|\bcity\b/i.test(name || '')),
+      additive:
+        (!axis.summary || ['sum', 'count'].includes(axis.summary.toLowerCase())) &&
+        (!axis.compareCalc?.type || axis.compareCalc.type === 'none') &&
+        axis.formatterCfg?.type !== 'percent' &&
+        !/[%％]/.test(axis.formatterCfg?.suffix || ''),
       formatter: axis.formatterCfg
     })
+  }
+  if (metricCards) {
+    const measures = visible.filter(field => field.measure)
+    if (!measures.length) return table()
+    const dimensions = visible.filter(field => !field.measure)
+    const cityKey = dimensions.find(field => field.city)?.key
+    return {
+      cityKey,
+      mode: rows.length === 1 ? 'kpi-grid' : 'card-list',
+      dimensions,
+      measures,
+      rows
+    }
   }
   if (visible.filter(field => field.rank).length > 1) return table()
   const rank = visible.find(field => field.rank)

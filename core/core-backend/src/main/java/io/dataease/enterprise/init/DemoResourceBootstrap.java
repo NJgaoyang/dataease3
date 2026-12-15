@@ -1,5 +1,6 @@
 package io.dataease.enterprise.init;
 
+import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
@@ -11,6 +12,8 @@ import io.dataease.enterprise.security.DataPolicyRevision;
 import io.dataease.enterprise.security.EnterpriseConstants;
 import io.dataease.utils.IDUtils;
 import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -43,6 +46,8 @@ public class DemoResourceBootstrap {
     private final OrganizationRepository organizations;
     private final UserRepository users;
     private final DataPolicyRevision policy;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public DemoResourceBootstrap(CoreDatasourceRepository sources, CoreDatasetGroupRepository datasets,
                                  DataVisualizationInfoRepository panels, ResourceRepository resources,
@@ -55,6 +60,33 @@ public class DemoResourceBootstrap {
         this.organizations = organizations;
         this.users = users;
         this.policy = policy;
+    }
+
+    /** Startup has no authenticated request. Only the fixed bundled source can be inserted here. */
+    @Transactional
+    public boolean installDemoDatasource(String type, String configuration) {
+        if (!organizations.existsById(ROOT) || !users.existsById(ADMIN)) return false;
+        policy.lockCurrent();
+        if (sources.existsById(SOURCE) || resources.findByResourceTypeAndResourceId("datasource", SOURCE).isPresent()
+                || resources.findByResourceTypeAndOrganizationId("datasource", ROOT).stream()
+                .anyMatch(row -> root(row.getParentResourceId()) && "Demo".equalsIgnoreCase(row.getName()))) {
+            return false;
+        }
+        CoreDatasource source = new CoreDatasource();
+        source.setId(SOURCE);
+        source.setName("Demo");
+        source.setPid(0L);
+        source.setType(type);
+        source.setConfiguration(configuration);
+        source.setCreateTime(System.currentTimeMillis());
+        source.setUpdateTime(source.getCreateTime());
+        source.setCreateBy(Long.toString(ADMIN));
+        source.setUpdateBy(ADMIN);
+        source.setStatus("success");
+        source.setTaskStatus("WaitingForExecution");
+        // Insert only. A concurrent pre-existing record must never be merged or overwritten.
+        entityManager.persist(source);
+        return register("datasource", SOURCE, null, source.getName(), true);
     }
 
     @Transactional

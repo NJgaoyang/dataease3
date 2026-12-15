@@ -124,8 +124,9 @@ function environment() {
         if (name === './hmacError') return { getHmacFailure: () => null }
         if (name === './hmacMessage') return { getHmacMessage: async () => '' }
         if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ts'))
+        if (name === '@/config/axios') return load('src/config/axios/index.ts')
         if (name.startsWith('@/config/axios/')) return load('src/' + name.slice(2) + '.ts')
-        if (['@/utils/errorToastDedupe', '@/utils/locale', '@/utils/miniProgramNavigation'].includes(name)) return load('src/' + name.slice(2) + '.ts')
+        if (['@/utils/errorToastDedupe', '@/utils/locale', '@/utils/miniProgramNavigation', '@/utils/pageReload'].includes(name)) return load('src/' + name.slice(2) + '.ts')
         return require(name)
       }
     }
@@ -917,6 +918,7 @@ test('report deep link opens the current permitted leaf without relying on DOM c
     resourceListTree:{value:{setCurrentKey:id=>highlights.push(id)}},
     applyFilter: () => undefined, filterText:{value:''},
     defaultProps:{disabled:data=>data.extraFlag1===0 || !data.weight},
+    showPosition:{value:'preview'},isEmbedded:{value:false},emit: event=>highlights.push(event),
     nodeClick:(data,node)=>calls.push([data.id,node.disabled])
   }
   const api=selectedMethods('src/views/common/DeResourceTree.vue',
@@ -950,6 +952,7 @@ test('report deep link opens the current permitted leaf without relying on DOM c
   ticks.shift()()
   assert.equal(calls.length,1)
   assert.equal(context.returnMounted.value,true)
+  assert.equal(highlights.at(-1),'clearPreview')
 })
 
 test('report URL selection survives delayed routing and retains exact Snowflake IDs', () => {
@@ -1215,4 +1218,79 @@ test('nested canvas keeps root query context while DOM exports retain nested can
   assert.equal(getCanvasRuntime({ dataset: { canvasRuntime: nestedId } }), nestedCanvas)
   app.unmount()
   assert.equal(getCanvasRuntime({ dataset: { canvasRuntime: nestedId } }), undefined)
+})
+
+test('AI report reads use native request-scoped cancellation and never cancel report saves', async () => {
+  const ctx = environment()
+  const { service } = ctx.load('src/config/axios/service.ts')
+  const ai = ctx.load('src/api/aiConversation.ts')
+  const calls = []
+  service.defaults.adapter = config => {
+    const call = deferred()
+    calls.push({ ...call, config })
+    return call.promise
+  }
+  const controller = new AbortController()
+  const read = ai.previewAiReport({},0,controller.signal).catch(error=>error)
+  const other = ai.compareAiReport({}, {},false,{},new AbortController().signal)
+  const combined = ai.combineAiReport([],false,true,'A+B',{},new AbortController().signal)
+  const joined = ai.joinAiReportDetails({}, {}, 'inner', true, new AbortController().signal)
+  const saved = ai.queryAiReportCombination('100','200',false,new AbortController().signal,'East')
+  const exported = ai.exportAiReportCombination('100','200',new AbortController().signal,'East')
+  await flush()
+  const preview = calls.find(call=>call.config.url==='/ai/report/preview')
+  const comparison = calls.find(call=>call.config.url==='/ai/report/compare')
+  assert.ok(preview.config.queryRequest)
+  assert.ok(comparison.config.queryRequest)
+  const combination = calls.find(call=>call.config.url==='/ai/report/compare/combination')
+  assert.ok(combination.config.queryRequest)
+  const join = calls.find(call=>call.config.url==='/ai/report/detail-join')
+  const stored = calls.find(call=>call.config.url==='/ai/report/combination-canvas/query')
+  assert.ok(join.config.queryRequest); assert.ok(stored.config.queryRequest)
+  const excel = calls.find(call=>call.config.url==='/ai/report/combination-canvas/export')
+  assert.ok(excel.config.queryRequest)
+  assert.equal(excel.config.responseType,'blob')
+  assert.deepEqual(JSON.parse(excel.config.data),{canvasId:'100',componentId:'200',draft:false,groupKey:'East'})
+  assert.equal(JSON.parse(stored.config.data).groupKey,'East')
+  assert.equal(new Set([preview,comparison,combination,join,stored].map(call=>call.config.headers.get('X-DE-Request-ID'))).size,5)
+  assert.notEqual(combination.config.headers.get('X-DE-Request-ID'),preview.config.headers.get('X-DE-Request-ID'))
+  const id=preview.config.headers.get('X-DE-Request-ID')
+  controller.abort()
+  await flush()
+  const cancel=calls.find(call=>call.config.url==='/community/query-policy/cancel?requestId='+id)
+  assert.ok(cancel)
+  assert.equal(comparison.config.signal.aborted,false)
+  for(const call of calls)call.resolve({config:call.config,headers:{},data:call===excel?new Blob(['xlsx'],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}):{code:0,data:'ok'}})
+  assert.equal(axios.isCancel(await read),true)
+  assert.equal(await other,'ok')
+  assert.equal(await combined,'ok')
+  assert.equal(await joined,'ok')
+  assert.equal(await saved,'ok')
+  assert.equal((await exported).type,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  assert.equal(calls.filter(call=>call.config.url.includes('query-policy/cancel')).length,1)
+  const save=ai.createAiReportDraft({})
+  await flush()
+  const write=calls.find(call=>call.config.url==='/ai/report/drafts')
+  assert.equal(write.config.queryRequest,undefined)
+  write.resolve({config:write.config,headers:{},data:{code:0,data:'700'}})
+  assert.equal(await save,'700')
+})
+
+
+test('clearing a deleted report preview invalidates the old query before clearing the canvas', () => {
+  for (const file of ['src/views/dashboard/DashboardPreviewShow.vue', 'src/views/data-visualization/PreviewShow.vue']) {
+    const calls=[]
+    const context={loadSequence:7, canvasQuery:{invalidate:()=>calls.push('invalidate')},
+      state:{dvInfo:{id:'41'},canvasDataPreview:[1],canvasStylePreview:{},canvasViewInfoPreview:{}},
+      loadError:{value:true},dataInitState:{value:false},dvMainStore:{canvasDataInit:()=>calls.push('clear')}}
+    selectedMethods(file,['clearPreview'],context).clearPreview()
+    assert.deepEqual(calls,['invalidate','clear'])
+    assert.equal(context.loadSequence,8)
+    assert.equal(context.state.dvInfo,null)
+    assert.equal(context.state.canvasDataPreview,null)
+    assert.equal(context.state.canvasStylePreview,null)
+    assert.equal(context.state.canvasViewInfoPreview,null)
+    assert.equal(context.dataInitState.value,true)
+    assert.equal(context.loadError.value,false)
+  }
 })

@@ -1,3 +1,4 @@
+import { startupFailed } from '@/utils/startupRecovery'
 import { createApp } from 'vue'
 import '@/style/index.less'
 import 'normalize.css/normalize.css'
@@ -23,4 +24,4 @@ const setupAll = async () => {
   app.mount('#app')
 }
 
-setupAll()
+setupAll().catch(() => startupFailed('startup'))

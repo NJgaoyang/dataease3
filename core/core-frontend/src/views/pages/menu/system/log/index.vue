@@ -126,7 +126,6 @@ const openMessageLoading = cb => {
       ),
       t('data_set.progress_and_download')
     ]),
-    iconClass: 'el-icon-loading',
     icon: h(RefreshLeft),
     showClose: true,
     customClass: 'de-message-loading de-message-export'

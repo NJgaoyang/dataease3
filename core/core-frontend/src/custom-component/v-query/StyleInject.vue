@@ -53,7 +53,7 @@ const props = defineProps({
     })
   }
 })
-const filterTypeCom = (displayType: string) => {
+const filterTypeCom = (displayType: string): import('vue').Component => {
   if (displayType === '8') {
     return TextSearch
   }

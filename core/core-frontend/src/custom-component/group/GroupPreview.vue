@@ -10,7 +10,7 @@ const emits = defineEmits(['onPointClick'])
 
 const props = defineProps({
   propValue: {
-    type: Array,
+    type: Array<LayerItem>,
     default: () => []
   },
   element: {
@@ -87,6 +87,7 @@ const onPointClick = param => {
         :view-info="canvasViewInfo[item.id]"
         :key="index"
         :config="item"
+        :canvas-style-data="dvMainStore.canvasStyleData"
         :index="index"
         :dv-info="dvInfo"
         :canvas-view-info="canvasViewInfo"

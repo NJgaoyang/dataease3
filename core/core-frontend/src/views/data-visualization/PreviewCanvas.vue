@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const canvasQuery = useLatestQuery('canvas-load')
+import { createReportRefreshTimer } from '@/utils/reportRefreshTimer'
+import { reloadPage } from '@/utils/pageReload'
+import { stablePreviewParams } from '@/utils/previewRouteKey'
 import request from '@/config/axios'
 import { queryDefaultSnapshot } from '@/utils/queryDefaultSnapshot'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -46,6 +49,8 @@ const linkStore = useLinkStoreWithOut()
 const { t } = useI18n()
 const embeddedStore = useEmbedded()
 const appStore = useAppStoreWithOut()
+const reportRefreshTimer = createReportRefreshTimer()
+onUnmounted(reportRefreshTimer.dispose)
 const previewCanvasContainer = ref(null)
 const downloadStatus = ref(false)
 const state = reactive({
@@ -85,13 +90,18 @@ onUnmounted(() => {
   if (reportDefaultsKey) delete window[reportDefaultsKey]
 })
 const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
+  const refreshOwner = reportRefreshTimer.begin()
   if (reportDefaultsKey) delete window[reportDefaultsKey]
   reportDefaultsKey = undefined
   const jumpInfoParam = embeddedStore.jumpInfoParam || router.currentRoute.value.query.jumpInfoParam
   let jumpParam
   // 获取外部跳转参数
   if (jumpInfoParam) {
-    jumpParam = JSON.parse(Base64.decode(decodeURIComponent(jumpInfoParam)))
+    jumpParam = JSON.parse(
+      Base64.decode(
+        decodeURIComponent(Array.isArray(jumpInfoParam) ? jumpInfoParam[0] : jumpInfoParam)
+      )
+    )
     const jumpRequestParam = {
       sourceDvId: jumpParam.sourceDvId,
       sourceViewId: jumpParam.sourceViewId,
@@ -128,7 +138,13 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
   if (attachParamsEncode || hasTicketArgs) {
     try {
       if (!!attachParamsEncode) {
-        attachParam = JSON.parse(Base64.decode(decodeURIComponent(attachParamsEncode)))
+        attachParam = JSON.parse(
+          Base64.decode(
+            decodeURIComponent(
+              Array.isArray(attachParamsEncode) ? attachParamsEncode[0] : attachParamsEncode
+            )
+          )
+        )
       }
       if (hasTicketArgs) {
         attachParam = Object.assign({}, attachParam, argsObject)
@@ -136,16 +152,6 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
     } catch (e) {
       console.error(e)
       ElMessage.error(t('visualization.outer_param_decode_error'))
-    }
-  }
-
-  const initBrowserTimer = () => {
-    if (state.canvasStylePreview.refreshBrowserEnable && isLink()) {
-      const gap = state.canvasStylePreview.refreshBrowserUnit === 'minute' ? 60 : 1
-      const browserRefreshTime = state.canvasStylePreview.refreshBrowserTime * gap * 1000
-      setTimeout(() => {
-        window.location.reload()
-      }, browserRefreshTime)
     }
   }
 
@@ -165,12 +171,14 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
       canvasViewInfoPreview,
       curPreviewGap
     }) {
+      if (!refreshOwner.current()) return
       state.dvInfo = dvInfo
       if (state.dvInfo.status) {
         if (jumpParam || (!ignoreParams && attachParam)) {
           await filterEnumMapSync(canvasDataResult)
         }
       }
+      if (!refreshOwner.current()) return
       state.canvasDataPreview = canvasDataResult
       if (router.currentRoute.value.query.taskId) {
         reportDefaultsKey = `de-report-query-defaults-${dvId}`
@@ -198,7 +206,11 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
         document.title = dvInfo.name
         setTitle(dvInfo.name)
       }
-      initBrowserTimer()
+      refreshOwner.schedule(
+        !!canvasStyleResult.refreshBrowserEnable && isLink(),
+        canvasStyleResult.refreshBrowserTime,
+        canvasStyleResult.refreshBrowserUnit
+      )
       await nextTick(() => {
         onInitReady({ resourceId: dvId })
       })
@@ -216,15 +228,11 @@ const downloadH2 = type => {
     })
   })
 }
-// 监听路由变化
-// 监听路由变化
-watch(
-  () => ({ path: routeWatch.path, params: routeWatch.params }),
-  () => {
-    location.reload() // 重新加载浏览器页面
-  },
-  { deep: true }
-)
+// Permission-driven route registration can replace route objects without
+// changing their semantic destination. Do not reload on that no-op.
+watch([() => routeWatch.path, () => stablePreviewParams(routeWatch.params)], () => {
+  reloadPage('preview-route-change')
+})
 
 let p = null
 let p1 = null

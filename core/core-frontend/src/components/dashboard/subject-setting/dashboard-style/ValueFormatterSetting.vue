@@ -6,8 +6,7 @@ import {
   formatterType,
   getUnitTypeList,
   onChangeFormatCfgUnitLanguage,
-  valueFormatter,
-  initFormatCfgUnit
+  valueFormatter
 } from '@/views/chart/components/js/formatter'
 import { ElFormItem } from 'element-plus-secondary'
 
@@ -17,7 +16,7 @@ const emit = defineEmits(['onFormatterItemChange'])
 
 const props = defineProps({
   formatterCfg: {
-    type: Object,
+    type: Object as import('vue').PropType<BaseFormatter>,
     required: true
   },
   themes: {
@@ -39,14 +38,6 @@ function changeUnitLanguage(cfg: BaseFormatter, lang) {
   onFormatChange()
 }
 
-const init = () => {
-  if (!formatterCfg.value) {
-    formatterCfg.value = formatterCfg
-
-    initFormatCfgUnit(formatterCfg.value)
-  }
-}
-
 const onFormatChange = () => {
   getExampleValue()
   emit('onFormatterItemChange', formatterCfg.value)
@@ -55,7 +46,6 @@ const getExampleValue = () => {
   state.exampleResult = valueFormatter(20000000, formatterCfg.value)
 }
 
-init()
 getExampleValue()
 </script>
 

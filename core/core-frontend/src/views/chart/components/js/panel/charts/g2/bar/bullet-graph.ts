@@ -325,16 +325,13 @@ export class BulletGraph extends G2ChartView<RuntimeOptions, G2Bullet> {
         }
       })
     }
+    // 与基础柱状图一致，按最近维度绘制分类带悬浮背景。
+    const elementHighlight = { background: true, region: true, single: true }
     options = {
       ...options,
       interaction: {
         ...options.interaction,
-        // 与基础柱状图一致，按最近维度绘制分类带悬浮背景
-        elementHighlight: {
-          background: true,
-          region: true,
-          single: true
-        }
+        elementHighlight
       },
       scale: {
         color: {
@@ -521,7 +518,13 @@ export class BulletGraph extends G2ChartView<RuntimeOptions, G2Bullet> {
     }
     // 将标签配置应用到实际值条
     options.children?.forEach(item => {
-      if (item.type === 'interval' && item.encode?.y === 'measures') {
+      if (
+        item.type === 'interval' &&
+        'encode' in item &&
+        item.encode &&
+        'y' in item.encode &&
+        item.encode.y === 'measures'
+      ) {
         item.labels = [label]
       }
     })

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Live RBAC acceptance on a test installation. Creates and cleans only its own fixtures."""
 import argparse
+import collections
+import os
+import tempfile
+from pathlib import Path
 import base64
 import copy
 import getpass
@@ -20,6 +24,40 @@ incomplete = []
 cleanup = []
 actors = []
 actor_credentials = {}
+report_checks = []
+report_skips = []
+report_coverage = {}
+report_started = int(time.time())
+report_path = Path(__file__).resolve().parent.parent / 'tests/browser/output/permission-live-last.json'
+
+
+def persist_report(exit_code):
+    """Only persist test assertions and fixed diagnostics, not HTTP bodies or credentials."""
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        'run': PREFIX, 'started_at': report_started, 'finished_at': int(time.time()),
+        'passed': sum(results), 'failed': len(results)-sum(results),
+        'total': len(results), 'incomplete': list(incomplete),
+        'coverage': report_coverage,
+        'extended_summary': dict(collections.Counter(report_coverage.values())),
+        'checks': report_checks, 'skips': report_skips,
+        'exit_code': exit_code
+    }
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=str(report_path.parent),
+                                         prefix='.permission-live-', delete=False) as f:
+            tmp = f.name
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write('\n')
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, str(report_path))
+        tmp = None
+        print('REPORT', report_path, flush=True)
+    finally:
+        if tmp is not None:
+            os.unlink(tmp)
 
 
 class Blocked(Exception):
@@ -76,12 +114,14 @@ def request(path, body=None, token=None, method=None, headers=None, binary=False
 
 def record(label, passed, detail=''):
     results.append(bool(passed))
+    report_checks.append({'label': str(label), 'passed': bool(passed), 'detail': str(detail)})
     print('PASS' if passed else 'FAIL', label, detail, flush=True)
     return bool(passed)
 
 
 def skip(label, reason):
     incomplete.append(label)
+    report_skips.append({'label': str(label), 'reason': str(reason)})
     print('SKIP', label, reason, flush=True)
 
 
@@ -580,6 +620,7 @@ def main():
         from permission_extended import CASES
         for n,name in CASES.items():
             skip('extended '+n,'base fixture did not reach extended suite')
+            report_coverage[n]='SKIP'
             print('COVERAGE',n,'SKIP',name,flush=True)
     print('SUMMARY',sum(results),'passed of',len(results),'failed',len(results)-sum(results),flush=True)
     print('INCOMPLETE',', '.join(incomplete) or 'none',flush=True)
@@ -589,4 +630,17 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    exit_code = 1
+    try:
+        exit_code = main()
+    except KeyboardInterrupt:
+        exit_code = 130
+        raise
+    finally:
+        try:
+            persist_report(exit_code)
+        except (OSError, ValueError, TypeError):
+            print('REPORT WRITE FAILED', flush=True)
+            if exit_code == 0:
+                exit_code = 1
+    sys.exit(exit_code)

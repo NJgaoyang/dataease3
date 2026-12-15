@@ -20,7 +20,7 @@ const props = defineProps({
   detailed: propTypes.bool.def(false)
 })
 const emit = defineEmits(['checkedFields'])
-const multipleTableRef = ref<InstanceType<typeof ElTable>>()
+const multipleTableRef = ref<import('element-plus-secondary').TableInstance>()
 const search = defineModel<string>('search', { default: '' })
 const checkAll = ref(false)
 const isIndeterminate = ref(true)

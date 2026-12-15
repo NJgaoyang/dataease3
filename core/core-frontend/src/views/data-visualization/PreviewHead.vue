@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { openReportEditor } from '@/utils/openReportEditor'
 import { ArrowRight } from '@element-plus/icons-vue'
 import icon_collection_outlined from '@/assets/svg/icon_collection_outlined.svg'
 import visualStar from '@/assets/svg/visual-star.svg'
@@ -81,7 +82,12 @@ const dvEdit = () => {
     return
   }
   const baseUrl = dvInfo.value.type === 'dataV' ? '#/dvCanvas?dvId=' : '#/dashboard?resourceId='
-  const newWindow = window.open(baseUrl + dvInfo.value.id, openType)
+  const newWindow = openReportEditor(
+    baseUrl + dvInfo.value.id,
+    dvInfo.value.type,
+    dvInfo.value.id,
+    openType
+  )
   initOpenHandler(newWindow)
 }
 

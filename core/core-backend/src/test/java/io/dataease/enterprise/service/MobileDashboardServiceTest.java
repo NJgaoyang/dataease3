@@ -1,5 +1,6 @@
 package io.dataease.enterprise.service;
 
+import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.enterprise.security.EnterpriseIdentityContext;
 import io.dataease.enterprise.security.QueryPolicyGuard;
@@ -12,7 +13,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class MobileDashboardServiceTest {
+class MobileDashboardServiceTest extends MessageSourceTestSupport {
     private ResourceAuthorizationService authorization;
     private QueryPolicyGuard policy;
     private QueryPolicyGuard.Snapshot snapshot;

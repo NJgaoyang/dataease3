@@ -100,7 +100,7 @@ const props = defineProps({
     required: false,
     default: 'main'
   },
-  componentData: []
+  componentData: Array<LayerItem>
 })
 
 const { componentData } = toRefs(props)

@@ -17,7 +17,7 @@ export const saveWithConflict = async <T, R>(
       const current = details.currentContentId
       if (current !== null && typeof current !== 'string') throw error
       await confirmOverwrite()
-      data.expectedContentId = current
+      data.expectedContentId = typeof current === 'string' ? current : null
     }
   }
 }

@@ -1,85 +1,84 @@
 <script lang="ts">
-import icon_down_outlined from "@/assets/svg/icon_down_outlined.svg";
-import icon_deleteTrash_outlined from "@/assets/svg/icon_delete-trash_outlined.svg";
+import icon_down_outlined from '@/assets/svg/icon_down_outlined.svg'
+import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 export default {
-  name: "logic-relation",
-};
+  name: 'logic-relation'
+}
 </script>
 <script lang="ts" setup>
-import { useI18n } from "@/hooks/web/useI18n";
-import { PropType, computed, toRefs } from "vue";
-import FilterFiled from "./FilterFiled.vue";
-import type { Item } from "./FilterFiled.vue";
-export type Logic = "or" | "and";
-export type Relation = {
-  child?: Relation[];
-  logic: Logic;
-  x: number;
-} & Item;
-const { t } = useI18n();
+import { useI18n } from '@/hooks/web/useI18n'
+import { PropType, computed, toRefs } from 'vue'
+import FilterFiled from './FilterFiled.vue'
+import type { Item } from './FilterFiled.vue'
+export type Logic = 'or' | 'and'
+export type Relation = { x?: number } & (
+  | { child: Relation[]; logic: Logic }
+  | (Item & { child?: never; logic?: never })
+)
+const { t } = useI18n()
 
 const props = defineProps({
   relationList: {
     type: Array as PropType<Relation[]>,
-    default: () => [],
+    default: () => []
   },
   x: {
     type: Number,
-    default: 0,
+    default: 0
   },
   logic: {
     type: String as PropType<Logic>,
-    default: "or",
-  },
-});
+    default: 'or'
+  }
+})
 
 const marginLeft = computed(() => {
   return {
-    marginLeft: props.x ? "20px" : 0,
-  };
-});
+    marginLeft: props.x ? '20px' : 0
+  }
+})
 
 const emits = defineEmits([
-  "addCondReal",
-  "changeAndOrDfs",
-  "update:logic",
-  "removeRelationList",
-  "del",
-]);
+  'addCondReal',
+  'changeAndOrDfs',
+  'update:logic',
+  'removeRelationList',
+  'del'
+])
 
-const { relationList } = toRefs(props);
+const { relationList } = toRefs(props)
 
-const handleCommand = (type) => {
-  emits("update:logic", type);
-  emits("changeAndOrDfs", type);
-};
+const handleCommand = type => {
+  emits('update:logic', type)
+  emits('changeAndOrDfs', type)
+}
 
-const removeRelationList = (index) => {
-  relationList.value.splice(index, 1);
-};
-const addCondReal = (type) => {
-  emits("addCondReal", type, props.logic === "or" ? "and" : "or");
-};
+const removeRelationList = index => {
+  relationList.value.splice(index, 1)
+}
+const addCondReal = type => {
+  emits('addCondReal', type, props.logic === 'or' ? 'and' : 'or')
+}
 const add = (type, child, logic) => {
   child.push(
-    type === "condition"
+    type === 'condition'
       ? {
-          fieldId: "",
-          value: "",
-          enumValue: "",
-          term: "",
-          timeType: "",
-          valueType: "fixed",
-          filterType: "logic",
-          name: "",
-          deType: "",
+          fieldId: '',
+          value: '',
+          enumValue: '',
+          term: '',
+          timeType: '',
+          valueType: 'fixed',
+          filterType: 'logic',
+          name: '',
+          deType: ''
         }
       : { child: [], logic }
-  );
-};
+  )
+}
 const del = (index, child) => {
-  child.splice(index, 1);
-};
+  child.splice(index, 1)
+}
 </script>
 
 <template>
@@ -87,15 +86,13 @@ const del = (index, child) => {
     <div class="logic-left">
       <div class="operate-title">
         <span style="color: #bfbfbf" class="mrg-title" v-if="x">
-          {{ logic === "or" ? "OR" : "AND" }}
+          {{ logic === 'or' ? 'OR' : 'AND' }}
         </span>
         <el-dropdown @command="handleCommand" trigger="click" v-else>
           <span style="color: rgba(0 0 0 / 65%)" class="mrg-title">
-            {{ logic === "or" ? "OR" : "AND" }}
+            {{ logic === 'or' ? 'OR' : 'AND' }}
             <el-icon>
-              <Icon name="icon_down_outlined"
-                ><icon_down_outlined class="svg-icon"
-              /></Icon>
+              <Icon name="icon_down_outlined"><icon_down_outlined class="svg-icon" /></Icon>
             </el-icon>
           </span>
           <template #dropdown>
@@ -119,7 +116,7 @@ const del = (index, child) => {
         <logic-relation
           v-if="item.child"
           :x="item.x"
-          @del="(idx) => del(idx, item.child)"
+          @del="idx => del(idx, item.child)"
           @addCondReal="(type, logic) => add(type, item.child, logic)"
           :logic="item.logic"
           @removeRelationList="removeRelationList(index)"
@@ -127,7 +124,7 @@ const del = (index, child) => {
         >
         </logic-relation>
         <filter-filed
-          v-else
+          v-else-if="'fieldId' in item"
           :fieldConfiguration="item"
           @del="emits('del', index)"
           :index="index"
@@ -135,14 +132,10 @@ const del = (index, child) => {
       </template>
       <div class="logic-right-add">
         <button @click="addCondReal('condition')" class="operand-btn">
-          + {{ t("auth.add_condition") }}
+          + {{ t('auth.add_condition') }}
         </button>
-        <button
-          v-if="x < 2"
-          @click="addCondReal('relation')"
-          class="operand-btn"
-        >
-          + {{ t("auth.add_relationship") }}
+        <button v-if="x < 2" @click="addCondReal('relation')" class="operand-btn">
+          + {{ t('auth.add_relationship') }}
         </button>
       </div>
     </div>
@@ -166,7 +159,7 @@ const del = (index, child) => {
     z-index: 10;
 
     .operate-title {
-      font-family: var(--de-custom_font, "PingFang");
+      font-family: var(--de-custom_font, 'PingFang');
       word-wrap: break-word;
       box-sizing: border-box;
       color: rgba(0, 0, 0, 0.65);

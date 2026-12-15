@@ -156,6 +156,8 @@ export const nameMap = {
 }
 
 export interface Configuration {
+  sshKey?: string
+  url?: string
   dataBase: string
   jdbc?: string
   jdbcUrl: string
@@ -171,10 +173,10 @@ export interface Configuration {
   sslCA: string
   sslCert: string
   sslKey: string
-  initialPoolSize: string
-  minPoolSize: string
-  maxPoolSize: string
-  queryTimeout: string
+  initialPoolSize: string | number
+  minPoolSize: string | number
+  maxPoolSize: string | number
+  queryTimeout: string | number
   useSSH: boolean
   sshHost: string
   sshPort: string
@@ -184,6 +186,8 @@ export interface Configuration {
 }
 
 export interface ApiConfiguration {
+  jsonFields?: unknown[]
+  fields?: { name: string; value: unknown[] }[]
   id: string
   name: string
   type: string
@@ -213,7 +217,8 @@ export interface Node {
   createBy: string
   creator: string
   copySourceId?: string | number
-  copy: boolean
+  copy?: boolean
+  extraFlag?: number
   createTime: string
   id: number | string
   size: number

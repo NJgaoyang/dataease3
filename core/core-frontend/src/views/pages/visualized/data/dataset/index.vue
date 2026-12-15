@@ -124,8 +124,7 @@ const showExport = ref(false)
 const rowAuth = ref()
 const exportDatasetLoading = ref(false)
 const limit = ref(t('data_set.ten_wan'))
-const exportForm = ref({})
-const table = ref({})
+const exportForm = ref<{ name?: string; expressionTree?: string }>({})
 const exportFormRef = ref()
 const exportFormRules = {
   name: [
@@ -356,7 +355,10 @@ const generateColumns = (arr: Field[]) =>
 
 const dtLoading = ref(false)
 const isCreated = ref(false)
-const getData = () => {
+let treeLoadSequence = 0
+const getData = (preserveSelection = false) => {
+  const treeSequence = ++treeLoadSequence
+  let loaded = false
   const permissionGeneration = interactiveStore.generation
   dtLoading.value = true
   let curSortType = sortList[Number(wsCache.get('TreeSort-backend')) ?? 1].value
@@ -365,8 +367,14 @@ const getData = () => {
   interactiveStore
     .setInteractive(request)
     .then(res => {
-      if (permissionGeneration !== interactiveStore.generation || res === undefined) return
+      if (
+        treeSequence !== treeLoadSequence ||
+        permissionGeneration !== interactiveStore.generation ||
+        res === undefined
+      )
+        return
       const nodeData = (res as unknown as BusiTreeNode[]) || []
+      loaded = true
       if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
         state.datasetTree = nodeData[0]['children'] || []
@@ -379,7 +387,8 @@ const getData = () => {
       sortTypeChange(curSortType)
     })
     .finally(() => {
-      if (permissionGeneration !== interactiveStore.generation) return
+      if (treeSequence !== treeLoadSequence || permissionGeneration !== interactiveStore.generation)
+        return
       dtLoading.value = false
       mounted.value = true
       nextTick(() => {
@@ -389,6 +398,11 @@ const getData = () => {
       })
       const id = nodeInfo.id
       if (!!id) {
+        if (preserveSelection) {
+          if (!loaded || !state.datasetTree.some(node => containsDataset(node, String(id))))
+            clearDatasetPreview()
+          return
+        }
         Object.assign(nodeInfo, cloneDeep(defaultNode))
         dfsDatasetTree(state.datasetTree, id)
         nextTick(() => {
@@ -456,6 +470,28 @@ const loadSelectedDataset = debounce((data: BusiTreeNode, sequence: number) => {
     })
 }, 150)
 
+const clearDatasetPreview = () => {
+  selectionSequence++
+  loadSelectedDataset.cancel()
+  selectionController?.abort()
+  previewController?.abort()
+  Object.assign(nodeInfo, cloneDeep(defaultNode))
+  columnsPreview = []
+  dataPreview = []
+  allFields = []
+  datasetTableFiled.value = []
+  columns.value = []
+  tableData.value = []
+  total.value = null
+  selectionLoading.value = false
+  dataPreviewLoading.value = false
+  previewPending = false
+  previewLoaded = false
+}
+
+const containsDataset = (node: BusiTreeNode, id: string): boolean =>
+  !!id && (String(node.id) === id || !!node.children?.some(child => containsDataset(child, id)))
+
 const handleNodeClick = (data: BusiTreeNode) => {
   if (!data.leaf) {
     datasetListTree.value.setCurrentKey(null)
@@ -504,6 +540,12 @@ watch(
   }
 )
 watch(
+  () => interactiveStore.catalogGeneration,
+  () => {
+    if (mounted.value && permissionStore.getIsAddRouters) getData(true)
+  }
+)
+watch(
   () => permissionStore.getIsAddRouters,
   ready => {
     if (ready && mounted.value) getData()
@@ -511,6 +553,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  treeLoadSequence++
   selectionSequence++
   loadSelectedDataset.cancel()
   selectionController?.abort()
@@ -533,28 +576,34 @@ const closeExport = () => {
 }
 
 const save = ({ logic, items, errorMessage }) => {
-  table.value.id = nodeInfo.id
-  table.value.row = 100000
-  table.value.filename = exportForm.value.name
-  table.value.dataEaseBi = isDataEaseBi.value || appStore.getIsIframe
   if (errorMessage) {
     ElMessage.error(errorMessage)
     return
   }
-  table.value.expressionTree = JSON.stringify({ items, logic })
+  if (exportDatasetLoading.value || !nodeInfo.id || !exportForm.value.name) return
+  const filename = exportForm.value.name
+  const dataEaseBi = Boolean(isDataEaseBi.value || appStore.getIsIframe)
+  const embeddedSyncExport = dataEaseBi && wsCache.get('embeddedExportMode-backend') !== 'async'
   exportDatasetLoading.value = true
-  const embeddedSyncExport = wsCache.get('embeddedExportMode-backend') !== 'async'
-  exportDatasetData(table.value)
-    .then(res => {
-      if ((isDataEaseBi.value || appStore.getIsIframe) && embeddedSyncExport) {
-        const blob = new Blob([res.data], { type: 'application/vnd.ms-excel' })
+  exportDatasetData({
+    id: nodeInfo.id,
+    filename,
+    dataEaseBi,
+    expressionTree: JSON.stringify({ items, logic })
+  })
+    .then(({ data }) => {
+      if (embeddedSyncExport) {
         const link = document.createElement('a')
-        link.style.display = 'none'
-        link.href = URL.createObjectURL(blob)
-        link.download = table.value.filename + '.xlsx' // 下载的文件名
+        const url = URL.createObjectURL(data)
+        link.href = url
+        link.download = filename + '.xlsx'
         document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
+        try {
+          link.click()
+        } finally {
+          link.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+        }
       } else {
         openMessageLoading(exportData)
       }
@@ -589,7 +638,6 @@ const rowClick = (_, __, event) => {
 }
 
 const openMessageLoading = cb => {
-  const iconClass = `el-icon-loading`
   const customClass = `de-message-loading de-message-export`
   ElMessage({
     message: h('p', null, [
@@ -608,7 +656,6 @@ const openMessageLoading = cb => {
       ),
       t('data_set.progress_and_download')
     ]),
-    iconClass,
     icon: h(RefreshLeft),
     showClose: true,
     customClass
@@ -780,12 +827,24 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
             nodeType === 'folder' ? 'data_set.delete_this_folder' : 'datasource.delete_this_dataset'
           ),
           options as ElMessageBoxOptions
-        ).then(() => {
-          delDatasetTree({ id: data.id, rootOrgNode: !!data.orgRoot }).then(() => {
-            getData()
+        )
+          .then(async () => {
+            const selected = String(nodeInfo.id || '')
+            const deletingCurrent = containsDataset(data, selected)
+            if (deletingCurrent) clearDatasetPreview()
+            try {
+              await delDatasetTree({ id: data.id, rootOrgNode: !!data.orgRoot })
+            } catch {
+              if (deletingCurrent && !nodeInfo.id) {
+                nodeInfo.id = selected
+                getData()
+              }
+              return
+            }
+            getData(true)
             ElMessage.success(t('dataset.delete_success'))
           })
-        })
+          .catch(() => undefined)
       }
     })
   } else {

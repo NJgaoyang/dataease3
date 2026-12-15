@@ -20,7 +20,7 @@ export const TreemapLabelFit: LabelTransformComponent<{
     labels.forEach(label => {
       const items = getContentItems(label.attr('datum'))
       const bounds = label.attr('bounds') as [number[], number[]]
-      const text = label.querySelector<Text>('text')
+      const text = label.querySelector('text') as Text
       if (!text || !bounds) return
 
       // 每次布局从完整内容开始，缩放变大时可以恢复被缩减的内容

@@ -2,6 +2,7 @@
  * 图表设置
  */
 declare interface ChartAttr {
+  color?: string | string[]
   /**
    * 基础样式设置
    */
@@ -519,7 +520,7 @@ declare interface ChartBasicStyle {
   /**
    * 表格空数据提示字体颜色
    */
-  tableEmptyFontColor: string
+  tableEmptyFontColor?: string
 }
 
 /**
@@ -660,7 +661,7 @@ declare interface ChartTableHeaderAttr {
   /**
    * 字段级表头对齐设置
    */
-  alignConfig: {
+  alignConfig?: {
     id: string
     align: 'left' | 'center' | 'right'
   }[]
@@ -739,7 +740,7 @@ declare interface ChartTableCellAttr {
   /**
    * 对齐设置
    */
-  alignConfig: {
+  alignConfig?: {
     id: string
     align: string
   }[]
@@ -795,7 +796,7 @@ declare interface TotalConfig {
   /**
    * 兼容旧版的判断
    */
-  subTotalsDimensionsNew: boolean
+  subTotalsDimensionsNew?: boolean
   /**
    * 总计汇总设置
    */
@@ -1261,7 +1262,7 @@ declare interface ChartLabelAttr {
   /**
    * 仪表盘占比显示格式
    */
-  proportionSeriesFormatter: SeriesFormatter
+  proportionSeriesFormatter: Partial<SeriesFormatter>
 }
 /**
  * 提示设置

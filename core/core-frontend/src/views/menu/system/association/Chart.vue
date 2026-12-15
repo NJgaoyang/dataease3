@@ -289,7 +289,9 @@ const calculatedLine = (arr = []) => {
   })
   return list
 }
-const calculatedWidth = (arr = []) => {
+const calculatedWidth = (
+  arr = []
+): [[number, ...unknown[]][], Record<'dataset' | 'datasource' | 'dashboard' | 'dataV', number>] => {
   const dataItemList = []
   const list = []
 
@@ -543,7 +545,7 @@ const prepareChartData = () => {
     Number(highlightedIndices.has(ele[0]) && highlightedIndices.has(ele[3]))
   ])
   data = data.map(ele => {
-    const arr = [...ele]
+    const arr: typeof ele = [...ele]
     arr.push(highlightedIndices.has(ele[0]))
     return arr
   })
@@ -612,7 +614,7 @@ const createChartOption = (data, lineData, gapDetail) => {
                 style: {
                   text:
                     (contextVal?.measureText(String(val)).width ?? 0) > width
-                      ? val.slice(0, 17) + '...'
+                      ? String(val).slice(0, 17) + '...'
                       : val, // data中取值
                   color: '#1F2329',
                   x: 25,

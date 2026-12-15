@@ -1,3 +1,7 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import {
   G2ChartView,
   G2DrawOptions,
@@ -8,7 +12,7 @@ import { flow, hexColorToRGBA, hexToRgba, parseJson } from '@/views/chart/compon
 import { defaultsDeep, isEmpty, merge } from 'lodash-es'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { useI18n } from '@/hooks/web/useI18n'
-import { Chart as G2Chart, extend, G2Spec, Runtime, stdlib } from '@antv/g2'
+import { Chart as G2Chart, extend, Runtime, stdlib } from '@antv/g2'
 import {
   configXAxisLengthLimit,
   formatAxisLabelWithLengthLimit,
@@ -186,14 +190,20 @@ export class BidirectionalHorizontalBar extends G2ChartView {
   }
 
   private getChartMarks(options: G2Spec) {
-    return this.getChartOptions(options)?.children || []
+    return (this.getChartOptions(options)?.children || []) as (G2Spec & {
+      axis: { x: { position?: string }; y: { position?: string; title?: string | false } }
+    })[]
   }
 
   private getValueAxis(
     chart: Chart,
     axis: DeepPartial<ChartAxisStyle>,
     hideInnerBaselineLabel = false
-  ) {
+  ): import('@antv/g2').AxisComponent & {
+    label?: boolean
+    position?: string
+    dataeaseAxisLabelOverflowSides?: string[]
+  } {
     const axisOption = this.getAxis(chart, axis)
     const originLabelFormatter = axisOption.labelFormatter
     const configuredBaseline = Number(axis.axisValue.min)
@@ -561,8 +571,8 @@ export class BidirectionalHorizontalBar extends G2ChartView {
     const { xAxis } = parseJson(chart.customStyle)
     const { basicStyle } = parseJson(chart.customAttr)
     if (!xAxis.show) {
-      firstMark.axis.x = false
-      secondMark.axis.x = false
+      Object.assign(firstMark.axis, { x: false })
+      Object.assign(secondMark.axis, { x: false })
       return options
     }
     // 使用空值策略处理后的类别固定刻度，避免图例隐藏单侧或全部系列后标签、占位消失
@@ -719,8 +729,8 @@ export class BidirectionalHorizontalBar extends G2ChartView {
     const { yAxis, yAxisExt } = parseJson(chart.customStyle)
     const { basicStyle } = parseJson(chart.customAttr)
     if (!yAxis.show) {
-      firstMark.axis.y = false
-      secondMark.axis.y = false
+      Object.assign(firstMark.axis, { y: false })
+      Object.assign(secondMark.axis, { y: false })
       return options
     }
     const hideInnerBaselineLabel = basicStyle.layout === 'horizontal'
@@ -901,7 +911,7 @@ export class BidirectionalHorizontalBar extends G2ChartView {
               'font-size': `${tooltipAttr.fontSize}px`
             }
           },
-          render: (_, { title, items }) => {
+          render: (_, { title, items }: PanelTooltip) => {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)
             let hideLeft = false
             let hideRight = false
@@ -999,7 +1009,7 @@ export class BidirectionalHorizontalBar extends G2ChartView {
         pre[next.id] = next
       }
       return pre
-    }, {} as Record<string, SeriesFormatter>)
+    }, {} as Record<string, DeepPartial<SeriesFormatter>>)
     // 同一字段可同时占用主副值轴，系列样式按字段与槽位组合键读取
     const getLabelFormatter = (data, axisType: 'yAxis' | 'yAxisExt') => {
       const fieldId = data?.quotaList?.[0]?.id ?? data?.id

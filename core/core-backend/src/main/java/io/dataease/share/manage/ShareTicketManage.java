@@ -123,7 +123,6 @@ public class ShareTicketManage {
     public void deleteTicket(TicketDelRequest request) {
         if(request==null)throw new IllegalArgumentException("Invalid share Ticket");
         shareAuthorizationManage.lockMutation();
-        dataPolicyRevision.bump();
         String ticket = request.getTicket();
         if (StringUtils.isBlank(ticket)) {
             DEException.throwException("ticket为必填参数");
@@ -136,6 +135,7 @@ public class ShareTicketManage {
             DEException.throwException("无权删除此Ticket");
         }
         coreShareTicketRepository.delete(existingTicket);
+        dataPolicyRevision.bumpIsolatedDeletion(null,null);
     }
 
     private boolean isShareOwner(String uuid) {

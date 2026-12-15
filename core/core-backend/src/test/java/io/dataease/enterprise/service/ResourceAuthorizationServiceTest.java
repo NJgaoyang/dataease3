@@ -50,7 +50,10 @@ class ResourceAuthorizationServiceTest extends io.dataease.testutil.MessageSourc
         var grant=grant(200L,"USER",100L,10L,AuthEnum.READ.getWeight());
         when(resources.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(Optional.of(dataset));
         when(grants.findByResourceTypeAndResourceId("dataset",200L)).thenReturn(List.of(grant));
-        service.forgetPersisted(BusiResourceEnum.DATASET,200L);
+        var revision=(DataPolicyRevision)org.springframework.test.util.ReflectionTestUtils.getField(service,"dataPolicyRevision");
+        service.forgetPersisted(BusiResourceEnum.DATASET,200L,true);
+        verify(revision).bumpIsolatedDeletion(200L,null);
+        verify(revision,never()).bump();
         verify(rowPolicies).deleteByDatasetId(200L);
         verify(columnPolicies).deleteByDatasetId(200L);
         verify(grants).delete(grant);
@@ -95,6 +98,8 @@ class ResourceAuthorizationServiceTest extends io.dataease.testutil.MessageSourc
         when(resources.findByResourceTypeAndResourceId("panel",400L)).thenReturn(Optional.of(panel));
         service.recordPersisted(BusiResourceEnum.PANEL,400L,0L,"new name",true,false,true);
         verify(revision).bumpBusiness();
+        service.recordPersisted(BusiResourceEnum.PANEL,400L,0L,"new name",true,false,true,true);
+        verify(revision).bumpLocalPublicationBusiness();
         verify(revision,never()).bump();
         // Moving to the active virtual organization root is an ACL hierarchy change.
         service.recordPersisted(BusiResourceEnum.PANEL,400L,10L,"new name",true,false,true);

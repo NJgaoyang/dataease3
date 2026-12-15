@@ -4,7 +4,7 @@ import { getCSSVariable } from '@/utils/color'
 
 const props = defineProps({
   options: {
-    type: Array,
+    type: Array<{ label: string; value: string | number }>,
     default: () => []
   },
   disabled: {
@@ -56,7 +56,7 @@ const handleItemClick = (item: any) => {
         <p
           @click="handleItemClick(item)"
           v-for="item in options"
-          :key="item"
+          :key="item.value"
           :style="customColor"
           class="select-item"
           :class="activeItems.includes(item.value) && 'active-select'"

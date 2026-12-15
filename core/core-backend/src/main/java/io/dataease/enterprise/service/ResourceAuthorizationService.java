@@ -292,7 +292,7 @@ public class ResourceAuthorizationService {
         if (id == null || EnterpriseMenuBootstrap.EXCLUDED_EXTENSION_MENUS.contains(id)) return false;
         if (id == EnterpriseMenuBootstrap.ROOT) return permission == AuthEnum.READ;
         if (Set.of(EnterpriseMenuBootstrap.ORG, EnterpriseMenuBootstrap.MEMBER,
-                EnterpriseMenuBootstrap.AUTH, EnterpriseMenuBootstrap.LINEAGE).contains(id)) return true;
+                EnterpriseMenuBootstrap.AUTH, EnterpriseMenuBootstrap.LINEAGE, EnterpriseMenuBootstrap.AI_REPORT).contains(id)) return true;
         Set<Long> roots = Set.of(AuthResourceEnum.PANEL.getMenuId(), AuthResourceEnum.SCREEN.getMenuId(),
                 AuthResourceEnum.DATASET.getMenuId(), AuthResourceEnum.DATASOURCE.getMenuId());
         Long current = id;
@@ -497,6 +497,12 @@ public class ResourceAuthorizationService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
                                 Boolean leaf, boolean created, boolean draftOnly) {
+        recordPersisted(kind,id,parent,name,leaf,created,draftOnly,false);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordPersisted(BusiResourceEnum kind, Long id, Long parent, String name,
+                                Boolean leaf, boolean created, boolean draftOnly, boolean localPublication) {
         EnterpriseIdentityContext.requireVerifiedActor();
         if (kind == null || kind == BusiResourceEnum.MENU || id == null || id <= 0) throw invalid();
         // Never silently commit a business row without the corresponding ACL registration.
@@ -507,8 +513,10 @@ public class ResourceAuthorizationService {
                 : parent == 0L ? null : parent;
         boolean sameAcl = prior != null && Objects.equals(prior.getParentResourceId(), normalizedParent)
                 && (leaf == null || leaf == prior.isLeaf());
-        if (draftOnly && sameAcl && (kind == BusiResourceEnum.PANEL || kind == BusiResourceEnum.SCREEN))
-            dataPolicyRevision.bumpBusiness();
+        if (draftOnly && sameAcl && (kind == BusiResourceEnum.PANEL || kind == BusiResourceEnum.SCREEN)) {
+            if (localPublication && prior.isLeaf()) dataPolicyRevision.bumpLocalPublicationBusiness();
+            else dataPolicyRevision.bumpBusiness();
+        }
         else if (sameAcl && kind == BusiResourceEnum.DATASET && prior.isLeaf())
             dataPolicyRevision.bumpDataset(id);
         else dataPolicyRevision.bump();
@@ -528,8 +536,16 @@ public class ResourceAuthorizationService {
     /** Remove catalog rows and grants after the corresponding business row is deleted. */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void forgetPersisted(BusiResourceEnum kind, Long id) {
-        dataPolicyRevision.bump();
-        if (id == null) return;
+        forgetPersisted(kind,id,false);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void forgetPersisted(BusiResourceEnum kind, Long id, boolean isolated) {
+        if (id == null || id <= 0) throw invalid();
+        if (isolated && kind!=BusiResourceEnum.MENU) {
+            dataPolicyRevision.bumpIsolatedDeletion(kind==BusiResourceEnum.DATASET?id:null,
+                    kind==BusiResourceEnum.PANEL||kind==BusiResourceEnum.SCREEN?id:null);
+        } else dataPolicyRevision.bump();
         String key = type(kind);
         if (kind == BusiResourceEnum.DATASET) {
             rowPolicies.deleteByDatasetId(id);

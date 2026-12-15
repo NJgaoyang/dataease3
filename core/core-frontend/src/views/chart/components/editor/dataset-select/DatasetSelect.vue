@@ -2,7 +2,7 @@
 import dvFolder from '@/assets/svg/dv-folder.svg'
 import icon_dataset from '@/assets/svg/icon_dataset.svg'
 import icon_done_outlined from '@/assets/svg/icon_done_outlined.svg'
-import { Tree } from '../../../../visualized/data/dataset/form/CreatDsGroup.vue'
+import type { BusiTreeNode as Tree } from '@/models/tree/TreeNode'
 import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import { Plus, Search, ArrowDown, CircleClose } from '@element-plus/icons-vue'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -71,11 +71,10 @@ const sortTypeChange = arr => {
 
 const initDataset = () => {
   loadingDatasetTree.value = true
-  const method = props.sourceType === 'datasource' ? getDatasourceList : getDatasetTree
-  const params = props.sourceType === 'datasource' ? null : {}
-  method(params)
+  const treeRequest = props.sourceType === 'datasource' ? getDatasourceList() : getDatasetTree({})
+  treeRequest
     .then(res => {
-      sortTypeChange((res as unknown as Tree[]) || [])
+      sortTypeChange(res || [])
     })
     .catch(() => {
       emits('onDatasetWeightChange', 0)

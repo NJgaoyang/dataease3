@@ -11,12 +11,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import { EMAIL_REGEX } from '@/utils/validate'
 import type { FormInstance, FormRules } from 'element-plus-secondary'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import {
-  userCreateApi,
-  userEditApi,
-  roleOptionForUserApi,
-  queryFormApi
-} from '@/api/user'
+import { userCreateApi, userEditApi, roleOptionForUserApi, queryFormApi } from '@/api/user'
 import { searchVariableApi, valueForVariable } from '@/api/variable'
 import { searchApi as orgSearchApi } from '@/api/org'
 
@@ -33,6 +28,8 @@ interface UserForm {
   defaultOid: string | number | null
 }
 export interface Item {
+  variableType?: string
+  variableValueId?: string
   variableId: string
   variableValue: string | number
   variableValueIds: []
@@ -41,6 +38,7 @@ export interface Item {
 }
 
 export interface SysVariableDto {
+  name?: string
   type: string
   max: number
   min: number
@@ -428,7 +426,9 @@ const variableList = () => {
     .then(res => {
       state.variableList = res.data
     })
-    .catch(e => {})
+    .catch(() => {
+      state.variableList = []
+    })
 }
 const disabledOption = item => {
   const ids = state.form.variables.map(variable => {
@@ -445,7 +445,7 @@ const variableChange = obj => {
   obj.sysVariableDto = {
     type: 'text',
     max: null,
-    min: -null,
+    min: null,
     startTime: '',
     endTime: ''
   }
@@ -505,6 +505,7 @@ const addVariable = () => {
   state.form.variables.push({
     variableId: '',
     variableValueId: '',
+    variableValueIds: [],
     valueList: [],
     sysVariableDto: {
       type: 'text',

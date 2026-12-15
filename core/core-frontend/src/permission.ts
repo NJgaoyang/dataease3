@@ -1,7 +1,14 @@
 import router from './router'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useAppStoreWithOut } from '@/store/modules/app'
-import type { RouteRecordRaw } from 'vue-router_2'
+import { isNavigationFailure, NavigationFailureType, type RouteRecordRaw } from 'vue-router_2'
+import {
+  startupFailed,
+  startupReady,
+  startupIsReady,
+  retryStartupRead,
+  optionalStartupConfig
+} from '@/utils/startupRecovery'
 import { getCachedDefaultSettings } from '@/api/common'
 import { useNProgress } from '@/hooks/web/useNProgress'
 import { usePermissionStoreWithOut, pathValid, getFirstAuthMenu } from '@/store/modules/permission'
@@ -20,6 +27,8 @@ import { presentError } from '@/config/axios/errorPresenter'
 import { hasPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import {
   preparePermissionBootstrap,
+  permissionRouteSnapshot,
+  isCatalogOnlyRefresh,
   recoverColdPermissionSession,
   readPermissionBootstrap,
   readPermissionRevision,
@@ -42,11 +51,16 @@ const embeddedRouteWhiteList = ['/dataset-embedded', '/dataset-form', '/dataset-
 let routeDisposers: (() => void)[] = []
 let permissionScope: (() => boolean) | undefined
 let permissionRevision: string | undefined
+let installedRouteSnapshot: string | undefined
+let installedPolicySnapshot: PermissionBootstrap | undefined
 let permissionGeneration = 0
 let lastPermissionCheck = 0
 let permissionFlight: Promise<boolean> | undefined
+let permissionFailure: unknown
 
 const clearPermissionState = () => {
+  installedRouteSnapshot = undefined
+  installedPolicySnapshot = undefined
   routeDisposers.forEach(remove => remove())
   routeDisposers = []
   const path = permissionStore.getCurrentPath
@@ -61,6 +75,7 @@ const invalidatePermissions = () => {
   permissionFlight = undefined
   permissionScope = undefined
   permissionRevision = undefined
+  permissionFailure = undefined
   lastPermissionCheck = 0
   clearPermissionState()
 }
@@ -82,6 +97,7 @@ const refreshPermissions = (
   const isCurrent = () => generation === permissionGeneration && scope()
   const promise = (async () => {
     try {
+      permissionFailure = undefined
       if (permissionStore.getIsAddRouters) {
         const revision = await readPermissionRevision()
         if (!isCurrent()) return false
@@ -90,34 +106,64 @@ const refreshPermissions = (
           return true
         }
       }
-      clearPermissionState()
       const bootstrap = initialBootstrap ?? (await readPermissionBootstrap())
       if (!isCurrent()) return false
       const revision = bootstrap.broad
+      const snapshot = permissionRouteSnapshot(bootstrap, isDesktop)
+      const keepRoutes = permissionStore.getIsAddRouters && installedRouteSnapshot === snapshot
+      const catalogOnly = keepRoutes && isCatalogOnlyRefresh(installedPolicySnapshot, bootstrap)
+      if (!keepRoutes) clearPermissionState()
+      else if (!catalogOnly) {
+        // Invalidate old resource data and pending reads, without unregistering
+        // the verified menu routes. Existing tree watchers reload when ready.
+        permissionStore.setIsAddRouters(false)
+        interactiveStore.clear()
+      }
+      // Always refresh verified identity flags and resource trees. Only the
+      // identical authorized menu definitions may retain their mounted routes.
       await userStore.refreshRoleFlags(isCurrent, bootstrap.user)
       if (!isCurrent()) return false
-      const routers = bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
-      routers.forEach(item => {
-        item['top'] = true
-      })
-      await permissionStore.generateRoutes(routers)
-      if (!isCurrent()) return false
-      routeDisposers = permissionStore.getAddRouters.map(route =>
-        router.addRoute(route as unknown as RouteRecordRaw)
-      )
+      if (!keepRoutes) {
+        const routers = bootstrap.menus.filter(item => !isDesktop || item.name !== 'system')
+        routers.forEach(item => {
+          item['top'] = true
+        })
+        await permissionStore.generateRoutes(routers)
+        if (!isCurrent()) return false
+        routeDisposers = permissionStore.getAddRouters.map(route =>
+          router.addRoute(route as unknown as RouteRecordRaw)
+        )
+      }
       await interactiveStore.initInteractive(true, isCurrent)
       if (!isCurrent()) return false
       if ((await readPermissionRevision()) !== revision) {
-        if (isCurrent()) clearPermissionState()
-        return false
+        throw { httpStatus: 409, code: 50005 }
       }
       if (!isCurrent()) return false
+      if (catalogOnly) {
+        // Recheck all security generations before preserving the mounted view.
+        const verified = await readPermissionBootstrap()
+        if (!isCurrent()) return false
+        if (
+          verified.broad !== revision ||
+          verified.security !== bootstrap.security ||
+          verified.policyBroad !== bootstrap.policyBroad ||
+          verified.deletions !== bootstrap.deletions ||
+          permissionRouteSnapshot(verified, isDesktop) !== snapshot
+        ) {
+          throw { httpStatus: 409, code: 50005 }
+        }
+      }
+      installedRouteSnapshot = snapshot
+      installedPolicySnapshot = bootstrap
       permissionRevision = revision
       lastPermissionCheck = Date.now()
       permissionStore.setIsAddRouters(true)
+      if (catalogOnly) interactiveStore.notifyCatalogChanged()
       return true
-    } catch {
+    } catch (error) {
       if (isCurrent()) {
+        permissionFailure = error
         clearPermissionState()
         permissionRevision = undefined
       }
@@ -131,6 +177,23 @@ const refreshPermissions = (
   return promise
 }
 
+let backgroundPermissionFlight: Promise<void> | undefined
+const refreshBackgroundPermissions = () => {
+  if (backgroundPermissionFlight || !startupIsReady()) return
+  const isCurrent = captureAuthScope()
+  const flight = retryStartupRead(async () => {
+    if (!(await refreshPermissions(!!appStore.getDesktop, true))) {
+      throw permissionFailure ?? new Error('Permission initialization incomplete')
+    }
+  }, isCurrent)
+    .catch(() => {
+      if (isCurrent() && !policyRuntimeBlocked()) startupFailed('permission', true)
+    })
+    .finally(() => {
+      if (backgroundPermissionFlight === flight) backgroundPermissionFlight = undefined
+    })
+  backgroundPermissionFlight = flight
+}
 window.addEventListener('de-permission-invalidated', invalidatePermissions)
 window.addEventListener('de-policy-heartbeat', event => {
   const broad = (event as CustomEvent<string>).detail
@@ -144,7 +207,7 @@ window.addEventListener('de-policy-heartbeat', event => {
     lastPermissionCheck = Date.now()
     return
   }
-  void refreshPermissions(!!appStore.getDesktop, true)
+  refreshBackgroundPermissions()
 })
 const refreshVisiblePermissions = () => {
   if (
@@ -156,9 +219,10 @@ const refreshVisiblePermissions = () => {
     policyRuntimeBlocked()
   )
     return
-  void refreshPermissions(!!appStore.getDesktop, true)
+  refreshBackgroundPermissions()
 }
 window.addEventListener('focus', refreshVisiblePermissions)
+window.addEventListener('online', refreshVisiblePermissions)
 document.addEventListener('visibilitychange', refreshVisiblePermissions)
 window.setInterval(refreshVisiblePermissions, 10000)
 
@@ -240,10 +304,12 @@ router.beforeEach(async (to, from, next) => {
   // initialization on actual visual/editor routes to avoid changing canvas timing.
   const needsFontList = !/^(\/workbranch(?:\/|$)|\/login$|\/admin-login$|\/401$)/.test(to.path)
   const [, , , defaultSort] = await Promise.all([
-    appearanceStore.setAppearance(),
-    needsFontList ? appearanceStore.setFontList() : Promise.resolve(),
+    optionalStartupConfig(() => appearanceStore.setAppearance(), undefined),
+    needsFontList
+      ? optionalStartupConfig(() => appearanceStore.setFontList(), undefined)
+      : Promise.resolve(),
     appStore.setCommunityCapabilities(),
-    getCachedDefaultSettings()
+    optionalStartupConfig(() => getCachedDefaultSettings(), {})
   ])
   wsCache.set('TreeSort-backend', defaultSort['basic.defaultSort'] ?? '1')
   wsCache.set('open-backend', defaultSort['basic.defaultOpen'] ?? '0')
@@ -254,8 +320,13 @@ router.beforeEach(async (to, from, next) => {
       const isCurrent = captureAuthScope()
       try {
         if (!isDesktop && to.path !== '/login') {
-          initialBootstrap = await preparePermissionBootstrap(isCurrent, user =>
-            userStore.setUser(user)
+          // Profile hydration changes the session scope; retry only the
+          // server read before hydration, not the identity write.
+          const bootstrap = await retryStartupRead(readPermissionBootstrap, isCurrent)
+          initialBootstrap = await preparePermissionBootstrap(
+            isCurrent,
+            user => userStore.setUser(user),
+            bootstrap
           )
           if (!initialBootstrap) {
             done()
@@ -284,6 +355,7 @@ router.beforeEach(async (to, from, next) => {
           return
         }
         presentError(error)
+        if (!startupIsReady()) startupFailed('permission')
         next(false)
         return
       }
@@ -293,16 +365,46 @@ router.beforeEach(async (to, from, next) => {
     } else {
       permissionStore.setCurrentPath(to.path)
       const initialized = permissionStore.getIsAddRouters
-      if (
-        !(await refreshPermissions(!!isDesktop, false, initialBootstrap)) &&
-        !(await refreshPermissions(!!isDesktop, true))
-      ) {
+      const isCurrent = captureAuthScope()
+      let firstAttempt = true
+      try {
+        await retryStartupRead(async () => {
+          const initial = firstAttempt
+          firstAttempt = false
+          if (
+            !(await refreshPermissions(
+              !!isDesktop,
+              !initial,
+              initial ? initialBootstrap : undefined
+            ))
+          ) {
+            throw permissionFailure ?? new Error('Permission initialization incomplete')
+          }
+        }, isCurrent)
+      } catch (error) {
         done()
         loadDone()
+        if (!isCurrent()) {
+          next(false)
+          return
+        }
+        if (
+          !from.matched.length &&
+          recoverColdPermissionSession(error, isCurrent, () => userStore.clear())
+        ) {
+          next({ path: '/login', query: { redirect: to.fullPath }, replace: true })
+          return
+        }
+        if (!policyRuntimeBlocked()) startupFailed('permission', true)
         next(false)
         return
       }
-      if (initialized) {
+      const resolved = router.resolve(to.fullPath)
+      if (
+        initialized &&
+        resolved.matched.length === to.matched.length &&
+        resolved.matched.every((record, index) => record === to.matched[index])
+      ) {
         let str = ''
         if (((from.query.redirect as string) || '?').split('?')[0] === to.path) {
           str = ((window.location.hash as string) || '?').split('?').reverse()[0]
@@ -335,7 +437,12 @@ router.beforeEach(async (to, from, next) => {
       }
       const redirectPath = from.query.redirect || to.path
       const redirect = decodeURIComponent(redirectPath as string)
-      const nextData = to.path === redirect ? { ...to, replace: true } : { path: redirect }
+      // Resolve by path rather than reusing the old catch-all route name after
+      // unregistering and rebuilding dynamic routes.
+      const nextData =
+        to.path === redirect
+          ? { path: to.path, query: to.query, hash: to.hash, replace: true }
+          : { path: redirect, replace: true }
 
       if (!pathValid(to.path) && to.path !== '/404' && !to.path.startsWith('/de-link')) {
         if (to.path.startsWith('/sys-setting')) {
@@ -370,7 +477,7 @@ router.beforeEach(async (to, from, next) => {
       whiteList.includes(to.path) ||
       to.path.startsWith('/de-link/')
     ) {
-      if (needsFontList) await appearanceStore.setFontList()
+      if (needsFontList) await optionalStartupConfig(() => appearanceStore.setFontList(), undefined)
       permissionStore.setCurrentPath(to.path)
       next()
     } else {
@@ -415,7 +522,16 @@ const noAdminPermission = async () => {
     })
   ])
 }
-router.afterEach(() => {
+router.afterEach((to, _from, failure) => {
   done()
   loadDone()
+  if (!failure && to.matched.length) startupReady()
+  else if (!startupIsReady() && isNavigationFailure(failure, NavigationFailureType.aborted))
+    startupFailed('permission')
+})
+router.onError(() => {
+  done()
+  loadDone()
+  startupFailed('navigation')
+  if (startupIsReady()) ElMessage.error('页面加载失败，请重试；未保存的编辑内容不会自动刷新。')
 })

@@ -6,7 +6,7 @@ import ComponentButtonLabel from '@/components/visualization/ComponentButtonLabe
 
 const props = defineProps({
   title: propTypes.string,
-  iconName: propTypes.object,
+  iconName: [String, Object],
   showSplitLine: propTypes.bool,
   baseWidth: {
     required: false,

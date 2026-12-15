@@ -1,3 +1,4 @@
+import { reloadPage } from '@/utils/pageReload'
 import {
   captureAuthScope,
   invalidateAuthSession,
@@ -145,7 +146,7 @@ export const userStore = defineStore('user', {
       await this.setLanguage(data.language)
       if (!committedScope()) return false
       if (previousLanguage !== this.language && !window.DataEaseBi) {
-        window.location.reload()
+        reloadPage('locale-change')
       }
       return true
     },

@@ -1,8 +1,12 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { flow, hexColorToRGBA, parseJson } from '@/views/chart/components/js/util'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { useI18n } from '@/hooks/web/useI18n'
 import { cloneDeep, defaultsDeep } from 'lodash-es'
-import { Chart as G2Chart, G2Spec, MarkComponent, SingleMark } from '@antv/g2'
+import { Chart as G2Chart, MarkComponent, SingleMark } from '@antv/g2'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import {
   getG2Renderer,
@@ -382,7 +386,7 @@ export class CirclePacking extends G2ChartView {
               'font-size': `${tooltip.fontSize}px`
             }
           },
-          render: (_, { items }) => {
+          render: (_, { items }: PanelTooltip) => {
             const head = items[0]
             const value = valueFormatter(head.value, tooltip.tooltipFormatter)
             const itemsHtml = TOOLTIP_ITEM_TPL.replace('{marker}', head.color)

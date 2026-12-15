@@ -182,6 +182,7 @@ class Suite:
         else:
             state='PASS'
         self.done[n]=state
+        self.a.report_coverage[n]=state
         print('EXTENDED',n,state,CASES[n],flush=True)
 
     def must(self,label,path,body=None,token=None):
@@ -613,7 +614,8 @@ class Suite:
         self.a.check('SSO cannot read foreign report','dataVisualization/findById',
                      {'id':self.foreign,'busiFlag':'dashboard','resourceTable':'core'},t,expect='deny')
         r=self.a.request('tpa/wechat-mini-app/url',url_body,headers=hdr)
-        if self.a.record('SSO URL issued',r.ok and isinstance(r.data,dict) and bool(r.data.get('url'))):
+        if self.a.record('SSO URL issued',r.ok and isinstance(r.data,dict) and bool(r.data.get('url')),
+                         'HTTP='+str(r.status)+' code='+str(r.code)):
             # Parse only the ticket. Do not open the returned URL or print it.
             fragment=urllib.parse.urlsplit(r.data['url']).fragment
             ticket=urllib.parse.parse_qs(urllib.parse.urlsplit(fragment).query).get('ticket',[None])[0]
@@ -707,16 +709,19 @@ class Suite:
             if ok and i%2==1:
                 try:ok=rows_of(r.data,self.secret_key)==['beta']
                 except (ValueError,TypeError,KeyError):ok=False
-            return ok,r.elapsed
+            return ok,r.elapsed,r.status,r.code
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             results=list(pool.map(worker,range(n)))
         timings=sorted(r[1] for r in results)
+        self.last_concurrent_outcomes=collections.Counter(
+            'HTTP='+str(r[2])+'/code='+str(r[3])+('/pass' if r[0] else '/fail') for r in results)
         return all(r[0] for r in results),timings
 
     def concurrent(self):
         ok,times=self.concurrent_round(2*self.args.workers*3,self.args.workers)
         self.a.record('concurrent exact A/B isolation',ok,
-                      'requests='+str(len(times))+' p95_ms='+str(times[int((len(times)-1)*.95)]))
+                      'requests='+str(len(times))+' p95_ms='+str(times[int((len(times)-1)*.95)])
+                      +' outcomes='+json.dumps(dict(self.last_concurrent_outcomes),sort_keys=True))
 
     def browser(self):
         if not self.args.browser:
@@ -830,7 +835,8 @@ class Suite:
                 if rounds%10==0:print('SOAK progress rounds',rounds,'requests',total,'max_ms',max_ms,flush=True)
                 time.sleep(min(1,max(0,deadline-time.monotonic())))
             self.a.record('soak every request retained correct identity and data',
-                          ok and rounds>0,'rounds='+str(rounds)+' requests='+str(total)+' max_ms='+str(max_ms))
+                          ok and rounds>0,'rounds='+str(rounds)+' requests='+str(total)+' max_ms='+str(max_ms)
+                          +' last_round='+json.dumps(dict(self.last_concurrent_outcomes),sort_keys=True))
         finally:
             if monitor:
                 if not monitor.finish(timings):
@@ -881,5 +887,6 @@ class Suite:
                 if n not in self.done:
                     self.a.skip('extended '+n,'chart fixture unavailable')
                     self.done[n]='SKIP'
+            self.a.report_coverage.update(self.done)
             for n in CASES:print('COVERAGE',n,self.done[n],CASES[n],flush=True)
             print('EXTENDED SUMMARY',dict(collections.Counter(self.done.values())),flush=True)

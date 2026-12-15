@@ -1,9 +1,10 @@
+import type { PanelSpec as G2Spec } from '@/views/chart/components/js/panel/types/panel-spec'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import { flow, hexColorToRGBA, isTransparent, parseJson } from '@/views/chart/components/js/util'
 import { getG2Renderer, TOOLTIP_ITEM_TPL, TOOLTIP_TITLE_TPL } from '../../../common/common_antv'
 import { useI18n } from '@/hooks/web/useI18n'
 import { defaultsDeep, toString } from 'lodash-es'
-import { ChartEvent, Chart as G2Chart, extend, G2Spec, Runtime, stdlib } from '@antv/g2'
+import { ChartEvent, Chart as G2Chart, extend, Runtime, stdlib } from '@antv/g2'
 import { Text } from '@antv/g'
 import { valueFormatter } from '../../../../formatter'
 import { createTooltipWrapper } from '../bar/barUtil'
@@ -420,7 +421,10 @@ export class TableG2Chart extends G2ChartView {
     const onLegendRangeChange = (selection: number[], domain: number[]) => {
       const elements = newChart.getContext().canvas?.document.querySelectorAll('.element') || []
       elements.forEach(element => {
-        const value = Number(element.__data__?.data?.[extColorField])
+        const value = Number(
+          (element as typeof element & { __data__?: { data?: Record<string, unknown> } }).__data__
+            ?.data?.[extColorField]
+        )
         element.style.opacity = heatmapValueSelected(value, selection, domain) ? 1 : 0.15
       })
     }
@@ -665,7 +669,7 @@ export class TableG2Chart extends G2ChartView {
         }
       }
       if (verticalLegend) {
-        quotaLegendOption.legend.color.height = containerDom?.offsetHeight / 2
+        Object.assign(quotaLegendOption.legend.color, { height: containerDom?.offsetHeight / 2 })
         const fontSize = Number(legend.fontSize) || 12
         const { labelWidth } = getHorizontalLegendSize(chart, fontSize, containerDom.offsetWidth)
         // 原生标签、刻度和色带使用内部宽度，左右安全区独立参与 G2 外层布局
@@ -916,12 +920,11 @@ export class TableG2Chart extends G2ChartView {
               const strLength = str.length
               if (strLength > lengthLimit) {
                 const ellipsisText = str.substring(0, lengthLimit) + '...'
-                return new Text({
-                  style: {
-                    text: ellipsisText,
-                    originValue: `${d}`
-                  }
-                })
+                const style = {
+                  text: ellipsisText,
+                  originValue: `${d}`
+                }
+                return new Text({ style })
               }
             }
             return d

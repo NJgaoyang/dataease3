@@ -6,7 +6,7 @@ import 'vant/es/popup/style'
 
 const props = defineProps({
   options: {
-    type: Array,
+    type: Array<{ label: string; value: string | number }>,
     default: () => []
   },
   selectValue: {

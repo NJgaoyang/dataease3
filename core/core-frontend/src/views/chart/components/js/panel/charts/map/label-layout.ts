@@ -128,9 +128,13 @@ export function placeMapLabel(
 export function attachMapLabels(
   scene: Scene,
   labels: MapLabel[],
-  style: { fontSize: number; color: string; fullDisplay: boolean; fontFamily?: string }
+  style: { fontSize?: number; color?: string; fullDisplay?: boolean; fontFamily?: string }
 ) {
-  const map = scene.map
+  const map = scene.map as {
+    getContainer(): HTMLElement
+    on(event: string, fn: () => void): void
+    off(event: string, fn: () => void): void
+  }
   const host = map.getContainer() as HTMLElement
   const svg = document.createElementNS(NS, 'svg')
   svg.classList.add('de-map-labels')

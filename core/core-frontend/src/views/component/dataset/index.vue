@@ -34,7 +34,7 @@ const execute = () => {
     return
   }
   const weight = dsItem['weight']
-  if (isEdit && weight < 2) {
+  if (isEdit.value && weight < 2) {
     hideOperate()
     showErrorMsg('缺失数据源[使用权限]，禁止编辑数据源！')
     isError.value = true
@@ -43,26 +43,26 @@ const execute = () => {
 }
 const emits = defineEmits(['back'])
 const showErrorMsg = (msg: string) => {
-  const boxOption = {
-    confirmButtonType: "danger",
-    type: "warning",
+  const boxOption: import('element-plus-secondary').ElMessageBoxOptions = {
+    confirmButtonType: 'danger',
+    type: 'warning',
     confirmButtonText: t('dataset.back'),
-    cancelButtonText: t("dataset.cancel"),
+    cancelButtonText: t('dataset.cancel'),
     autofocus: false,
     showClose: false,
     tip: msg,
-    callback: (action) => {
+    callback: action => {
       if (action === 'confirm') {
         emits('back')
       }
-    },
+    }
   }
   ElMessageBox.confirm('权限错误！', boxOption)
 }
 
 const findDs = () => {
   let stack = [...dsList.value]
-  while(stack.length) {
+  while (stack.length) {
     const item = stack.pop()
     if (item['id'] === dsId.value) {
       return item
@@ -90,7 +90,6 @@ const hideOperate = () => {
 defineExpose({
   execute
 })
-
 </script>
 
 <style lang="less" scoped>

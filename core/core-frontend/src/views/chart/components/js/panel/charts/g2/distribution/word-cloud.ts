@@ -1,3 +1,4 @@
+import type { PanelTooltip } from '@/views/chart/components/js/panel/types/panel-spec'
 import {
   filterChartDataByRange,
   flow,
@@ -194,7 +195,7 @@ export class WordCloud extends G2ChartView {
               'font-size': `${tooltipAttr.fontSize}px`
             }
           },
-          render: (e, { title, items: originalItems }) => {
+          render: (e, { title, items: originalItems }: PanelTooltip) => {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)
             let tooltipItems = originalItems
             if (tooltipAttr.seriesTooltipFormatter?.length) {

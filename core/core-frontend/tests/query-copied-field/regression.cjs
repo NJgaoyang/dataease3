@@ -178,12 +178,13 @@ test('dragging and refreshing a copied field only links its owner; public fields
         }
       },
       infoFormat: field => ({ field }),
+      props: { drawer: false },
       dvMainStore: { mobileInPc: false },
       isMobile: () => false
     }
     run(
       componentFile,
-      ['drop', 'updateQueryCriteria'],
+      ['drop', 'isLayoutEditor', 'updateQueryCriteria'],
       context,
       `drop({ dataTransfer: { getData: () => ${JSON.stringify(
         JSON.stringify([{ ...field, datasetId: dataset }])
@@ -192,7 +193,22 @@ test('dragging and refreshing a copied field only links its owner; public fields
     const query = context.element.value.propValue[0]
     assert.deepEqual(Array.from(query.checkedFields), expected)
     query.dataset = { id: dataset }
-    run(componentFile, ['updateQueryCriteria'], context, 'updateQueryCriteria()')
+    const refresh = () =>
+      run(
+        componentFile,
+        ['isLayoutEditor', 'updateQueryCriteria'],
+        context,
+        'updateQueryCriteria()'
+      )
+    refresh()
+    assert.deepEqual(Array.from(query.checkedFields), expected)
+    assert.deepEqual(Object.keys(query.checkedFieldsMap), expected)
+    context.dvMainStore.mobileInPc = true
+    query.checkedFields = []
+    refresh()
+    assert.deepEqual(query.checkedFields, [])
+    context.props.drawer = true
+    refresh()
     assert.deepEqual(Array.from(query.checkedFields), expected)
     assert.deepEqual(Object.keys(query.checkedFieldsMap), expected)
   }

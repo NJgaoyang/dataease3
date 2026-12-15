@@ -1,3 +1,4 @@
+import type { PanelSpec as G2Spec } from '@/views/chart/components/js/panel/types/panel-spec'
 import type { ViewSpec } from '../bar/barUtil'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import {
@@ -37,7 +38,7 @@ import {
   sortTooltipItemsByYAxis
 } from './common'
 import { useI18n } from '@/hooks/web/useI18n'
-import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { Chart as G2Chart } from '@antv/g2'
 import { DEFAULT_YAXIS_STYLE } from '@/views/chart/components/editor/util/chart'
 import {
   ASSIST_LINE_STYLE,
@@ -243,10 +244,9 @@ export class Line extends G2ChartView {
       ) {
         // 基础折线直接在点图元上重新计算最值，避免额外文本图元改变刷新结构
         const pointMark = options.children[1]
-        pointMark.transform = [
-          ...(pointMark.transform || []),
-          getBarExtremumTransform(showExtremumIds)
-        ]
+        Object.assign(pointMark, {
+          transform: [...(pointMark.transform || []), getBarExtremumTransform(showExtremumIds)]
+        })
       } else {
         addExtremumText(options.children, showExtremumIds, xField, yField, colorField)
       }

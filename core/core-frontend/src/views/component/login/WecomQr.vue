@@ -3,8 +3,7 @@
 </template>
 
 <script lang="ts" setup>
-
-import { loadScript } from "@/utils/RemoteJs"
+import { loadScript } from '@/utils/RemoteJs'
 import request from '@/config/axios'
 import { propTypes } from '@/utils/propTypes'
 import { onUnmounted } from 'vue'
@@ -22,7 +21,8 @@ const props = defineProps({
   bindRedirectUri: propTypes.string.def('')
 })
 const emit = defineEmits(['finish'])
-let wwLogin = null
+declare const ww: { createWWLoginPanel(options: Record<string, unknown>): { unmount(): void } }
+let wwLogin: ReturnType<typeof ww.createWWLoginPanel> = null
 let disposed = false
 const remoteJsUrl = 'https://wwcdn.weixin.qq.com/node/open/js/wecom-jssdk-2.3.3.js'
 const jsId = 'de-wecom-qr-id'
@@ -43,7 +43,12 @@ const getQrInfo = () => {
 }
 
 const formatQrResult = (data): WecomInfo => {
-  const result = { corp_id: null, agent_id: null, state: null, redirect_uri: null } as unknown as WecomInfo
+  const result = {
+    corp_id: null,
+    agent_id: null,
+    state: null,
+    redirect_uri: null
+  } as unknown as WecomInfo
   result.corp_id = data.corpId
   result.agent_id = data.agentId
   result.state = 'fit2cloud-wecom-qr'
@@ -75,7 +80,7 @@ const loadQr = (CORP_ID, AGENT_ID, STATE, REDIRECT_URI) => {
     },
     onLoginFail(err) {
       console.log(err)
-    },
+    }
   })
 }
 

@@ -6,7 +6,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onMounted } from 'vue'
 
 defineProps({
   msg: {
@@ -18,7 +18,7 @@ defineProps({
 onMounted(() => {
   const maskList = [...document.getElementsByClassName('ed-loading-spinner')]
   maskList?.forEach(mask => {
-    mask.style.display = 'none'
+    if (mask instanceof HTMLElement) mask.style.display = 'none'
   })
 })
 </script>

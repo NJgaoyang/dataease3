@@ -18,7 +18,7 @@ interface SelectConfig {
   timeNum: number
   relativeToCurrentType: ManipulateType
   around: string
-  arbitraryTime: Date
+  arbitraryTime: Date | string
   timeGranularity: DatePickType
 }
 
@@ -85,7 +85,7 @@ const init = () => {
       relativeToCurrentType,
       timeGranularity,
       around,
-      timeGranularity === 'datetime' ? arbitraryTime : null
+      timeGranularity === 'datetime' && arbitraryTime ? new Date(arbitraryTime) : null
     )
   } else {
     switch (relativeToCurrent) {

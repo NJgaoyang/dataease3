@@ -16,21 +16,21 @@ declare interface Chart {
     series?: any[]
     dynamicAssistLines?: AssistLine[]
     fields: ChartViewField[]
-    tableRow: []
+    tableRow: Record<string, unknown>[]
     //chart-mix
     left: {
       data: any[]
       series?: any[]
       dynamicAssistLines?: AssistLine[]
       fields: ChartViewField[]
-      tableRow: []
+      tableRow: Record<string, unknown>[]
     }
     right: {
       data: any[]
       series?: any[]
       dynamicAssistLines?: AssistLine[]
       fields: ChartViewField[]
-      tableRow: []
+      tableRow: Record<string, unknown>[]
     }
     customCalc: any
     customSumResult?: Record<string, any>
@@ -43,7 +43,7 @@ declare interface Chart {
   extBubble?: Axis[]
   extLabel?: Axis[]
   extTooltip?: Axis[]
-  customFilter: {}
+  customFilter: { items?: unknown[] }
   senior: CustomSenior
   customAttr: CustomAttr
   customAttrMobile: CustomAttr
@@ -86,7 +86,7 @@ declare type CustomStyle = DeepPartial<ChartStyle> | JSONString<DeepPartial<Char
 declare type CustomSenior = DeepPartial<ChartSenior> | JSONString<DeepPartial<ChartSenior>>
 declare type CustomPlugin = DeepPartial<ChartPlugin> | JSONString<DeepPartial<ChartPlugin>>
 
-declare type ChartObj = Omit<Chart, 'customAttr' | 'customStyle' | 'senior' | 'plugin'> & {
+declare interface ChartObj extends Chart {
   customAttr: ChartAttr
   customStyle: ChartStyle
   senior: ChartSenior
@@ -162,6 +162,9 @@ declare interface SeriesFormatter extends Axis {
 }
 
 declare interface Axis extends ChartViewField {
+  filter?: { term: string; value: string | number }[]
+  logic?: string
+  compareCalc?: Record<string, unknown>
   /**
    * 格式化设置
    */
@@ -188,6 +191,12 @@ declare interface Axis extends ChartViewField {
   hide: boolean
 }
 declare interface ChartViewField {
+  sort?: 'asc' | 'desc' | 'none' | 'custom_sort'
+  chartId?: string
+  dateStyle?: string
+  datePattern?: string
+  chartType?: string
+  originName?: string
   /**
    * 字段名称
    */

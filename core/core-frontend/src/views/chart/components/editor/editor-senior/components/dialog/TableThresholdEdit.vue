@@ -345,7 +345,9 @@ const changeTarget = item => {
 }
 
 const addConditions = item => {
-  const newCondition = JSON.parse(JSON.stringify(thresholdCondition))
+  const newCondition: typeof thresholdCondition & { applyTo?: TableConditionScope[] } = JSON.parse(
+    JSON.stringify(thresholdCondition)
+  )
   if (scopeOptions.value.length) newCondition.applyTo = [...scopeOptions.value]
   // 获取单元格默认背景颜色
   const tableCell = props.chart?.customAttr?.tableCell

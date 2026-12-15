@@ -67,7 +67,14 @@ public class GlobalExceptionHandler {
         if (e.getCategory() == null && e.getCause() != null && !(e.getCause() instanceof DEException)) {
             return exceptionHandler(e);
         }
-        LogUtil.error("Request failed: code=" + e.getCode(), e);
+        ErrorCategory category = ErrorResponses.category(e);
+        if (category == null || category.httpStatus() >= 500) {
+            LogUtil.error("Request failed: code=" + e.getCode(), e);
+        } else if (category == ErrorCategory.FORBIDDEN || category == ErrorCategory.UNAUTHENTICATED) {
+            LogUtil.warn("Request denied: category={} code={}", category, e.getCode());
+        } else {
+            LogUtil.info("Request rejected: category={} code={}", category, e.getCode());
+        }
         return ResponseEntity.status(ErrorResponses.status(e)).body(ErrorResponses.body(e));
     }
 
