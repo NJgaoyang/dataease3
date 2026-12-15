@@ -27,7 +27,6 @@ import { hasInvalidCronWeekdayW } from '@/components/cron/src/validation'
 import { ComponentPublicInstance } from 'vue'
 import { PluginComponent } from '@/components/plugin'
 import { iconFieldMap } from '@/components/icon-group/field-list'
-import { boolean } from 'mathjs'
 import dayjs from 'dayjs'
 const { t } = useI18n()
 const prop = defineProps({
@@ -60,11 +59,11 @@ const prop = defineProps({
     type: Number
   },
   isSupportSetKey: {
-    type: boolean,
+    type: Boolean,
     required: true
   },
   pluginDs: {
-    type: [],
+    type: Array<{ type: string; name: string; staticMap?: { index?: string } }>,
     required: true
   },
   pluginIndex: {
@@ -72,7 +71,7 @@ const prop = defineProps({
     required: true
   },
   isPlugin: {
-    type: boolean,
+    type: Boolean,
     required: true
   }
 })

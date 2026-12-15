@@ -4,6 +4,30 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DataPolicyRevisionTest {
+    @Test
+    void freshJpaSchemaSupportsTheFirstPublicationWithoutRestart() {
+        String url = "jdbc:h2:mem:" + java.util.UUID.randomUUID() + ";MODE=MySQL";
+        var config = new org.hibernate.cfg.Configuration()
+                .addAnnotatedClass(io.dataease.enterprise.domain.DataPolicyRevisionEntity.class)
+                .addAnnotatedClass(io.dataease.enterprise.domain.CanvasPublicationRevisionEntity.class)
+                .setProperty("hibernate.connection.url", url)
+                .setProperty("hibernate.hbm2ddl.auto", "create-drop");
+        try (var factory = config.buildSessionFactory()) {
+            var dataSource = new org.springframework.jdbc.datasource.DriverManagerDataSource(url);
+            var policy = new DataPolicyRevision(new org.springframework.jdbc.core.JdbcTemplate(dataSource));
+            assertEquals(new DataPolicyRevision.QueryVersions(0, 0, 0, 0), policy.queryVersions());
+            policy.bumpDataset(42L);
+            policy.bumpBusiness();
+            policy.bumpIsolatedDeletion(42L, null);
+            policy.bumpLocalPublicationBusiness();
+            assertEquals(new DataPolicyRevision.QueryVersions(4, 1, 3, 1), policy.queryVersions());
+            assertEquals(0L, policy.publicationCurrent(41L));
+            policy.bumpPublication(41L);
+            assertEquals(1L, policy.publicationCurrent(41L));
+            assertEquals(0L, policy.publicationCurrent(42L));
+        }
+    }
+
     @Test void legacyArtifactsAndChangedPolicyAreNotReusable(){
         assertFalse(DataPolicyRevision.matches(null,0));
         assertTrue(DataPolicyRevision.matches(0L,0));

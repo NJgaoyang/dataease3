@@ -109,6 +109,8 @@
           :opt-type="optType"
           :view-info="viewInfo"
           :config="config"
+          :canvas-style-data="canvasStyleData"
+          :canvas-view-info="dvMainStore.canvasViewInfo"
           :dv-info="dvInfo"
           :font-family="canvasStyleData?.fontFamily"
           show-position="viewDialog"
@@ -182,7 +184,7 @@ const dvMainStore = dvMainStoreWithOut()
 const dialogShow = ref(false)
 const requestStore = useRequestStoreWithOut()
 const permissionStore = usePermissionStoreWithOut()
-let viewInfo = ref<DeepPartial<ChartObj>>(null)
+const viewInfo = ref<ChartObj>(null)
 const config = ref(null)
 const viewContainer = ref(null)
 const { t } = useI18n()
@@ -319,7 +321,7 @@ const dialogInit = (
   dialogShow.value = true
   state.componentSourceType = view.type
   state.dataFrom = view.dataFrom
-  viewInfo.value = deepCopy(view) as DeepPartial<ChartObj>
+  viewInfo.value = deepCopy(view) as ChartObj
   if (sourceRuntime) viewInfo.value.chartExtRequest = deepCopy(sourceRuntime.request)
   viewInfo.value.customStyle.text.show = false
   config.value = deepCopy(item)
@@ -424,7 +426,6 @@ const exportData = () => {
 }
 
 const openMessageLoading = cb => {
-  const iconClass = `el-icon-loading`
   const customClass = `de-message-loading de-message-export`
   ElMessage({
     message: h('p', null, [
@@ -443,7 +444,6 @@ const openMessageLoading = cb => {
       ),
       t('data_fill.progress_to_download')
     ]),
-    iconClass,
     icon: h(RefreshLeft),
     showClose: true,
     customClass

@@ -51,7 +51,11 @@ register('transform.deCenteredColumnDodge', ({ columnPadding }) => (indices, mar
     const map = scale.map.bind(scale)
     scale.map = value => {
       const slot = Math.floor(Number(value))
-      return Number(map(slot)) + (Number(value) - slot) * scale.getStep(slot)
+      return (
+        Number(map(slot)) +
+        (Number(value) - slot) *
+          (scale as typeof scale & { getStep(slot: number): number }).getStep(slot)
+      )
     }
     return scale
   }

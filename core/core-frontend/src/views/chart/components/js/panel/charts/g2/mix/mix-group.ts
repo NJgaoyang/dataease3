@@ -1,3 +1,7 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { configureMixSeries, formatMixSeriesLegend, createMixSeriesTooltip } from './mix-series'
 import { resolveMixTooltipCategory, updateMixTooltipCrosshair } from './tooltip-category'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
@@ -12,7 +16,7 @@ import {
 import { cloneDeep, defaultsDeep, isEmpty, merge } from 'lodash-es'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { useI18n } from '@/hooks/web/useI18n'
-import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { Chart as G2Chart } from '@antv/g2'
 import {
   DEFAULT_BASIC_STYLE,
   DEFAULT_YAXIS_STYLE
@@ -476,7 +480,7 @@ export class GroupLineMix extends G2ChartView {
           css: tooltipCss(tooltip),
           enterable: true,
           marker: false,
-          render: (event, { title, items }) => {
+          render: (event, { title, items }: PanelTooltip) => {
             const view = chartObj.getContext().views.find(v => v.key === 'chart')
             const resolved = resolveMixTooltipCategory(
               event,
@@ -681,8 +685,8 @@ export class GroupLineMix extends G2ChartView {
     configMixAxisAlignment(chart, [intervalMark], [lineMark, pointMark])
     // 隐藏数据轴只影响显示，仍需执行轴域同步和手动范围配置
     if (!yAxis.show) {
-      intervalMark.axis.y = false
-      lineMark.axis.y = false
+      Object.assign(intervalMark.axis, { y: false })
+      Object.assign(lineMark.axis, { y: false })
     }
 
     return options

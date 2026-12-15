@@ -33,6 +33,7 @@ import { createCandidateLoader } from './candidate-loader'
 import { sortOptions, getOptionOrder } from './option-sort'
 
 interface SelectConfig {
+  name?: string
   selectValue: any
   required: false
   defaultMapValue: any

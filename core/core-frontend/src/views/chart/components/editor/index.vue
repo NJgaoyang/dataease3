@@ -271,21 +271,25 @@ const state = reactive({
     renameType: ''
   },
   quotaFilterEdit: false,
-  quotaItem: {},
+  quotaItem: {} as Partial<Axis> & { index?: number; filterType?: string },
   resultFilterEdit: false,
-  filterItem: {},
+  filterItem: {} as Partial<Axis> & {
+    index?: number
+    filterType?: string
+    enumCheckField?: string[]
+  },
   chartForFilter: {},
   searchField: '',
-  quotaItemCompare: {},
+  quotaItemCompare: {} as Partial<Axis> & { calcType?: string; index?: number },
   showEditQuotaCompare: false,
   showValueFormatter: false,
-  valueFormatterItem: {},
+  valueFormatterItem: {} as Partial<Axis> & { formatterType?: string; index?: number },
   showCustomSort: false,
   showSortPriority: false,
   sortPriority: [],
   customSortList: [],
-  customSortField: {},
-  currEditField: {},
+  customSortField: {} as Partial<Axis>,
+  currEditField: {} as Partial<Axis>,
   worldTree: [],
   areaId: '',
   chartTypeOptions: [],
@@ -390,6 +394,7 @@ watch(
           const customAreaList = (await listCustomGeoArea()).data
           const customRoot = {
             id: 'customRoot',
+            children: undefined as typeof customAreaList,
             name: '自定义区域',
             disabled: true
           }
@@ -1602,7 +1607,7 @@ const saveQuotaFilter = () => {
       ElMessage.error(t('chart.filter_value_can_null'))
       return
     }
-    if (!f.term.includes('null') && !f.term.includes('empty') && isNaN(f.value)) {
+    if (!f.term.includes('null') && !f.term.includes('empty') && isNaN(Number(f.value))) {
       ElMessage.error(t('chart.filter_value_can_not_str'))
       return
     }
@@ -1642,7 +1647,7 @@ const saveResultFilter = () => {
         return
       }
       if (state.filterItem.deType === 2 || state.filterItem.deType === 3) {
-        if (!f.term.includes('null') && !f.term.includes('empty') && isNaN(f.value)) {
+        if (!f.term.includes('null') && !f.term.includes('empty') && isNaN(Number(f.value))) {
           ElMessage.error(t('chart.filter_value_can_not_str'))
           return
         }
@@ -1776,9 +1781,9 @@ const saveValueFormatter = () => {
   if (
     ele === undefined ||
     ele.toString().indexOf('.') > -1 ||
-    parseInt(ele).toString() === 'NaN' ||
-    parseInt(ele) < 0 ||
-    parseInt(ele) > 10
+    parseInt(String(ele)).toString() === 'NaN' ||
+    parseInt(String(ele)) < 0 ||
+    parseInt(String(ele)) > 10
   ) {
     ElMessage.error(t('chart.formatter_decimal_count_error'))
     return
@@ -2097,7 +2102,9 @@ const drop = (ev: MouseEvent, type = 'xAxis') => {
   ev.preventDefault()
   const arr = activeDimension.value.length ? activeDimension.value : activeQuota.value
   view.value[type] ??= []
-  const targetId = ev.srcElement.offsetParent?.querySelector('.node-id_private')?.dataset?.id
+  const targetId = (ev.target as HTMLElement)?.offsetParent?.querySelector<HTMLElement>(
+    '.node-id_private'
+  )?.dataset?.id
   let insertIndex = view.value[type].findIndex(ele => ele.id === targetId)
   for (let i = 0; i < arr.length; i++) {
     const obj = cloneDeep(arr[i])

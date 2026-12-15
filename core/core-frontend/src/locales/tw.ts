@@ -4001,6 +4001,11 @@ export default {
     delete_success: '刪除成功',
     save_success: '保存成功',
     change_save_tips: '當前的更改尚未保存，確定退出嗎？',
+    mobile_display_options: '顯示最佳化',
+    mobile_metric_cards: '清單指標卡',
+    mobile_metric_cards_hint:
+      '按列顯示彙總表和明細表的指標，保留原有分頁。樞紐分析表和含合計列的表格保留原樣。',
+    mobile_apply_filters: '套用篩選',
     mobile_config: '移動端配置',
     visualization_component: '可視化組件',
     component_style: '組件樣式',

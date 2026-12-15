@@ -1,4 +1,5 @@
-import type { Chart as G2Chart, G2Spec } from '@antv/g2'
+import type { PanelSpec as G2Spec } from '@/views/chart/components/js/panel/types/panel-spec'
+import { Chart as G2Chart } from '@antv/g2'
 
 /**
  * 组合图仅在渲染通道中使用轴归属，保留原始 category 供展示和业务交互使用

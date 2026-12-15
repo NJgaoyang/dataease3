@@ -16,6 +16,7 @@ export interface Item {
   type: string
 }
 const props = defineProps({
+  needMock: Boolean,
   keyPlaceholder: propTypes.string.def(''),
   valuePlaceholder: propTypes.string.def(''),
   description: propTypes.string.def(''),
@@ -191,7 +192,7 @@ const timeFunLists = [
                     v-model="element.type"
                     :disabled="isReadOnly"
                     class="kv-type"
-                    @change="typeChange(item)"
+                    @change="typeChange(element)"
                   >
                     <el-option value="text" />
                     <el-option value="json" />
@@ -250,7 +251,7 @@ const timeFunLists = [
               >
                 <el-option
                   v-for="item in pageParams"
-                  :key="item.originName"
+                  :key="item.value"
                   :label="item.label"
                   :value="item.value"
                 />

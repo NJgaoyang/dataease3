@@ -124,8 +124,7 @@ const showExport = ref(false)
 const rowAuth = ref()
 const exportDatasetLoading = ref(false)
 const limit = ref(t('data_set.ten_wan'))
-const exportForm = ref({})
-const table = ref({})
+const exportForm = ref<{ name?: string; expressionTree?: string }>({})
 const exportFormRef = ref()
 const exportFormRules = {
   name: [
@@ -577,28 +576,34 @@ const closeExport = () => {
 }
 
 const save = ({ logic, items, errorMessage }) => {
-  table.value.id = nodeInfo.id
-  table.value.row = 100000
-  table.value.filename = exportForm.value.name
-  table.value.dataEaseBi = isDataEaseBi.value || appStore.getIsIframe
   if (errorMessage) {
     ElMessage.error(errorMessage)
     return
   }
-  table.value.expressionTree = JSON.stringify({ items, logic })
+  if (exportDatasetLoading.value || !nodeInfo.id || !exportForm.value.name) return
+  const filename = exportForm.value.name
+  const dataEaseBi = Boolean(isDataEaseBi.value || appStore.getIsIframe)
+  const embeddedSyncExport = dataEaseBi && wsCache.get('embeddedExportMode-backend') !== 'async'
   exportDatasetLoading.value = true
-  const embeddedSyncExport = wsCache.get('embeddedExportMode-backend') !== 'async'
-  exportDatasetData(table.value)
-    .then(res => {
-      if ((isDataEaseBi.value || appStore.getIsIframe) && embeddedSyncExport) {
-        const blob = new Blob([res.data], { type: 'application/vnd.ms-excel' })
+  exportDatasetData({
+    id: nodeInfo.id,
+    filename,
+    dataEaseBi,
+    expressionTree: JSON.stringify({ items, logic })
+  })
+    .then(({ data }) => {
+      if (embeddedSyncExport) {
         const link = document.createElement('a')
-        link.style.display = 'none'
-        link.href = URL.createObjectURL(blob)
-        link.download = table.value.filename + '.xlsx' // 下载的文件名
+        const url = URL.createObjectURL(data)
+        link.href = url
+        link.download = filename + '.xlsx'
         document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
+        try {
+          link.click()
+        } finally {
+          link.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+        }
       } else {
         openMessageLoading(exportData)
       }
@@ -633,7 +638,6 @@ const rowClick = (_, __, event) => {
 }
 
 const openMessageLoading = cb => {
-  const iconClass = `el-icon-loading`
   const customClass = `de-message-loading de-message-export`
   ElMessage({
     message: h('p', null, [
@@ -652,7 +656,6 @@ const openMessageLoading = cb => {
       ),
       t('data_set.progress_and_download')
     ]),
-    iconClass,
     icon: h(RefreshLeft),
     showClose: true,
     customClass

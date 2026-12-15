@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import calendar from '@/assets/svg/icon_calendar_outlined.svg'
 import field_text from '@/assets/svg/field_text.svg'
 import field_time from '@/assets/svg/field_time.svg'
 import field_value from '@/assets/svg/field_value.svg'
@@ -66,6 +67,7 @@ const valueLoading = ref(false)
 const isScrolling = ref(false)
 let scrollTimer: ReturnType<typeof setTimeout> | undefined
 interface Tree {
+  type?: string
   id: string
   name: string
   readonly: boolean
@@ -103,7 +105,7 @@ const valueRule = reactive<FormRules>({
   ]
 })
 
-const iconName = (data: Tree) => {
+const iconName = (data: Pick<Tree, 'type'>) => {
   if (data.type === 'text') {
     return field_text
   }
@@ -115,7 +117,7 @@ const iconName = (data: Tree) => {
   }
 }
 
-const iconClassName = (data: Tree) => {
+const iconClassName = (data: Pick<Tree, 'type'>) => {
   if (data.type === 'text') {
     return 'field-icon-text'
   }
@@ -160,6 +162,7 @@ const triggerFilterRole = () => {
 const initialValue = {
   id: null,
   sysVariableId: null,
+  valueDesc: '',
   value: '',
   end: '',
   begin: ''
@@ -236,7 +239,7 @@ const selectedVariableValue = (sysVariableId?: string) => {
     })
   }
 }
-const variableSearch = (resolve, reject, type, data) => {
+const variableSearch = (resolve, reject, type?: string, data?: Tree) => {
   loading.value = true
   state.roleData[0].children = [
     {
@@ -346,7 +349,7 @@ const delHandler = row => {
   })
 }
 const emits = defineEmits(['refresh', 'refresh-grid'])
-const roleSaved = (type: string, data) => {
+const roleSaved = (type: string, data?: Tree) => {
   variableSearch(null, null, type, data)
   emits('refresh')
   if (type === 'modify') {
@@ -649,7 +652,13 @@ onBeforeUnmount(() => {
                 <span class="mark flex-center">{{ t('role.system') }}</span>
               </el-tooltip>
             </span>
-            <el-button v-if="!role.root" link type="primary" @click.stop="scopeRef?.open(String(role.id),role.name,role.type)">作用域</el-button>
+            <el-button
+              v-if="!role.root"
+              link
+              type="primary"
+              @click.stop="scopeRef?.open(String(role.id), role.name, role.type)"
+              >作用域</el-button
+            >
             <span v-if="!role.root" class="btn-list" :class="{ 'de-disabled-btn': role.root }">
               <el-tooltip
                 class="box-item"

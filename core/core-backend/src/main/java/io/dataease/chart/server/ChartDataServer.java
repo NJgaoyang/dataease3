@@ -172,8 +172,8 @@ public class ChartDataServer implements ChartDataApi {
                     throw failure;
                 }
             }  catch (Exception e) {
-                LogUtil.error("Chart data query failed",e);
                 if(e instanceof DEException failure)throw failure;
+                LogUtil.error("Chart data query failed",e);
                 DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_data_error"));
             }
             return null;
@@ -281,9 +281,7 @@ public class ChartDataServer implements ChartDataApi {
         LogUtil.info(request.getViewInfo().getId() + " " + StringUtils.isNotEmpty(linkToken) + " " + request.isDataEaseBi());
         boolean embeddedSyncExport = request.isDataEaseBi() && StringUtils.isEmpty(linkToken) && !StringUtils.equalsIgnoreCase(exportCenterManage.singleValue(XpackSettingConstants.EMBEDDED_EXPORT_MODE), "async");
         if ((StringUtils.isNotEmpty(linkToken) && !request.isDataEaseBi()) || embeddedSyncExport) {
-            OutputStream outputStream = response.getOutputStream();
-            try {
-                Workbook wb = new SXSSFWorkbook();
+            try (Workbook wb = new SXSSFWorkbook()) {
                 //给单元格设置样式
                 CellStyle cellStyle = wb.createCellStyle();
                 Font font = wb.createFont();
@@ -382,9 +380,9 @@ public class ChartDataServer implements ChartDataApi {
                 response.setContentType("application/vnd.ms-excel");
                 //文件名称
                 response.setHeader("Content-disposition", "attachment;filename=" + URLEncoder.encode(request.getViewName(), StandardCharsets.UTF_8) + ".xlsx");
+                OutputStream outputStream = response.getOutputStream();
                 wb.write(outputStream);
                 outputStream.flush();
-                outputStream.close();
 
                 try {
                     if (request.getBusiFlag().equalsIgnoreCase("dashboard")) {

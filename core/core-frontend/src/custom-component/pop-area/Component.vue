@@ -16,6 +16,8 @@
           :view-info="canvasViewInfo[item.id]"
           :key="index"
           :config="item"
+          :canvas-style-data="canvasStyleData"
+          :canvas-view-info="canvasViewInfo"
           :index="index"
           :dv-info="dvInfo"
           :pop-active="curActive(item)"
@@ -67,7 +69,7 @@ const props = defineProps({
     required: true
   },
   popComponentData: {
-    type: Array,
+    type: Array<LayerItem>,
     required: true
   },
   canvasViewInfo: {

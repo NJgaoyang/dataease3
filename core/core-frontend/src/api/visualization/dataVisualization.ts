@@ -1,7 +1,7 @@
 import { reportTrace } from '@/utils/reportPerformance'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import request from '@/config/axios'
-import type { BusiTreeRequest } from '@/models/tree/TreeNode'
+import type { BusiTreeRequest, BusiTreeNode } from '@/models/tree/TreeNode'
 import { originNameHandleWithArr } from '@/utils/CalculateFields'
 import { cloneDeep } from 'lodash-es'
 export interface ResourceOrFolder {
@@ -10,8 +10,8 @@ export interface ResourceOrFolder {
   pid?: number | string
   nodeType: 'folder' | 'leaf'
   type: string
-  mobileLayout: boolean
-  status: boolean
+  mobileLayout?: boolean
+  status?: boolean
   orgRoot?: boolean
 }
 
@@ -38,7 +38,7 @@ export const findCopyResource = async (
 export const findById = async (
   dvId,
   busiFlag,
-  attachInfo = { source: 'main', taskId: null },
+  attachInfo: { source?: string; taskId?: string } = { source: 'main', taskId: null },
   queryRequest?: QueryRequest
 ): Promise<IResponse> => {
   // findById derives the resource type from the authorized canvas on the server.
@@ -59,7 +59,7 @@ export const updateCheckVersion = dvId =>
 export const queryTreeApi = async (
   data: BusiTreeRequest,
   queryRequest?: QueryRequest
-): Promise<IResponse> => {
+): Promise<BusiTreeNode[]> => {
   return request.post({ url: '/dataVisualization/tree', data, queryRequest }).then(res => {
     return res?.data
   })
@@ -116,8 +116,11 @@ export const moveResource = data => request.post({ url: '/dataVisualization/move
 
 export const copyResource = data => request.post({ url: '/dataVisualization/copy', data })
 
-export const deleteLogic = (data: { id: number; busiFlag: string; rootOrgNode?: boolean }) =>
-  request.post({ url: '/dataVisualization/deleteLogic', data })
+export const deleteLogic = (data: {
+  id: number | string
+  busiFlag: string
+  rootOrgNode?: boolean
+}) => request.post({ url: '/dataVisualization/deleteLogic', data })
 
 export const querySubjectWithGroupApi = data =>
   request.post({ url: '/visualizationSubject/querySubjectWithGroup', data })

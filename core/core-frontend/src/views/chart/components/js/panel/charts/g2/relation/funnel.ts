@@ -1,3 +1,7 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import {
   flow,
@@ -14,7 +18,7 @@ import {
 import { useI18n } from '@/hooks/web/useI18n'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { defaultsDeep, isEmpty } from 'lodash-es'
-import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { Chart as G2Chart } from '@antv/g2'
 import { createTooltipWrapper } from '../bar/barUtil'
 
 const { t } = useI18n()
@@ -249,7 +253,7 @@ export class Funnel extends G2ChartView {
               'font-size': `${tooltipAttr.fontSize}px`
             }
           },
-          render: (e, { title, items: originalItems }) => {
+          render: (e, { title, items: originalItems }: PanelTooltip) => {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)
             let tooltipItems = originalItems
             if (tooltipAttr.seriesTooltipFormatter?.length) {

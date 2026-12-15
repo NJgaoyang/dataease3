@@ -1,3 +1,5 @@
+export type ThresholdField = { id: string; name: string; groupType: string; deType: number }
+
 export interface DialogRow {
   id: string
   name: string
@@ -14,31 +16,31 @@ export interface ChartBaseInfo {
   resourceId: string
   resourceType: string
   resourceName: string
-  xAxis: object[]
-  xAxisExt: object[]
-  yAxis: object[]
-  yAxisExt: object[]
-  extStack: object[]
-  extBubble: object[]
-  extLabel: object[]
-  extTooltip: object[]
-  extColor: object[]
-  flowMapStartName: object[]
-  flowMapEndName: object[]
+  xAxis: ThresholdField[]
+  xAxisExt: ThresholdField[]
+  yAxis: ThresholdField[]
+  yAxisExt: ThresholdField[]
+  extStack: ThresholdField[]
+  extBubble: ThresholdField[]
+  extLabel: ThresholdField[]
+  extTooltip: ThresholdField[]
+  extColor: ThresholdField[]
+  flowMapStartName: ThresholdField[]
+  flowMapEndName: ThresholdField[]
 }
 
 export const convertChart2FieldList = (chartInfo: ChartBaseInfo) => {
   return [
-    ...chartInfo.xAxis || [], 
-    ...chartInfo.xAxisExt || [],
-    ...chartInfo.yAxis || [],
-    ...chartInfo.yAxisExt || [],
-    ...chartInfo.extStack || [],
-    ...chartInfo.extBubble || [],
-    ...chartInfo.extLabel || [],
-    ...chartInfo.extTooltip || [],
-    ...chartInfo.extColor || [],
-    ...chartInfo.flowMapStartName || [],
-    ...chartInfo.flowMapEndName || []
+    ...(chartInfo.xAxis || []),
+    ...(chartInfo.xAxisExt || []),
+    ...(chartInfo.yAxis || []),
+    ...(chartInfo.yAxisExt || []),
+    ...(chartInfo.extStack || []),
+    ...(chartInfo.extBubble || []),
+    ...(chartInfo.extLabel || []),
+    ...(chartInfo.extTooltip || []),
+    ...(chartInfo.extColor || []),
+    ...(chartInfo.flowMapStartName || []),
+    ...(chartInfo.flowMapEndName || [])
   ]
 }

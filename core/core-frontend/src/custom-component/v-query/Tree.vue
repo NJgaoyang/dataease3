@@ -27,6 +27,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 
 interface SelectConfig {
+  name?: string
   selectValue: any
   required: false
   defaultMapValue: any
@@ -253,7 +254,11 @@ const dfs = arr => {
     const children = ele.children?.length ? dfs(ele.children) : []
     return { ...ele, value: ele.id, label, children }
   })
-  return sortOptions(mapped, { ...config.value, displayType: '9' }, node => node.label)
+  return sortOptions(
+    mapped,
+    { ...config.value, displayType: '9' },
+    (node: { label: string }) => node.label
+  )
 }
 const cascade = computed(() => {
   return cascadeList() || []

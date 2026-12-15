@@ -16,7 +16,9 @@ const props = defineProps({
   selectedFlags: propTypes.string.def('id'),
   tableData: propTypes.array,
   emptyDesc: propTypes.string,
-  emptyImg: propTypes.string,
+  emptyImg: String as import('vue').PropType<
+    'error' | 'input' | 'select' | 'table' | 'none' | 'tree' | 'noneWhite'
+  >,
   border: propTypes.bool.def(false),
   showEmptyImg: propTypes.bool.def(true),
   dataLoading: propTypes.bool.def(false)

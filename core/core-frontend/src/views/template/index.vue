@@ -285,7 +285,13 @@ const state = reactive({
       }
     ]
   },
-  templateEditForm: {},
+  templateEditForm: {} as {
+    id?: string
+    name?: string
+    nodeType?: string
+    templateType?: string
+    level?: number
+  },
   editTemplate: false,
   dialogTitle: '',
   dialogTitleLabel: '',

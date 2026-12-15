@@ -1,10 +1,16 @@
 import { mapTooltipValue } from './mapLegend'
 import { Popup } from '@antv/l7'
-import { Plot } from '@antv/l7plot/dist/lib/core/plot'
+import type { Choropleth } from '@antv/l7plot'
 import isEmpty from 'lodash-es/isEmpty'
 import { parseJson } from '@/views/chart/components/js/util'
 import { Scene } from '@antv/l7-scene'
 import { deepCopy, sanitizeTooltipHtml } from '@/utils/utils'
+
+// L7Plot keeps the active district geometry on the plot during drill navigation.
+export function districtFeatures(view: object) {
+  const district = Reflect.get(view, 'currentDistrictData')
+  return Array.isArray(district?.features) ? district.features : []
+}
 
 const MAP_TOOLTIP_BACKGROUND_COLOR_VAR = '--de-map-tooltip-background-color'
 const MAP_TOOLTIP_FONT_SIZE_VAR = '--de-map-tooltip-font-size'
@@ -140,7 +146,7 @@ export class CarouselManager {
    * 轮播弹窗的位置数据
    * @private
    */
-  private view: Plot
+  private view: Choropleth
   private data: any[]
   /**
    * 停留时长
@@ -168,7 +174,7 @@ export class CarouselManager {
    * 渲染参数
    * @private
    */
-  private drawOption: L7PlotDrawOptions
+  private drawOption: { areaId?: string }
 
   // 保存事件监听函数的引用
   private onMouseEnterHandler: () => void
@@ -216,12 +222,12 @@ export class CarouselManager {
     this.customSubArea = customSubArea
     this.drawOption = drawOption
     if (
-      this.chart.customAttr?.tooltip?.show &&
-      this.chart.customAttr?.tooltip?.carousel?.enable &&
+      parseJson(this.chart.customAttr)?.tooltip?.show &&
+      parseJson(this.chart.customAttr)?.tooltip?.carousel?.enable &&
       this.data.length > 0
     ) {
-      this.popup = new Popup({ closeButton: false, maxWidth: 600 })
-      const carousel = this.chart.customAttr?.tooltip?.carousel
+      this.popup = new Popup({ closeButton: false, maxWidth: '600px' })
+      const carousel = parseJson(this.chart.customAttr)?.tooltip?.carousel
       this.stayTime = carousel.stayTime * 1000
       this.intervalTime = carousel.intervalTime * 1000
       this.syncPointerPause()
@@ -307,8 +313,8 @@ export class CarouselManager {
     return !!(
       container &&
       this.popup &&
-      this.chart.customAttr?.tooltip?.show &&
-      this.chart.customAttr?.tooltip?.carousel?.enable &&
+      parseJson(this.chart.customAttr)?.tooltip?.show &&
+      parseJson(this.chart.customAttr)?.tooltip?.carousel?.enable &&
       this.data?.length &&
       !document.hidden &&
       !this.isPaused
@@ -447,7 +453,7 @@ export class CarouselManager {
     if (!this.popup) {
       return false
     }
-    const tooltipStyle = this.view.tooltip.options.domStyles
+    const tooltipStyle = Reflect.get(this.view.tooltip, 'options').domStyles
     const tooltipBackgroundColor = tooltipStyle['l7plot-tooltip']['background-color']
     const tooltipFontSize = tooltipStyle['l7plot-tooltip']['font-size']
     const style = document.createElement('style')
@@ -474,8 +480,7 @@ export class CarouselManager {
     if (popupData?.data && popupData.centroid?.length >= 2) {
       this.popup.setLngLat({ lng: popupData.centroid[0], lat: popupData.centroid[1] })
       this.popup.setHTML(this.createPopupContent(popupData.data, tooltipStyle))
-      this.popup.closeButton = false
-      this.view.addLayer(this.popup)
+      this.view.scene.addPopup(this.popup)
       // 地图层高亮
       this.view.scene
         .getLayers()
@@ -486,7 +491,8 @@ export class CarouselManager {
         const bubbleItem = this.view.scene
           .getLayers()
           ?.find(i => i.name === 'bubbleLayer')
-          ?.layerSource?.data?.dataArray?.find(i => i.name === this.data[index].name)
+          ?.getSource()
+          ?.data?.dataArray?.find(i => i.name === this.data[index].name)
         if (bubbleItem?._id) {
           this.view.scene
             .getLayers()
@@ -506,7 +512,7 @@ export class CarouselManager {
         features: []
       }
       const area = this.customSubArea?.find(a => a.name === this.data[index].areaName)
-      const areaMap = (this.view.currentDistrictData?.features || []).reduce((p, n) => {
+      const areaMap = (districtFeatures(this.view) || []).reduce((p, n) => {
         p['156' + n.properties.adcode] = n
         return p
       }, {})
@@ -520,9 +526,7 @@ export class CarouselManager {
     return {
       type: 'FeatureCollection',
       features: [
-        (this.view.currentDistrictData?.features || []).find(
-          i => i.properties.name === this.data[index].name
-        )
+        (districtFeatures(this.view) || []).find(i => i.properties.name === this.data[index].name)
       ].filter(Boolean)
     }
   }
@@ -543,9 +547,7 @@ export class CarouselManager {
       }
     } else {
       const data = this.data[index]
-      const feature = (this.view.currentDistrictData?.features || []).find(
-        i => i.properties.name === data.name
-      )
+      const feature = (districtFeatures(this.view) || []).find(i => i.properties.name === data.name)
       return {
         data,
         centroid:
@@ -604,16 +606,19 @@ export class CarouselManager {
       const bubbleItem = this.view.scene
         ?.getLayers()
         ?.find(i => i.name === 'bubbleLayer')
-        ?.layerSource?.data?.dataArray?.find(i => i.name === this.data[index]?.name)
+        ?.getSource()
+        ?.data?.dataArray?.find(i => i.name === this.data[index]?.name)
       if (bubbleItem?._id) {
         this.view.scene
           .getLayers()
           ?.find(i => i.name === 'bubbleLayer' && i.coordCenter)
           ?.setActive(bubbleItem._id, {
-            color: this.view.scene
-              .getLayers()
-              .find(i => i.name === 'bubbleLayer')
-              .styleAttributeService.getLayerStyleAttribute('color').scale.field
+            color: String(
+              this.view.scene
+                .getLayers()
+                .find(i => i.name === 'bubbleLayer')
+                .styleAttributeService.getLayerStyleAttribute('color').scale.field
+            )
           })
       }
     }
@@ -623,7 +628,8 @@ export class CarouselManager {
       const pointItem = this.scene
         ?.getLayers()
         ?.find(i => i.type === 'PointLayer')
-        ?.layerSource?.data?.dataArray?.find(i => {
+        ?.getSource()
+        ?.data?.dataArray?.find(i => {
           const targetLng = this.data[index][lngField]
           const targetLat = this.data[index][latField]
           return i[lngField] === targetLng && i[latField] === targetLat
@@ -633,10 +639,12 @@ export class CarouselManager {
           .getLayers()
           ?.find(i => i.type === 'PointLayer' && i.coordCenter)
           ?.setActive(pointItem._id, {
-            color: this.scene
-              .getLayers()
-              .find(i => i.type === 'PointLayer')
-              .styleAttributeService.getLayerStyleAttribute('color').scale.field
+            color: String(
+              this.scene
+                .getLayers()
+                .find(i => i.type === 'PointLayer')
+                .styleAttributeService.getLayerStyleAttribute('color').scale.field
+            )
           })
       }
     }
@@ -725,7 +733,7 @@ export class CarouselManager {
         document.head.appendChild(style)
         const lngField = this.chart.xAxis[0].dataeaseName
         const latField = this.chart.xAxis[1].dataeaseName
-        const data = this.view.sourceOption.data[index]
+        const data = Reflect.get(this.view, 'sourceOption')?.data?.[index]
         if (data && data.details?.length) {
           const fieldData = {
             ...data,
@@ -737,13 +745,12 @@ export class CarouselManager {
             lat: data[latField]
           })
           this.popup.setHTML(createSymbolicTooltipElement(content, tooltip))
-          this.popup.closeButton = false
           this.scene.addPopup(this.popup)
-          this.popup.addTo(this.scene)
           const pointItem = this.scene
             .getLayers()
             ?.find(i => i.type === 'PointLayer')
-            ?.layerSource?.data?.dataArray?.find(i => {
+            ?.getSource()
+            ?.data?.dataArray?.find(i => {
               const targetLng = this.data[index][lngField]
               const targetLat = this.data[index][latField]
               return i[lngField] === targetLng && i[latField] === targetLat

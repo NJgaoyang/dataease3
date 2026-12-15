@@ -6,7 +6,7 @@ import {
 import {
   S2Theme,
   SpreadSheet,
-  Style,
+  S2Style,
   type RawData,
   S2Options,
   Meta,
@@ -57,7 +57,7 @@ export abstract class S2ChartView<P extends SpreadSheet> extends AntVAbstractCha
     return getCustomTheme(chart)
   }
 
-  protected configStyle(chart: Chart, s2DataConfig: S2DataConfig): Style {
+  protected configStyle(chart: Chart, s2DataConfig: S2DataConfig): S2Style {
     return getStyle(chart, s2DataConfig)
   }
 
@@ -220,7 +220,7 @@ export abstract class S2ChartView<P extends SpreadSheet> extends AntVAbstractCha
         break
       case 'rowCell':
       case 'colCell':
-        content = meta.value
+        content = String(meta.value ?? '')
         field = metaConfig.find(item => item.field === content)
         if (field?.name) {
           content = field.name
@@ -238,7 +238,7 @@ export abstract class S2ChartView<P extends SpreadSheet> extends AntVAbstractCha
     event.tableTooltipContent = tableContent
     const style = s2Instance.options.tooltip.style
     setTooltipContainerStyle(s2Instance.tooltip.container, { style })
-    s2Instance.showTooltip({
+    const tooltipOptions = {
       position: {
         x: event.clientX,
         y: event.clientY
@@ -246,7 +246,8 @@ export abstract class S2ChartView<P extends SpreadSheet> extends AntVAbstractCha
       content,
       meta,
       event
-    })
+    }
+    s2Instance.showTooltip(tooltipOptions)
     return true
   }
 

@@ -212,11 +212,14 @@ const renderMap = async () => {
     })
     scene.once('loaded', () => {
       resizeMap()
-      scene.map?.on?.('error', event => {
-        if (currentVersion === renderVersion) {
-          setMapResourceError(event)
+      ;(scene.map as { on?: (type: string, cb: (event: unknown) => void) => void })?.on?.(
+        'error',
+        event => {
+          if (currentVersion === renderVersion) {
+            setMapResourceError(event)
+          }
         }
-      })
+      )
     })
   }, 300)
 }

@@ -1,4 +1,5 @@
-import type { Chart as G2Chart, G2Spec } from '@antv/g2'
+import type { Chart as G2Chart } from '@antv/g2'
+import type { PanelSpec as G2Spec } from '../../../types/panel-spec'
 import {
   getColorFormAlphaColor,
   getLineLabelColorByCondition,

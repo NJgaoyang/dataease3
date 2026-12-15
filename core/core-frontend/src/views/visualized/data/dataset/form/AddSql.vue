@@ -649,7 +649,7 @@ const handleShowLeft = () => {
   LeftWidth.value = showLeft.value ? 240 : 0
 }
 
-const dsChange = debounce((val: string) => {
+const dsChange = debounce((val?: string) => {
   dsLoading.value = true
   getTables({ datasourceId: val })
     .then(res => {

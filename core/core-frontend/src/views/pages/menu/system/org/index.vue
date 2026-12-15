@@ -128,7 +128,7 @@ const handleRename = (data: OrgNode) => {
 }
 
 const handleDelete = (data: OrgNode) => {
-  if (data.id === 1 || data.id === '1') {
+  if (String(data.id) === '1') {
     ElMessage.warning(t('org.default_cannot_move'))
     return
   }
@@ -201,10 +201,10 @@ const memberPage = reactive({
   pageSize: 10,
   total: 0
 })
-const imgType = ref('noneWhite')
+const imgType = ref<'noneWhite' | 'tree'>('noneWhite')
 const emptyDesc = ref('')
 
-const getEmptyImg = (): string => {
+const getEmptyImg = (): 'tree' | 'noneWhite' => {
   if (memberKeyword.value) return 'tree'
   return 'noneWhite'
 }

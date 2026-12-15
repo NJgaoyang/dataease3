@@ -289,7 +289,7 @@ const changeLabelAttr = (prop: string, render = true) => {
   emit('onLabelChange', { data: state.labelForm, render }, prop)
 }
 
-function changeLabelUnitLanguage(cfg: BaseFormatter, lang, prop: string, render = true) {
+function changeLabelUnitLanguage(cfg: Partial<BaseFormatter>, lang, prop: string, render = true) {
   onChangeFormatCfgUnitLanguage(cfg, lang)
   changeLabelAttr(prop, render)
 }

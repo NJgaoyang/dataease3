@@ -619,6 +619,17 @@ public class DatasetDataManage {
     }
 
     public Map<String, Object> buildPreviewData(Map<String, Object> data, List<DatasetTableFieldDTO> fields, Map<String, ColumnPermissionItem> desensitizationList, boolean isEncode) {
+        return buildRows(data, fields, desensitizationList, isEncode, false);
+    }
+
+    public Map<String, Object> buildExportData(Map<String, Object> data, List<DatasetTableFieldDTO> fields,
+                                               Map<String, ColumnPermissionItem> desensitizationList) {
+        return buildRows(data, fields, desensitizationList, false, true);
+    }
+
+    private Map<String, Object> buildRows(Map<String, Object> data, List<DatasetTableFieldDTO> fields,
+                                          Map<String, ColumnPermissionItem> desensitizationList,
+                                          boolean isEncode, boolean export) {
         Map<String, Object> map = new LinkedHashMap<>();
         List<String[]> dataList = (List<String[]>) data.get("data");
         List<LinkedHashMap<String, Object>> dataObjectList = new ArrayList<>();
@@ -632,7 +643,7 @@ public class DatasetDataManage {
                         // 如果字段类型是数值类型的小数，则去除科学计数
                         if (fields.get(j).getDeType() == 3 && StringUtils.containsIgnoreCase(res, "E")) {
                             BigDecimal bigDecimal = new BigDecimal(res);
-                            res = String.format("%.8f", bigDecimal);
+                            res = export ? bigDecimal.toPlainString() : String.format("%.8f", bigDecimal);
                         }
                         if (desensitizationList.keySet().contains(fields.get(j).getDataeaseName())) {
                             obj.put(fields.get(j).getDataeaseName(), ChartDataBuild.desensitizationValue(desensitizationList.get(fields.get(j).getDataeaseName()), String.valueOf(res)));

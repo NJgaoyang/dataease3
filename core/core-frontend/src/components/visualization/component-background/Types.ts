@@ -1,5 +1,5 @@
 import { COLOR_PANEL } from '@/views/chart/components/editor/util/chart'
-import type { UploadFile } from 'element-plus-secondary'
+import type { UploadUserFile } from 'element-plus-secondary'
 
 /**
  * 简写模式枚举，用于定义不同的边值设置模式
@@ -9,6 +9,7 @@ export enum ShorthandMode {
    * 统一模式，所有边使用相同的值
    */
   Uniform = 'uniform',
+  Axis = 'axis',
   /**
    * 逐边模式，可单独设置每条边的值
    */
@@ -52,7 +53,7 @@ export interface State {
   BackgroundShowMap: Record<string, any>
   checked: boolean
   backgroundOrigin: Record<string, any>
-  fileList: UploadFile[]
+  fileList: UploadUserFile[]
   dialogImageUrl: string
   dialogVisible: boolean
   uploadDisabled: boolean

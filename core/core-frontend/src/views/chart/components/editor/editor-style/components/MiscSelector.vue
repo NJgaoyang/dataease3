@@ -828,7 +828,7 @@ onMounted(() => {
       <div style="display: flex; flex-direction: row; justify-content: space-between">
         <label class="custom-form-item-label" :class="'custom-form-item-label--' + themes">
           {{ t('chart.axis_value') }}
-          <el-tooltip class="item" :effect="toolTip" placement="top">
+          <el-tooltip class="item" :effect="themes === 'dark' ? 'dark' : 'light'" placement="top">
             <template #content><span v-dompurify-html="t('chart.axis_tip')"></span></template>
             <span style="vertical-align: middle">
               <el-icon style="cursor: pointer">

@@ -41,6 +41,7 @@ const dvMainStore = dvMainStoreWithOut()
 const { mobileInPc, fullscreenFlag } = storeToRefs(dvMainStore)
 const state = reactive({
   emptyValue: '-',
+  totalItems: 0,
   data: null,
   viewDataInfo: null,
   showUrl: null,

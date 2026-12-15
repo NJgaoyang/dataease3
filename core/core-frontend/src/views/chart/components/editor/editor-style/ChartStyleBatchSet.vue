@@ -11,6 +11,7 @@
       :properties="mixProperties"
       :property-inner-all="mixPropertiesInner"
       :dimension-data="state.dimensionData"
+      :all-fields="[...state.dimensionData, ...state.quotaData]"
       :quota-data="state.quotaData"
       @onMiscChange="onMiscChange"
       @onLabelChange="onLabelChange"

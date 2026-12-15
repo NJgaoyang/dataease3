@@ -1,9 +1,13 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { flow, hexColorToRGBA, parseJson } from '@/views/chart/components/js/util'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { useI18n } from '@/hooks/web/useI18n'
 import { defaultsDeep, isEmpty } from 'lodash-es'
 import { DEFAULT_LABEL } from '@/views/chart/components/editor/util/chart'
-import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { Chart as G2Chart } from '@antv/g2'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import {
   getG2Renderer,
@@ -398,7 +402,7 @@ export class Radar extends G2ChartView {
         const splitCount = Math.max(1, Number(misc.splitNumber) || 5)
         const padding = (dataMax - dataMin || Math.abs(dataMax) || 1) / splitCount
         options.scale.y = {
-          ...options.scale.y,
+          ...(options.scale.y as import('@antv/g2').LinearScale),
           // G2 的 nice 会同时扩展最小值，这里只固定最小值并给最大值留出一格空间
           nice: false,
           domainMin: dataMin,
@@ -479,7 +483,7 @@ export class Radar extends G2ChartView {
               'font-size': `${tooltipAttr.fontSize}px`
             }
           },
-          render: (e, { title, items: originalItems }) => {
+          render: (e, { title, items: originalItems }: PanelTooltip) => {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)
             let tooltipItems = originalItems
             if (tooltipAttr.seriesTooltipFormatter?.length) {

@@ -52,6 +52,7 @@ const chart = {
   yAxis: [{ formatterCfg: original }],
   customStyle: {
     legend: {
+      show: true,
       map: {
         formatMode: 'custom',
         syncTooltip: true,
@@ -79,9 +80,14 @@ const data = {
 const items = () => manager.getTooltipItems(data)
 assert.equal(items()[0].value, '¥1.5万元')
 assert.equal(items()[0].value, mapTooltipValue(chart, 15000, original))
+assert.equal(items()[1].value, '¥0.0万元')
+chart.customStyle.legend.show = false
+assert.equal(items()[0].value, '15000.00元')
 assert.equal(items()[1].value, '123.00元')
+chart.customStyle.legend.show = true
 chart.customStyle.legend.map.syncTooltip = false
 assert.equal(items()[0].value, '15000.00元')
+assert.equal(items()[1].value, '123.00元')
 chart.customStyle.legend.map.syncTooltip = true
 chart.customStyle.legend.map.formatMode = 'inherit'
 assert.equal(items()[0].value, '15000.00元')

@@ -51,7 +51,9 @@ const onDatasetUpdate = (tableId: ChartObj['tableId']) => {
           type: 'table-info'
         })
         if (view.value !== target || target.tableId !== tableId) return
-        target.xAxis = [...dimensionList, ...quotaList.slice(0, -1)]
+        // Picture groups use raw dataset fields, without the aggregate options of a chart axis.
+        const picture: { xAxis?: (Axis | import('@/api/chart').Field)[] } = target
+        picture.xAxis = [...dimensionList, ...quotaList.slice(0, -1)]
       } catch {
         return
       }

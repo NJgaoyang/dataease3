@@ -310,37 +310,42 @@ onBeforeUnmount(() => {
 <style scoped>
 .combination-component {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  overflow: auto;
   width: 100%;
   height: 100%;
-  box-sizing: border-box;
+  padding: 12px;
+  overflow: auto;
   color: inherit;
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 10px;
 }
+
 .heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+
 .number {
   font-size: 26px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
 .values {
-  border-collapse: collapse;
   width: 100%;
+  border-collapse: collapse;
 }
+
 .values th,
 .values td {
   padding: 6px;
-  border-bottom: 1px solid #dedede;
   text-align: left;
+  border-bottom: 1px solid #dedede;
   overflow-wrap: anywhere;
 }
+
 small {
   opacity: 0.8;
 }

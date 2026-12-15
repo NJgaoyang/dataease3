@@ -587,7 +587,7 @@ const fieldClear = () => {
   })
 }
 
-const setParameters = field => {
+const setParameters = (field: DatasetDetail) => {
   const fieldArr = Object.values(curComponent.value.checkedFieldsMap).filter(ele => !!ele)
   curComponent.value.parameters = duplicateRemoval(
     Object.values(field?.fields || {})

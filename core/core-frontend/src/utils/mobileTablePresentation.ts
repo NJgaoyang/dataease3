@@ -23,17 +23,26 @@ const numeric = (value: unknown) =>
     ? Number.isFinite(value)
     : typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))
 
-export const resolveMobileTable = (chart: ChartObj, total?: number): MobileTableModel => {
+export const resolveMobileTable = (
+  chart: ChartObj,
+  total?: number,
+  metricCards?: boolean
+): MobileTableModel => {
+  if (metricCards === false) return table()
   if (!['table-info', 'table-normal'].includes(chart.type) || chart.drill) return table()
   const fields = chart.data?.fields || []
   const rows = (chart.data?.tableRow || []) as Row[]
-  // A page or top-N subset is not a complete summary. Keep the original table.
-  if (!rows.length || rows.length > 100 || (total != null && total > rows.length)) return table()
+  if (!rows.length) return table()
   const attr = chart.customAttr
-  if (attr?.basicStyle?.tablePageMode === 'page' && Number(total) !== rows.length) return table()
+  // 未配置的旧报表保留原自动识别规则。显式启用时按当前页逐行展示，不推算合计。
+  if (!metricCards) {
+    if (rows.length > 100 || (total != null && total > rows.length)) return table()
+    if (attr?.basicStyle?.tablePageMode === 'page' && Number(total) !== rows.length) return table()
+  }
   if (
     attr?.tableHeader?.headerGroup ||
-    attr?.tableCell?.mergeCells ||
+    // 合并只影响 S2 的绘制，卡片可以直接按原始行展示重复的维度。
+    (!metricCards && attr?.tableCell?.mergeCells) ||
     attr?.basicStyle?.showSummary
   )
     return table()
@@ -46,12 +55,15 @@ export const resolveMobileTable = (chart: ChartObj, total?: number): MobileTable
     if (axis.hide === true) continue
     if (axis.deType === 7) return table()
     const key = field.dataeaseName
+    if (visible.some(item => item.key === key)) continue
     if (!key || !rows.every(row => Object.prototype.hasOwnProperty.call(row, key))) return table()
     const label = axis.chartShowName || field.chartShowName || field.name || key
     const rank = /rank|ranking|排名|名次/i.test(label)
     const measure =
       (chart.yAxis || []).some(item => item.dataeaseName === key) ||
-      ([2, 3, 4].includes(axis.deType) && rows.every(row => row[key] == null || numeric(row[key])))
+      ((!metricCards || chart.type === 'table-info') &&
+        [2, 3, 4].includes(axis.deType) &&
+        rows.every(row => row[key] == null || numeric(row[key])))
     visible.push({
       id: String(field.id),
       key,
@@ -62,6 +74,16 @@ export const resolveMobileTable = (chart: ChartObj, total?: number): MobileTable
       city: /city|城市/i.test(label),
       formatter: axis.formatterCfg
     })
+  }
+  if (metricCards) {
+    const measures = visible.filter(field => field.measure)
+    if (!measures.length) return table()
+    return {
+      mode: rows.length === 1 ? 'kpi-grid' : 'card-list',
+      dimensions: visible.filter(field => !field.measure),
+      measures,
+      rows
+    }
   }
   if (visible.filter(field => field.rank).length > 1) return table()
   const rank = visible.find(field => field.rank)

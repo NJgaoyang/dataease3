@@ -1,6 +1,7 @@
+import type { PanelSpec as G2Spec } from '@/views/chart/components/js/panel/types/panel-spec'
 import { useI18n } from '@/hooks/web/useI18n'
 import { parseJson } from '@/views/chart/components/js/util'
-import type { G2Spec } from '@antv/g2'
+
 import { LARGE_DATA_LABEL_MARK_KEY_PREFIX } from '../../../../types/impl/g2'
 
 const { t } = useI18n()
@@ -192,7 +193,10 @@ export const limitCircularChartLabels = (
       })
     },
     // 仅关闭内部透明度通道图例，保留主图原有颜色图例
-    legend: options.legend === false ? false : { ...options.legend, opacity: false },
+    legend:
+      options.legend === false
+        ? false
+        : { ...(typeof options.legend === 'object' ? options.legend : {}), opacity: false },
     tooltip: false,
     animate: false,
     style: {

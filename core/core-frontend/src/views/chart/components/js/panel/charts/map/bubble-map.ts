@@ -1,3 +1,4 @@
+import { districtFeatures } from './tooltip-carousel'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
   L7PlotChartView,
@@ -148,7 +149,7 @@ export class BubbleMap extends L7PlotChartView<ChoroplethOptions, Choropleth> {
       handleGeoJson(geoJson, curAreaNameMapping, useGlobalAreaMapping)
       const containerDom = document.getElementById(container)
       if (!containerDom) {
-        return new L7Wrapper(drawOption.chartObj?.getScene(), [])
+        return drawOption.chartObj
       }
       const { offsetHeight, offsetWidth } = containerDom
       const sizeRange: [number, number] = bubbleCfg?.enable
@@ -244,7 +245,9 @@ export class BubbleMap extends L7PlotChartView<ChoroplethOptions, Choropleth> {
     mapRendering(container)
     view.once('loaded', () => {
       // 修改地图鼠标样式为默认
-      view.scene.map._canvasContainer.lastElementChild.style.cursor = 'default'
+      const canvas = (view.scene.map as { _canvasContainer?: HTMLElement })?._canvasContainer
+      if (canvas?.lastElementChild instanceof HTMLElement)
+        canvas.lastElementChild.style.cursor = 'default'
       if (mapLabel.show) {
         attachMapLabels(view.scene, mapLabels, { ...mapLabel, fontFamily: chart.fontFamily })
       }
@@ -261,7 +264,7 @@ export class BubbleMap extends L7PlotChartView<ChoroplethOptions, Choropleth> {
           const area = customSubArea.find(a => a.name === evData.name)
           scope = area?.scopeArr
         } else {
-          adcode = view.currentDistrictData?.features?.find(
+          adcode = districtFeatures(view)?.find(
             i => i.properties.name === ev.feature.properties.name
           )?.properties.adcode
         }

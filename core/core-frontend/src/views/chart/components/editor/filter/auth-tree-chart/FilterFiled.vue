@@ -68,8 +68,8 @@ const textareaValue = ref('')
 
 const { item } = toRefs(props)
 
-const getAuthTargetType = inject('getAuthTargetType')
-const filedList = inject('filedList')
+const getAuthTargetType = inject<{ authTargetType: string }>('getAuthTargetType')
+const filedList = inject<import('vue').Ref<ChartViewField[]>>('filedList')
 
 const checkListWithFilter = computed(() => {
   if (!filterFiled.value) return enumList.value

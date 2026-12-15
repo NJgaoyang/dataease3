@@ -1,6 +1,15 @@
 package io.dataease.dataset.server;
 
+import io.dataease.api.dataset.dto.DataSetExportRequest;
+import io.dataease.constant.AuthEnum;
+import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dataset.manage.DatasetGroupManage;
+import io.dataease.enterprise.security.EnterpriseEndpointAccess;
+import io.dataease.enterprise.security.QueryPolicyGuard;
+import io.dataease.exportCenter.manage.ExportCenterDownLoadManage;
+import io.dataease.exportCenter.manage.ExportCenterManage;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.mock.web.MockHttpServletResponse;
 import io.dataease.enterprise.service.ResourceAuthorizationService;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
@@ -65,5 +74,41 @@ class DatasetTreeMetadataAuthorizationTest extends io.dataease.testutil.MessageS
         var request=new io.dataease.api.dataset.union.DatasetGroupInfoDTO();
         request.setId(9L);
         assertThrows(DEException.class,()->server.create(request));
+    }
+
+    @Test
+    void datasetExportRequiresMenuEntryAndAnIndependentResourceGrant() throws Exception {
+        var method = DatasetTreeServer.class.getMethod("exportDataset", DataSetExportRequest.class, HttpServletResponse.class);
+        assertEquals(EnterpriseEndpointAccess.Mode.READ, method.getAnnotation(EnterpriseEndpointAccess.class).value());
+        var server = new DatasetTreeServer();
+        var auth = mock(ResourceAuthorizationService.class);
+        var tasks = mock(ExportCenterManage.class);
+        var writer = mock(ExportCenterDownLoadManage.class);
+        var policy = mock(QueryPolicyGuard.class);
+        var snapshot = new QueryPolicyGuard.Snapshot(1L, null, null);
+        ReflectionTestUtils.setField(server, "resourceAuthorization", auth);
+        ReflectionTestUtils.setField(server, "queryPolicy", policy);
+        ReflectionTestUtils.setField(server, "exportCenterManage", tasks);
+        ReflectionTestUtils.setField(server, "exportCenterDownLoadManage", writer);
+        when(policy.capture()).thenReturn(snapshot);
+        var request = new DataSetExportRequest();
+        request.setId(42L);
+        request.setDataEaseBi(true);
+        var response = new MockHttpServletResponse();
+        var denied = DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        doThrow(denied).doThrow(denied).doNothing().when(auth).require(any());
+        assertSame(denied, assertThrows(DEException.class, () -> server.exportDataset(request, response)));
+        request.setDataEaseBi(false);
+        assertSame(denied, assertThrows(DEException.class, () -> server.exportDataset(request, response)));
+        verifyNoInteractions(writer);
+        verify(tasks, never()).addTask(anyLong(), eq("dataset"), same(request));
+        request.setDataEaseBi(true);
+        server.exportDataset(request, response);
+        verify(writer).downloadDataset(request, response, snapshot);
+        request.setDataEaseBi(false);
+        server.exportDataset(request, response);
+        verify(tasks).addTask(42L, "dataset", request);
+        verify(auth, times(4)).require(argThat(check -> check.getId().equals(42L)
+                && check.getBusiEnum() == BusiResourceEnum.DATASET && check.getAuthEnum() == AuthEnum.EXPORT));
     }
 }

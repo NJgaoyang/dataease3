@@ -1,3 +1,7 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { configureMixSeries, formatMixSeriesLegend, createMixSeriesTooltip } from './mix-series'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import {
@@ -11,7 +15,7 @@ import {
 import { cloneDeep, defaultsDeep, isEmpty, merge } from 'lodash-es'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { useI18n } from '@/hooks/web/useI18n'
-import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { Chart as G2Chart } from '@antv/g2'
 import {
   DEFAULT_BASIC_STYLE,
   DEFAULT_YAXIS_STYLE
@@ -538,7 +542,7 @@ export class GroupLineMix extends G2ChartView {
           css: tooltipCss(tooltip),
           enterable: true,
           marker: false,
-          render: (_, { title, items }) => {
+          render: (_, { title, items }: PanelTooltip) => {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', title)
             items = completeTooltipItems(title, items)
             if (tooltip.seriesTooltipFormatter?.length) {
@@ -701,7 +705,7 @@ export class GroupLineMix extends G2ChartView {
     const leftDomain = this.getYAxisDomain(leftLineMark.data?.value || [])
     if (leftDomain) {
       const scaleYLeft = {
-        ...leftLineMark.scale.y,
+        ...(leftLineMark.scale.y as import('@antv/g2').LinearScale),
         domain: leftDomain
       }
       leftLineMark.scale.y = scaleYLeft
@@ -710,7 +714,7 @@ export class GroupLineMix extends G2ChartView {
     const rightDomain = this.getYAxisDomain(lineMark.data || [])
     if (rightDomain) {
       const scaleYRight = {
-        ...lineMark.scale.y,
+        ...(lineMark.scale.y as import('@antv/g2').LinearScale),
         domain: rightDomain
       }
       lineMark.scale.y = scaleYRight
@@ -773,8 +777,8 @@ export class GroupLineMix extends G2ChartView {
     configMixAxisAlignment(chart, [leftLineMark, leftPointMark], [lineMark, pointMark])
     // 隐藏数据轴只影响显示，仍需执行轴域同步和手动范围配置
     if (!yAxis.show) {
-      leftLineMark.axis.y = false
-      lineMark.axis.y = false
+      Object.assign(leftLineMark.axis, { y: false })
+      Object.assign(lineMark.axis, { y: false })
     }
 
     return options

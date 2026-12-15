@@ -1,3 +1,4 @@
+import type { PanelTooltip } from '@/views/chart/components/js/panel/types/panel-spec'
 import {
   flow,
   hexColorToRGBA,
@@ -183,7 +184,7 @@ export class Treemap extends G2ChartView {
               'font-size': `${tooltipAttr.fontSize}px`
             }
           },
-          render: (_, { title, items: originalItems }) => {
+          render: (_, { title, items: originalItems }: PanelTooltip) => {
             let tooltipItems = originalItems
             if (tooltipAttr.seriesTooltipFormatter?.length) {
               tooltipItems = originalItems.filter(item => formatterMap[item.data.quotaList[0].id])
@@ -211,7 +212,7 @@ export class Treemap extends G2ChartView {
               if (formatter) {
                 const total = seriesTotalMap[item.fieldId]
                 // sync with label
-                const percent = (Math.round((item.value / total) * 10000) / 100).toFixed(
+                const percent = (Math.round((Number(item.value) / total) * 10000) / 100).toFixed(
                   reserveDecimalCount
                 )
                 const value = valueFormatter(

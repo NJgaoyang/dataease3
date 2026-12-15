@@ -1,5 +1,6 @@
 package io.dataease.datasource.provider;
 
+import io.dataease.utils.LogUtil;
 import org.apache.commons.dbcp2.BasicDataSource;
 import org.junit.jupiter.api.Test;
 
@@ -124,5 +125,24 @@ class JdbcConnectionRecoveryTest {
         }
         verify(connection).close();
         verifyNoInteractions(pool);
+    }
+
+    @Test
+    void cancelledReadsLogOnceWithoutDowngradingFailuresOrAllowingReplay() {
+        var cancelled = new SQLException("cancelled", "57014");
+        var wrapped = new RuntimeException(cancelled);
+        var timeout = new SQLTimeoutException("deadline", "HYT00", cancelled);
+        var disconnected = new SQLException("connection", "08006", cancelled);
+        try (var logs = mockStatic(LogUtil.class)) {
+            JdbcConnectionRecovery.logFailure(1L, "query", wrapped);
+            logs.verify(() -> LogUtil.info("JDBC cancelled source={} stage={}", 1L, "query"));
+            JdbcConnectionRecovery.logFailure(1L, "query", timeout);
+            logs.verify(() -> LogUtil.error("JDBC failure source=1 stage=query category=TIMEOUT", timeout));
+            JdbcConnectionRecovery.logFailure(1L, "query", disconnected);
+            logs.verify(() -> LogUtil.error("JDBC failure source=1 stage=query category=CONNECTION", disconnected));
+            logs.verifyNoMoreInteractions();
+        }
+        assertFalse(JdbcConnectionRecovery.isConnectionFailure(disconnected));
+        assertTrue(JdbcConnectionRecovery.requiresInvalidation(disconnected));
     }
 }

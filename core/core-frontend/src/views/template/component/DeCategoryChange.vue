@@ -39,7 +39,7 @@ const emits = defineEmits(['closeBatchEditTemplateDialog', 'refresh'])
 const { t } = useI18n()
 const props = defineProps({
   templateCategories: {
-    type: Array,
+    type: Array<{ id: string; name: string }>,
     required: true
   },
   templateIds: {

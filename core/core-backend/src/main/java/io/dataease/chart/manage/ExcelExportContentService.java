@@ -331,7 +331,7 @@ public class ExcelExportContentService {
                                         } else {
                                             row.getCell(j).setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
                                         }
-                                        setNumericCellValue(row.getCell(j), numericValue);
+                                        setNumericCellValue(row.getCell(j), numericValue, exportNumericValue);
                                     } catch (Exception e) {
                                         cell.setCellValue(cellValObj.toString());
                                     }
@@ -340,7 +340,7 @@ public class ExcelExportContentService {
                                     if ((Objects.equals(excelType, DeTypeConstants.DE_INT) || Objects.equals(excelType, DeTypeConstants.DE_FLOAT)) && StringUtils.isNotEmpty(cellValObj.toString())) {
                                         BigDecimal numericValue = new BigDecimal(cellValObj.toString());
                                         cell.setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
-                                        setNumericCellValue(cell, numericValue);
+                                        setNumericCellValue(cell, numericValue, cellValObj.toString());
                                     } else if (cellValObj != null) {
                                         cell.setCellValue(cellValObj.toString());
                                     }
@@ -558,8 +558,17 @@ public class ExcelExportContentService {
         });
     }
 
-    private void setNumericCellValue(Cell cell, BigDecimal value) {
-        cell.setCellValue(value.stripTrailingZeros().doubleValue());
+    /** Excel stores at most 15 significant digits. Keep identifiers and exact amounts lossless. */
+    public static void setNumericCellValue(Cell cell, BigDecimal value, String text) {
+        double number = value.doubleValue();
+        // Count integer places before trimming zeros so IDs ending in zero keep the same type.
+        if ((long) value.precision() - value.scale() > 15 || value.stripTrailingZeros().precision() > 15
+                || !Double.isFinite(number) || (number != 0 && Math.abs(number) < Double.MIN_NORMAL)
+                || BigDecimal.valueOf(number).compareTo(value) != 0) {
+            cell.setCellValue(text);
+        } else {
+            cell.setCellValue(number);
+        }
     }
 
     private void createCell(TableHeader tableHeader, TableHeader.ColumnInfo column, Integer width, Integer depth, Sheet sheet, CellStyle cellStyle, Integer totalDepth, Map<String, Row> rowMap, List<ChartViewFieldDTO> xAxis) {

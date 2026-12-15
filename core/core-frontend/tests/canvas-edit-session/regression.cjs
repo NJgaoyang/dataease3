@@ -151,13 +151,16 @@ const loadHelper = (file, dependencies = {}) => {
   const exports = {}
   vm.runInNewContext(transpile(fs.readFileSync(file, 'utf8')), {
     exports,
-    require: name => dependencies[name] || {},
+    require: name => dependencies[name] || {}
   })
   return exports
 }
 const componentTree = loadHelper('src/utils/canvasComponentTree.ts')
 const { saveWithConflict } = loadHelper('src/utils/canvasSaveConflict.ts')
-const findAllViewsSource = saveSource.slice(saveSource.indexOf('export function findAllViewsId'), saveSource.indexOf('export function markTreeFolder'))
+const findAllViewsSource = saveSource.slice(
+  saveSource.indexOf('export function findAllViewsId'),
+  saveSource.indexOf('export function markTreeFolder')
+)
 const findAllViewsContext = { exports: {}, ...componentTree }
 vm.runInNewContext(transpile(findAllViewsSource), findAllViewsContext)
 
@@ -181,7 +184,10 @@ const saveFixture = (opt, id) => {
     ...componentTree,
     ...findAllViewsContext.exports,
     saveWithConflict,
-    checkCanvasRevision: contentId => ({ checkHistory: true, expectedContentId: contentId ?? null }),
+    checkCanvasRevision: contentId => ({
+      checkHistory: true,
+      expectedContentId: contentId ?? null
+    }),
     dvMainStore: f.owner,
     curDvInfo: {
       get value() {
@@ -497,8 +503,16 @@ for (const [file, type, key] of [
       f.doc = { id: null, type, name: 'new' }
     }
     vm.runInNewContext(
-      transpile(extract(file, ['isCurrentDraftResource', 'prepareCanvasDraft', 'revokeEditorAccess', 'initializeEditor', 'initLocalCanvasData', 'doUseCache'])) +
-        ';this.initialize = initializeEditor;this.restore = doUseCache;',
+      transpile(
+        extract(file, [
+          'isCurrentDraftResource',
+          'prepareCanvasDraft',
+          'revokeEditorAccess',
+          'initializeEditor',
+          'initLocalCanvasData',
+          'doUseCache'
+        ])
+      ) + ';this.initialize = initializeEditor;this.restore = doUseCache;',
       c
     )
     return { f, c, loads, timers, route }
@@ -575,7 +589,9 @@ for (const [file, type, key] of [
     x.route.query[key] = 'b'
     x.c.getCanvasDraft = async () => ({
       dvInfo: { id: 'b', type, contentId: 'version' },
-      componentData: [], canvasStyleData: {}, canvasViewInfo: {},
+      componentData: [],
+      canvasStyleData: {},
+      canvasViewInfo: {},
       cacheViewIdInfo: { snapshotCacheViewCalc: [], snapshotCacheViewRender: [] }
     })
     await x.c.initialize()
@@ -639,7 +655,9 @@ for (const [file, type, key] of [
     const scope = effectScope()
     scope.run(() =>
       vm.runInNewContext(
-        transpile(extract(file, ['editorRoutePath', 'editorLocation', 'editorSession'])) +
+        transpile(
+          extract(file, ['editorRoutePath', 'queryValue', 'editorLocation', 'editorSession'])
+        ) +
           '\nlet editorMounted = true;\n' +
           transpile(watcher.getText(ast)) +
           ';this.session = editorSession;',
@@ -652,6 +670,8 @@ for (const [file, type, key] of [
     doc.id = 'saved'
     save.saved('saved')
     route.currentRoute.value.query = { [key]: 'saved' }
+    assert.equal(c.reloads, 0)
+    route.currentRoute.value.query = { [key]: ['saved', 'duplicate'] }
     assert.equal(c.reloads, 0)
     route.currentRoute.value.query = { [key]: 'b' }
     assert.equal(c.reloads, 1)
@@ -902,35 +922,74 @@ test('带素材模板保存已落库但重载失败：明确提示并阻止再�
 })
 
 test('publish recovery only reloads the same existing authenticated editor after successful acknowledgement', async () => {
-  const source = fs.readFileSync('src/utils/canvasUtils.ts','utf8')
+  const source = fs.readFileSync('src/utils/canvasUtils.ts', 'utf8')
   const start = source.indexOf('export async function changeCanvasPublishStatus(')
-  const end = source.indexOf('export async function recoverPublishedCanvas()',start)
-  const code = source.slice(start,end).replace('export async function','async function')
-  for (const scenario of ['dashboard','dataV','failed','other','changed','copy','no-ack','auth-change','unchanged','unchanged-blocked']) {
+  const end = source.indexOf('export async function recoverPublishedCanvas()', start)
+  const code = source.slice(start, end).replace('export async function', 'async function')
+  for (const scenario of [
+    'dashboard',
+    'dataV',
+    'failed',
+    'other',
+    'changed',
+    'copy',
+    'no-ack',
+    'auth-change',
+    'unchanged',
+    'unchanged-blocked'
+  ]) {
     const type = scenario === 'dataV' ? 'dataV' : 'dashboard'
     const route = type === 'dataV' ? '#/dvCanvas?dvId=a' : '#/dashboard?resourceId=a'
-    let current = true, auth = true, recovered = 0
-    const doc = {id:'a',contentId:'v',type}
-    const window = {location:{hash:scenario === 'copy' ? route+'&opt=copy' : scenario === 'other' ? '#/workbranch/index' : route}}
-    const c = {
-      window, URLSearchParams, dvMainStore:{updateDvInfoCall:()=>{}}, curDvInfo:{value:doc},
-      captureAuthScope:()=>()=>auth, captureCanvasSave:()=>({isCurrent:()=>current}),
-      isCurrentCanvasRevision:target=>target.id===doc.id&&target.contentId===doc.contentId,
-      checkCanvasRevision:()=>({}), ElMessage:{success:()=>{}}, t:k=>k,
-      updatePublishStatus:async()=>{
-        if(scenario==='failed') throw Error('denied')
-        if(scenario==='changed') current=false
-        if(scenario==='auth-change') auth=false
-        return {code:scenario==='no-ack'?50002:0,canvasPolicyUnchanged:scenario.startsWith('unchanged')}
-      },
-      beginPublicationRecovery:()=>()=>{},
-      policyRuntimeBlocked:()=>scenario==='unchanged-blocked',
-      revalidateAfterPublication:async check=>{assert.equal(check(),true);recovered++;return true}
+    let current = true,
+      auth = true,
+      recovered = 0
+    const doc = { id: 'a', contentId: 'v', type }
+    const window = {
+      location: {
+        hash:
+          scenario === 'copy'
+            ? route + '&opt=copy'
+            : scenario === 'other'
+            ? '#/workbranch/index'
+            : route
+      }
     }
-    vm.runInNewContext(transpile(code)+';this.publish=changeCanvasPublishStatus;',c)
-    const call=c.publish(1,{id:'a',contentId:'v',type})
-    if(scenario==='failed') await assert.rejects(call,/denied/)
+    const c = {
+      window,
+      URLSearchParams,
+      dvMainStore: { updateDvInfoCall: () => {} },
+      curDvInfo: { value: doc },
+      captureAuthScope: () => () => auth,
+      captureCanvasSave: () => ({ isCurrent: () => current }),
+      isCurrentCanvasRevision: target => target.id === doc.id && target.contentId === doc.contentId,
+      checkCanvasRevision: () => ({}),
+      ElMessage: { success: () => {} },
+      t: k => k,
+      updatePublishStatus: async () => {
+        if (scenario === 'failed') throw Error('denied')
+        if (scenario === 'changed') current = false
+        if (scenario === 'auth-change') auth = false
+        return {
+          code: scenario === 'no-ack' ? 50002 : 0,
+          canvasPolicyUnchanged: scenario.startsWith('unchanged')
+        }
+      },
+      beginPublicationRecovery: () => () => {},
+      policyRuntimeBlocked: () => scenario === 'unchanged-blocked',
+      revalidateAfterPublication: async check => {
+        assert.equal(check(), true)
+        recovered++
+        return true
+      }
+    }
+    vm.runInNewContext(transpile(code) + ';this.publish=changeCanvasPublishStatus;', c)
+    const call = c.publish(1, { id: 'a', contentId: 'v', type })
+    if (scenario === 'failed') await assert.rejects(call, /denied/)
     else await call
-    assert.equal(recovered,['dashboard','dataV','unchanged-blocked'].includes(scenario)?1:0,scenario)
+    assert.equal(
+      recovered,
+      ['dashboard', 'dataV', 'unchanged-blocked'].includes(scenario) ? 1 : 0,
+      scenario
+    )
   }
 })

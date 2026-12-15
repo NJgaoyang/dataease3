@@ -12,8 +12,10 @@ import {
   shallowRef,
   ShallowRef,
   toRaw,
+  watch,
   toRefs
 } from 'vue'
+import { useI18n } from '@/hooks/web/useI18n'
 import { getData } from '@/api/chart'
 import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
 import { chartRenderFrame } from '@/utils/chartRenderFrame'
@@ -63,6 +65,16 @@ const { emitter } = useEmitt()
 const useSvgCrispBackground = computed(
   () => dvMainStore.dvInfo.type === 'dataV' && canvasStyleData.value.enableSvgRenderer
 )
+
+const { t } = useI18n()
+
+// S2 owns the facet timer. Stop it before replacing or resizing the sheet.
+function stopFacetTimer(facet?: object) {
+  const timer = facet && Reflect.get(facet, 'timer')
+  if (typeof timer?.stop !== 'function') return false
+  timer.stop()
+  return true
+}
 
 const props = defineProps({
   element: {
@@ -164,6 +176,13 @@ const normalizeChartData = (data?: Partial<Chart['data']> | null): Partial<Chart
 let chartData = shallowRef<Partial<Chart['data']>>(normalizeChartData())
 const mobileTable = shallowRef<MobileTableModel | null>(null)
 const cardMode = computed(() => mobileTable.value && mobileTable.value.mode !== 'table')
+// 限制一次创建的卡片数，长列表向下滚动时只追加已有结果。
+const cardLimit = ref(30)
+const cardRows = computed(() => mobileTable.value?.rows.slice(0, cardLimit.value))
+const extendCards = (event: Event) => {
+  const el = event.currentTarget as HTMLElement
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) cardLimit.value += 30
+}
 const formatCardValue = (row, field: MobileField) => {
   const value = row[field.key]
   if (value === null || value === undefined) return '—'
@@ -238,7 +257,9 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
   pendingQueryCallback = complete
   const request = dataQuery.start()
   try {
-    if (viewInfo.customAttr.basicStyle.tablePageStyle === 'general') {
+    const attributes =
+      typeof viewInfo.customAttr === 'string' ? parseJson(viewInfo.customAttr) : viewInfo.customAttr
+    if (attributes.basicStyle.tablePageStyle === 'general') {
       if (state.currentPageSize !== 0) {
         viewInfo.chartExtRequest.pageSize = state.currentPageSize
         state.pageInfo.pageSize = state.currentPageSize
@@ -444,6 +465,35 @@ const restoreDrillState = (chart: ChartObj) => {
   chart.drill = true
   chart.drillFilters = restoredFilters
 }
+const isMobileDesigner = () =>
+  mobileInPc.value && !inMobile.value && isDashboard() && showPosition.value === 'canvas'
+
+const updateMobileTable = () => {
+  const report =
+    isMobileReportPreview() && inMobile.value && ['preview', 'canvas'].includes(showPosition.value)
+  mobileTable.value =
+    report || isMobileDesigner()
+      ? resolveMobileTable(
+          {
+            ...actualChart,
+            data: {
+              ...actualChart.data,
+              tableRow: handleTableEmptyStrategy(actualChart) as Chart['data']['tableRow']
+            }
+          },
+          state.totalItems,
+          canvasStyleData.value.mobileSetting?.metricCards
+        )
+      : null
+}
+// PC 移动布局设计器只切换展示，继续使用当前授权结果和已挂载的 S2。
+watch(
+  () => canvasStyleData.value.mobileSetting?.metricCards,
+  () => {
+    if (actualChart && isMobileDesigner()) updateMobileTable()
+  }
+)
+
 const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false) => {
   if (!viewInfo) {
     return Promise.resolve()
@@ -462,19 +512,8 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
   recursionTransObj(customStyleTrans, actualChart.customStyle, scale.value, terminal.value)
 
   setupPage(actualChart, resetPageInfo)
-  mobileTable.value =
-    isMobileReportPreview() && inMobile.value && ['preview', 'canvas'].includes(showPosition.value)
-      ? resolveMobileTable(
-          {
-            ...actualChart,
-            data: {
-              ...actualChart.data,
-              tableRow: handleTableEmptyStrategy(actualChart) as Chart['data']['tableRow']
-            }
-          },
-          state.totalItems
-        )
-      : null
+  if (dataReady) cardLimit.value = 30
+  updateMobileTable()
   // Mobile report cards have their own DOM and interaction; non-pivot exports
   // use authorized result data. Do not render an invisible S2 canvas as well.
   if (cardMode.value && showPosition.value === 'preview' && !chartRuntime.publishToStore) {
@@ -488,7 +527,7 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
     void sheetRenderQueue
       .run(async () => {
         if (chartComponentUnmounted || version !== chartRenderVersion) return
-        myChart?.facet?.timer?.stop()
+        stopFacetTimer(myChart?.facet)
         myChart?.facet?.cancelScrollFrame()
         myChart?.destroy()
         myChart = null
@@ -558,7 +597,7 @@ const debounceRender = debounce(() => {
         lastRenderedChart = undefined
         sheetRenderPending = true
         try {
-          sheet.facet?.timer?.stop()
+          stopFacetTimer(sheet.facet)
           sheet.facet?.cancelScrollFrame()
           sheet.hideTooltip()
           sheet.setDataCfg({ ...sheet.dataCfg, data: handleTableEmptyStrategy(actualChart) }, true)
@@ -587,7 +626,7 @@ const debounceRender = debounce(() => {
         toRaw(dvMainStore.getViewInstanceInfo(actualChart.id)) === toRaw(previousSheet)
       )
         dvMainStore.setViewInstanceInfo(actualChart.id, undefined)
-      previousSheet?.facet?.timer?.stop()
+      stopFacetTimer(previousSheet?.facet)
       previousSheet?.facet?.cancelScrollFrame()
       previousSheet?.destroy()
       previousSheet?.getCanvasElement()?.remove()
@@ -683,7 +722,7 @@ const mouseMove = () => {
   if (scrollTimer) {
     clearTimeout(scrollTimer)
   }
-  myChart?.facet?.timer?.stop()
+  stopFacetTimer(myChart?.facet)
 }
 
 const mouseLeave = (event: MouseEvent) => {
@@ -720,7 +759,7 @@ const initScroll = () => {
       !state.showPage
     ) {
       // 停止可能正在执行的滚动动画
-      myChart.facet?.timer?.stop()
+      stopFacetTimer(myChart.facet)
 
       const containerDom = document.getElementById(containerId)
       if (!containerDom || !containerDom.offsetHeight) {
@@ -1049,8 +1088,7 @@ const trackMenuCalc = itemId => {
 
 const resizeAction = resizeColumn => {
   // 从头开始滚动
-  if (myChart?.facet.timer) {
-    myChart?.facet.timer.stop()
+  if (stopFacetTimer(myChart?.facet)) {
     nextTick(initScroll)
   }
   if (showPosition.value !== 'canvas') {
@@ -1122,7 +1160,7 @@ const resize = (width, height) => {
         }
         sheetRenderPending = true
         try {
-          sheet.facet?.timer?.stop()
+          stopFacetTimer(sheet.facet)
           sheet.changeSheetSize(width, height)
           await sheet.render()
           if (
@@ -1191,7 +1229,7 @@ onBeforeUnmount(() => {
     // progress. Detach it immediately, then serialize physical cleanup.
     void sheetRenderQueue
       .run(async () => {
-        sheet?.facet?.timer?.stop()
+        stopFacetTimer(sheet?.facet)
         sheet?.facet?.cancelScrollFrame()
         sheet?.destroy()
       })
@@ -1256,7 +1294,7 @@ const tablePageClass = computed(() => {
       class="canvas-content"
       :class="{ 's2-svg-crisp-background': useSvgCrispBackground }"
     >
-      <div v-if="cardMode" class="mobile-table-cards">
+      <div v-if="cardMode" class="mobile-table-cards" @scroll="extendCards">
         <template v-if="mobileTable.mode === 'kpi-grid'">
           <div v-if="mobileTable.dimensions.length" class="mobile-entity-title">
             {{
@@ -1297,9 +1335,10 @@ const tablePageClass = computed(() => {
           </button>
         </template>
         <template v-else>
-          <section v-for="(row, index) in mobileTable.rows" :key="index" class="mobile-entity-card">
+          <section v-for="(row, index) in cardRows" :key="index" class="mobile-entity-card">
             <button
               type="button"
+              v-if="mobileTable.dimensions.length"
               class="mobile-entity-title"
               @click="cardClick($event, row, mobileTable.dimensions[0])"
             >
@@ -1347,11 +1386,15 @@ const tablePageClass = computed(() => {
             >重试</el-button
           >
         </div>
+        <div v-else-if="cardMode" style="white-space: nowrap">
+          {{ state.pageInfo.currentPage }} /
+          {{ Math.max(1, Math.ceil(state.pageInfo.total / state.pageInfo.pageSize)) }}
+        </div>
         <div v-else style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
         <el-pagination
-          v-if="!state.countPending && state.pageStyle !== 'general'"
+          v-if="!state.countPending && (cardMode || state.pageStyle !== 'general')"
           class="table-page-content"
-          layout="prev, pager, next"
+          :layout="cardMode ? 'prev, next' : 'prev, pager, next'"
           v-model:page-size="state.pageInfo.pageSize"
           v-model:current-page="state.pageInfo.currentPage"
           :pager-count="5"
@@ -1427,8 +1470,8 @@ const tablePageClass = computed(() => {
   box-sizing: border-box;
   height: 100%;
   overflow: auto;
-  padding: 8px;
-  overscroll-behavior: contain;
+  padding: 8px var(--mobile-filter-space, 8px) 8px 8px;
+  overflow-wrap: anywhere;
   color: #1f2329;
   container-type: inline-size;
   .mobile-metric-grid {
@@ -1464,6 +1507,7 @@ const tablePageClass = computed(() => {
     }
   }
   .mobile-entity-card {
+    min-width: 0;
     margin-bottom: 10px;
     padding-bottom: 10px;
     border-bottom: 1px solid #e7e9ed;
@@ -1473,7 +1517,9 @@ const tablePageClass = computed(() => {
     width: 100%;
     margin-bottom: 8px;
     border: 0;
-    background: transparent;
+    background: #f2f5fb;
+    border-radius: 6px;
+    padding: 7px 9px;
     overflow-wrap: anywhere;
     font-size: 13px;
     font-weight: 600;

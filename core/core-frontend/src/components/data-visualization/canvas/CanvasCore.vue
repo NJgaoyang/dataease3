@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useQueryRows } from '@/custom-component/v-query/query-row'
 import { provideQueryScope, useLatestQuery } from '@/hooks/web/useQueryScope'
 
 provideQueryScope(true)
@@ -88,11 +89,11 @@ const props = defineProps({
     required: true
   },
   componentData: {
-    type: Array,
+    type: Array<CanvasLayer>,
     required: true
   },
   popComponentData: {
-    type: Array,
+    type: Array<LayerItem>,
     required: false,
     default: () => []
   },
@@ -653,14 +654,23 @@ const getSvgComponentStyle = style => {
   return getStyle(style, svgFilterAttrs)
 }
 
+const fitQueryRows = useQueryRows(
+  () => (dashboardActive.value && mainCanvasFlag && !mobileInPc.value ? componentData.value : []),
+  () => cellHeight.value,
+  () => curGap.value
+)
+
 const getShapeItemShowStyle = item => {
-  return getShapeItemStyle(item, {
-    dvModel: dvInfo.value.type,
-    cellWidth: cellWidth.value,
-    cellHeight: cellHeight.value,
-    curGap: curGap.value,
-    showPosition: 'edit'
-  })
+  return fitQueryRows(
+    item,
+    getShapeItemStyle(item, {
+      dvModel: dvInfo.value.type,
+      cellWidth: cellWidth.value,
+      cellHeight: cellHeight.value,
+      curGap: curGap.value,
+      showPosition: 'edit'
+    })
+  )
 }
 
 const handleInput = (element, value) => {
@@ -1501,7 +1511,7 @@ const handleDragOver = e => {
   }
   infoBox.value.moveItem.style.left = e.pageX
   infoBox.value.moveItem.style.top = e.pageY + mainScrollTop.value
-  onDragging(e, infoBox.value.moveItem, 0)
+  onDragging(e, infoBox.value.moveItem)
 }
 
 const getMoveItem = () => {

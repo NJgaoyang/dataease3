@@ -10,7 +10,7 @@ const { t } = useI18n()
 
 const props = defineProps({
   drillFilters: {
-    type: Array,
+    type: Array<{ value: string[] }>,
     default: () => []
   },
   themeStyle: {

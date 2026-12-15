@@ -717,8 +717,8 @@ const state = reactive({
   activeCollapse: 'view',
   loading: false,
   showSelected: false,
-  curJumpViewInfo: {},
-  curDatasetInfo: {},
+  curJumpViewInfo: {} as Partial<Chart>,
+  curDatasetInfo: {} as { name?: string },
   tempId: null,
   initState: false,
   viewId: null,
@@ -1121,7 +1121,7 @@ const loadTargetDetails = async targetId => {
         { id: '1000001', name: t('visualization.out_params_no_select') }
       ]
     })
-    JSON.parse(rsp.data.bashComponentData).forEach(componentItem => {
+    JSON.parse(String(rsp.data.bashComponentData)).forEach(componentItem => {
       if (componentItem.component === 'VQuery' && componentItem.propValue instanceof Array) {
         componentItem.propValue.forEach(filterItem => {
           state.currentLinkPanelViewArray.push({

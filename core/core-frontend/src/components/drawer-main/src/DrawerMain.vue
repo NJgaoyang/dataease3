@@ -2,6 +2,7 @@
 import { ref, reactive, computed } from 'vue'
 import type { PropType } from 'vue'
 import { ElDrawer, ElButton } from 'element-plus-secondary'
+import type { DrawerFilterOption } from '../types'
 import { propTypes } from '@/utils/propTypes'
 import DrawerFilter from '@/components/drawer-filter/src/DrawerFilter.vue'
 import DrawerEnumFilter from '@/components/drawer-filter/src/DrawerEnumFilter.vue'
@@ -10,15 +11,7 @@ import DrawerTreeFilter from '@/components/drawer-filter/src/DrawerTreeFilter.vu
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 const props = defineProps({
-  filterOptions: propTypes.arrayOf(
-    propTypes.shape({
-      type: propTypes.string,
-      field: propTypes.string,
-      option: propTypes.array,
-      title: propTypes.string,
-      property: propTypes.shape({})
-    })
-  ),
+  filterOptions: Array as PropType<DrawerFilterOption[]>,
   title: propTypes.string,
   initialConditions: {
     type: Array as PropType<{ field: string; value: (string | number)[]; operator?: string }[]>,

@@ -24,6 +24,9 @@ const { t } = useI18n()
  * 流向地图
  */
 export class FlowMap extends L7ChartView<Scene, L7Config> {
+  protected setupOptions(_chart: Chart, options: L7Config) {
+    return options
+  }
   properties: EditorProperty[] = [
     'background-overall-component',
     'border-style',

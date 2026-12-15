@@ -4178,6 +4178,11 @@ export default {
     delete_success: 'Delete successful',
     save_success: 'Save successful',
     change_save_tips: 'The current changes have not been saved, are you sure you want to exit?',
+    mobile_display_options: 'Display options',
+    mobile_metric_cards: 'Metric cards',
+    mobile_metric_cards_hint:
+      'Show metrics as cards for each row in summary and detail tables. Keep pagination and preserve complex tables such as pivots and tables with totals.',
+    mobile_apply_filters: 'Apply filters',
     mobile_config: 'Mobile Configuration',
     visualization_component: 'Visualization Component',
     component_style: 'Component Style',

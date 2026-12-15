@@ -1,7 +1,7 @@
 <template>
-  <div id="de2-dingtalk-qr" :class="{'de2-dingtalk-qr': !isBind}"/>
+  <div id="de2-dingtalk-qr" :class="{ 'de2-dingtalk-qr': !isBind }" />
 </template>
-  
+
 <script lang="ts" setup>
 import { loadScript } from '@/utils/RemoteJs'
 import request from '@/config/axios'
@@ -12,7 +12,7 @@ interface DingtalkQrInfo {
   state?: string
   redirect_uri?: string
 }
-  
+
 const props = defineProps({
   isBind: propTypes.bool.def(false),
   bindState: propTypes.string.def(''),
@@ -55,6 +55,7 @@ const formatQrResult = (data): DingtalkQrInfo => {
   return result
 }
 
+declare function DDLogin(options: Record<string, unknown>): unknown
 const loadQr = (APPID, STATE, REDIRECT_URI) => {
   const redUrl = encodeURIComponent(REDIRECT_URI)
   let url = `https://oapi.dingtalk.com/connect/oauth2/sns_authorize?appid=${APPID}&response_type=code&scope=snsapi_login&state=${STATE}&redirect_uri=${redUrl}`
@@ -83,4 +84,3 @@ init()
   margin-top: -36px;
 }
 </style>
-  

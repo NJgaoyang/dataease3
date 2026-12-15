@@ -480,7 +480,7 @@ export class Map extends L7PlotChartView<ChoroplethOptions, Choropleth> {
     const listDom = containerDom.getElementsByClassName(LIST_CLASS)[0] as HTMLElement
     showItems.forEach((item, index) => {
       const raw =
-        Array.isArray(item.value) && item.value.every(Number.isNaN)
+        Array.isArray(item.value) && Array.from<unknown>(item.value).every(Number.isNaN)
           ? (item.color as unknown as { value?: unknown })?.value || item.value
           : item.value
       const value = mapLegendLabel(chart, raw)

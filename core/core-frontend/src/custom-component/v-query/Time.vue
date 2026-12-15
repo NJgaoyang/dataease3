@@ -213,7 +213,7 @@ const selectStyle = computed(() => {
 
 const columnsType = computed(() => {
   if (!dvMainStore.mobileInPc) return []
-  return ['year', 'month', 'day'].slice(0, getIndex() + 1)
+  return (['year', 'month', 'day'] as const).slice(0, getIndex() + 1)
 })
 
 const showTimePick = computed(() => {

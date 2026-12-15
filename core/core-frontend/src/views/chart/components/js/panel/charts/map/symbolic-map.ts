@@ -38,6 +38,9 @@ const { t } = useI18n()
  * 符号地图
  */
 export class SymbolicMap extends L7ChartView<Scene, L7Config> {
+  protected setupOptions(_chart: Chart, options: L7Config) {
+    return options
+  }
   properties: EditorProperty[] = [
     'background-overall-component',
     'border-style',
@@ -131,7 +134,7 @@ export class SymbolicMap extends L7ChartView<Scene, L7Config> {
       const lng = chart.data?.tableRow?.[0][chart.xAxis[0].dataeaseName]
       // 纬度
       const lat = chart.data?.tableRow?.[0][chart.xAxis[1].dataeaseName]
-      center = [lng, lat]
+      center = [Number(lng), Number(lat)]
     }
     const chartObj = drawOption.chartObj as unknown as L7Wrapper<L7Config, Scene>
     let scene = chartObj?.getScene()

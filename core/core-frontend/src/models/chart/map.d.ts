@@ -12,6 +12,7 @@ interface CustomGeoArea {
 }
 
 type CustomGeoSubArea = CustomGeoArea & {
+  centroid?: [number, number]
   geoAreaId: string
   scope: string
   scopeArr?: string[]

@@ -1,10 +1,11 @@
+import type { PanelSpec as G2Spec } from '@/views/chart/components/js/panel/types/panel-spec'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import { flow, hexColorToRGBA, parseJson } from '@/views/chart/components/js/util'
 import { defaultsDeep, isEmpty } from 'lodash-es'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { LINE_EDITOR_PROPERTY_INNER } from '../line/common'
 import { useI18n } from '@/hooks/web/useI18n'
-import { ChartEvent, Chart as G2Chart, G2Spec } from '@antv/g2'
+import { ChartEvent, Chart as G2Chart } from '@antv/g2'
 import { registerSymbol, Symbols } from '@antv/g2/esm/utils/marker'
 import {
   getG2Renderer,
@@ -226,7 +227,7 @@ export class StockLine extends G2ChartView {
     }
   }
 
-  stockMarker = function (x, y, r) {
+  stockMarker: Parameters<typeof registerSymbol>[1] = function (x, y, r) {
     const width = r
     const bodyHalfHeight = r * 0.4
     const wickHalfHeight = r * 0.85
@@ -419,7 +420,7 @@ export class StockLine extends G2ChartView {
       options.scale = {
         ...options.scale,
         y: {
-          ...options.scale?.y,
+          ...(options.scale?.y as import('@antv/g2').LinearScale),
           // 所有 K 线与均线 mark 共享同一个比例尺
           key: 'stock-y',
           domain,

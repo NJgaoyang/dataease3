@@ -54,7 +54,7 @@ const startDrag = (event: DragEvent, innerType: string) => {
           :key="item.value"
           type="button"
           draggable="true"
-          :title="item.title || item.value"
+          :title="('title' in item && item.title) || item.value"
           class="component-asset"
           @click="insert(item.value)"
           @dragstart="startDrag($event, item.value)"
@@ -80,7 +80,9 @@ const startDrag = (event: DragEvent, innerType: string) => {
               class="svg-icon component-asset-glyph"
             />
           </span>
-          <span v-if="item.title" class="component-asset-name">{{ item.title }}</span>
+          <span v-if="'title' in item && item.title" class="component-asset-name">{{
+            item.title
+          }}</span>
         </button>
       </div>
     </div>

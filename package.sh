@@ -92,7 +92,7 @@ bash "$ROOT/scripts/verify-standalone-source.sh" --release
 
 echo "[2/6] check and build frontend"
 # Check committed source before expensive bundling; never rewrite source during packaging.
-(cd "$FRONT" && npm run lint:check && npm run build:base)
+(cd "$FRONT" && npm run lint:check && NODE_OPTIONS=--max_old_space_size=8192 npm run ts:check && npm run build:base)
 
 echo "[3/6] install SDK artifacts"
 mvn -f "$ROOT/sdk/pom.xml" install -Dcheckstyle.skip=true

@@ -2,7 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import CommonAttr from '@/custom-component/common/CommonAttr.vue'
-const props = withDefaults(defineProps<{ themes?: string }>(), { themes: 'light' })
+const props = withDefaults(defineProps<{ themes?: EditorTheme }>(), { themes: 'light' })
 const { curComponent } = storeToRefs(dvMainStoreWithOut())
 </script>
 

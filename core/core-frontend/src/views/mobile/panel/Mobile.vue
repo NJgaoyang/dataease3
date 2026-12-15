@@ -10,6 +10,7 @@ import DePreview from '@/components/data-visualization/canvas/DePreview.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { downloadCanvas2 } from '@/utils/imgUtils'
 import { useEmitt } from '@/hooks/web/useEmitt'
+import MobileReportHeader from './MobileReportHeader.vue'
 import CanvasOptBar from '@/components/visualization/CanvasOptBar.vue'
 import { retainPolicyRuntime } from '@/config/axios/policyRuntime'
 
@@ -23,6 +24,7 @@ const state = reactive({
   canvasStylePreview: null,
   canvasViewInfoPreview: null,
   dvInfo: null,
+  filtersApplied: false,
   curPreviewGap: 0
 })
 const loading = ref(true)
@@ -43,6 +45,7 @@ const clear = () => {
   state.canvasStylePreview = null
   state.canvasViewInfoPreview = null
   state.dvInfo = null
+  state.filtersApplied = false
   loading.value = false
 }
 const invalidate = () => {
@@ -179,22 +182,31 @@ onBeforeUnmount(() => {
     <div v-if="loading" class="preview-state" role="status">加载中…</div>
     <div v-else-if="error" class="preview-state" role="alert">{{ error }}</div>
     <template v-else-if="state.canvasStylePreview">
-      <canvas-opt-bar
-        style="top: 0"
-        canvas-id="canvas-main"
-        :canvas-style-data="state.canvasStylePreview || {}"
-        :component-data="state.canvasDataPreview || []"
+      <mobile-report-header
+        v-if="!desktopLayout"
+        :name="state.dvInfo.name"
+        :components="state.canvasDataPreview"
+        :applied="state.filtersApplied"
       />
-      <de-preview
-        ref="dashboardPreview"
-        :dv-info="state.dvInfo"
-        :cur-gap="state.curPreviewGap"
-        :component-data="state.canvasDataPreview"
-        :canvas-style-data="state.canvasStylePreview"
-        :canvas-view-info="state.canvasViewInfoPreview"
-        :download-status="downloadStatus"
-        :show-linkage-button="false"
-      />
+      <div class="report-body">
+        <canvas-opt-bar
+          style="top: 0"
+          canvas-id="canvas-main"
+          :canvas-style-data="state.canvasStylePreview || {}"
+          :component-data="state.canvasDataPreview || []"
+        />
+        <de-preview
+          ref="dashboardPreview"
+          @filters-applied="state.filtersApplied = true"
+          :dv-info="state.dvInfo"
+          :cur-gap="state.curPreviewGap"
+          :component-data="state.canvasDataPreview"
+          :canvas-style-data="state.canvasStylePreview"
+          :canvas-view-info="state.canvasViewInfoPreview"
+          :download-status="downloadStatus"
+          :show-linkage-button="false"
+        />
+      </div>
     </template>
   </div>
 </template>
@@ -204,7 +216,14 @@ onBeforeUnmount(() => {
   height: 100vh;
   height: 100dvh;
   width: 100%;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  .report-body {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow-y: auto;
+  }
   :deep(#preview-canvas-main) {
     height: 100% !important;
   }

@@ -147,8 +147,8 @@
   </el-row>
 </template>
 
-<script setup>
-import { nextTick, onMounted, reactive, ref } from 'vue'
+<script setup lang="ts">
+import { nextTick, onMounted, reactive } from 'vue'
 import { watermarkFind, watermarkSave } from '@/api/watermark'
 import { ElMessage } from 'element-plus-secondary/es'
 import { personInfoApi } from '@/api/user'
@@ -159,8 +159,8 @@ const { t } = useI18n()
 
 const state = reactive({
   userLoginInfo: {
-    username: '',
-    nickName: '',
+    account: '',
+    name: '',
     ip: ''
   },
   cmOption: {
@@ -201,7 +201,7 @@ const state = reactive({
   }
 })
 
-const onValChange = valKey => {
+const onValChange = (valKey: 'watermark_fontsize' | 'watermark_x_space' | 'watermark_y_space') => {
   if (state.watermarkForm[valKey] === null || state.watermarkForm[valKey] < 10) {
     nextTick(() => {
       state.watermarkForm[valKey] = 10
@@ -209,7 +209,7 @@ const onValChange = valKey => {
   }
 }
 
-const enableChange = val => {
+const enableChange = () => {
   initWatermark()
 }
 
@@ -258,7 +258,7 @@ const initData = () => {
 }
 
 const initWatermark = () => {
-  let watermark_txt
+  let watermark_txt: string
   let watermark_width = 120
   if (state.watermarkForm.type === 'custom') {
     watermark_txt = state.watermarkForm.content

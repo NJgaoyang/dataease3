@@ -8,7 +8,7 @@
       hidden
       @click="
         e => {
-          e.target.value = ''
+          (e.target as HTMLInputElement).value = ''
         }
       "
       @change="reUpload"
@@ -560,6 +560,9 @@ const updateInnerPadding = () => {
     state.commonBackground.innerPadding.left = state.commonBackground.innerPadding.top
     state.commonBackground.innerPadding.right = state.commonBackground.innerPadding.top
     state.commonBackground.innerPadding.bottom = state.commonBackground.innerPadding.top
+  } else if (state.commonBackground.innerPadding.mode === ShorthandMode.Axis) {
+    state.commonBackground.innerPadding.bottom = state.commonBackground.innerPadding.top
+    state.commonBackground.innerPadding.right = state.commonBackground.innerPadding.left
   }
 }
 

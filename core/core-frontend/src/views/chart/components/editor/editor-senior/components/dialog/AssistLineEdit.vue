@@ -18,11 +18,11 @@ const props = defineProps({
     required: true
   },
   quotaFields: {
-    type: Array,
+    type: Array<Axis>,
     required: true
   },
   quotaExtFields: {
-    type: Array,
+    type: Array<Axis>,
     required: true
   },
   useQuotaExt: {

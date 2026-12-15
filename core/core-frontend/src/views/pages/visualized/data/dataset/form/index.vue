@@ -1176,7 +1176,7 @@ const getDelIdArr = (newArr, oldArr) => {
 }
 
 const diffArr = (newArr, oldArr) => {
-  const oldFields = new Map(oldArr.map(ele => [ele.id, ele]))
+  const oldFields = new Map<string, Record<string, unknown>>(oldArr.map(ele => [ele.id, ele]))
   return cloneDeep([
     ...oldArr.filter(ele => [2, 3].includes(ele.extField)),
     ...newArr.map(ele => {

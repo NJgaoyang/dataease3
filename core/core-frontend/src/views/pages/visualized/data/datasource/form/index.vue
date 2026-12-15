@@ -57,8 +57,8 @@ interface Form {
   id?: string
   description: string
   type: string
-  copy: boolean
-  configuration?: Configuration
+  copy?: boolean
+  configuration?: Partial<Configuration>
   apiConfiguration?: ApiConfiguration[]
   paramsConfiguration?: ApiConfiguration[]
   syncSetting?: SyncSetting
@@ -292,7 +292,7 @@ const next = () => {
   setNextStep()
 }
 
-const complete = (params, successCb, finallyCb) => {
+const complete = (params, successCb?: () => void, finallyCb?: () => void) => {
   const onSuccess = () => {
     pid.value = params?.pid
     successCb?.()
@@ -326,7 +326,7 @@ const continueCreating = () => {
   init(null, pid.value)
 }
 
-const handleShowFinishPage = ({ id, name, pid: pidVal }) => {
+const handleShowFinishPage = ({ id, name, pid: pidVal = undefined }) => {
   isShowFinishPage()
     .then(res => {
       if (editDs.value || !res.data) {
@@ -383,12 +383,9 @@ const handleSubmit = param => {
 }
 
 const validateDS = () => {
-  const request = JSON.parse(JSON.stringify(form)) as unknown as Omit<
-    Form,
-    'configuration' | 'apiConfiguration'
-  > & {
-    configuration: string
-    apiConfiguration: string
+  const request = cloneDeep<Form>(form) as Omit<Form, 'configuration' | 'apiConfiguration'> & {
+    configuration: string | Partial<Configuration>
+    apiConfiguration: ApiConfiguration[] | ''
   }
   if (currentDsType.value.includes('API')) {
     if (form.apiConfiguration.length === 0) {
@@ -427,7 +424,13 @@ const validateDS = () => {
 const doValidateDs = request => {
   dsLoading.value = true
   if (currentDsType.value === 'ExcelRemote') {
-    let excelRequest = JSON.parse(JSON.stringify(form2.configuration))
+    const excelRequest: {
+      copySourceId?: string | number
+      datasourceId?: string | number
+      editType?: number
+      userName?: string
+      passwd?: string
+    } = cloneDeep(form2.configuration)
     excelRequest.copySourceId = form2.copySourceId
     excelRequest.datasourceId = form2.id || 0
     excelRequest.editType = form2.editType
@@ -500,12 +503,9 @@ const typeTitle = computed(() => {
 
 const saveDS = () => {
   isUpdate = false
-  const request = JSON.parse(JSON.stringify(form)) as unknown as Omit<
-    Form,
-    'configuration' | 'apiConfiguration'
-  > & {
-    configuration: string
-    apiConfiguration: string
+  const request = cloneDeep<Form>(form) as Omit<Form, 'configuration' | 'apiConfiguration'> & {
+    configuration: string | Partial<Configuration>
+    apiConfiguration: ApiConfiguration[] | ''
   }
 
   if (currentDsType.value === 'Excel') {
@@ -545,6 +545,7 @@ const saveDS = () => {
     })
     return
   } else if (currentDsType.value.includes('API')) {
+    if (!Array.isArray(request.apiConfiguration)) return
     for (let i = 0; i < request.apiConfiguration.length; i++) {
       if (
         request.apiConfiguration[i].deTableName === '' ||
@@ -695,7 +696,7 @@ watch(
   { deep: true }
 )
 
-const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: boolean) => {
+const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey?: boolean) => {
   isPlugin.value = nodeInfo?.isPlugin
   pluginIndex.value = isPlugin.value ? nodeInfo?.staticMap?.index : null
   isSupportSetKey.value = supportSetKey
@@ -934,7 +935,7 @@ defineExpose({
             :plugin-index="pluginIndex"
             :editDs="editDs"
             :active-step="activeApiStep"
-            :is-supportSetKey="isSupportSetKey"
+            :is-support-set-key="isSupportSetKey"
             v-if="
               activeStep !== 0 &&
               currentDsType &&
@@ -963,7 +964,7 @@ defineExpose({
           <template v-if="activeStep !== 0 && currentDsType == 'Excel'">
             <excel-detail
               :editDs="editDs"
-              :is-supportSetKey="isSupportSetKey"
+              :is-support-set-key="isSupportSetKey"
               ref="excel"
               :param="form2"
             ></excel-detail>
@@ -971,7 +972,7 @@ defineExpose({
           <template v-if="activeStep !== 0 && currentDsType == 'ExcelRemote'">
             <excel-remote-detail
               :editDs="editDs"
-              :is-supportSetKey="isSupportSetKey"
+              :is-support-set-key="isSupportSetKey"
               ref="excelRemote"
               :active-step="activeApiStep"
               :form="form2"

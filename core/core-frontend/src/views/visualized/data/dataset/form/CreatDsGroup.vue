@@ -17,6 +17,7 @@ import type { DatasetOrFolder } from '@/api/dataset'
 import nothingTree from '@/assets/img/nothing-tree.png'
 import { getHighlightSegments } from '@/utils/utils'
 export interface Tree {
+  orgRoot?: boolean
   isCross: boolean
   name: string
   value?: string | number

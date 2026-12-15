@@ -187,7 +187,7 @@ const clearSelection = () => {
 const batchDelHandler = () => {
   const len = state.multipleSelection.length
   const confirmMsg = t('webhook.batch_del_confirm', [len])
-  const boxOption = {
+  const boxOption: import('element-plus-secondary').ElMessageBoxOptions = {
     confirmButtonType: 'danger',
     type: 'warning',
     confirmButtonText: t('common.delete'),

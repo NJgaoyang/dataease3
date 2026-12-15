@@ -485,7 +485,14 @@ const getPointStyle = point => {
     marginLeft: '-4px',
     marginTop: '-4px',
     left: `${newLeft}px`,
-    top: `${newTop}px`,
+    top:
+      dashboardActive.value && element.value.component === 'VQuery'
+        ? hasT
+          ? '0%'
+          : hasB
+          ? '100%'
+          : '50%'
+        : `${newTop}px`,
     cursor: cursors.value[point]
   }
 
@@ -794,6 +801,15 @@ const handleMouseDownOnPoint = (point, e) => {
   e.preventDefault()
   const { tOffsetX, tOffsetY, tOffsetSpeed, tScale } = getTransformParams()
   const style = { ...defaultStyle.value }
+  // The grid stores unshifted positions. Convert both pointer samples back to that space.
+  let rowOffset = 0
+  if (dashboardActive.value && isMainCanvas(canvasId.value)) {
+    const renderedTop = parseFloat(shapeInnerRef.value.style.top)
+    if (Number.isFinite(renderedTop)) rowOffset = renderedTop - style.top
+    if (element.value.component === 'VQuery' && /[tb]/.test(point)) {
+      style.height = shapeInnerRef.value.offsetHeight
+    }
+  }
 
   // 组件宽高比
   const proportion = style['width'] / style['height']
@@ -821,7 +837,8 @@ const handleMouseDownOnPoint = (point, e) => {
     y: Math.round(
       (pointRect.top - editorRectInfo.top) * tOffsetSpeed +
         e.target.offsetHeight / 2 +
-        offsetGapAdaptor('y', point) / 2
+        offsetGapAdaptor('y', point) / 2 -
+        rowOffset
     )
   }
 
@@ -865,7 +882,8 @@ const handleMouseDownOnPoint = (point, e) => {
         offsetGapAdaptor('x', point),
       y:
         (moveEvent.clientY - Math.round(editorRectInfo.top)) * tOffsetSpeed +
-        offsetGapAdaptor('y', point)
+        offsetGapAdaptor('y', point) -
+        rowOffset
     }
     calculateComponentPositionAndSize(point, style, curPosition, proportion, needLockProportion, {
       center,
@@ -1025,8 +1043,7 @@ const componentBackgroundStyle = computed(() => {
   if (element.value.commonBackground && element.value.component !== 'GroupArea') {
     return getComponentBackgroundStyle(element.value.commonBackground, {
       scale: scale.value,
-      isUserView: ['DeTabs', 'UserView'].includes(element.value.component),
-      compactFilter: element.value.component === 'VQuery'
+      isUserView: ['DeTabs', 'UserView'].includes(element.value.component)
     })
   }
   return {}
@@ -1062,7 +1079,7 @@ const settingAttribute = () => {
 }
 
 const tabMoveInCheck = async () => {
-  const curNode = document.querySelector('#' + domId.value)
+  const curNode = document.querySelector<HTMLElement>('#' + domId.value)
   const width = curNode.offsetWidth
   const height = curNode.offsetHeight
   const left = curNode.offsetLeft
@@ -1074,7 +1091,9 @@ const tabMoveInCheck = async () => {
     isTabMoveCheck.value &&
     !state.ignoreTabMoveComponent.includes(element.value.component)
   ) {
-    const nodes = Array.from(parentNode.value.childNodes) // 获取当前父节点下所有子节点
+    const nodes = Array.from<ChildNode>(parentNode.value.childNodes).filter(
+      (node): node is HTMLElement => node instanceof HTMLElement
+    ) // 获取当前父节点下所有子节点
     for (const item of nodes) {
       if (
         item.className !== undefined &&

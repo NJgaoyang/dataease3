@@ -162,11 +162,13 @@ declare interface ChartThreshold {
   /**
    * 折线阈值
    */
-  lineThreshold: TableThreshold[]
+  lineThreshold?: TableThreshold[]
+  lineLabelThreshold?: TableThreshold[]
 
-  symbolicBubbleThreshold: TableThreshold[]
+  symbolicBubbleThreshold?: TableThreshold[]
 }
 declare interface TableThreshold {
+  options?: { label: string; options: { label: string; value: string }[] }[]
   /**
    * 字段id
    */
@@ -186,6 +188,7 @@ declare type TableConditionScope = 'detail' | 'subtotal' | 'total'
  * 阈值
  */
 declare interface Threshold {
+  options?: { label: string; value: string }[]
   /** 表格条件样式应用范围；缺省保持历史行为。 */
   applyTo?: TableConditionScope[]
   /**

@@ -70,7 +70,7 @@ const props = defineProps({
     type: String
   },
   fullTemplateShowList: {
-    type: Array,
+    type: Array<{ id: string }>,
     default: () => []
   },
   createAuth: {

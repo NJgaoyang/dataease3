@@ -44,21 +44,12 @@ export function getEdgeValuesStyle(edgeValues: EdgeValues | number | undefined, 
   const left = (edgeValues.left ?? 0) * scale
   if (mode === 'uniform') {
     return `${top}px`
+  } else if (mode === 'axis') {
+    return `${top}px ${left}px`
   } else if (mode === 'per_edge') {
     return `${top}px ${right}px ${bottom}px ${left}px`
   }
   return `${top}px`
-}
-
-/** Compact the old default padding only for filter cards; retain custom edge values. */
-export function getFilterCardPadding(edgeValues: EdgeValues | number | undefined) {
-  if (
-    edgeValues === 12 ||
-    (typeof edgeValues === 'object' && edgeValues?.mode === 'uniform' && edgeValues.top === 12)
-  ) {
-    return { mode: 'uniform' as EdgeValues['mode'], top: 4 }
-  }
-  return edgeValues
 }
 
 /**
@@ -126,7 +117,6 @@ export function getComponentBackgroundStyle(
     scale?: number
     isUserView?: boolean
     forceNoPadding?: boolean
-    compactFilter?: boolean
   } = {}
 ): Record<string, string> {
   if (!commonBackground) {
@@ -143,14 +133,9 @@ export function getComponentBackgroundStyle(
     innerPadding,
     borderRadius
   } = commonBackground
-  const { scale = 1, isUserView = false, forceNoPadding = false, compactFilter = false } = options
+  const { scale = 1, isUserView = false, forceNoPadding = false } = options
   const style: Record<string, string> = {
-    padding: forceNoPadding
-      ? '0px'
-      : getEdgeValuesStyle(
-          compactFilter ? getFilterCardPadding(innerPadding) : innerPadding,
-          scale
-        ),
+    padding: forceNoPadding ? '0px' : getEdgeValuesStyle(innerPadding, scale),
     borderRadius: getCornerValuesStyle(borderRadius, scale)
   }
   // 背景色

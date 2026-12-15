@@ -1,3 +1,7 @@
+import type {
+  PanelSpec as G2Spec,
+  PanelTooltip
+} from '@/views/chart/components/js/panel/types/panel-spec'
 import { G2ChartView, G2DrawOptions } from '../../../../types/impl/g2'
 import {
   flow,
@@ -23,7 +27,7 @@ import {
 import { useI18n } from '@/hooks/web/useI18n'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { cloneDeep, defaultsDeep, isEmpty } from 'lodash-es'
-import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { Chart as G2Chart } from '@antv/g2'
 import { Circle, Group, Text, type TextStyleProps } from '@antv/g'
 import {
   CHART_FONT_FAMILY_MAP,
@@ -147,7 +151,7 @@ export class Pie extends G2ChartView {
       data.push(initOtherItem)
     }
     const singleSectorOptions = configSingleSectorScale(options, data)
-    singleSectorOptions.coordinate.outerRadius = basicStyle.radius / 100
+    Object.assign(singleSectorOptions.coordinate, { outerRadius: basicStyle.radius / 100 })
     return singleSectorOptions
   }
 
@@ -219,7 +223,7 @@ export class Pie extends G2ChartView {
     }
     // 外部 spider 标签不做重叠隐藏，避免密集饼图只剩少量标签
     if (!labelAttr.fullDisplay && isInnerLabel) {
-      label.transform.push({ type: 'overlapHide' })
+      label.transform = [{ type: 'exceedAdjust' }, { type: 'overlapHide' }]
     }
     return { ...options, labels: [label] }
   }
@@ -248,7 +252,7 @@ export class Pie extends G2ChartView {
         tooltip: {
           mount: createTooltipWrapper(chart),
           css: tooltipCss(tooltipAttr),
-          render: (_, { items }) => {
+          render: (_, { items }: PanelTooltip) => {
             let tooltipItems = items
             if (tooltipAttr.seriesTooltipFormatter?.length) {
               tooltipItems = items.filter(item => formatterMap[item.quotaList[0].id])
@@ -276,7 +280,7 @@ export class Pie extends G2ChartView {
               if (formatter) {
                 const total = seriesTotalMap[item.fieldId]
                 // sync with label
-                const percent = (Math.round((item.value / total) * 10000) / 100).toFixed(
+                const percent = (Math.round((Number(item.value) / total) * 10000) / 100).toFixed(
                   reserveDecimalCount
                 )
                 const value = valueFormatter(
@@ -620,7 +624,7 @@ export class PieDonut extends Pie {
   protected configBasicStyle(chart: Chart, options: G2Spec): G2Spec {
     const tmp = super.configBasicStyle(chart, options)
     const { basicStyle } = parseJson(chart.customAttr)
-    tmp.coordinate.innerRadius = basicStyle.innerRadius / 100
+    Object.assign(tmp.coordinate, { innerRadius: basicStyle.innerRadius / 100 })
     return tmp
   }
 

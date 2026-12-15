@@ -350,6 +350,7 @@ const colorItemBorderColor = (index, state) => {
         style="flex: 1; padding-right: 8px; margin-bottom: 16px"
       >
         <gradient-color-selector
+          :property-inner="propertyInner"
           v-model="state"
           :themes="themes"
           @select-color-case="selectColorCase"

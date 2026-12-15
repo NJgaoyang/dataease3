@@ -49,28 +49,28 @@ import {
   updateShapeAttr,
   ViewMeta
 } from '@antv/s2'
-import {
-  cloneDeep,
-  filter,
-  find,
-  intersection,
-  keys,
-  maxBy,
-  merge,
-  minBy,
-  repeat
-} from 'lodash-es'
+import { cloneDeep, filter, find, intersection, keys, maxBy, merge, minBy, repeat } from 'lodash-es'
 import Decimal from 'decimal.js'
-import {createVNode, render} from 'vue'
+import { createVNode, render } from 'vue'
 import TableTooltip from '@/views/chart/components/editor/common/TableTooltip.vue'
 import Exceljs from 'exceljs'
-import {saveAs} from 'file-saver'
-import {ElMessage} from 'element-plus-secondary'
-import {useI18n} from '@/hooks/web/useI18n'
+import { saveAs } from 'file-saver'
+import { ElMessage } from 'element-plus-secondary'
+import { useI18n } from '@/hooks/web/useI18n'
 import { Image as GImage } from '@antv/g'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 
-const {t: i18nt} = useI18n()
+const { t: i18nt } = useI18n()
+
+// S2 only accepts native text alignment. Per-field custom alignment is applied by the cell.
+const cellAlignment = (align: ChartTableCellAttr['tableItemAlign']) =>
+  align === 'custom' ? 'left' : align
+
+const fieldKey = (column: string | { field: string }) =>
+  typeof column === 'string' ? column : column.field
+
+const containerWidth = (container: string | HTMLElement) =>
+  (typeof container === 'string' ? document.getElementById(container) : container)?.offsetWidth ?? 0
 
 export function getCustomTheme(chart: Chart): S2Theme {
   const headerColor = hexColorToRGBA(
@@ -82,7 +82,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
       ? 'left'
       : DEFAULT_TABLE_HEADER.tableHeaderAlign
   const itemColor = hexColorToRGBA(DEFAULT_TABLE_CELL.tableItemBgColor, DEFAULT_BASIC_STYLE.alpha)
-  const itemAlign = DEFAULT_TABLE_CELL.tableItemAlign
+  const itemAlign = cellAlignment(DEFAULT_TABLE_CELL.tableItemAlign)
   const borderColor = hexColorToRGBA(
     DEFAULT_BASIC_STYLE.tableBorderColor,
     DEFAULT_BASIC_STYLE.alpha
@@ -235,7 +235,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
   let customAttr: DeepPartial<ChartAttr>
   if (chart.customAttr) {
     customAttr = parseJson(chart.customAttr)
-    const {basicStyle, tableHeader, tableCell} = customAttr
+    const { basicStyle, tableHeader, tableCell } = customAttr
     // basic
     if (basicStyle) {
       const tableBorderColor = basicStyle.tableBorderColor
@@ -273,7 +273,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
           thumbHoverColor: resetRgbOpacity(tableScrollBarColor, 1.5)
         }
       }
-      if(basicStyle.tableEmptyFontColor) {
+      if (basicStyle.tableEmptyFontColor) {
         merge(theme, {
           empty: {
             description: {
@@ -296,13 +296,15 @@ export function getCustomTheme(chart: Chart): S2Theme {
       }
       const fontStyle = tableHeader.isItalic ? 'italic' : 'normal'
       const fontWeight = tableHeader.isBolder === false ? 'normal' : 'bold'
-      const {tableHeaderAlign, tableTitleFontSize} = tableHeader
+      const { tableHeaderAlign, tableTitleFontSize } = tableHeader
       // 自定义模式由具体表头单元格按字段覆盖，主题先使用左对齐兜底
       const resolvedTableHeaderAlign = tableHeaderAlign === 'custom' ? 'left' : tableHeaderAlign
       let indexHeaderAlign = resolvedTableHeaderAlign
       if (['table-info', 'table-normal'].includes(chart.type) && tableHeaderAlign === 'custom') {
         // 序号表头使用 cornerCell，不经过普通表头的字段级对齐逻辑。
-        const indexAlignConfig = tableHeader.alignConfig?.find(item => item.id === SERIES_NUMBER_FIELD)
+        const indexAlignConfig = tableHeader.alignConfig?.find(
+          item => item.id === SERIES_NUMBER_FIELD
+        )
         indexHeaderAlign = indexAlignConfig?.align ?? resolvedTableHeaderAlign
       }
       const tmpTheme: S2Theme = {
@@ -428,7 +430,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
       }
       const fontStyle = tableCell.isItalic ? 'italic' : 'normal'
       const fontWeight = tableCell.isBolder === false ? 'normal' : 'bold'
-      const {tableItemAlign, tableItemFontSize, enableTableCrossBG} = tableCell
+      const { tableItemAlign, tableItemFontSize, enableTableCrossBG } = tableCell
       const tmpTheme: S2Theme = {
         rowCell: {
           cell: {
@@ -438,25 +440,25 @@ export function getCustomTheme(chart: Chart): S2Theme {
           },
           bolderText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontFamily: textFontFamily
           },
           text: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontFamily: textFontFamily
           },
           measureText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontFamily: textFontFamily
           },
           seriesText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             // S2 序号列读取 rowCell.seriesText，需同步单元格的加粗和斜体配置。
             fontStyle,
@@ -471,7 +473,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
           },
           bolderText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight,
@@ -479,7 +481,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
           },
           text: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight,
@@ -487,7 +489,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
           },
           measureText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight,
@@ -495,7 +497,7 @@ export function getCustomTheme(chart: Chart): S2Theme {
           },
           seriesText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight,
@@ -566,28 +568,28 @@ export function getCustomTheme(chart: Chart): S2Theme {
           },
           bolderText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight
           },
           text: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight
           },
           measureText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight
           },
           seriesText: {
             fill: tableFontColor,
-            textAlign: tableItemAlign,
+            textAlign: cellAlignment(tableItemAlign),
             fontSize: tableItemFontSize,
             fontStyle,
             fontWeight
@@ -606,7 +608,7 @@ export function getStyle(chart: Chart, dataConfig: S2DataConfig): S2Style {
   let customAttr: DeepPartial<ChartAttr>
   if (chart.customAttr) {
     customAttr = parseJson(chart.customAttr)
-    const {basicStyle, tableHeader, tableCell} = customAttr
+    const { basicStyle, tableHeader, tableCell } = customAttr
     style.colCell = {
       height: tableHeader.tableTitleHeight
     }
@@ -627,7 +629,7 @@ export function getStyle(chart: Chart, dataConfig: S2DataConfig): S2Style {
           }, {}) || {}
         // 下钻字段使用入口字段的宽度
         if (chart.drill) {
-          const {xAxis} = parseJson(chart)
+          const { xAxis } = parseJson(chart)
           const curDrillField = chart.drillFields[chart.drillFilters.length]
           const drillEnterFieldIndex = xAxis.findIndex(
             item => item.id === chart.drillFilters[0].fieldId
@@ -640,7 +642,7 @@ export function getStyle(chart: Chart, dataConfig: S2DataConfig): S2Style {
         // 铺满
         let fieldCount = dataConfig.meta.length
         let totalWidthPercent = dataConfig.meta?.reduce((p, n) => {
-          return p + (fieldMap[n.field]?.width ?? 10)
+          return p + ((typeof n.field === 'string' ? fieldMap[n.field]?.width : undefined) ?? 10)
         }, 0)
         if (customAttr.tableHeader.showIndex) {
           const indexWidth = fieldMap[SERIES_NUMBER_FIELD]?.width ?? 10
@@ -650,7 +652,7 @@ export function getStyle(chart: Chart, dataConfig: S2DataConfig): S2Style {
         const fullFilled = parseInt(totalWidthPercent.toFixed(0)) === 100
         const widthArr = []
         style.colCell.width = node => {
-          const width = node.spreadsheet.container.context.config.container.offsetWidth
+          const width = containerWidth(node.spreadsheet.container.context.config.container)
           if (!basicStyle.tableFieldWidth?.length) {
             const fieldsSize = chart.data.fields.length
             const columnCount = tableHeader.showIndex ? fieldsSize + 1 : fieldsSize
@@ -690,10 +692,11 @@ export function getStyle(chart: Chart, dataConfig: S2DataConfig): S2Style {
         style.layoutWidthType = 'colAdaptive'
         const parentNodeWidthMap = {}
         const nodeMaxWidthMap = {}
-        const quotaLabelMap = chart.yAxis?.reduce((p, n) => {
-          p[n.dataeaseName] = n.chartShowName || n.name
-          return p
-        }, {}) || {}
+        const quotaLabelMap =
+          chart.yAxis?.reduce((p, n) => {
+            p[n.dataeaseName] = n.chartShowName || n.name
+            return p
+          }, {}) || {}
         let calcCount = 50
         // 透视表列自适应仅按最后两层列头内容计算宽度，最多采样 50 个节点
         style.colCell.width = node => {
@@ -753,7 +756,7 @@ export function getStyle(chart: Chart, dataConfig: S2DataConfig): S2Style {
       default: {
         delete style.layoutWidthType
         style.colCell.width = node => {
-          const width = node.spreadsheet.container.context.config.container.offsetWidth
+          const width = containerWidth(node.spreadsheet.container.context.config.container)
           const fieldsSize = node.spreadsheet.dataCfg.meta.length
           if (!fieldsSize) {
             return 0
@@ -795,7 +798,7 @@ export function getConditions(
   displayFieldNames?: string[],
   drillFieldMap: Record<string, string> = {}
 ) {
-  const {threshold} = parseJson(chart.senior)
+  const { threshold } = parseJson(chart.senior)
   if (!threshold.enable) {
     return
   }
@@ -804,7 +807,8 @@ export function getConditions(
     background: []
   }
   const conditions = getEffectiveTableConditions(threshold.tableThreshold ?? [])
-  const allFields = chart.type === 'table-normal' ? [...chart.xAxis, ...chart.yAxis] : [...chart.xAxis]
+  const allFields =
+    chart.type === 'table-normal' ? [...chart.xAxis, ...chart.yAxis] : [...chart.xAxis]
   const fieldIdToName = allFields.reduce((acc, field) => {
     acc[field.id] = field.dataeaseName
     return acc
@@ -813,7 +817,7 @@ export function getConditions(
     ? displayFieldNames
     : allFields.map(field => field.dataeaseName)
   if (conditions?.length > 0) {
-    const {tableCell, basicStyle, tableHeader} = parseJson(chart.customAttr)
+    const { tableCell, basicStyle, tableHeader } = parseJson(chart.customAttr)
     // 合并单元格时斑马纹失效
     let enableTableCrossBG = tableCell.enableTableCrossBG
     if (['table-info', 'table-normal'].includes(chart.type) && tableCell.mergeCells) {
@@ -825,8 +829,8 @@ export function getConditions(
     const valueBgColor = enableTableCrossBG
       ? null
       : isAlphaColor(tableCell.tableItemBgColor)
-        ? tableCell.tableItemBgColor
-        : hexColorToRGBA(tableCell.tableItemBgColor, basicStyle.alpha)
+      ? tableCell.tableItemBgColor
+      : hexColorToRGBA(tableCell.tableItemBgColor, basicStyle.alpha)
     const filedValueMap = getFieldValueMap(chart)
     const targetRulesMap = {}
 
@@ -867,11 +871,15 @@ export function getConditions(
     for (const targetName in targetRulesMap) {
       const rules = sortTableTargetRules(targetRulesMap[targetName])
       const getCellRules = (cell: TableDataCell | MergedCell) => {
-        if (!['table-info', 'table-normal'].includes(chart.type) || !tableCell.mergeCells || !cell) {
+        if (
+          !['table-info', 'table-normal'].includes(chart.type) ||
+          !tableCell.mergeCells ||
+          !cell
+        ) {
           return rules
         }
         const meta = cell.getMeta()
-        const mergedCellsInfo = cell.spreadsheet.options.mergedCellsInfo
+        const mergedCellsInfo = meta.spreadsheet.options.mergedCellsInfo
         const targetMerged = isInMergedCell(mergedCellsInfo, meta)
         return rules.filter(item => {
           if (item.rule.target !== 'total_row') return true
@@ -944,12 +952,14 @@ export function getConditions(
 }
 
 export function getPivotConditions(chart: Chart, pivotData: Record<string, any>[] = []) {
-  const {threshold} = parseJson(chart.senior)
-  const {tableCell, basicStyle, tableHeader, tableTotal} = parseJson(chart.customAttr)
+  const { threshold } = parseJson(chart.senior)
+  const { tableCell, basicStyle, tableHeader, tableTotal } = parseJson(chart.customAttr)
   const hasTotalStyle = ['row', 'col'].some(axis => {
     const total = tableTotal?.[axis]
-    return total?.showGrandTotals &&
+    return (
+      total?.showGrandTotals &&
       (total.grandTotalStyle?.customBackground || total.grandTotalStyle?.customFont)
+    )
   })
   if (!threshold.enable && !hasTotalStyle) {
     return
@@ -958,7 +968,9 @@ export function getPivotConditions(chart: Chart, pivotData: Record<string, any>[
     text: [],
     background: []
   }
-  const conditions = getEffectiveTableConditions(threshold.enable ? threshold.tableThreshold ?? [] : [])
+  const conditions = getEffectiveTableConditions(
+    threshold.enable ? threshold.tableThreshold ?? [] : []
+  )
   if (!conditions.length && !hasTotalStyle) {
     return res
   }
@@ -979,10 +991,7 @@ export function getPivotConditions(chart: Chart, pivotData: Record<string, any>[
     tableHeader.tableHeaderFontColor,
     basicStyle.alpha
   )
-  const colHeaderBgColor = getTableConditionColor(
-    tableHeader.tableHeaderBgColor,
-    basicStyle.alpha
-  )
+  const colHeaderBgColor = getTableConditionColor(tableHeader.tableHeaderBgColor, basicStyle.alpha)
   const rowHeaderValueColor = getTableConditionColor(
     tableHeader.tableHeaderColFontColor,
     basicStyle.alpha
@@ -997,7 +1006,7 @@ export function getPivotConditions(chart: Chart, pivotData: Record<string, any>[
   const targetRulesMap = {}
   // 总计样式独立于条件样式开关，指标表头也需要进入样式映射。
   if (hasTotalStyle) {
-    [...xFields, ...xExtFields, ...yFields, EXTRA_FIELD].forEach(field => {
+    ;[...xFields, ...xExtFields, ...yFields, EXTRA_FIELD].forEach(field => {
       targetRulesMap[field] = []
     })
     // 无维度、多指标的总计占位格没有 valueField；省略 field 仅匹配这类无字段单元格。
@@ -1010,9 +1019,9 @@ export function getPivotConditions(chart: Chart, pivotData: Record<string, any>[
     res.background.push({
       mapping(value, rowData, cell) {
         if (cell?.cellType !== CellType.DATA_CELL) return null
-        const {backgroundColor} = getPivotGrandTotalStyle(cell, tableTotal, basicStyle.alpha)
+        const { backgroundColor } = getPivotGrandTotalStyle(cell, tableTotal, basicStyle.alpha)
         if (!backgroundColor) return null
-        return {fill: backgroundColor}
+        return { fill: backgroundColor }
       }
     })
   }
@@ -1122,14 +1131,18 @@ export function getPivotConditions(chart: Chart, pivotData: Record<string, any>[
         )
         fill = fill ?? totalStyle.backgroundColor
         if (!fill || (isTransparent(fill) && !totalStyle.backgroundColor)) return null
-        return {fill}
+        return { fill }
       }
     })
   }
   return res
 }
 
-function getPivotGrandTotalStyle(cell, tableTotal: ChartTableTotalAttr, alpha: number) {
+function getPivotGrandTotalStyle(
+  cell,
+  tableTotal: DeepPartial<ChartTableTotalAttr>,
+  alpha: number
+) {
   const result: {
     backgroundColor?: string
     text?: { fill: string; fontSize: number; fontWeight: string; fontStyle: string }
@@ -1155,7 +1168,7 @@ function getPivotGrandTotalStyle(cell, tableTotal: ChartTableTotalAttr, alpha: n
     return false
   }
   // 先列后行，背景和字体独立覆盖，交叉格只有开启的属性组采用行配置。
-  const totals: TotalConfig[] = []
+  const totals: DeepPartial<TotalConfig>[] = []
   if (tableTotal.col?.showGrandTotals && isGrandTotal(colNode)) totals.push(tableTotal.col)
   if (tableTotal.row?.showGrandTotals && isGrandTotal(rowNode)) totals.push(tableTotal.row)
   totals.forEach(total => {
@@ -1181,7 +1194,7 @@ function getTableConditionColor(color, alpha) {
   return isAlphaColor(color) ? color : hexColorToRGBA(color, alpha)
 }
 
-function getEffectiveTableConditions(conditions: TableThreshold[]) {
+function getEffectiveTableConditions(conditions: DeepPartial<TableThreshold>[]) {
   const lastFieldIndex = new Map()
   conditions.forEach((item, index) => {
     lastFieldIndex.set(item.field?.dataeaseName, index)
@@ -1213,13 +1226,13 @@ function mappingRulesColor(
   filedValueMap,
   rowData,
   targetName,
-  conditionRows?: Array<{value: any; rowData: any}>,
+  conditionRows?: Array<{ value: any; rowData: any }>,
   pivot = false,
   pivotValueResolver?: PivotValueResolver
 ) {
-  const rows = conditionRows ?? [{value, rowData}]
+  const rows = conditionRows ?? [{ value, rowData }]
   for (let i = 0; i < rules.length; i++) {
-    const {rule, sourceField} = rules[i]
+    const { rule, sourceField } = rules[i]
     for (const current of rows) {
       // S2 的 isTotals 也用于普通层级节点，仅排除明确的汇总节点
       if (
@@ -1258,14 +1271,14 @@ function mappingRulesColor(
 
 function getTableConditionRows(value, rowData, cell?: TableDataCell | MergedCell) {
   if (!(cell instanceof MergedCell) || !cell.cells?.length) {
-    return [{value, rowData}]
+    return [{ value, rowData }]
   }
   // 合并格代表多条明细，任意明细命中时整个合并格生效
   return cell.cells.map(dataCell => {
     const meta = dataCell.getMeta()
     return {
       value: meta.fieldValue,
-      rowData: cell.spreadsheet.dataSet.getCellData({query: {rowIndex: meta.rowIndex}})
+      rowData: meta.spreadsheet.dataSet.getCellData({ query: { rowIndex: meta.rowIndex } })
     }
   })
 }
@@ -1275,15 +1288,15 @@ type PivotValueResolver = (fieldName: string, rowData: any) => PivotValueResult
 
 function getRuleSourceValue(value, rowData, sourceName, targetName) {
   if (rowData && Object.prototype.hasOwnProperty.call(rowData, sourceName)) {
-    return {found: true, value: rowData[sourceName]}
+    return { found: true, value: rowData[sourceName] }
   }
   if (rowData?.query && Object.prototype.hasOwnProperty.call(rowData.query, sourceName)) {
-    return {found: true, value: rowData.query[sourceName]}
+    return { found: true, value: rowData.query[sourceName] }
   }
   if (sourceName === targetName) {
-    return {found: true, value}
+    return { found: true, value }
   }
-  return {found: false, value: undefined}
+  return { found: false, value: undefined }
 }
 
 export function matchTableCondition(
@@ -1305,12 +1318,8 @@ export function matchTableCondition(
   let max
   if (rule.type === 'dynamic') {
     if (rule.term === 'between') {
-      min = parseFloat(
-        getValue(rule.dynamicMinField, filedValueMap, rowData, pivotValueResolver)
-      )
-      max = parseFloat(
-        getValue(rule.dynamicMaxField, filedValueMap, rowData, pivotValueResolver)
-      )
+      min = parseFloat(getValue(rule.dynamicMinField, filedValueMap, rowData, pivotValueResolver))
+      max = parseFloat(getValue(rule.dynamicMaxField, filedValueMap, rowData, pivotValueResolver))
     } else {
       targetValue = getValue(rule.dynamicField, filedValueMap, rowData, pivotValueResolver)
     }
@@ -1349,8 +1358,10 @@ export function matchTableCondition(
     if (rule.term === 'eq') return value === targetValue
     if (rule.term === 'not_eq') return value !== targetValue
     // 空字符串沿用原有包含判断，仅拦截无法调用 includes 的值以避免异常
-    if (rule.term === 'like') return typeof value?.includes === 'function' && value.includes(targetValue)
-    if (rule.term === 'not like') return typeof value?.includes === 'function' && !value.includes(targetValue)
+    if (rule.term === 'like')
+      return typeof value?.includes === 'function' && value.includes(targetValue)
+    if (rule.term === 'not like')
+      return typeof value?.includes === 'function' && !value.includes(targetValue)
     return false
   }
 
@@ -1363,7 +1374,9 @@ export function matchTableCondition(
     value !== '' &&
     targetValue !== '' &&
     (sourceField.dateStyle === 'H_m_s' ||
-      (sourceField.dateStyle && sourceField.dateStyle.length > 5 && sourceField.dateStyle.length < 11))
+      (sourceField.dateStyle &&
+        sourceField.dateStyle.length > 5 &&
+        sourceField.dateStyle.length < 11))
   const current = isSpecialTimeFormat
     ? value
     : new Date(value.replace(/-/g, '/') + ' GMT+8').getTime()
@@ -1547,7 +1560,6 @@ export function mappingColor(value, defaultColor, field, type, filedValueMap?, r
       color
     }
   }
-
 }
 
 export function getFieldValueMap(view) {
@@ -1577,7 +1589,7 @@ function createPivotFieldValueResolver(pivotData: Record<string, any>[]): PivotV
       ([name, value]) => name !== EXTRA_FIELD && value !== undefined
     )
     if (!fieldName || !data.length || !queryEntries.length) {
-      return {found: false}
+      return { found: false }
     }
 
     const cacheKey = JSON.stringify([fieldName, queryEntries])
@@ -1597,20 +1609,13 @@ function createPivotFieldValueResolver(pivotData: Record<string, any>[]): PivotV
     }
 
     const result =
-      values.size === 1
-        ? {found: true, value: values.values().next().value}
-        : {found: false}
+      values.size === 1 ? { found: true, value: values.values().next().value } : { found: false }
     cache.set(cacheKey, result)
     return result
   }
 }
 
-function getValue(
-  field,
-  filedValueMap,
-  rowData,
-  pivotValueResolver?: PivotValueResolver
-) {
+function getValue(field, filedValueMap, rowData, pivotValueResolver?: PivotValueResolver) {
   if (field.summary === 'value') {
     const fieldName = field.field?.dataeaseName
     // S2 透视表头将维度值存放在 query 中
@@ -1670,7 +1675,7 @@ export class SortTooltip extends BaseTooltip {
   }
 
   show(showOptions) {
-    const {iconName} = showOptions
+    const { iconName } = showOptions
     if (iconName) {
       this.showSortTooltip(showOptions)
       return
@@ -1679,8 +1684,8 @@ export class SortTooltip extends BaseTooltip {
   }
 
   showSortTooltip(showOptions) {
-    const {position, meta, event} = showOptions
-    const {autoAdjustBoundary, adjustPosition} = this.spreadsheet.options.tooltip || {}
+    const { position, meta, event } = showOptions
+    const { autoAdjustBoundary, adjustPosition } = this.spreadsheet.options.tooltip || {}
     this.visible = true
     this.options = showOptions
     const container = this['getContainer']()
@@ -1701,14 +1706,14 @@ export class SortTooltip extends BaseTooltip {
     this.spreadsheet.tooltip.container.appendChild(childElement)
     render(vNode, childElement)
 
-    const {x, y} = getAutoAdjustPosition({
+    const { x, y } = getAutoAdjustPosition({
       spreadsheet: this.spreadsheet,
       position,
       tooltipContainer: container,
       autoAdjustBoundary
     })
 
-    this.position = adjustPosition?.({position: {x, y}, event}) ?? {
+    this.position = adjustPosition?.({ position: { x, y }, event }) ?? {
       x,
       y
     }
@@ -1741,7 +1746,7 @@ function svg2Base64(svg) {
 }
 
 export function configHeaderInteraction(chart: Chart, option: S2Options) {
-  const {tableHeaderFontColor, tableHeaderSort} = parseJson(chart.customAttr).tableHeader
+  const { tableHeaderFontColor, tableHeaderSort } = parseJson(chart.customAttr).tableHeader
   if (!tableHeaderSort) {
     return
   }
@@ -1793,8 +1798,8 @@ export function configHeaderInteraction(chart: Chart, option: S2Options) {
         return iconName === `customSortDefault${randomSuffix}`
       },
       onClick: props => {
-        const {meta, event} = props
-        meta.spreadsheet.showTooltip({
+        const { meta, event } = props
+        const tooltipOptions = {
           position: {
             x: event.clientX,
             y: event.clientY
@@ -1802,11 +1807,15 @@ export function configHeaderInteraction(chart: Chart, option: S2Options) {
           event,
           iconName: props.name,
           ...props
-        })
-        const parent = document.getElementById(chart.container)
+        }
+        meta.spreadsheet.showTooltip(tooltipOptions)
+        const parent =
+          typeof chart.container === 'string'
+            ? document.getElementById(chart.container)
+            : chart.container
         if (parent?.childNodes?.length) {
           const child = Array.from(parent.childNodes)
-            .filter(node => node.nodeType === Node.ELEMENT_NODE)
+            .filter((node): node is HTMLElement => node instanceof HTMLElement)
             .find(node => node.classList.contains('antv-s2-tooltip-container'))
           if (child) {
             const left = child.offsetLeft + child.clientWidth
@@ -1824,7 +1833,7 @@ export function configHeaderInteraction(chart: Chart, option: S2Options) {
 const TABLE_TOOLTIP_PADDING = 12
 
 export function configTooltip(chart: Chart, option: S2Options) {
-  const {tooltip} = parseJson(chart.customAttr)
+  const { tooltip } = parseJson(chart.customAttr)
   const textFontFamily = chart.fontFamily ? chart.fontFamily : FONT_FAMILY
   option.tooltip = {
     ...option.tooltip,
@@ -1845,7 +1854,7 @@ export function configTooltip(chart: Chart, option: S2Options) {
       transition:
         'visibility 0.4s cubic-bezier(0.23, 1, 0.32, 1), left 0.4s cubic-bezier(0.23, 1, 0.32, 1), top 0.4s cubic-bezier(0.23, 1, 0.32, 1)'
     },
-    adjustPosition: ({event}) => {
+    adjustPosition: ({ event }) => {
       return getTooltipPosition(event)
     }
   }
@@ -1860,7 +1869,7 @@ export function copyContent(s2Instance: SpreadSheet, event, fieldMeta) {
   let content = ''
   // 多选
   if (selectState.stateName === InteractionStateName.DATA_CELL_BRUSH_SELECTED) {
-    const {cells} = selectState
+    const { cells } = selectState
     if (!cells?.length) {
       return
     }
@@ -1882,7 +1891,10 @@ export function copyContent(s2Instance: SpreadSheet, event, fieldMeta) {
     const brushSelection = s2Instance.interaction.interactions.get(
       InteractionName.DATA_CELL_BRUSH_SELECTION
     ) as DataCellBrushSelection
-    const selectedCells: TableDataCell[] = brushSelection.getScrollBrushRangeCells(cells)
+    // S2 exposes this selection calculation only on its brush implementation.
+    const getRange = Reflect.get(brushSelection, 'getScrollBrushRangeCells')
+    if (typeof getRange !== 'function') return
+    const selectedCells: TableDataCell[] = getRange.call(brushSelection, cells)
     selectedCells.sort((a, b) => {
       const aMeta = a.getMeta()
       const bMeta = b.getMeta()
@@ -1913,7 +1925,8 @@ export function copyContent(s2Instance: SpreadSheet, event, fieldMeta) {
         const arr = matrix[k] as TableDataCell[]
         arr.forEach((cell, index) => {
           const cellMeta = cell.getMeta()
-          const value = cellMeta.data?.[cellMeta.valueField] || cellMeta.data?.raw?.[cellMeta.valueField]
+          const value =
+            cellMeta.data?.[cellMeta.valueField] || cellMeta.data?.raw?.[cellMeta.valueField]
           const metaObj = find(fieldMeta, m => m.field === cellMeta.valueField)
           let fieldVal = value?.toString()
           if (metaObj) {
@@ -1950,7 +1963,7 @@ export function copyContent(s2Instance: SpreadSheet, event, fieldMeta) {
       p[n.field] = n.name
       return p
     }, {})
-    content = cellMeta.value
+    content = String(cellMeta.value ?? '')
     if (fieldMap?.[content]) {
       content = fieldMap[content]
     }
@@ -1963,21 +1976,18 @@ export function copyContent(s2Instance: SpreadSheet, event, fieldMeta) {
 export function getTooltipPosition(event) {
   const s2Instance = event.s2Instance
   if (!s2Instance) {
-    return {x: event.x + 15, y: event.y}
+    return { x: event.x + 15, y: event.y }
   }
   const canvasElement = s2Instance.getCanvasElement()
   const canvasRect = canvasElement.getBoundingClientRect()
   const width = Number(s2Instance.options.width) || canvasElement.clientWidth || canvasRect.width
-  const height = Number(s2Instance.options.height) || canvasElement.clientHeight || canvasRect.height
+  const height =
+    Number(s2Instance.options.height) || canvasElement.clientHeight || canvasRect.height
   const scaleX = canvasRect.width / width || 1
   const scaleY = canvasRect.height / height || 1
   // tooltip 使用缩放前的布局坐标，鼠标位置需从视口坐标换算回 Canvas 局部坐标
-  const x = Number.isFinite(event.clientX)
-    ? (event.clientX - canvasRect.left) / scaleX
-    : event.x
-  const y = Number.isFinite(event.clientY)
-    ? (event.clientY - canvasRect.top) / scaleY
-    : event.y
+  const x = Number.isFinite(event.clientX) ? (event.clientX - canvasRect.left) / scaleX : event.x
+  const y = Number.isFinite(event.clientY) ? (event.clientY - canvasRect.top) / scaleY : event.y
   const tableContent: HTMLElement | undefined = event.tableTooltipContent
   if (tableContent) {
     // 只使用当前可见的画布区域，兼容大屏缩放和移动端的窄视口。
@@ -2008,8 +2018,8 @@ export function getTooltipPosition(event) {
       y: Math.max(top, tooltipY)
     }
   }
-  const result = {x: x + 15, y}
-  const {offsetHeight, offsetWidth} = s2Instance.tooltip.getContainer()
+  const result = { x: x + 15, y }
+  const { offsetHeight, offsetWidth } = s2Instance.tooltip.getContainer()
   if (offsetWidth > width) {
     result.x = 0
   }
@@ -2038,7 +2048,7 @@ export function getTooltipPosition(event) {
 
 export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
   const layoutResult = instance.facet.getLayoutResult()
-  const {meta, fields} = instance.dataCfg
+  const { meta, fields } = instance.dataCfg
   const rowLength = fields?.rows?.length || 0
   // 隐藏单指标后，导出偏移以实际表头层级为准；无列头时仍保留行维度标题。
   const colLength = Math.max(layoutResult.colsHierarchy.maxLevel, 0)
@@ -2049,8 +2059,8 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
   }
   const workbook = new Exceljs.Workbook()
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
-  const metaMap: Record<string, Meta> = meta?.reduce((p, n) => {
-    if (n.field) {
+  const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
+    if (typeof n.field === 'string') {
       p[n.field] = n
     }
     return p
@@ -2061,28 +2071,28 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
       return
     }
     const cell = worksheet.getCell(index + 1, 1)
-    cell.value = metaMap[column]?.name ?? column
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.value = metaMap[fieldKey(column)]?.name ?? fieldKey(column)
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (rowLength >= 2) {
       worksheet.mergeCells(index + 1, 1, index + 1, rowLength)
     }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   fields?.rows?.forEach((row, index) => {
     const cell = worksheet.getCell(colLength + 1, index + 1)
-    cell.value = metaMap[row]?.name ?? row
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.value = metaMap[fieldKey(row)]?.name ?? fieldKey(row)
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     cell.border = {
-      bottom: {style: 'thick', color: {argb: '00000000'}}
+      bottom: { style: 'thick', color: { argb: '00000000' } }
     }
     if (index === fields.rows.length - 1) {
-      cell.border.right = {style: 'thick', color: {argb: '00000000'}}
+      cell.border.right = { style: 'thick', color: { argb: '00000000' } }
     }
   })
   // 行头
-  const {rowLeafNodes, rowsHierarchy, rowNodes} = layoutResult
+  const { rowLeafNodes, rowsHierarchy, rowNodes } = layoutResult
   const maxColIndex = rowsHierarchy.maxLevel + 1
   const notLeafNodeHeightMap: Record<string, number> = {}
   rowLeafNodes.forEach(node => {
@@ -2093,17 +2103,17 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
       notLeafNodeHeightMap[curNode.id] = height + 1
       curNode = curNode.parent
     }
-    const {rowIndex} = node
+    const { rowIndex } = node
     const writeRowIndex = rowIndex + 1 + colLength + 1
     const writeColIndex = node.level + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     cell.value = node.value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (writeColIndex < maxColIndex) {
       worksheet.mergeCells(writeRowIndex, writeColIndex, writeRowIndex, maxColIndex)
     }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
 
@@ -2125,7 +2135,7 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
     const value = node.value
     const cell = worksheet.getCell(writeRowIndex, node.level + 1)
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (mergeColCount > 1 || height > 1) {
       worksheet.mergeCells(
         writeRowIndex,
@@ -2137,7 +2147,7 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
   })
 
   // 列头
-  const {colLeafNodes, colNodes} = layoutResult
+  const { colLeafNodes, colNodes } = layoutResult
   const maxColHeight = colLength + 1
   const notLeafNodeWidthMap: Record<string, number> = {}
   colLeafNodes.forEach(node => {
@@ -2148,7 +2158,7 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
       notLeafNodeWidthMap[curNode.id] = width + 1
       curNode = curNode.parent
     }
-    const {colIndex} = node
+    const { colIndex } = node
     const writeRowIndex = node.level + 1
     const writeColIndex = colIndex + 1 + rowLength
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
@@ -2157,12 +2167,12 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
       value = metaMap[value].name
     }
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (writeRowIndex < maxColHeight) {
       worksheet.mergeCells(writeRowIndex, writeColIndex, maxColHeight, writeColIndex)
     }
     cell.border = {
-      bottom: {style: 'thick', color: {argb: '00000000'}}
+      bottom: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   const getNodeStartColIndex = (node: Node) => {
@@ -2184,7 +2194,7 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
     const writeColIndex = colIndex + rowLength
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (mergeRowCount > 1 || width > 1) {
       worksheet.mergeCells(
         writeRowIndex,
@@ -2194,7 +2204,7 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
       )
     }
   })
-    const formatterMap = chart.yAxis.reduce((p, n) => {
+  const formatterMap = chart.yAxis.reduce((p, n) => {
     if (n.dataeaseName) {
       p[n.dataeaseName] = n.formatterCfg
     }
@@ -2204,12 +2214,12 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
   for (let rowIndex = 0; rowIndex < rowLeafNodes.length; rowIndex++) {
     for (let colIndex = 0; colIndex < colLeafNodes.length; colIndex++) {
       const dataCellMeta = instance.facet.getCellMeta(rowIndex, colIndex)
-      const {fieldValue} = dataCellMeta
+      const { fieldValue } = dataCellMeta
       if (fieldValue === 0 || fieldValue) {
         const meta = metaMap[dataCellMeta.valueField]
         const cell = worksheet.getCell(rowIndex + maxColHeight + 1, rowLength + colIndex + 1)
         const value = meta?.formatter?.(fieldValue) || fieldValue.toString()
-        cell.alignment = {vertical: 'middle', horizontal: 'center'}
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
         if (typeof value === 'number') {
           cell.value = value
         } else if (typeof value === 'string') {
@@ -2234,7 +2244,7 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
 
 export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: ChartObj) {
   const layoutResult = instance.facet.getLayoutResult()
-  const {meta, fields} = instance.dataCfg
+  const { meta, fields } = instance.dataCfg
   const rowLength = fields?.rows?.length || 0
   const colNums = layoutResult.colLeafNodes.length + rowLength
   if (colNums > 16384) {
@@ -2243,8 +2253,8 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
   }
   const workbook = new Exceljs.Workbook()
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
-  const metaMap: Record<string, Meta> = meta?.reduce((p, n) => {
-    if (n.field) {
+  const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
+    if (typeof n.field === 'string') {
       p[n.field] = n
     }
     return p
@@ -2253,29 +2263,29 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
   const colHead = fields.columns?.[0]
   if (colHead) {
     const cell = worksheet.getCell(1, 1)
-    cell.value = metaMap[colHead]?.name ?? colHead
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.value = metaMap[fieldKey(colHead)]?.name ?? fieldKey(colHead)
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
     worksheet.mergeCells(1, 1, 1, rowLength + 1)
   }
   fields?.rows?.forEach((row, index) => {
     const cell = worksheet.getCell(2, index + 1)
-    cell.value = metaMap[row]?.name ?? row
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
-    cell.border = {bottom : {style: 'thick', color: {argb: '00000000'}}}
+    cell.value = metaMap[fieldKey(row)]?.name ?? fieldKey(row)
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
+    cell.border = { bottom: { style: 'thick', color: { argb: '00000000' } } }
   })
-  const quotaColLabel = chart.customAttr.basicStyle.quotaColLabel ?? t('dataset.value')
+  const quotaColLabel = chart.customAttr.basicStyle.quotaColLabel ?? i18nt('dataset.value')
   const quotaColHeadCell = worksheet.getCell(2, rowLength + 1)
   quotaColHeadCell.value = quotaColLabel
-  quotaColHeadCell.alignment = {vertical: 'middle', horizontal: 'center'}
+  quotaColHeadCell.alignment = { vertical: 'middle', horizontal: 'center' }
   quotaColHeadCell.border = {
-    bottom: {style: 'thick', color: {argb: '00000000'}},
-    right: {style: 'thick', color: {argb: '00000000'}}
+    bottom: { style: 'thick', color: { argb: '00000000' } },
+    right: { style: 'thick', color: { argb: '00000000' } }
   }
   // 行头
-  const {rowLeafNodes, rowsHierarchy, rowNodes} = layoutResult
+  const { rowLeafNodes, rowsHierarchy, rowNodes } = layoutResult
   const notLeafNodeHeightMap: Record<string, number> = {}
   rowLeafNodes.forEach(node => {
     // 行头的高度由子节点相加决定，也就是行头子节点中包含的叶子节点数量
@@ -2285,7 +2295,7 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
       notLeafNodeHeightMap[curNode.id] = height + 1
       curNode = curNode.parent
     }
-    const {rowIndex} = node
+    const { rowIndex } = node
     const writeRowIndex = rowIndex + 3
     const writeColIndex = node.level + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
@@ -2294,9 +2304,9 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
       value = metaMap[value].name
     }
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
 
@@ -2317,7 +2327,7 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
     const mergeColCount = node.children[0].level - node.level
     const cell = worksheet.getCell(writeRowIndex, node.level + 1)
     cell.value = node.value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (mergeColCount > 1 || height > 1) {
       worksheet.mergeCells(
         writeRowIndex,
@@ -2329,7 +2339,7 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
   })
 
   // 列头
-  const {colLeafNodes, colNodes, colsHierarchy} = layoutResult
+  const { colLeafNodes, colNodes, colsHierarchy } = layoutResult
   const maxColHeight = colsHierarchy.maxLevel + 1
   const notLeafNodeWidthMap: Record<string, number> = {}
   colLeafNodes.forEach(node => {
@@ -2340,18 +2350,18 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
       notLeafNodeWidthMap[curNode.id] = width + 1
       curNode = curNode.parent
     }
-    const {colIndex} = node
+    const { colIndex } = node
     const writeRowIndex = node.level + 1
     const writeColIndex = colIndex + rowLength + 2
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     const value = node.value
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (writeRowIndex < maxColHeight) {
       worksheet.mergeCells(writeRowIndex, writeColIndex, maxColHeight, writeColIndex)
     }
     cell.border = {
-      bottom: {style: 'thick', color: {argb: '00000000'}}
+      bottom: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   const getNodeStartColIndex = (node: Node) => {
@@ -2372,17 +2382,12 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
     const writeColIndex = colIndex + rowLength + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (width > 1) {
-      worksheet.mergeCells(
-        writeRowIndex,
-        writeColIndex,
-        writeRowIndex,
-        writeColIndex + width - 1
-      )
+      worksheet.mergeCells(writeRowIndex, writeColIndex, writeRowIndex, writeColIndex + width - 1)
     }
   })
-    const formatterMap = chart.yAxis.reduce((p, n) => {
+  const formatterMap = chart.yAxis.reduce((p, n) => {
     if (n.dataeaseName) {
       p[n.dataeaseName] = n.formatterCfg
     }
@@ -2392,12 +2397,12 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
   for (let rowIndex = 0; rowIndex < rowLeafNodes.length; rowIndex++) {
     for (let colIndex = 0; colIndex < colLeafNodes.length; colIndex++) {
       const dataCellMeta = instance.facet.getCellMeta(rowIndex, colIndex)
-      const {fieldValue} = dataCellMeta
+      const { fieldValue } = dataCellMeta
       if (fieldValue === 0 || fieldValue) {
         const meta = metaMap[dataCellMeta.valueField]
         const cell = worksheet.getCell(rowIndex + maxColHeight + 1, rowLength + colIndex + 2)
         const value = meta?.formatter?.(fieldValue) || fieldValue.toString()
-        cell.alignment = {vertical: 'middle', horizontal: 'center'}
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
         if (typeof value === 'number') {
           cell.value = value
         } else if (typeof value === 'string') {
@@ -2426,12 +2431,12 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
     ElMessage.warning(i18nt('chart.pivot_export_invalid_col_exceed'))
     return
   }
-  const {meta, fields} = instance.dataCfg
+  const { meta, fields } = instance.dataCfg
   const colLength = Math.max(layoutResult.colsHierarchy.maxLevel, 0)
   const workbook = new Exceljs.Workbook()
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
-  const metaMap: Record<string, Meta> = meta?.reduce((p, n) => {
-    if (n.field) {
+  const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
+    if (typeof n.field === 'string') {
       p[n.field] = n
     }
     return p
@@ -2443,34 +2448,34 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
       return
     }
     const cell = worksheet.getCell(index + 1, 1)
-    cell.value = metaMap[column]?.name ?? column
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.value = metaMap[fieldKey(column)]?.name ?? fieldKey(column)
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   const maxColHeight = colLength + 1
-  const rowName = fields?.rows?.map(row => metaMap[row]?.name ?? row).join('/')
+  const rowName = fields?.rows?.map(row => metaMap[fieldKey(row)]?.name ?? fieldKey(row)).join('/')
   const cell = worksheet.getCell(colLength + 1, 1)
   cell.value = rowName
-  cell.alignment = {vertical: 'middle', horizontal: 'center'}
+  cell.alignment = { vertical: 'middle', horizontal: 'center' }
   cell.border = {
-    right: {style: 'thick', color: {argb: '00000000'}},
-    bottom: {style: 'thick', color: {argb: '00000000'}}
+    right: { style: 'thick', color: { argb: '00000000' } },
+    bottom: { style: 'thick', color: { argb: '00000000' } }
   }
   //行头
-  const {rowLeafNodes} = layoutResult
+  const { rowLeafNodes } = layoutResult
   rowLeafNodes.forEach((node, index) => {
     const cell = worksheet.getCell(maxColHeight + index + 1, 1)
     cell.value = repeat('  ', node.level) + node.value
-    cell.alignment = {vertical: 'middle', horizontal: 'left'}
+    cell.alignment = { vertical: 'middle', horizontal: 'left' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   // 列头
   const notLeafNodeWidthMap: Record<string, number> = {}
-  const {colLeafNodes} = layoutResult
+  const { colLeafNodes } = layoutResult
   colLeafNodes.forEach(node => {
     let curNode = node.parent
     while (curNode) {
@@ -2478,7 +2483,7 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
       notLeafNodeWidthMap[curNode.id] = width + 1
       curNode = curNode.parent
     }
-    const {colIndex} = node
+    const { colIndex } = node
     const writeRowIndex = node.level + 1
     const writeColIndex = colIndex + 1 + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
@@ -2487,12 +2492,12 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
       value = metaMap[value].name
     }
     cell.value = value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (writeRowIndex < maxColHeight) {
       worksheet.mergeCells(writeRowIndex, writeColIndex, maxColHeight, writeColIndex)
     }
     cell.border = {
-      bottom: {style: 'thick', color: {argb: '00000000'}}
+      bottom: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   const colNodes = layoutResult.colNodes
@@ -2514,7 +2519,7 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
     const writeColIndex = colIndex + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     cell.value = node.value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (mergeRowCount > 1 || width > 1) {
       worksheet.mergeCells(
         writeRowIndex,
@@ -2524,7 +2529,7 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
       )
     }
   })
-    const formatterMap = chart.yAxis.reduce((p, n) => {
+  const formatterMap = chart.yAxis.reduce((p, n) => {
     if (n.dataeaseName) {
       p[n.dataeaseName] = n.formatterCfg
     }
@@ -2534,12 +2539,12 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
   for (let rowIndex = 0; rowIndex < rowLeafNodes.length; rowIndex++) {
     for (let colIndex = 0; colIndex < colLeafNodes.length; colIndex++) {
       const dataCellMeta = instance.facet.getCellMeta(rowIndex, colIndex)
-      const {fieldValue} = dataCellMeta
+      const { fieldValue } = dataCellMeta
       if (fieldValue === 0 || fieldValue) {
         const meta = metaMap[dataCellMeta.valueField]
         const cell = worksheet.getCell(rowIndex + maxColHeight + 1, colIndex + 1 + 1)
         const value = meta?.formatter?.(fieldValue) || fieldValue.toString()
-        cell.alignment = {vertical: 'middle', horizontal: 'center'}
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
         if (typeof value === 'number') {
           cell.value = value
         } else if (typeof value === 'string') {
@@ -2568,12 +2573,12 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
     ElMessage.warning(i18nt('chart.pivot_export_invalid_col_exceed'))
     return
   }
-  const {meta, fields} = instance.dataCfg
+  const { meta, fields } = instance.dataCfg
   const colLength = fields?.columns?.length || 0
   const workbook = new Exceljs.Workbook()
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
-  const metaMap: Record<string, Meta> = meta?.reduce((p, n) => {
-    if (n.field) {
+  const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
+    if (typeof n.field === 'string') {
       p[n.field] = n
     }
     return p
@@ -2585,24 +2590,27 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
       return
     }
     const cell = worksheet.getCell(index + 1, 1)
-    cell.value = metaMap[column]?.name ?? column
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.value = metaMap[fieldKey(column)]?.name ?? fieldKey(column)
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
-  const quotaColLabel = chart.customAttr.basicStyle.quotaColLabel ?? t('dataset.value')
+  const quotaColLabel = chart.customAttr.basicStyle.quotaColLabel ?? i18nt('dataset.value')
   const maxColHeight = layoutResult.colsHierarchy.maxLevel + 1
-  const rowName = fields?.rows?.map(row => metaMap[row]?.name ?? row).concat(quotaColLabel).join('/')
+  const rowName = fields?.rows
+    ?.map(row => metaMap[fieldKey(row)]?.name ?? fieldKey(row))
+    .concat(quotaColLabel)
+    .join('/')
   const cell = worksheet.getCell(colLength, 1)
   cell.value = rowName
-  cell.alignment = {vertical: 'middle', horizontal: 'center'}
+  cell.alignment = { vertical: 'middle', horizontal: 'center' }
   cell.border = {
-    right: {style: 'thick', color: {argb: '00000000'}},
-    bottom: {style: 'thick', color: {argb: '00000000'}}
+    right: { style: 'thick', color: { argb: '00000000' } },
+    bottom: { style: 'thick', color: { argb: '00000000' } }
   }
   //行头
-  const {rowLeafNodes} = layoutResult
+  const { rowLeafNodes } = layoutResult
   rowLeafNodes.forEach((node, index) => {
     const cell = worksheet.getCell(maxColHeight + index + 1, 1)
     let value = node.value
@@ -2610,14 +2618,14 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
       value = metaMap[value].name
     }
     cell.value = repeat('  ', node.level) + value
-    cell.alignment = {vertical: 'middle', horizontal: 'left'}
+    cell.alignment = { vertical: 'middle', horizontal: 'left' }
     cell.border = {
-      right: {style: 'thick', color: {argb: '00000000'}}
+      right: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   // 列头
   const notLeafNodeWidthMap: Record<string, number> = {}
-  const {colLeafNodes} = layoutResult
+  const { colLeafNodes } = layoutResult
   colLeafNodes.forEach(node => {
     let curNode = node.parent
     while (curNode) {
@@ -2625,17 +2633,17 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
       notLeafNodeWidthMap[curNode.id] = width + 1
       curNode = curNode.parent
     }
-    const {colIndex} = node
+    const { colIndex } = node
     const writeRowIndex = node.level + 1
     const writeColIndex = colIndex + 2
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     cell.value = node.value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (writeRowIndex < maxColHeight) {
       worksheet.mergeCells(writeRowIndex, writeColIndex, maxColHeight, writeColIndex)
     }
     cell.border = {
-      bottom: {style: 'thick', color: {argb: '00000000'}}
+      bottom: { style: 'thick', color: { argb: '00000000' } }
     }
   })
   const colNodes = layoutResult.colNodes
@@ -2656,17 +2664,12 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
     const writeColIndex = colIndex + 1
     const cell = worksheet.getCell(writeRowIndex, writeColIndex)
     cell.value = node.value
-    cell.alignment = {vertical: 'middle', horizontal: 'center'}
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
     if (width > 1) {
-      worksheet.mergeCells(
-        writeRowIndex,
-        writeColIndex,
-        writeRowIndex,
-        writeColIndex + width - 1
-      )
+      worksheet.mergeCells(writeRowIndex, writeColIndex, writeRowIndex, writeColIndex + width - 1)
     }
   })
-    const formatterMap = chart.yAxis.reduce((p, n) => {
+  const formatterMap = chart.yAxis.reduce((p, n) => {
     if (n.dataeaseName) {
       p[n.dataeaseName] = n.formatterCfg
     }
@@ -2676,12 +2679,12 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
   for (let rowIndex = 0; rowIndex < rowLeafNodes.length; rowIndex++) {
     for (let colIndex = 0; colIndex < colLeafNodes.length; colIndex++) {
       const dataCellMeta = instance.facet.getCellMeta(rowIndex, colIndex)
-      const {fieldValue} = dataCellMeta
+      const { fieldValue } = dataCellMeta
       if (fieldValue === 0 || fieldValue) {
         const meta = metaMap[dataCellMeta.valueField]
         const cell = worksheet.getCell(rowIndex + maxColHeight + 1, colIndex + 2)
         const value = meta?.formatter?.(fieldValue) || fieldValue.toString()
-        cell.alignment = {vertical: 'middle', horizontal: 'center'}
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
         if (typeof value === 'number') {
           cell.value = value
         } else if (typeof value === 'string') {
@@ -2704,10 +2707,15 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
   saveAs(dataBlob, `${chart.title ?? '透视表'}.xlsx`)
 }
 
-function extractNumber(formattedValue: string, formatterCfg: BaseFormatter): {
-  value: number
-  numFmt: string
-} | string {
+function extractNumber(
+  formattedValue: string,
+  formatterCfg: BaseFormatter
+):
+  | {
+      value: number
+      numFmt: string
+    }
+  | string {
   if (!formatterCfg) {
     return formattedValue
   }
@@ -2816,7 +2824,7 @@ function extractNumber(formattedValue: string, formatterCfg: BaseFormatter): {
 }
 
 export async function exportPivotExcel(instance: PivotSheet, chart: ChartObj) {
-  const {fields} = instance.dataCfg
+  const { fields } = instance.dataCfg
   const rowLength = fields?.rows?.length || 0
   const valueLength = fields?.values?.length || 0
   if (!(rowLength && valueLength)) {
@@ -2843,8 +2851,8 @@ export async function exportPivotExcel(instance: PivotSheet, chart: ChartObj) {
 }
 
 export function configMergeCells(chart: Chart, options: S2Options, dataConfig: S2DataConfig) {
-  const {mergeCells} = parseJson(chart.customAttr).tableCell
-  const {showIndex} = parseJson(chart.customAttr).tableHeader
+  const { mergeCells } = parseJson(chart.customAttr).tableCell
+  const { showIndex } = parseJson(chart.customAttr).tableHeader
   if (mergeCells) {
     options.frozen.colCount = 0
     options.frozen.rowCount = 0
@@ -2854,7 +2862,9 @@ export function configMergeCells(chart: Chart, options: S2Options, dataConfig: S
         p[n.dataeaseName] = n
         return p
       }, {}) || {}
-    const quotaIndex = dataConfig.meta.findIndex(m => fieldsMap[m.field]?.groupType === 'q')
+    const quotaIndex = dataConfig.meta.findIndex(
+      m => typeof m.field === 'string' && fieldsMap[m.field]?.groupType === 'q'
+    )
     const data = chart.data?.tableRow
     if (quotaIndex === 0 || !data?.length) {
       return
@@ -2863,15 +2873,17 @@ export function configMergeCells(chart: Chart, options: S2Options, dataConfig: S
     const mergedCellsInfo = []
     const axisToMerge = dataConfig.meta.filter((_, i) => i < quotaIndex || quotaIndex === -1)
     axisToMerge.forEach((a, i) => {
+      const field = a.field
+      if (typeof field !== 'string') return
       const preMergedColInfo = mergedColInfo[i]
       const curMergedColInfo = []
       mergedColInfo.push(curMergedColInfo)
       preMergedColInfo.forEach(range => {
         const [start, end] = range
-        let lastVal = data[start][a.field]
+        let lastVal = data[start][field]
         let lastIndex = start
         for (let index = start; index <= end; index++) {
-          const curVal = data[index][a.field]
+          const curVal = data[index][field]
           if (curVal !== lastVal || index === end) {
             const curRange = index - lastIndex
             if (curRange > 1 || (index === end && curRange === 1 && lastVal === curVal)) {
@@ -2978,7 +2990,10 @@ export function setupMergedCellHover(sheet: SpreadSheet) {
   }
   sheet.on(S2Event.GLOBAL_HOVER, event => {
     const { interaction } = sheet
-    if (!sheet.options.interaction.hoverHighlight || interaction.hasIntercepts([InterceptType.HOVER])) {
+    if (
+      !sheet.options.interaction.hoverHighlight ||
+      interaction.hasIntercepts([InterceptType.HOVER])
+    ) {
       clearHover()
       return
     }
@@ -3015,7 +3030,10 @@ export function setupMergedCellHover(sheet: SpreadSheet) {
   const canvas = sheet.getCanvasElement()
   const onMouseLeave = (event: MouseEvent) => {
     // 移入浮层仍属于表格交互，不能关闭正在操作的排序菜单
-    if (event.relatedTarget instanceof globalThis.Node && sheet.tooltip?.container?.contains(event.relatedTarget)) {
+    if (
+      event.relatedTarget instanceof globalThis.Node &&
+      sheet.tooltip?.container?.contains(event.relatedTarget)
+    ) {
       return
     }
     const { interaction } = sheet
@@ -3060,7 +3078,7 @@ class CustomMergedCell extends MergedCell {
     // S2 合并单元格未初始化条件背景色，绘制前补齐，复用整行规则过滤逻辑。
     this.conditionFill = this.getBackgroundConditionFill()
     // 合并层只绘制背景，边框交由 S2 按横纵边框配置分别绘制，避免额外描边绕过显隐控制。
-    const {backgroundColor: fill, backgroundColorOpacity: fillOpacity} = this.getBackgroundColor()
+    const { backgroundColor: fill, backgroundColorOpacity: fillOpacity } = this.getBackgroundColor()
     this.backgroundShape = renderPolygon(this, {
       points: allPoints,
       fill,
@@ -3077,7 +3095,7 @@ class CustomMergedCell extends MergedCell {
         textStyle.textAlign = align
       }
     }
-    if (textStyle.textAlign === 'custom') {
+    if (String(textStyle.textAlign) === 'custom') {
       textStyle.textAlign = 'left'
     }
     return textStyle
@@ -3122,7 +3140,7 @@ export class CustomDataCell extends TableDataCell {
         textStyle.textAlign = align
       }
     }
-    if (textStyle.textAlign === 'custom') {
+    if (String(textStyle.textAlign) === 'custom') {
       textStyle.textAlign = 'left'
     }
     return textStyle
@@ -3141,7 +3159,6 @@ export class CustomDataCell extends TableDataCell {
       updateShapeAttr(shape, SHAPE_STYLE_MAP.borderColor, 'transparent')
     })
   }
-
 }
 
 export function getSummaryRow(data, axis, sumCon = [], customSumResult = {}) {
@@ -3173,7 +3190,9 @@ export function getSummaryRow(data, axis, sumCon = [], customSumResult = {}) {
         summaryObj[a] = Decimal.sum(...fieldValues).toNumber()
         break
       case 'avg':
-        summaryObj[a] = Decimal.sum(...fieldValues).dividedBy(fieldValues.length).toNumber()
+        summaryObj[a] = Decimal.sum(...fieldValues)
+          .dividedBy(fieldValues.length)
+          .toNumber()
         break
       case 'max':
         summaryObj[a] = maxBy(
@@ -3204,9 +3223,7 @@ export function getSummaryRow(data, axis, sumCon = [], customSumResult = {}) {
         } else {
           const mean = Decimal.sum(...fieldValues).dividedBy(fieldValues.length) // 计算均值
           const squaredDeviations = fieldValues.map(value => value.minus(mean).pow(2)) // 计算偏差平方
-          const sampleVariance = Decimal.sum(...squaredDeviations).dividedBy(
-            fieldValues.length - 1
-          ) // 样本方差（分母n-1）
+          const sampleVariance = Decimal.sum(...squaredDeviations).dividedBy(fieldValues.length - 1) // 样本方差（分母n-1）
           summaryObj[a] = sampleVariance.sqrt().toNumber() // 样本标准差
         }
         break
@@ -3241,7 +3258,6 @@ export const summaryRowStyle = (newChart, newData, tableCell, tableHeader, showS
     }
   })
 }
-
 
 export function calcTreeWidth(node) {
   if (!node.children?.length) {
@@ -3305,7 +3321,6 @@ export const getLeafNodes = (tree: Array<ColumnNode>): ColumnNode[] => {
   return result
 }
 
-
 export const mapKeyToField = (nodes: Array<ColumnNode>) => {
   nodes.forEach(node => {
     if (node.key) {
@@ -3342,7 +3357,10 @@ export const getColumns = (fields, cols: Array<ColumnNode>): Array<ColumnNode> =
   return result
 }
 
-const imageCellStates = new WeakMap<object, { image: HTMLImageElement; shape?: GImage; timer?: ReturnType<typeof setTimeout> }>()
+const imageCellStates = new WeakMap<
+  object,
+  { image: HTMLImageElement; shape?: GImage; timer?: ReturnType<typeof setTimeout> }
+>()
 
 export function drawImage() {
   const previous = imageCellStates.get(this)
@@ -3355,9 +3373,10 @@ export function drawImage() {
     }
   }
   const img = new Image()
-  const state: { image: HTMLImageElement; shape?: GImage; timer?: ReturnType<typeof setTimeout> } = { image: img }
+  const state: { image: HTMLImageElement; shape?: GImage; timer?: ReturnType<typeof setTimeout> } =
+    { image: img }
   imageCellStates.set(this, state)
-  const {x, y, width, height, fieldValue} = this.meta
+  const { x, y, width, height, fieldValue } = this.meta
   if (fieldValue === null || fieldValue === undefined || fieldValue === '') return
   img.referrerPolicy = 'no-referrer'
   img.setAttribute('crossOrigin', 'anonymous')
@@ -3374,7 +3393,7 @@ export function drawImage() {
     if (this.destroyed || imageCellStates.get(this) !== state) {
       return
     }
-    const {width: imgWidth, height: imgHeight} = img
+    const { width: imgWidth, height: imgHeight } = img
     const ratio = Math.max(imgWidth / width, imgHeight / height)
     // 不铺满，部分留白
     const imgShowWidth = (imgWidth / ratio) * 0.8

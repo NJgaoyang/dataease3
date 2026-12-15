@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import { toRefs } from 'vue'
 const props = defineProps({
   themes: {
-    type: String,
+    type: String as import('vue').PropType<EditorTheme>,
     default: 'dark'
   }
 })

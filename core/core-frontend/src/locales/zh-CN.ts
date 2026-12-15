@@ -4021,6 +4021,11 @@ export default {
     delete_success: '删除成功',
     save_success: '保存成功',
     change_save_tips: '当前的更改尚未保存，确定退出吗？',
+    mobile_display_options: '展示优化',
+    mobile_metric_cards: '列表指标卡',
+    mobile_metric_cards_hint:
+      '按行展示汇总表和明细表的指标，保留原有分页。透视表和带合计行的表格保留原样。',
+    mobile_apply_filters: '应用筛选',
     mobile_config: '移动端配置',
     visualization_component: '可视化组件',
     component_style: '组件样式',

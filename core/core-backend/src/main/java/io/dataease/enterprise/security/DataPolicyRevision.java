@@ -50,6 +50,17 @@ public class DataPolicyRevision {
                 (r,i)->r.getLong(1)).stream().findFirst().orElse(0L);
     }
 
+    public record QueryVersions(long global, long security, long metadata, long deletion) {}
+
+    // One committed statement keeps the four generations consistent even during a policy change.
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    public QueryVersions queryVersions() {
+        long[] revisions = new long[6];
+        jdbc.query("SELECT id, revision FROM core_data_policy_revision WHERE id IN (1, 2, 3, 5)",
+                rs -> { revisions[rs.getInt(1)] = rs.getLong(2); });
+        return new QueryVersions(revisions[1], revisions[2], revisions[3], revisions[5]);
+    }
+
     public record CacheVersions(long global,long shared,long publication){}
 
     // Read all three generations from one committed statement, not independent

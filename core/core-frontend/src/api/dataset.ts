@@ -10,6 +10,7 @@ import { cloneDeep } from 'lodash-es'
 import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { filterFreeFolder, nameTrim } from '@/utils/utils'
 export interface DatasetOrFolder {
+  orgRoot?: boolean
   name: string
   action?: string
   isCross?: boolean
@@ -35,6 +36,10 @@ interface Fields {
   data: Array<{}>
 }
 export interface ParamsDetail {
+  deType?: number
+  chartId?: string | number
+  id: string | number
+  params?: unknown[]
   datasetGroupId: string
   type: Array<string | number>
   variableName: string
@@ -47,7 +52,7 @@ export interface DatasetDetail {
   fields: {
     dimensionList: Array<Field>
     quotaList: Array<Field>
-    parameterList?: Array<Field>
+    parameterList?: Array<ParamsDetail>
   }
   activelist?: string
   hasParameter?: boolean
@@ -136,7 +141,7 @@ export const moveDatasetTree = async (data: DatasetOrFolder): Promise<IResponse>
   })
 }
 
-export const getDatasetTree = async (data: BusiTreeRequest): Promise<IResponse> => {
+export const getDatasetTree = async (data: BusiTreeRequest): Promise<BusiTreeNode[]> => {
   data.busiFlag = 'dataset'
   return request.post({ url: '/datasetTree/tree', data }).then(res => {
     return res?.data
@@ -145,7 +150,7 @@ export const getDatasetTree = async (data: BusiTreeRequest): Promise<IResponse> 
 
 export const getDatasetCreationFolders = async (): Promise<BusiTreeNode[]> => {
   const res = await getDatasetTree({ leaf: false, weight: 7 })
-  const folders = (res ?? []) as unknown as BusiTreeNode[]
+  const folders = res ?? []
   filterFreeFolder(folders, 'dataset')
   return folders
 }
@@ -163,7 +168,7 @@ export const barInfoApi = async (
 }
 
 export const delDatasetTree = async (data: {
-  id: number
+  id: number | string
   rootOrgNode?: boolean
 }): Promise<IResponse> => {
   return request.post({ url: `/datasetTree/delete`, data }).then(res => {
@@ -171,8 +176,13 @@ export const delDatasetTree = async (data: {
   })
 }
 
-export const exportDatasetData = (data = {}) => {
-  return request.post({
+export const exportDatasetData = (data: {
+  id: string | number
+  filename: string
+  dataEaseBi: boolean
+  expressionTree: string
+}) => {
+  return request.post<Promise<{ data: Blob }>>({
     url: '/datasetTree/exportDataset',
     method: 'post',
     data: data,
@@ -181,10 +191,12 @@ export const exportDatasetData = (data = {}) => {
   })
 }
 
-export const exportLimit = async (): Promise<boolean> => {
-  return request.post({ url: `/exportCenter/exportLimit`, data: {} }).then(res => {
-    return res?.data
+export const exportLimit = async (): Promise<string> => {
+  const { data } = await request.post<Promise<{ data: string }>>({
+    url: '/exportCenter/exportLimit',
+    data: {}
   })
+  return data
 }
 
 export const perDelete = async (id): Promise<boolean> => {
@@ -193,7 +205,7 @@ export const perDelete = async (id): Promise<boolean> => {
   })
 }
 
-export const getDatasourceList = async (weight?: number): Promise<IResponse> => {
+export const getDatasourceList = async (weight?: number): Promise<BusiTreeNode[]> => {
   const data = { busiFlag: 'datasource' }
   if (weight) {
     data['weight'] = weight
@@ -275,13 +287,13 @@ export const getSqlParams = async (data): Promise<ParamsDetail[]> => {
     return res?.data
   })
 }
-export const rowPermissionList = (page: number, limit: number, datasetId: number) =>
+export const rowPermissionList = (page: number, limit: number, datasetId: string | number) =>
   request.get({ url: '/dataset/rowPermissions/pager/' + datasetId + '/' + page + '/' + limit })
 
-export const columnPermissionList = (page: number, limit: number, datasetId: number) =>
+export const columnPermissionList = (page: number, limit: number, datasetId: string | number) =>
   request.get({ url: '/dataset/columnPermissions/pager/' + datasetId + '/' + page + '/' + limit })
 
-export const listFieldByDatasetGroup = (datasetId: number) => {
+export const listFieldByDatasetGroup = (datasetId: string | number) => {
   return request.post({ url: '/datasetField/listByDatasetGroup/' + datasetId }).then(res => {
     originNameHandleBack(res?.data)
     return res
@@ -296,14 +308,14 @@ export const multFieldValues = (data = {}) => {
   return request.post({ url: '/datasetField/multFieldValues', data })
 }
 
-export const listFieldsWithPermissions = (datasetId: number) => {
+export const listFieldsWithPermissions = (datasetId: string | number) => {
   return request.get({ url: '/datasetField/listWithPermissions/' + datasetId }).then(res => {
     originNameHandleBack(res?.data)
     return res
   })
 }
 
-export const copilotFields = (datasetId: number) => {
+export const copilotFields = (datasetId: string | number) => {
   return request.post({ url: '/datasetField/copilotFields/' + datasetId })
 }
 

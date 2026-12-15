@@ -63,7 +63,7 @@ const props = defineProps({
     default: ''
   },
   templateList: {
-    type: Array,
+    type: Array<{ id: string; name: string }>,
     default: function () {
       return []
     }

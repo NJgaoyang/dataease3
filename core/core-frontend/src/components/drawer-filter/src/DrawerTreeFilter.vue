@@ -13,16 +13,9 @@ interface TreeConfig {
   clearable: boolean
 }
 const props = defineProps({
-  optionList: propTypes.arrayOf(
-    propTypes.shape({
-      value: propTypes.string,
-      label: propTypes.string,
-      children: Array,
-      disabled: Boolean
-    })
-  ),
+  optionList: Array as import('vue').PropType<import('../../drawer-main/types').DrawerOption[]>,
   title: propTypes.string,
-  property: Object as PropType<TreeConfig>,
+  property: Object as PropType<Partial<TreeConfig>>,
   disabled: {
     type: Boolean,
     default: false

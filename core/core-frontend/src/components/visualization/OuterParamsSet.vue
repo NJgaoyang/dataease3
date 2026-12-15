@@ -280,7 +280,7 @@
                         <div
                           class="view-item"
                           v-for="viewInfo in baseDatasetInfo.datasetViews"
-                          :key="viewInfo"
+                          :key="viewInfo.id"
                         >
                           <div>
                             <el-checkbox
@@ -436,6 +436,30 @@ const state = reactive({
   panelList: [],
   curNodeId: null,
   outerParamsInfo: {
+    filterInfo: [] as {
+      id: string
+      matchMode: string
+      filterSelected: string
+      propValue: { id: string; name: string; title: string; displayType?: string }[]
+    }[],
+    datasetInfo: [] as {
+      id: string
+      name: string
+      viewExpand: boolean
+      fieldIdSelected: string
+      activelist: string[]
+      datasetFields: ChartViewField[]
+      checkAll: boolean
+      checkAllIsIndeterminate: boolean
+      datasetViews: {
+        chartType: string
+        chartName: string
+        id: string
+        name: string
+        checked: boolean
+        title: string
+      }[]
+    }[],
     content: '',
     linkType: '',
     required: false,

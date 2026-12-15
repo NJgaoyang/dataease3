@@ -12,7 +12,7 @@ const sourceCanvasStyle = deepCopy(DEFAULT_CANVAS_STYLE_DATA_DARK)
 const emits = defineEmits(['onPointClick'])
 const props = defineProps({
   propValue: {
-    type: Array,
+    type: Array<CanvasLayer>,
     default: () => []
   },
   element: {

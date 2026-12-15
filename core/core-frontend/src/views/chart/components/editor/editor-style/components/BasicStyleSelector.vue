@@ -63,7 +63,9 @@ const showProperty = prop => {
   }
   return has
 }
-const tableExpandLevelOptions = reactive([{ name: t('chart.expand_all'), value: 'all' }])
+const tableExpandLevelOptions = reactive<{ name: string; value: string | number }[]>([
+  { name: t('chart.expand_all'), value: 'all' }
+])
 const predefineColors = COLOR_PANEL
 const state = reactive({
   basicStyleForm: JSON.parse(JSON.stringify(DEFAULT_BASIC_STYLE)) as ChartBasicStyle,
@@ -298,7 +300,7 @@ const changeFieldColumnWidth = () => {
   const { basicStyleForm, fieldColumnWidth } = state
   let { width } = fieldColumnWidth
   let validate = true
-  width = parseFloat(width)
+  width = Number(width)
   if (isNaN(width) || !isNumber(width)) {
     validate = false
   }
@@ -428,7 +430,8 @@ onMounted(() => {
   <el-form size="small" style="width: 100%">
     <template v-if="showProperty('colors')">
       <custom-color-style-select
-        v-model="state"
+        :model-value="state"
+        @update:model-value="Object.assign(state, $event)"
         :chart="chart"
         :themes="themes"
         :property-inner="propertyInner"
@@ -1779,7 +1782,7 @@ onMounted(() => {
                 :triggerWidth="65"
                 is-custom
                 show-alpha
-                :predefine="state.predefineColors"
+                :predefine="predefineColors"
                 @change="changeBasicStyle('circleBorderColor')"
               >
               </el-color-picker>

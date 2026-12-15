@@ -31,7 +31,7 @@ const { wsCache } = useCache()
 const appStore = useAppStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
 const embeddedStore = useEmbedded()
-const embeddedParamsDiv = inject('embeddedParams') as object
+const embeddedParamsDiv = inject<Partial<typeof embeddedStore>>('embeddedParams')
 const config = ref()
 const viewInfo = ref()
 const userViewEnlargeRef = ref()
@@ -146,7 +146,7 @@ onBeforeMount(async () => {
         (canvasDataResult as unknown as Array<{
           id: string
           component: string
-          propValue: Array<{ id: string }>
+          propValue: Array<{ id: string; componentData?: { id: string }[] }>
         }>) || []
       ).some(ele => {
         if (ele.id === chartId) {

@@ -69,7 +69,11 @@ class CustomPivotDataset extends PivotDataSet {
       let totalValue: number | null = null
 
       if (calcFunc) {
-        totalValue = calcFunc(query, data, this.spreadsheet, status)
+        // Custom totals also consume the subtotal status supplied by DataEase.
+        const calculate: (
+          ...args: [typeof query, typeof data, typeof this.spreadsheet, TotalStatus]
+        ) => number = calcFunc
+        totalValue = calculate(query, data, this.spreadsheet, status)
       } else if (calcAction) {
         // 全空指标保持为空，不能将缺失数据汇总成真实的 0。
         const allEmpty = data.every(item =>
@@ -408,7 +412,7 @@ export class TablePivot extends S2ChartView<PivotSheet> {
         if (valueFieldMap[f]?.sort === 'none') {
           return
         }
-        const sort = {
+        const sort: { sortFieldId: string; sortBy?: string[]; sortMethod?: string } = {
           sortFieldId: f
         }
         const sortMethod = valueFieldMap[f]?.sort?.toUpperCase()
@@ -448,7 +452,7 @@ export class TablePivot extends S2ChartView<PivotSheet> {
         if (valueFieldMap[f]?.sort === 'none') {
           return
         }
-        const sort = {
+        const sort: { sortFieldId: string; sortBy?: string[]; sortMethod?: string } = {
           sortFieldId: f
         }
         const sortMethod = valueFieldMap[f]?.sort?.toUpperCase()
@@ -1097,7 +1101,15 @@ export class TablePivot extends S2ChartView<PivotSheet> {
     super('table-pivot', [])
   }
 }
-function customCalcFunc(query, data, status, chart, totalCfgMap, axisMap, customCalc) {
+function customCalcFunc(
+  query,
+  data: { raw: Record<string, string> }[],
+  status,
+  chart,
+  totalCfgMap,
+  axisMap,
+  customCalc
+) {
   if (!data?.length || !query[EXTRA_FIELD]) {
     return '-'
   }
@@ -1112,12 +1124,12 @@ function customCalcFunc(query, data, status, chart, totalCfgMap, axisMap, custom
   switch (aggregation) {
     case 'SUM': {
       return data.reduce((p, n) => {
-        return p + parseFloat(n.raw[query[EXTRA_FIELD]] ?? 0)
+        return p + parseFloat(n.raw[query[EXTRA_FIELD]] ?? '0')
       }, 0)
     }
     case 'AVG': {
       const sum = data.reduce((p, n) => {
-        return p + parseFloat(n.raw[query[EXTRA_FIELD]] ?? 0)
+        return p + parseFloat(n.raw[query[EXTRA_FIELD]] ?? '0')
       }, 0)
       return sum / data.length
     }
@@ -1146,7 +1158,7 @@ function customCalcFunc(query, data, status, chart, totalCfgMap, axisMap, custom
     }
     default: {
       return data.reduce((p, n) => {
-        return p + parseFloat(n.raw[query[EXTRA_FIELD]] ?? 0)
+        return p + parseFloat(n.raw[query[EXTRA_FIELD]] ?? '0')
       }, 0)
     }
   }
@@ -1485,8 +1497,8 @@ class EmptyDataCell extends MergedCell {
     this.meta.fieldValue = ' '
     super.drawTextShape()
     const { rowHeader, columnHeader } = this.spreadsheet.facet
-    const offsetX = columnHeader.headerConfig.viewportWidth / 2
-    const offsetY = rowHeader.headerConfig.viewportHeight / 2
+    const offsetX = columnHeader.getHeaderConfig().viewportWidth / 2
+    const offsetY = rowHeader.getHeaderConfig().viewportHeight / 2
     const style = this.getTextStyle()
     const meta = this.meta as any
     this.appendChild(

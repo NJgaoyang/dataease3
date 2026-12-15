@@ -212,12 +212,15 @@ public class DatasetTreeServer implements DatasetTreeApi {
     }
 
     @Override
-    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.EXPORT)
+    // Menus only grant entry. The dataset itself carries the independent export permission.
+    @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.READ)
     public void exportDataset(DataSetExportRequest request, HttpServletResponse response) throws Exception {
+        boolean embeddedSyncExport = request.isDataEaseBi() && !StringUtils.equalsIgnoreCase(
+                exportCenterManage.singleValue(XpackSettingConstants.EMBEDDED_EXPORT_MODE), "async");
+        var snapshot = embeddedSyncExport ? queryPolicy.capture() : null;
         requireDataset(request.getId(), io.dataease.constant.AuthEnum.EXPORT);
-        boolean embeddedSyncExport = !StringUtils.equalsIgnoreCase(exportCenterManage.singleValue(XpackSettingConstants.EMBEDDED_EXPORT_MODE), "async");
-        if (request.isDataEaseBi() && embeddedSyncExport) {
-            exportCenterDownLoadManage.downloadDataset(request, response);
+        if (embeddedSyncExport) {
+            exportCenterDownLoadManage.downloadDataset(request, response, snapshot);
         } else {
             exportCenterManage.addTask(request.getId(), "dataset", request);
         }

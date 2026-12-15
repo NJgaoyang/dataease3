@@ -1,13 +1,14 @@
 <template>
   <div style="width: 100%">
-    <div style="width: 600px; height: 400px; margin-left: 200px; margin-top: 100px">
+    <div style="width: 600px; height: 400px; margin-top: 100px; margin-left: 200px">
       <editor v-model="editorValue" :init="initOptions"></editor>
     </div>
   </div>
 </template>
 
-<script setup>
-import { defineEmits, defineProps, onMounted, ref, toRefs, watch } from 'vue'
+<script setup lang="ts">
+import { ref, toRefs, watch, type PropType } from 'vue'
+import type { RawEditorOptions } from 'tinymce'
 import 'tinymce/tinymce'
 import Editor from '@tinymce/tinymce-vue'
 import 'tinymce/models/dom'
@@ -24,7 +25,7 @@ import 'tinymce-i18n/langs6/zh-Hans.js'
 // 源代码
 import 'tinymce/plugins/code'
 
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits<{ (event: 'update:modelValue', value: string): void }>()
 
 const props = defineProps({
   modelValue: {
@@ -32,19 +33,18 @@ const props = defineProps({
     default: ''
   },
   plugins: {
-    type: [String, Array],
+    type: [String, Array] as PropType<string | string[]>,
     default: 'code'
   },
   toolbar: {
-    type: [String, Array],
+    type: [String, Array] as PropType<string | string[]>,
     default: 'undo redo | styles | bold italic cut copy paste forecolor removeformat code'
   }
 })
 
 const { modelValue } = toRefs(props)
 const editorValue = ref('')
-const calcData = (view, callback) => {
-  // do
+const calcData = (view: unknown, callback?: () => void) => {
   callback?.()
 }
 
@@ -56,7 +56,7 @@ defineExpose({
   renderChart
 })
 
-const initOptions = ref({
+const initOptions: RawEditorOptions = {
   language: 'zh-Hans',
   height: 500,
   skin: false,
@@ -68,7 +68,7 @@ const initOptions = ref({
   toolbar_mode: 'sliding',
   ...getPasteOption(),
   ...getImageOption()
-})
+}
 watch(modelValue, newValue => {
   editorValue.value = newValue
 })
@@ -80,10 +80,10 @@ watch(editorValue, newValue => {
 /*
  * 图片上传 配置项
  * */
-function getImageOption() {
+function getImageOption(): Pick<RawEditorOptions, 'images_upload_handler'> {
   return {
-    images_upload_handler: (blobInfo, progress) =>
-      new Promise(async (resolve, reject) => {
+    images_upload_handler: blobInfo =>
+      new Promise<string>((resolve, reject) => {
         const formData = new FormData()
         formData.append('file', blobInfo.blob(), blobInfo.filename())
         // 模拟调用图片上传接口之后的结果，返回的数据如下格式
@@ -96,7 +96,7 @@ function getImageOption() {
           // 给出的是url地址
           resolve(res.url)
         } else {
-          reject('上传图片失败', res)
+          reject('上传图片失败')
         }
       })
   }

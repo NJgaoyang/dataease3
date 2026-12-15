@@ -306,6 +306,12 @@ const addToMobile = com => {
 }
 
 const changeTimes = ref(0)
+const changeMetricCards = (value: boolean) => {
+  canvasStyleData.value.mobileSetting.metricCards = value
+  changeTimes.value++
+  mobileStatusChange('setCanvasStyle', deepCopy(canvasStyleData.value))
+  snapshotStore.recordSnapshotCache('commitStyle')
+}
 const activeCollapse = ref('com')
 const handleBack = () => {
   dvMainStore.setCurComponent({ component: null, index: null })
@@ -346,6 +352,22 @@ const save = () => {
       <div class="mobile-save">
         <span class="open-mobile">{{ t('common.openMobileTerminal') }}</span>
         <el-switch size="small" v-model="dvInfo.mobileLayout" />
+        <el-popover v-if="!mobileLoading" trigger="click" placement="bottom-end" :width="292">
+          <template #reference>
+            <el-button class="display-options" text>
+              {{ t('visualization.mobile_display_options') }}
+            </el-button>
+          </template>
+          <div class="metric-option">
+            <span>{{ t('visualization.mobile_metric_cards') }}</span>
+            <el-switch
+              :model-value="canvasStyleData.mobileSetting.metricCards === true"
+              :aria-label="t('visualization.mobile_metric_cards')"
+              @change="changeMetricCards"
+            />
+          </div>
+          <div class="metric-hint">{{ t('visualization.mobile_metric_cards_hint') }}</div>
+        </el-popover>
         <span class="open-mobile-line"></span>
         <el-tooltip :offset="14" effect="dark" content="切换至PC端布局" placement="bottom">
           <el-icon @click="handleBack" class="switch-pc">
@@ -427,6 +449,15 @@ const save = () => {
 </template>
 
 <style lang="less" scoped>
+.metric-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.metric-hint {
+  font-size: 12px;
+  color: #646a73;
+}
 .mobile-config-panel {
   height: 100vh;
   width: 100vw;
@@ -450,6 +481,14 @@ const save = () => {
     .mobile-save {
       display: flex;
       align-items: center;
+      .display-options {
+        margin-left: 12px;
+        color: #fff;
+        background: #ffffff1a;
+        &:hover {
+          background: #ffffff33;
+        }
+      }
       .switch-pc {
         &::after {
           content: '';

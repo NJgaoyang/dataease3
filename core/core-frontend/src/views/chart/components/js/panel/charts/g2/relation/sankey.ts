@@ -1,3 +1,4 @@
+import type { PanelTooltip } from '@/views/chart/components/js/panel/types/panel-spec'
 import { G2ChartView, G2DrawOptions } from '../../../types/impl/g2'
 import { flow, hexColorToRGBA, parseJson } from '@/views/chart/components/js/util'
 import {
@@ -331,7 +332,7 @@ export class G2ChartBar extends G2ChartView {
               'font-size': `${tooltip.fontSize}px`
             }
           },
-          render: (_, { items }) => {
+          render: (_, { items }: PanelTooltip) => {
             const head = items[0]
             let label = ''
             let value = ''
@@ -349,7 +350,7 @@ export class G2ChartBar extends G2ChartView {
                 const sourceTotal = outTotal[head.source.key]
                 if (sourceTotal) {
                   const { decimalCount = 2 } = tooltip.tooltipFormatter
-                  const ratio = ((head.value / sourceTotal) * 100).toFixed(decimalCount)
+                  const ratio = ((Number(head.value) / sourceTotal) * 100).toFixed(decimalCount)
                   value += ` (${ratio}%)`
                 }
               }

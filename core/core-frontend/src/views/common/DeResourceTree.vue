@@ -141,7 +141,7 @@ const state = reactive({
       svgName: dvDelete,
       divided: true
     }
-  ],
+  ] as { label: string; command: string; svgName: string; divided?: boolean }[],
   sortType: [
     {
       label: t('visualization.time_asc'), //'按时间升序'
@@ -201,7 +201,7 @@ const allowDrag = (node: any) => {
   return !node.data?.orgRoot
 }
 
-const menuListWithCopy = [
+const menuListWithCopy: { label: string; command: string; svgName: string; divided?: boolean }[] = [
   {
     label: t('visualization.cancel_publish'), //取消发布
     command: 'cancelPublish',

@@ -5,7 +5,9 @@ export const heatmapDataDomain = (chart: Chart): [number, number] | undefined =>
   const fields = [...(chart.xAxis || []), ...(chart.xAxisExt || []), ...(chart.extColor || [])]
   const field = chart.extColor?.[0]?.dataeaseName
   const values = (chart.data?.tableRow || [])
-    .filter(row => fields.every(axis => ![null, undefined, ''].includes(row[axis.dataeaseName])))
+    .filter(row =>
+      fields.every(axis => row[axis.dataeaseName] != null && row[axis.dataeaseName] !== '')
+    )
     .map(row => Number(row[field]))
     .filter(Number.isFinite)
   if (!values.length) return

@@ -23,7 +23,7 @@ export const bubbleValue = (value: unknown): number | undefined => {
  */
 export const createBubbleRadius = (
   values: unknown[],
-  config: ChartBasicStyle['quadrantBubble'],
+  config: Partial<ChartBasicStyle['quadrantBubble']>,
   scale = 1
 ): ((value: unknown) => number) => {
   const [minRadius, maxRadius] =

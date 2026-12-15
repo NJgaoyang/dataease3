@@ -97,7 +97,11 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
   let jumpParam
   // 获取外部跳转参数
   if (jumpInfoParam) {
-    jumpParam = JSON.parse(Base64.decode(decodeURIComponent(jumpInfoParam)))
+    jumpParam = JSON.parse(
+      Base64.decode(
+        decodeURIComponent(Array.isArray(jumpInfoParam) ? jumpInfoParam[0] : jumpInfoParam)
+      )
+    )
     const jumpRequestParam = {
       sourceDvId: jumpParam.sourceDvId,
       sourceViewId: jumpParam.sourceViewId,
@@ -134,7 +138,13 @@ const loadCanvasDataAsync = async (dvId, dvType, ignoreParams = false) => {
   if (attachParamsEncode || hasTicketArgs) {
     try {
       if (!!attachParamsEncode) {
-        attachParam = JSON.parse(Base64.decode(decodeURIComponent(attachParamsEncode)))
+        attachParam = JSON.parse(
+          Base64.decode(
+            decodeURIComponent(
+              Array.isArray(attachParamsEncode) ? attachParamsEncode[0] : attachParamsEncode
+            )
+          )
+        )
       }
       if (hasTicketArgs) {
         attachParam = Object.assign({}, attachParam, argsObject)

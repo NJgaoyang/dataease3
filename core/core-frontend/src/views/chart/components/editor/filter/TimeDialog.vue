@@ -7,9 +7,9 @@ const { t } = useI18n()
 export interface SelectConfig {
   relativeToCurrent: string
   timeNum: number
-  relativeToCurrentType: string
+  relativeToCurrentType: import('dayjs').ManipulateType
   around: string
-  arbitraryTime: Date
+  arbitraryTime: Date | string
   timeGranularity: DatePickType
 }
 

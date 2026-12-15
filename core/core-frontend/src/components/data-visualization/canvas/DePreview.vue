@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useQueryRows } from '@/custom-component/v-query/query-row'
 import { provideQueryScope, useLatestQuery } from '@/hooks/web/useQueryScope'
 const refreshQuery = useLatestQuery('canvas-refresh')
 import { registerCanvasRuntime } from '@/hooks/web/useChartRuntimeCache'
@@ -35,7 +36,8 @@ import EmptyBackground from '../../empty-background/src/EmptyBackground.vue'
 import LinkOptBar from '@/components/data-visualization/canvas/LinkOptBar.vue'
 import { isDesktop } from '@/utils/ModelUtil'
 import { isMobile } from '@/utils/utils'
-import { isMobileReportPreview } from '@/utils/mobileReportLayout'
+import { isMobileReportPreview, mobileFilterLayout } from '@/utils/mobileReportLayout'
+import MobileFilterDrawer from '@/views/mobile/panel/MobileFilterDrawer.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAppStoreWithOut } from '@/store/modules/app'
 const OpenHandler = defineAsyncComponent(
@@ -46,7 +48,7 @@ const appStore = useAppStoreWithOut()
 const { pcMatrixCount, curComponent, mobileInPc, canvasState, inMobile } = storeToRefs(dvMainStore)
 const openHandler = ref(null)
 const customDatasetParamsRef = ref(null)
-const emits = defineEmits(['onResetLayout'])
+const emits = defineEmits(['onResetLayout', 'filtersApplied'])
 const fullScreeRef = ref(null)
 const isOverSize = ref(false)
 const isDesktopFlag = isDesktop()
@@ -206,6 +208,16 @@ const baseComponentData = computed(() =>
   )
 )
 
+const mobileLayout = computed(() =>
+  dashboardActive.value &&
+  isMainCanvas(canvasId.value) &&
+  isMobileReportPreview() &&
+  inMobile.value &&
+  showPosition.value === 'preview'
+    ? mobileFilterLayout(baseComponentData.value)
+    : null
+)
+
 const dataVTransformFlag = computed(() => {
   return (
     dvInfo.value.type === 'dataV' &&
@@ -217,7 +229,7 @@ const canvasStyleInner = computed(() => {
   if (dataVTransformFlag.value) {
     const curScale = scaleMin.value / 100
     return {
-      position: 'absolute',
+      position: 'absolute' as const,
       height: 100 / curScale + '%!important',
       width: 100 / curScale + '%!important',
       left: 50 * (1 - 1 / curScale) + '%', // 放大余量 除以 2
@@ -229,9 +241,9 @@ const canvasStyleInner = computed(() => {
   }
 })
 const canvasStyle = computed(() => {
-  let style = {}
+  let style: import('vue').CSSProperties = {}
   if (isMainCanvas(canvasId.value) && !isDashboard()) {
-    style['overflowY'] = 'hidden !important'
+    style['overflowY'] = 'hidden'
   }
   if (canvasStyleData.value && canvasStyleData.value.width && isMainCanvas(canvasId.value)) {
     style = getCanvasStyle(canvasStyleData.value)
@@ -406,13 +418,26 @@ const restore = () => {
   resetLayout()
 }
 
+const fitQueryRows = useQueryRows(
+  () =>
+    dashboardActive.value && isMainCanvas(canvasId.value) && !mobileInPc.value && !inMobile.value
+      ? baseComponentData.value
+      : [],
+  () => cellHeight.value,
+  () => curGap.value
+)
+
 const getShapeItemShowStyle = item => {
-  return getShapeItemStyle(item, {
-    dvModel: dvInfo.value.type,
-    cellWidth: cellWidth.value,
-    cellHeight: cellHeight.value,
-    curGap: curGap.value
-  })
+  const offset = !item.isPlayer && mobileLayout.value?.offsets.get(item.y)
+  return fitQueryRows(
+    item,
+    getShapeItemStyle(offset ? { ...item, y: item.y - offset } : item, {
+      dvModel: dvInfo.value.type,
+      cellWidth: cellWidth.value,
+      cellHeight: cellHeight.value,
+      curGap: curGap.value
+    })
+  )
 }
 
 const curGap = computed(() => {
@@ -610,6 +635,7 @@ defineExpose({
     :style="canvasStyle"
     :class="{
       'de-download-custom': downloadStatus,
+      'mobile-filter-enabled': mobileLayout?.filters.length,
       'datav-preview': dataVPreview,
       'datav-preview-unpublish': showUnpublishFlag
     }"
@@ -641,8 +667,16 @@ defineExpose({
         :is-fixed="isFixedFlag"
       ></canvas-opt-bar>
       <template v-if="renderReady && !showUnpublishFlag">
+        <mobile-filter-drawer
+          v-if="mobileLayout?.filters.length"
+          :key="dvInfo.id"
+          :report-id="String(dvInfo.id)"
+          :filters="mobileLayout.filters"
+          @applied="emits('filtersApplied')"
+          :views="canvasViewInfo"
+        />
         <component-wrapper
-          v-for="(item, index) in baseComponentData"
+          v-for="(item, index) in mobileLayout?.charts ?? baseComponentData"
           :active="item.id === (curComponent || {})['id']"
           :canvas-id="canvasId"
           :canvas-style-data="canvasStyleData"
@@ -691,6 +725,9 @@ defineExpose({
 </template>
 
 <style lang="less" scoped>
+.mobile-filter-enabled {
+  --mobile-filter-space: calc(40px + env(safe-area-inset-right));
+}
 .canvas-container {
   background-size: 100% 100% !important;
   width: 100%;

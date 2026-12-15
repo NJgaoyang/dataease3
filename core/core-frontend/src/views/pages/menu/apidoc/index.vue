@@ -40,7 +40,7 @@ const fetchUserInfo = () => {
 const loadIframe = () => {
   loading.value = false
   nextTick(() => {
-    const cIframeArray = document.getElementById('de2-api-iframe')
+    const cIframeArray = document.querySelector<HTMLIFrameElement>('#de2-api-iframe')
     if (!cIframeArray) {
       return
     }

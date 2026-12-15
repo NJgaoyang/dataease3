@@ -38,7 +38,10 @@ import StyleInject from './StyleInject.vue'
 import { getKeyList, reRenderAll } from '@/custom-component/v-query/QueryUtils'
 import { cascadeResetState } from '@/custom-component/v-query/cascade-utils'
 import { getFilterLayout } from './filter-layout'
+import { useQueryRowHeight } from './query-row'
 const props = defineProps({
+  drawer: Boolean,
+  deferQuery: Boolean,
   view: {
     type: Object,
     default() {
@@ -75,6 +78,18 @@ const queryActionsRef = ref<HTMLElement | null>(null)
 const setQueryActionsRef = el => {
   queryActionsRef.value = el as HTMLElement | null
 }
+const queryTitleRef = ref<HTMLElement>()
+const contentHeight = ref(0)
+useQueryRowHeight(
+  () => element.value.id,
+  () => {
+    if (!contentHeight.value) return 0
+    const padding = element.value.commonBackground?.innerPadding
+    const top = typeof padding === 'number' ? padding : padding?.top ?? 0
+    const bottom = padding?.mode === 'per_edge' ? padding.bottom ?? 0 : top
+    return (contentHeight.value + Number(top) + Number(bottom)) * scale.value
+  }
+)
 const fieldsWidth = ref(0)
 const actionsWidth = ref(0)
 const dvMainStore = dvMainStoreWithOut()
@@ -409,6 +424,7 @@ const fillRequireVal = arr => {
   })
 }
 const queryDataForId = id => {
+  if (props.deferQuery) return
   let requiredName = ''
   let numName = ''
   const emitterList = (element.value.propValue || [])
@@ -818,7 +834,7 @@ const listVisible = computed(() => {
 })
 
 const componentWithSure = computed(() => {
-  return customStyle.btnList.includes('sure')
+  return props.drawer || customStyle.btnList.includes('sure')
 })
 
 watch(
@@ -841,7 +857,7 @@ const boxHeight = computed(() => {
   return `${customStyle.queryConditionHeight || 32}px`
 })
 
-const queryData = () => {
+const queryTargets = (): string[] | undefined => {
   let requiredName = ''
   let numName = ''
   const emitterList = (element.value.propValue || []).reduce((pre, next) => {
@@ -917,6 +933,9 @@ const queryData = () => {
     ElMessage.error(`【${numName}】${t('v_query.the_minimum_value')}`)
     return
   }
+  return emitterList
+}
+const submitQuery = (emitterList: string[]) => {
   if (!emitterList.length) return
   if (!(dvMainStore.mobileInPc && !isMobile())) {
     dvMainStore.setFirstLoadMap([...new Set([...emitterList, ...firstLoadMap.value])])
@@ -926,6 +945,12 @@ const queryData = () => {
     emitter.emit(`query-data-${ele}`, { scopeId: queryScope?.scopeId })
   })
 }
+const queryData = () => {
+  const targets = queryTargets()
+  if (targets) submitQuery(targets)
+}
+defineExpose({ resetData, queryTargets, submitQuery })
+
 const titleStyle = computed(() => {
   return {
     textAlign: customStyle.titleLayout || 'left',
@@ -953,17 +978,21 @@ const labelStyle = computed(() => {
 })
 
 const comLayout = computed(() => {
+  if (props.drawer) return 'vertical'
   return customStyle.labelShow ? customStyle.layout : 'horizontal'
 })
 
-const hasQueryActions = computed(() =>
-  customStyle.btnList.some(button => ['sure', 'clear', 'reset'].includes(button))
+const hasQueryActions = computed(
+  () =>
+    !props.drawer && customStyle.btnList.some(button => ['sure', 'clear', 'reset'].includes(button))
 )
 
 // Measure the containing card rather than the window. This also works in
 // nested tabs and frozen query bars. These measurements are never persisted.
 const measureFilterLayout = () => {
   fieldsWidth.value = queryFieldsRef.value?.clientWidth || 0
+  const fieldsHeight = queryFieldsRef.value?.offsetHeight || 0
+  contentHeight.value = fieldsHeight ? fieldsHeight + (queryTitleRef.value?.offsetHeight || 0) : 0
   const actions = queryActionsRef.value
   actionsWidth.value = actions
     ? Array.from(actions.children).reduce(
@@ -975,13 +1004,14 @@ const measureFilterLayout = () => {
 
 let layoutObserver: ResizeObserver | undefined
 watch(
-  [queryFieldsRef, queryActionsRef, () => customStyle.btnList.join(',')],
-  ([fields, actions]) => {
+  [queryFieldsRef, queryActionsRef, queryTitleRef, () => customStyle.btnList.join(',')],
+  ([fields, actions, title]) => {
     layoutObserver?.disconnect()
     measureFilterLayout()
     if (typeof ResizeObserver === 'undefined') return
     layoutObserver = new ResizeObserver(measureFilterLayout)
     if (fields) layoutObserver.observe(fields)
+    if (title) layoutObserver.observe(title)
     if (actions) {
       layoutObserver.observe(actions)
       Array.from(actions.children).forEach(button => layoutObserver.observe(button))
@@ -1010,6 +1040,8 @@ const queryLayoutStyle = computed<CSSProperties>(() => ({
 }))
 
 const autoStyle = computed(() => {
+  // 侧栏不缩放，iOS 也使用正常文档流，避免多组条件重叠。
+  if (props.drawer) return {}
   if (isISOMobile()) {
     return {
       position: 'absolute',
@@ -1027,7 +1059,12 @@ const autoStyle = computed(() => {
 
 <template>
   <div class="v-query-container" ref="vQueryRef" :style="autoStyle" @keydown.stop @keyup.stop>
-    <p v-if="customStyle.titleShow && customStyle.title" class="title" :style="titleStyle">
+    <p
+      v-if="customStyle.titleShow && customStyle.title"
+      ref="queryTitleRef"
+      class="title"
+      :style="titleStyle"
+    >
       {{ customStyle.title }}
     </p>
     <div
@@ -1252,7 +1289,7 @@ const autoStyle = computed(() => {
   .title {
     flex: 0 0 auto;
     margin: 0;
-    padding: 2px 4px 0;
+    padding: 0 0 2px;
     color: #1f2329;
     font-feature-settings: 'clig' off, 'liga' off;
     font-size: 14px;
@@ -1271,8 +1308,8 @@ const autoStyle = computed(() => {
   position: relative;
   display: flex;
   align-items: flex-start;
-  padding: 4px;
   .query-fields-container {
+    margin-block: auto;
     display: flex;
     flex-wrap: wrap;
     align-content: flex-start;

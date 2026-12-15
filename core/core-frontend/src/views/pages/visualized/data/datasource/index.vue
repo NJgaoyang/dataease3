@@ -322,7 +322,7 @@ const validateDS = () => {
       validateDsLoading.value = false
       if (res.data.type.startsWith('API')) {
         let error = 0
-        const dsStatus = JSON.parse(res.data.status)
+        const dsStatus = JSON.parse(String(res.data.status))
         for (let i = 0; i < dsStatus.length; i++) {
           if (dsStatus[i].status === 'Error') {
             error++
@@ -1922,7 +1922,7 @@ const getMenuList = (val: boolean, data?: any) => {
             v-if="nodeInfo.type.startsWith('Excel')"
             v-slot="slotProps"
             :name="t('dataset.data_preview')"
-            :time="nodeInfo.lastSyncTime"
+            :time="Number(nodeInfo.lastSyncTime)"
             :showTime="nodeInfo.type === 'ExcelRemote'"
           >
             <template v-if="slotProps.active">
@@ -1962,7 +1962,7 @@ const getMenuList = (val: boolean, data?: any) => {
             "
             v-slot="slotProps"
             :name="t('dataset.update_setting')"
-            :time="(nodeInfo.lastSyncTime as string)"
+            :time="Number(nodeInfo.lastSyncTime)"
           >
             <template v-if="slotProps.active">
               <el-row :gutter="24">

@@ -38,6 +38,7 @@ const mergeColor = () => {
   mergedColor.value = customMergeColor(cloneDeep(defaultColor.value), props.color)
 }
 
+const length = computed(() => 2 * (width.value + height.value - 10))
 const pathD = computed(() => {
   return `M2.5,2.5 L${width.value - 2.5},2.5 L${width.value - 2.5},${height.value - 2.5} L2.5,${
     height.value - 2.5

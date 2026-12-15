@@ -134,7 +134,7 @@ const groupMenu = ref<HTMLDivElement>()
 const tableContainer = ref<HTMLDivElement>()
 let s2: TableSheet
 class CustomDataCell extends TableDataCell {
-  protected getTextStyle(): TextTheme {
+  protected getTextStyle() {
     const textStyle = super.getTextStyle()
     const dataCellAlignConfig = (this.theme as any)?.dataCellAlignConfig
     if (dataCellAlignConfig) {
@@ -143,14 +143,14 @@ class CustomDataCell extends TableDataCell {
         textStyle.textAlign = align
       }
     }
-    if (textStyle.textAlign === 'custom') {
+    if (String(textStyle.textAlign) === 'custom') {
       textStyle.textAlign = 'left'
     }
     return textStyle
   }
 }
 class CustomColCell extends TableColCell {
-  protected getTextStyle(): TextTheme {
+  protected getTextStyle() {
     const textStyle = super.getTextStyle()
     const colCellAlignConfig = (this.theme as any)?.colCellAlignConfig
     if (colCellAlignConfig) {
@@ -164,7 +164,7 @@ class CustomColCell extends TableColCell {
         textStyle.textAlign = align
       }
     }
-    if (textStyle.textAlign === 'custom') {
+    if (String(textStyle.textAlign) === 'custom') {
       textStyle.textAlign = 'left'
     }
     return textStyle
@@ -262,7 +262,10 @@ const renderTable = (chart: ChartObj) => {
   }
   s2 = new TableSheet(containerDom, s2DataConfig, s2Options)
   const { tableHeader, tableCell } = chart.customAttr
-  const theme = getCustomTheme(chart)
+  const theme: ReturnType<typeof getCustomTheme> & {
+    colCellAlignConfig?: Record<string, string>
+    dataCellAlignConfig?: Record<string, string>
+  } = getCustomTheme(chart)
   if (tableHeader.tableHeaderAlign === 'custom') {
     theme.colCellAlignConfig =
       tableHeader.alignConfig?.reduce((pre, cur) => {
@@ -303,7 +306,7 @@ const renderTable = (chart: ChartObj) => {
       cancelBtn.innerText = t('chart.cancel_group')
       cancelBtn.onclick = () => {
         s2.hideTooltip()
-        const parent = curCell.getMeta().parent
+        const parent = curCell.getMeta().parent as Node
         if (parent?.id === 'root') {
           const startIndex = curColumns.findIndex(cell => cell.field === curCell.getMeta().field)
           const [curCol] = getColumns([curCell.getMeta().field], curColumns)
@@ -337,7 +340,7 @@ const renderTable = (chart: ChartObj) => {
       cancelAllBtn.innerText = t('chart.cancel_all_group')
       cancelAllBtn.onclick = () => {
         s2.hideTooltip()
-        const parent = curCell.getMeta().parent
+        const parent = curCell.getMeta().parent as Node
         if (parent?.id === 'root') {
           const [curCol] = getColumns([curCell.getMeta().field], curColumns)
           const leafNodes = getLeafNodes(curCol.children)
@@ -413,20 +416,20 @@ const renderTable = (chart: ChartObj) => {
     //如果有多个cell都在同一个层级，并且parent相同，那就是可以进行合并分组操作
     if (activeColumns?.length > 1) {
       const sameParent = activeCells.every(
-        cell => cell.getMeta().parent.id === curCell.getMeta().parent.id
+        cell => (cell.getMeta().parent as Node).id === (curCell.getMeta().parent as Node).id
       )
       if (!sameParent) {
         return
       }
       let upDepth = -1
-      let tmpCell = curCell
-      while (tmpCell?.getMeta?.()?.parent || tmpCell?.parent) {
+      let tmpCell = curCell.getMeta() as Node
+      while (tmpCell?.parent) {
         upDepth++
-        tmpCell = tmpCell?.getMeta?.()?.parent || tmpCell?.parent
+        tmpCell = tmpCell.parent as Node
       }
       let startIndex = -1
       let endIndex = -1
-      const parent = curCell.getMeta().parent
+      const parent = curCell.getMeta().parent as Node
       // 分组的节点
       if (parent.colIndex !== -1) {
         activeColumns.forEach(cell => {
@@ -616,11 +619,14 @@ const getTreesMaxDepth = (nodes: Array<ColumnNode>): number => {
   return Math.max(...rootDepths)
 }
 
-const resize = debounce((width, height) => {
+const resize = debounce((height: number) => {
   if (!s2) {
     return
   }
-  const tableHeight = s2.container.context.config.container.offsetHeight
+  const container = s2.container.context.config.container
+  const tableHeight =
+    (typeof container === 'string' ? document.getElementById(container) : container)
+      ?.offsetHeight ?? height
   if (height > tableHeight) {
     const dom = document.getElementById(containerId.value)
     dom.style.height = tableHeight + 'px'

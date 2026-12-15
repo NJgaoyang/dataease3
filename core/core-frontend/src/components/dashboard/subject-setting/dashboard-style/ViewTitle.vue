@@ -79,7 +79,7 @@ const { t } = useI18n()
 const emits = defineEmits(['onTextChange'])
 
 const state = reactive({
-  titleForm: {},
+  titleForm: {} as Partial<ChartTextStyle>,
   fontSize: [],
   isSetting: false,
   predefineColors: COLOR_PANEL

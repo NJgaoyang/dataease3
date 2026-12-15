@@ -400,7 +400,7 @@ const add = (pid?: string) => {
 loadTreeData(true)
 
 // geoArea
-const customTreeData = ref([
+const customTreeData = ref<{ id: string; name: string; children?: CustomGeoArea[] }[]>([
   {
     id: '000',
     name: t('system.custom_area')

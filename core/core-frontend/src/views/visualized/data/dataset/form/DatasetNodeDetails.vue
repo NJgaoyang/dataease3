@@ -40,7 +40,7 @@ const emit = defineEmits<{
   fieldName: [id: string, value: string]
   fieldType: [id: string, value: FieldTypePath, confirmDrift?: boolean]
   keepFieldType: [id: string]
-  semanticChange: [nodeId: string, value: Partial<Node & Field>, fieldId?: string]
+  semanticChange: [nodeId: string, value: Partial<Node> | Partial<Field>, fieldId?: string]
 }>()
 const { t } = useI18n()
 const fieldSemanticLabel = (field: {

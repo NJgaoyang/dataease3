@@ -144,7 +144,7 @@ const userStore = useUserStoreWithOut()
 const { t } = useI18n()
 
 const props = withDefaults(defineProps<{ mfaData: MfaData; isLogin: boolean }>(), {
-  mfaData: { enabled: false, ready: false, uid: '', origin: 0 },
+  mfaData: () => ({ enabled: false, ready: false, uid: '', origin: 0 }),
   isLogin: true
 })
 interface MfaForm {

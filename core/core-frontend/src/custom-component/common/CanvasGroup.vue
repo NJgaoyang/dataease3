@@ -10,7 +10,7 @@ const props = defineProps({
     required: true
   },
   componentData: {
-    type: Array,
+    type: Array<CanvasLayer>,
     required: true
   },
   canvasViewInfo: {

@@ -4,7 +4,7 @@ import { parseJson } from '@/views/chart/components/js/util'
 export const mapRangeKey = (range: number[]) => JSON.stringify(range)
 
 export const mapLegendFormatter = (chart: Chart) => {
-  const config: MapLegendOptions = parseJson(chart.customStyle)?.legend?.map || {}
+  const config: DeepPartial<MapLegendOptions> = parseJson(chart.customStyle)?.legend?.map || {}
   const custom = config.formatMode === 'custom'
   const formatter = {
     ...formatterItem,

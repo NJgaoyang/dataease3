@@ -1,12 +1,5 @@
-import {
-  Chart as G2Chart,
-  extend,
-  Runtime,
-  stdlib,
-  register,
-  type G2Spec,
-  type LinearScale
-} from '@antv/g2'
+import type { PanelSpec as G2Spec } from '@/views/chart/components/js/panel/types/panel-spec'
+import { Chart as G2Chart, extend, Runtime, stdlib, register, type LinearScale } from '@antv/g2'
 import { defaultsDeep } from 'lodash-es'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { parseJson } from '@/views/chart/components/js/util'
@@ -442,9 +435,9 @@ const syncMixAssistScales: NonNullable<LinearScale['groupTransform']> = scales =
     })
     const sourceOptions = source?.getOptions()
     const domain = state.domains?.[index] ?? state.fixed?.[index]?.domain ?? sourceOptions?.domain
-    if (domain?.length === 2 && domain.every(Number.isFinite)) {
+    if (domain?.length === 2 && Array.from<unknown>(domain).every(Number.isFinite)) {
       const numericScale = scale as MixAssistNumericScale
-      numericScale.update({ domain, range: sourceOptions?.range, nice: false })
+      numericScale.update({ domain: domain.map(Number), range: sourceOptions?.range, nice: false })
     }
   })
   scales.forEach(scale => {
@@ -462,7 +455,7 @@ const syncMixAssistScales: NonNullable<LinearScale['groupTransform']> = scales =
     const sourceOptions = source?.getOptions() as MixAssistScaleOptions
     const sourceDomain = sourceOptions?.domain || []
     const domain = options.dataeaseAssistSetDomain(sourceDomain)
-    if (domain.length === 2 && domain.every(Number.isFinite)) {
+    if (domain.length === 2 && Array.from<unknown>(domain).every(Number.isFinite)) {
       // 不跟随的辅助线保留初次轴域，主图及同轴散点也必须使用相同范围
       if (domain !== sourceDomain && sourceOptions) {
         scales.forEach(candidate => {
@@ -480,7 +473,7 @@ const syncMixAssistScales: NonNullable<LinearScale['groupTransform']> = scales =
         })
       }
       const numericScale = scale as MixAssistNumericScale
-      numericScale.update({ domain, range: sourceOptions?.range, nice: false })
+      numericScale.update({ domain: domain.map(Number), range: sourceOptions?.range, nice: false })
     }
   })
   // 面积的零基线不参与折线轴域推断，辅助线冻结轴域后再同步面积范围
@@ -495,7 +488,7 @@ const syncMixAssistScales: NonNullable<LinearScale['groupTransform']> = scales =
     })
     const sourceOptions = source?.getOptions() as MixAssistScaleOptions
     const domain = sourceOptions?.domain || []
-    if (domain.length === 2 && domain.every(Number.isFinite)) {
+    if (domain.length === 2 && Array.from<unknown>(domain).every(Number.isFinite)) {
       const numericScale = scale as MixAssistNumericScale
       numericScale.update({ domain, range: sourceOptions.range, nice: false })
     }
@@ -565,7 +558,7 @@ export const configMixLineArea = (chart: Chart, options: G2Spec): G2Spec => {
       scale: {
         ...lineMark.scale,
         // 保留点比例尺默认间距及柱形当前间距，避免面积默认零间距改变共有 X 比例尺
-        x: { padding: 0.5, ...view.scale?.x, ...firstMark.scale.x, ...lineMark.scale.x },
+        x: Object.assign({ padding: 0.5 }, view.scale?.x, firstMark.scale.x, lineMark.scale.x),
         y: {
           ...lineMark.scale.y,
           independent: true,
@@ -599,11 +592,13 @@ export const getMixAssistLineOptions = <T extends { value: number }>(
   axisMark: G2Spec,
   lineData: T[],
   axisIndex: number,
-  assistLines: AssistLine[]
+  assistLines: DeepPartial<AssistLine>[]
 ) => {
-  axisMark.transform = [...(axisMark.transform ?? []), { type: 'deMixHideEmptyAxis' }]
+  Object.assign(axisMark, {
+    transform: [...(axisMark.transform ?? []), { type: 'deMixHideEmptyAxis' }]
+  })
   axisMark.scale.y = {
-    ...axisMark.scale.y,
+    ...(axisMark.scale.y as MixAssistScaleOptions),
     dataeaseAssistAxis: axisIndex,
     dataeaseAssistSource: true,
     groupTransform: syncMixAssistScales
@@ -621,7 +616,7 @@ export const getMixAssistLineOptions = <T extends { value: number }>(
     alignment.preserve[axisIndex] = preserveDomain && visibleLineData.length > 0
   }
   const scaleY: MixAssistScaleOptions = {
-    ...axisMark.scale.y,
+    ...(axisMark.scale.y as MixAssistScaleOptions),
     // 辅助线保持独立，不能把自身数值合并到主图轴域中
     independent: true,
     dataeaseAssistSource: false,
@@ -632,7 +627,11 @@ export const getMixAssistLineOptions = <T extends { value: number }>(
         visibleDomain = alignedDomain
         return visibleDomain
       }
-      if (preserveDomain && domain.length === 2 && domain.every(Number.isFinite)) {
+      if (
+        preserveDomain &&
+        domain.length === 2 &&
+        Array.from<unknown>(domain).every(Number.isFinite)
+      ) {
         initialDomain ??= [...domain]
       }
       visibleDomain = initialDomain ?? domain
@@ -657,7 +656,7 @@ export const getMixAssistLineOptions = <T extends { value: number }>(
 }
 
 export const getMixLabelTransform = (fullDisplay: boolean) => {
-  const transform = [{ type: 'exceedAdjust', bounds: 'main' }]
+  const transform: { type: string; bounds?: string }[] = [{ type: 'exceedAdjust', bounds: 'main' }]
   if (!fullDisplay) {
     transform.push({ type: 'overlapHide' })
   }

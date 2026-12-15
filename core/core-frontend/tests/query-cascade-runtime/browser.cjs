@@ -1,8 +1,8 @@
-const { test, expect } = require(process.env.PLAYWRIGHT_TEST_MODULE || '@playwright/test')
-const fs = require('node:fs/promises')
-const path = require('node:path')
-const os = require('node:os')
-const { pathToFileURL } = require('node:url')
+const { test, expect } = module.require(process.env.PLAYWRIGHT_TEST_MODULE || '@playwright/test')
+const fs = module.require('node:fs/promises')
+const path = module.require('node:path')
+const os = module.require('node:os')
+const { pathToFileURL } = module.require('node:url')
 const frontend = path.resolve(__dirname, '../..')
 let server, dir
 
@@ -44,7 +44,9 @@ test.beforeAll(async () => {
     await fs.writeFile(path.join(dir, name + '.snapshot'), source)
   }
   const files = {
-    'index.html': '<div id="app"></div><script type="module" src="/main.ts"></script>',
+    'index.html':
+      '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div><script type="module" src="/main.ts"></script>',
+    'images.ts': 'export const imgUrlTrans = value => value',
     'Empty.vue': '<template><span /></template>',
     'store.ts': `import { createPinia, defineStore } from 'pinia';
 export const pinia=createPinia(); const useStore=defineStore('fixture',{state:()=>({curComponent:{id:''},canvasViewInfo:{},mobileInPc:false,firstLoadMap:[],editMode:'preview',dvInfo:{type:'dataV'},componentData:[],componentDataMultiply:[],canvasStyleData:{popupAvailable:true}}),actions:{setFirstLoadMap(v){this.firstLoadMap=v}}}); export const dvMainStoreWithOut=()=>useStore(pinia)`,
@@ -53,6 +55,10 @@ export const pinia=createPinia(); const useStore=defineStore('fixture',{state:()
     'main.ts': `import {createApp,reactive,ref,h,onBeforeUnmount} from 'vue';
 import ElementPlus from 'element-plus-secondary'; import 'element-plus-secondary/dist/index.css';
 import Query from '@/custom-component/v-query/Component.vue';
+import Drawer from '@/views/mobile/panel/MobileFilterDrawer.vue';
+import {mobileFilterLayout} from '@/utils/mobileReportLayout';
+import { useQueryRows } from '@/custom-component/v-query/query-row';
+import { getComponentBackgroundStyle } from '@/utils/backgroundStyleUtils';
 import {pinia,dvMainStoreWithOut} from './store'; import {useEmitt} from '@/hooks/web/useEmitt';import {useFilter} from '@/hooks/web/useFilter';
 const params=new URLSearchParams(location.search); const multiple=params.has('multiple'),withButton=params.has('button'),defaults=params.has('defaults');
 const make=(id,name)=>({id,name,dataset:{id:'ds'},field:{id},displayId:id,displayType:'0',displayFormat:params.has('dropdown')?0:1,visible:true,optionValueSource:1,multiple:id==='person'&&multiple,defaultValueCheck:defaults,defaultValue:defaults?(id==='dept'?'部门A':id==='person'?(multiple?['人员甲']:'人员甲'):'项目一'):undefined,defaultMapValue:defaults?[id==='dept'?'部门A':id==='person'?'人员甲':'项目一']:[],mapValue:[],checkedFields:['rich'],checkedFieldsMap:{rich:id},parameters:[],queryConditionWidth:230,sort:'asc'});
@@ -78,7 +84,29 @@ const view=reactive({customStyle:{component:{btnList:params.has('layout')?(param
 window.setFilterVisibility=(index,visible)=>{element.propValue[index].visible=visible};
 window.setFilterButtons=buttons=>{view.customStyle.component.btnList=buttons};
 const store=dvMainStoreWithOut();store.componentData=[element];
-createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);let generation=0;const emitter=useEmitt().emitter;const query=async()=>{const version=++generation;const {filter}=useFilter('rich',false,'preview');last.value=filter;count.value++;const r=await fetch('/fixture/chart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customFilter:filter})});const data=await r.json();if(version===generation)result.value=data.text};emitter.on('query-data-rich',query);onBeforeUnmount(()=>emitter.off('query-data-rich',query));return()=>h('main',{style:params.has('layout')?{width:(params.get('width')||'1200')+'px',height:'240px'}:{}},[h(Query,{element,view,showPosition:'preview'}),h('output',{'data-testid':'richtext'},result.value),h('pre',{'data-testid':'filters'},JSON.stringify(last.value)),h('pre',{'data-testid':'state'},JSON.stringify(element.propValue.map(c=>({id:c.id,value:c.selectValue,map:c.mapValue})))),h('span',{'data-testid':'query-count'},count.value)])}}).use(pinia).use(ElementPlus,{namespace:'ed'}).component('Icon',{render:()=>h('span')}).use({install(app){app.config.globalProperties.$t=k=>k==='cron.to'?'至':k}}).mount('#app');`
+if(params.has('drawer')){
+ store.dvInfo.type='dashboard';store.mobileInPc=true;store.inMobile=true;
+ Object.assign(element,{y:1,sizeY:3});
+}
+const Card = {setup(){
+  const scale=Number(params.get('scale')||1)
+  Object.assign(element,{y:1,sizeY:3,commonBackground:{innerPadding:{mode:'uniform',top:12}}})
+  const below={id:'chart',component:'UserView',y:4,sizeY:5}
+  const neighbor={id:'neighbor',component:'UserView',y:1,sizeY:3}
+  const items=()=>params.has('shared')?[element,neighbor,below]:[element,below]
+  const fit=useQueryRows(items,()=>24,()=>5)
+  window.setPadding=padding=>{element.commonBackground.innerPadding=padding}
+  window.setRows=rows=>{element.sizeY=rows;below.y=rows+1}
+  const position=item=>({position:'absolute',width:'100%',boxSizing:'border-box',padding:'5px',
+    ...fit(item,{height:item.sizeY*24+'px',top:(item.y-1)*24+'px'})})
+  return ()=>h('section',{style:{position:'relative',height:'500px'}},[
+    h('div',{style:position(element)},[
+      h('div',{id:'card',style:{height:'100%',boxSizing:'border-box',...getComponentBackgroundStyle(element.commonBackground,{scale})}},
+        [h(Query,{element,view,scale,showPosition:params.has('edit')?'edit':'preview'})])]),
+    h('div',{style:position(below)},[h('div',{id:'below'},'chart')])
+  ])
+}};
+createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);let generation=0;const emitter=useEmitt().emitter;const query=async()=>{const version=++generation;const {filter}=useFilter('rich',false,'preview');last.value=filter;count.value++;const r=await fetch('/fixture/chart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customFilter:filter})});const data=await r.json();if(version===generation)result.value=data.text};emitter.on('query-data-rich',query);onBeforeUnmount(()=>emitter.off('query-data-rich',query));return()=>h('main',{style:params.has('layout')?{width:(params.get('width')||'1200')+'px',height:'240px'}:{}},[params.has('drawer')?h(Drawer,{filters:mobileFilterLayout(store.componentData).filters,views:{query:view},reportId:'demo'}):params.has('card')?h(Card):h(Query,{element,view,showPosition:'preview'}),h('output',{'data-testid':'richtext'},result.value),h('pre',{'data-testid':'filters'},JSON.stringify(last.value)),h('pre',{'data-testid':'state'},JSON.stringify(element.propValue.map(c=>({id:c.id,value:c.selectValue,map:c.mapValue})))),h('span',{'data-testid':'query-count'},count.value)])}}).use(pinia).use(ElementPlus,{namespace:'ed'}).component('Icon',{render:()=>h('span')}).use({install(app){app.config.globalProperties.$t=k=>k==='cron.to'?'至':k}}).mount('#app');`
   }
   await Promise.all(
     Object.entries(files).map(([name, content]) => fs.writeFile(path.join(dir, name), content))
@@ -101,6 +129,7 @@ createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);le
       './options'
     ].map(find => ({ find, replacement: bridge })),
     { find: '@/store/modules/data-visualization/dvMain', replacement: path.join(dir, 'store.ts') },
+    { find: '@/utils/imgUtils', replacement: path.join(dir, 'images.ts') },
     { find: '@/api/dataset', replacement: path.join(dir, 'api.ts') },
     ...['./QueryConditionConfiguration.vue', './Tree.vue'].map(find => ({
       find,
@@ -193,6 +222,10 @@ const open = async (page, query = '') => {
     await route.fulfill({ json: { text: filtered.map(r => r.person).join('、') || '---' } })
   })
   await page.goto('http://127.0.0.1:7098/' + query)
+  if (query.includes('drawer')) {
+    await expect(page.locator('.mobile-filter-edge')).toBeVisible()
+    return errors
+  }
   if (query.includes('dropdown'))
     await expect(page.locator('.query-item').first().getByRole('combobox')).toBeVisible()
   else
@@ -494,5 +527,97 @@ test('published filter view renders the exact configured button list, including 
   await expect(buttons).toHaveText(['清空', '重置'])
   await page.evaluate(() => window.setFilterButtons([]))
   await expect(buttons).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+const cardSpacing = page =>
+  page.evaluate(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect()
+    const card = rect('#card')
+    const fields = rect('.query-fields-container')
+    const title = document.querySelector('#card .title')?.getBoundingClientRect()
+    return [
+      (title || fields).top - card.top,
+      card.bottom - fields.bottom,
+      fields.left - card.left,
+      card.right - fields.right,
+      rect('#below').top - card.bottom
+    ].map(Math.round)
+  })
+
+for (const mode of ['edit', 'preview']) {
+  test(`仪表板查询栏 ${mode}：上下内边距同步变化，逐边模式单独调整底部`, async ({ page }) => {
+    const errors = await open(page, '?layout&card&dropdown&count=2&width=980&' + mode)
+    await expect.poll(() => cardSpacing(page)).toEqual([12, 12, 12, 12, 10])
+    for (const top of [4, 0, 16, 12]) {
+      await page.evaluate(value => window.setPadding({ mode: 'uniform', top: value }), top)
+      await expect.poll(() => cardSpacing(page)).toEqual([top, top, top, top, 10])
+    }
+    await page.evaluate(() => window.setPadding({ mode: 'axis', top: 6, left: 15 }))
+    await expect.poll(() => cardSpacing(page)).toEqual([6, 6, 15, 15, 10])
+    for (const bottom of [2, 20]) {
+      await page.evaluate(
+        value => window.setPadding({ mode: 'per_edge', top: 6, left: 4, right: 7, bottom: value }),
+        bottom
+      )
+      await expect.poll(() => cardSpacing(page)).toEqual([6, bottom, 4, 7, 10])
+    }
+    expect(errors).toEqual([])
+  })
+}
+
+test('查询栏缩放和换行时按实际内容适配，保留手动高度及并排布局', async ({ page }) => {
+  const errors = await open(page, '?layout&card&dropdown&width=450&title&scale=0.75')
+  await expect.poll(async () => (await layout(page)).rowCount).toBeGreaterThan(1)
+  await expect.poll(() => cardSpacing(page)).toEqual([9, 9, 9, 9, 10])
+  await page.locator('main').evaluate(el => (el.style.width = '1150px'))
+  await expect.poll(async () => (await layout(page)).rowCount).toBe(1)
+  await expect.poll(() => cardSpacing(page)).toEqual([9, 9, 9, 9, 10])
+  await page.evaluate(() => window.setRows(6))
+  await expect(page.locator('#card')).toHaveCSS('height', '134px')
+  expect(errors).toEqual([])
+  await open(page, '?layout&card&dropdown&width=950&shared')
+  await expect(page.locator('#card')).toHaveCSS('height', '62px')
+})
+
+test('移动筛选贴边拖动、位置恢复、应用和重置', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const errors = await open(page, '?drawer&dropdown&layout&count=2&width=390&noactions')
+  const edge = page.locator('.mobile-filter-edge')
+  const panel = page.getByRole('dialog')
+  const rect = await edge.boundingBox()
+  expect(rect.x + rect.width).toBeCloseTo(390)
+  await page.mouse.move(rect.x + 10, rect.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + 10, rect.y - 80, { steps: 6 })
+  await page.mouse.up()
+  await expect(panel).not.toBeVisible()
+  await page.reload()
+  await expect(edge).toBeVisible()
+  expect(Math.round((await edge.boundingBox()).y - rect.y)).toBe(-100)
+  await edge.click()
+  await expect(panel).toBeVisible()
+  const pick = async name => {
+    await panel.getByRole('combobox').first().click()
+    await page.getByText(name, { exact: true }).last().click()
+  }
+  const apply = panel.locator('footer button').last()
+  const count = page.getByTestId('query-count')
+  const initial = Number(await count.textContent())
+  await pick('部门B')
+  expect((await state(page))[0].value).toBeUndefined()
+  await expect(count).toHaveText(String(initial))
+  await apply.click()
+  await expect(page.getByTestId('richtext')).toHaveText('人员丙')
+  await expect(count).toHaveText(String(initial + 1))
+  await edge.click()
+  await expect(panel.getByText('部门B', { exact: true })).toBeVisible()
+  await panel.locator('footer button').first().click()
+  await panel.locator('header button').click()
+  await expect(edge).toBeVisible()
+  expect((await state(page))[0].value).toBe('部门B')
+  await edge.click()
+  await apply.click()
+  await expect(page.getByTestId('richtext')).toHaveText('人员甲、人员乙、人员丙')
   expect(errors).toEqual([])
 })

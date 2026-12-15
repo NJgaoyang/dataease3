@@ -16,8 +16,8 @@ interface CustomMapSceneOptions {
   scene?: Scene
   container: string
   mapConfig: OnlineMapConfig
-  basicStyle: ChartBasicStyle
-  miscStyle: ChartMiscAttr
+  basicStyle: DeepPartial<ChartBasicStyle>
+  miscStyle: DeepPartial<ChartMiscAttr>
   mapStyle: any
   center?: [number, number]
 }
@@ -52,7 +52,7 @@ const loadVectorStyle = (styleUrl: string) => {
 
 const prepareVectorStyle = async (
   config: OnlineMapConfig,
-  basicStyle: ChartBasicStyle,
+  basicStyle: DeepPartial<ChartBasicStyle>,
   defaultStyle: any
 ) => {
   const customAttribution =

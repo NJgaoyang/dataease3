@@ -94,7 +94,7 @@ export const getChartRefreshAdapter = (type: string) => chartRefreshAdapters.get
 /**
  * 开关开启但配置为空时没有条件样式需要处理
  */
-export function hasConfiguredThreshold(threshold?: ChartThreshold): boolean {
+export function hasConfiguredThreshold(threshold?: DeepPartial<ChartThreshold>): boolean {
   return (
     !!threshold?.enable &&
     Object.entries(threshold).some(([key, value]) => key !== 'enable' && !isEmpty(value))
@@ -236,7 +236,10 @@ export function createRefreshData(rows: RefreshRow[], previous?: RefreshDataStat
 /**
  * 附加图元与主图元分开标记，辅助线使用自己的数据
  */
-export function tagRefreshComponentMarks(id: string, marks: ChildSpec[]): ChildSpec[] {
+export function tagRefreshComponentMarks<T extends Pick<ChildSpec, 'encode'>>(
+  id: string,
+  marks: T[]
+) {
   return marks.map((mark, index) => ({
     ...mark,
     key: `de-refresh:${id}:${index}`,

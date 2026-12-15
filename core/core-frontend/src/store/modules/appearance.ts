@@ -253,7 +253,7 @@ export const useAppearanceStore = defineStore('appearanceStore', {
         }
         return
       }
-      const data: AppearanceState = { loaded: false, community: true }
+      const data: AppearanceState = { loaded: false, community: true, fontList: [] }
       let isCommunity = false
       resData.forEach(item => {
         data[item.pkey] = item.pval

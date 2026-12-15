@@ -42,8 +42,34 @@ function visit(node) {
 }
 visit(serviceAst.program)
 assert.equal(interceptors.length, 2, 'Use the real shared response interceptors')
+// The interceptors delegate HTTP and application errors to these two production handlers.
+const handlers = serviceAst.program.body
+  .filter(
+    node =>
+      node.type === 'VariableDeclaration' &&
+      node.declarations.some(d =>
+        ['rejectHttpResponse', 'rejectBusinessResponse'].includes(d.id.name)
+      )
+  )
+  .map(node => serviceSource.slice(node.start, node.end))
+  .join('\n')
+assert.ok(
+  handlers.includes('const rejectBusinessResponse') && handlers.includes('const rejectHttpResponse')
+)
+const errorModule = { exports: {} }
+const errorSource = readFileSync(new URL('src/config/axios/error.ts', root), 'utf8')
+vm.runInNewContext(
+  transformSync(errorSource, { loader: 'ts', format: 'cjs', target: 'es2022' }).code,
+  {
+    Error,
+    module: errorModule,
+    exports: errorModule.exports,
+    require: id =>
+      id === '@/hooks/web/useI18n' ? { useI18n: () => ({ t: key => key }) } : require(id)
+  }
+)
 const code = transformSync(
-  `globalThis.loadData = ${loadDataSource};\nglobalThis.fulfilled = ${interceptors[0]};\nglobalThis.rejected = ${interceptors[1]}`,
+  `${handlers}\nglobalThis.loadData = ${loadDataSource};\nglobalThis.fulfilled = ${interceptors[0]};\nglobalThis.rejected = ${interceptors[1]}`,
   { loader: 'tsx', target: 'es2022' }
 ).code
 
@@ -107,6 +133,17 @@ for (const [language, messages] of languages) {
     const sheetObj = { checked: true }
     const defaultSheetObj = { checked: false }
     const context = {
+      ...errorModule.exports,
+      axios: require('axios'),
+      AxiosHeaders,
+      Blob,
+      Error,
+      isLink: () => false,
+      obsoleteUserRequest: () => false,
+      policyRuntimeBlocked: () => false,
+      getHmacFailure: () => undefined,
+      isErrorToastRecentlyShown: () => false,
+      markErrorToastShown: () => undefined,
       console,
       Promise,
       remoteExcelForm: { value: { validate: callback => callback(true) } },
@@ -136,7 +173,12 @@ for (const [language, messages] of languages) {
     vm.runInContext(code, context)
     context.loadRemoteFile = () => {
       const error = createError()
-      const config = { url: '/datasource/loadRemoteFile', loading: false }
+      const config = {
+        url: '/datasource/loadRemoteFile',
+        loading: false,
+        shareRoute: null,
+        headers: new AxiosHeaders()
+      }
       if (error.success)
         return Promise.resolve({ config, headers: {}, data: { code: 0, data: {} } }).then(
           context.fulfilled

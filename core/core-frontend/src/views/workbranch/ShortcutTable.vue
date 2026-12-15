@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import { useUserStoreWithOut } from '@/store/modules/user'
+const userStore = useUserStoreWithOut()
 import { captureAuthScope } from '@/utils/authSessionScope'
 import icon_collection_outlined from '@/assets/svg/icon_collection_outlined.svg'
 import visualStar from '@/assets/svg/visual-star.svg'
@@ -75,7 +77,7 @@ const jumpActiveCheck = row => {
   return row && ['dashboard', 'panel', 'dataV', 'screen'].includes(row.type)
 }
 
-const handleClick = (ele: TabsPaneContext) => {
+const handleClick = (ele: Pick<TabsPaneContext, 'paneName'>) => {
   if (ele.paneName === 'recent' || ele.paneName === 'store' || ele.paneName === 'all') {
     activeName.value = ele.paneName
     allPage.value = 1
@@ -217,16 +219,7 @@ watch(
 )
 
 onMounted(() => {
-  !!busiAuthList.value.length &&
-    handleClick({
-      paneName: 'all',
-      uid: 0,
-      slots: undefined,
-      props: undefined,
-      active: false,
-      index: '',
-      isClosable: false
-    })
+  !!busiAuthList.value.length && handleClick({ paneName: 'all' })
 })
 const orderDesc = ref(true)
 const loading = ref(false)

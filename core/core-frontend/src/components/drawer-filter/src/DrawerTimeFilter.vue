@@ -25,7 +25,7 @@ interface Config {
 }
 
 const props = defineProps({
-  property: Object as PropType<Config>,
+  property: Object as PropType<Partial<Config>>,
   title: propTypes.string
 })
 const { property } = toRefs(props)

@@ -12,6 +12,7 @@ import nothingTree from '@/assets/img/nothing-tree.png'
 import { useCache } from '@/hooks/web/useCache'
 import { filterFreeFolder, getHighlightSegments } from '@/utils/utils'
 export interface Tree {
+  orgRoot?: boolean
   name: string
   value?: string | number
   id: string | number

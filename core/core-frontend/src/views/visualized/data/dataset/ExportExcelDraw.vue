@@ -45,7 +45,7 @@ const callbackExportSuc = () => {
   init({ activeName: 'SUCCESS' })
 }
 
-const openMessageLoading = (text, type = 'success', cb) => {
+const openMessageLoading = (text, type: 'success' | 'error' | 'loading' = 'success', cb) => {
   const customClass = `de-message-${type || 'success'} de-message-export`
   ElMessage({
     message: h('p', null, [
@@ -71,7 +71,7 @@ const openMessageLoading = (text, type = 'success', cb) => {
       )
     ]),
     icon: type === 'loading' ? h(RefreshLeft) : '',
-    type,
+    type: type === 'loading' ? 'info' : type,
     showClose: true,
     customClass
   })
@@ -83,17 +83,17 @@ const taskExportTopicCall = task => {
     return
   }
   if (!linkStore.getLinkToken && !isDataEaseBi.value && !appStore.getIsIframe) {
-    if (JSON.parse(task).exportStatus === 'SUCCESS') {
+    if (JSON.parse(String(task)).exportStatus === 'SUCCESS') {
       openMessageLoading(
-        JSON.parse(task).exportFromName + ` ${t('data_set.successful_go_to')}`,
+        JSON.parse(String(task)).exportFromName + ` ${t('data_set.successful_go_to')}`,
         'success',
         callbackExportSuc
       )
       return
     }
-    if (JSON.parse(task).exportStatus === 'FAILED') {
+    if (JSON.parse(String(task)).exportStatus === 'FAILED') {
       openMessageLoading(
-        JSON.parse(task).exportFromName + ` ${t('data_set.failed_go_to')}`,
+        JSON.parse(String(task)).exportFromName + ` ${t('data_set.failed_go_to')}`,
         'error',
         callbackExportError
       )

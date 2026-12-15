@@ -32,11 +32,7 @@
               :value="item.value"
             />
           </el-select>
-          <el-select
-            v-if="formState.rateType === 2"
-            v-model="weekTypeValue"
-            class="w140"
-          >
+          <el-select v-if="formState.rateType === 2" v-model="weekTypeValue" class="w140">
             <el-option
               v-for="item in weekTypeOptions"
               :key="item.value"
@@ -45,11 +41,7 @@
             >
             </el-option>
           </el-select>
-          <el-select
-            v-if="formState.rateType === 3"
-            v-model="monthTypeValue"
-            class="w140"
-          >
+          <el-select v-if="formState.rateType === 3" v-model="monthTypeValue" class="w140">
             <el-option
               v-for="item in dateTypeOptions"
               :key="item.value"
@@ -64,7 +56,7 @@
             v-model="timePicker"
             :clearable="false"
             :picker-options="{
-              selectableRange: '00:00:00 - 23:59:59',
+              selectableRange: '00:00:00 - 23:59:59'
             }"
           >
           </el-time-picker>
@@ -72,8 +64,8 @@
             <el-option
               v-for="i in 60"
               :key="i"
-              :label="(i - 1) + ' ' + t('chart.minute')"
-              :value="(i - 1)"
+              :label="i - 1 + ' ' + t('chart.minute')"
+              :value="i - 1"
             >
             </el-option>
           </el-select>
@@ -85,10 +77,7 @@
         :label="t('threshold.rules')"
         prop="thresholdRules"
       >
-        <div
-          class="threshold-rules-tree"
-          :class="{ 'threshold-rules-error': rulesError }"
-        >
+        <div class="threshold-rules-tree" :class="{ 'threshold-rules-error': rulesError }">
           <RulerTree @save="fillThresholdRules" ref="rulerTreeRef"></RulerTree>
         </div>
         <div v-if="rulesError" class="ed-form-item__error">{{ t('commons.cannot_be_null') }}</div>
@@ -98,124 +87,117 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, onMounted, provide, toRefs } from "vue";
-import { useI18n } from "@/hooks/web/useI18n";
-import RulerTree from "../ruler-tree/index.vue";
+import { ref, onMounted, provide, toRefs } from 'vue'
+import { useI18n } from '@/hooks/web/useI18n'
+import RulerTree from '../ruler-tree/index.vue'
 import { formatDate } from '@/utils/DateUtil'
-import {
-  rateTypeOptions,
-  weekTypeOptions,
-  dateTypeOptions,
-  baseRules,
-} from "./FormPage";
-const { t } = useI18n();
+import { rateTypeOptions, weekTypeOptions, dateTypeOptions, baseRules } from './FormPage'
+const { t } = useI18n()
 
-const rulerTreeRef = ref();
-const thresholdRules = ref({});
+const rulerTreeRef = ref()
+const thresholdRules = ref<{ items?: unknown[] }>({})
 const props = defineProps({
   baseFormData: {
     type: Object,
-    default: () => {},
+    default: () => ({})
   },
   chartInfo: {
     type: Object,
-    default: () => {},
+    default: () => ({})
   },
   isEdit: {
     type: Boolean,
-    default: false,
+    default: false
   },
   resourceTable: {
     type: String,
-    default: 'core',
+    default: 'core'
   },
   fieldList: {
     type: Array,
-    default: () => [],
-  },
-});
-const { chartInfo, fieldList } = toRefs(props);
-provide("filedList", fieldList);
-const weekTypeValue = ref(1);
-const monthTypeValue = ref(1);
-const timePicker = ref(new Date(formatDate(new Date(), "yyyy-MM-dd") + " 09:00:00"));
-const timeSelected = ref(30);
-const rulesError = ref(false);
-const fillThresholdRules = (args) => {
-  thresholdRules.value = args;
-  rulerTreeRef.value.init(args);
-};
-const thresholdBaseForm = ref({});
+    default: () => []
+  }
+})
+const { chartInfo, fieldList } = toRefs(props)
+provide('filedList', fieldList)
+const weekTypeValue = ref(1)
+const monthTypeValue = ref(1)
+const timePicker = ref(new Date(formatDate(new Date(), 'yyyy-MM-dd') + ' 09:00:00'))
+const timeSelected = ref(30)
+const rulesError = ref(false)
+const fillThresholdRules = args => {
+  thresholdRules.value = args
+  rulerTreeRef.value.init(args)
+}
+const thresholdBaseForm = ref<import('element-plus-secondary').FormInstance>()
 
 const defaultFormData = ref({
   name: null,
   enable: true,
   rateType: 1,
-  rateValue: "",
-  thresholdRules: "",
-  resourceId: "",
-  resourceType: "",
-  chartId: "",
-  chartType: "",
-});
+  rateValue: '',
+  thresholdRules: '',
+  resourceId: '',
+  resourceType: '',
+  chartId: '',
+  chartType: ''
+})
 const formState = ref({
-  ...defaultFormData.value,
-});
+  ...defaultFormData.value
+})
 
 // method area
 
 const getFormData = async () => {
-  getThresholdRules();
+  getThresholdRules()
   const p = new Promise((r, e) => {
     if (validateThresholdRules()) {
-      thresholdBaseForm.value["thresholdRules"] = JSON.stringify(
-        thresholdRules.value
-      );
+      thresholdBaseForm.value['thresholdRules'] = JSON.stringify(thresholdRules.value)
     } else {
-      e(t('threshold.rules_invalid'));
-      return;
+      e(t('threshold.rules_invalid'))
+      return
     }
-    thresholdBaseForm?.value?.validate((valid) => {
-      r(valid && formatRate2Data());
-    });
-  });
-  return await p;
-};
+    thresholdBaseForm?.value?.validate(valid => {
+      r(valid && formatRate2Data())
+    })
+  })
+  return await p
+}
 
 const formatBase2Form = () => {
   if (!props.isEdit || !props.baseFormData) {
-    return;
+    return
   }
   for (const key in formState.value) {
     if (props.baseFormData.hasOwnProperty(key)) {
-      formState.value[key] = props.baseFormData[key];
+      formState.value[key] = props.baseFormData[key]
     }
   }
-  if (formState.value["thresholdRules"]) {
-    thresholdRules.value = JSON.parse(formState.value["thresholdRules"]);
-    fillThresholdRules(JSON.parse(formState.value["thresholdRules"]));
+  if (formState.value['thresholdRules']) {
+    thresholdRules.value = JSON.parse(formState.value['thresholdRules'])
+    fillThresholdRules(JSON.parse(formState.value['thresholdRules']))
   }
-  const { rateType, rateValue } = props.baseFormData;
+  const { rateType, rateValue } = props.baseFormData
 
   if (!rateType) {
-    formState.value.rateType = rateType;
-    formState.value.rateValue = rateValue;
-    timeSelected.value = parseInt(rateValue);
-    return;
+    formState.value.rateType = rateType
+    formState.value.rateValue = rateValue
+    timeSelected.value = parseInt(rateValue)
+    return
   }
 
-  let dayTime = new Date(rateValue).getDate();
-  timePicker.value = new Date(rateValue);
+  let dayTime = new Date(rateValue).getDate()
+  timePicker.value = new Date(rateValue)
   if (rateType === 2) {
-    weekTypeValue.value = dayTime;
+    weekTypeValue.value = dayTime
   }
   if (rateType === 3) {
-    monthTypeValue.value = dayTime;
+    monthTypeValue.value = dayTime
   }
-};
+}
 
 const formatRate2Data = () => {
-  const { rateType } = formState.value;
+  const { rateType } = formState.value
   const tempResult = {
     rateType: formState.value.rateType,
     name: formState.value.name,
@@ -224,51 +206,47 @@ const formatRate2Data = () => {
     resourceId: chartInfo.value.resourceId,
     resourceType: chartInfo.value.resourceType,
     chartId: chartInfo.value.chartId,
-    chartType: chartInfo.value.chartType,
+    chartType: chartInfo.value.chartType
   }
   if (!rateType) {
-    formState.value.rateValue = timeSelected.value + "";
-    tempResult['rateValue'] = timeSelected.value + ""
+    formState.value.rateValue = timeSelected.value + ''
+    tempResult['rateValue'] = timeSelected.value + ''
     return tempResult
   }
-  let dayTime = "01";
+  let dayTime = '01'
   if (formState.value.rateType === 2) {
-    dayTime = `0${weekTypeValue.value}`;
+    dayTime = `0${weekTypeValue.value}`
   }
   if (formState.value.rateType === 3) {
     dayTime =
-      monthTypeValue.value < 10
-        ? `0${monthTypeValue.value}`
-        : monthTypeValue.value.toString();
+      monthTypeValue.value < 10 ? `0${monthTypeValue.value}` : monthTypeValue.value.toString()
   }
-  const hms = timePicker.value
-    ? formatDate(new Date(timePicker.value), "hh:mm:ss")
-    : "00:00:01";
-  const tmText = `2021-08-${dayTime} ${hms}`;
+  const hms = timePicker.value ? formatDate(new Date(timePicker.value), 'hh:mm:ss') : '00:00:01'
+  const tmText = `2021-08-${dayTime} ${hms}`
   tempResult['rateValue'] = tmText
   return tempResult
-};
+}
 
 const getThresholdRules = () => {
-  rulerTreeRef.value.submit();
-};
+  rulerTreeRef.value.submit()
+}
 
 const validateThresholdRules = () => {
   if (!thresholdRules.value?.items?.length) {
-    rulesError.value = true;
-    return false;
+    rulesError.value = true
+    return false
   }
   // 如何校验json内部结构？
-  rulesError.value = false;
-  return true;
-};
+  rulesError.value = false
+  return true
+}
 
 defineExpose({
-  getFormData,
-});
+  getFormData
+})
 onMounted(async () => {
-  formatBase2Form();
-});
+  formatBase2Form()
+})
 </script>
 
 <style scoped lang="less">
@@ -308,7 +286,7 @@ onMounted(async () => {
     }
     .threshold-rules-item {
       .ed-form-item__label::after {
-        content: "*";
+        content: '*';
         color: var(--ed-color-danger);
         margin-left: 2px;
         font-family: var(--de-custom_font, 'PingFang');

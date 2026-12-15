@@ -23,13 +23,7 @@ import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { activeWatermarkCheckUser, removeActiveWatermark } from '@/components/watermark/watermark'
 import { isMobile } from '@/utils/utils'
 import { isDashboard, isMainCanvas } from '@/utils/canvasUtils'
-import {
-  isBlurBgEnabled,
-  getBlurBgStyle,
-  getComponentBackgroundStyle,
-  getFilterCardPadding,
-  getEdgeValuesStyle
-} from '@/utils/backgroundStyleUtils'
+import { isBlurBgEnabled, getBlurBgStyle } from '@/utils/backgroundStyleUtils'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import DePreviewPopDialog from '@/components/visualization/DePreviewPopDialog.vue'
 import Icon from '../../icon-custom/src/Icon.vue'
@@ -293,10 +287,6 @@ const componentBackgroundStyle = computed(() => {
       }px ${commonBackground.innerPadding?.bottom * deepScale.value}px ${
         commonBackground.innerPadding?.left * deepScale.value
       }px`
-    }
-
-    if (config.value.component === 'VQuery') {
-      innerPaddingStyle = getEdgeValuesStyle(getFilterCardPadding(innerPadding), deepScale.value)
     }
 
     let borderRadiusStyle = borderRadius + 'px'

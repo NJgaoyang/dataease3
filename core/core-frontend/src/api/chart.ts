@@ -32,6 +32,7 @@ import { cloneDeep } from 'lodash-es'
 import { Base64 } from 'js-base64'
 import { ElMessage } from 'element-plus-secondary'
 export interface Field {
+  variableName?: string
   id: number | string
   datasourceId: number | string
   datasetTableId: number | string
@@ -184,7 +185,14 @@ export const getData = async (
   queryRequest?: QueryRequest,
   schedule = false,
   prepared = false
-): Promise<IResponse> => {
+): Promise<
+  Partial<IResponse> &
+    Partial<Pick<Chart, 'render' | 'type' | 'totalItems' | 'drill' | 'drillFilters'>> & {
+      totalPage?: number
+      paginationCountPending?: boolean
+      chartExtRequest?: { linkageFilters?: unknown[] }
+    }
+> => {
   // Never retain result rows in request snapshots or mutate the caller's chart.
   const query = { ...data }
   delete query.data

@@ -458,13 +458,11 @@ const showBarTooltipPosition = computed(() => {
 })
 
 const openMessageLoading = cb => {
-  const iconClass = `el-icon-loading`
   const customClass = `de-message-loading de-message-export`
   // 分页组件内嵌 tab 场景下，无法跳转到导出中心，仅提示后台导出中即可
   if (appStore.getEmbeddedTab) {
     ElMessage({
       message: '后台导出中',
-      iconClass,
       icon: h(RefreshLeft),
       showClose: true,
       customClass
@@ -488,7 +486,6 @@ const openMessageLoading = cb => {
       ),
       '查看进度，进行下载'
     ]),
-    iconClass,
     icon: h(RefreshLeft),
     showClose: true,
     customClass

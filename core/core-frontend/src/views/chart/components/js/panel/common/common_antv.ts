@@ -159,6 +159,7 @@ export function getTheme(chart: Chart) {
 
   const theme = {
     styleSheet: {
+      fontFamily: undefined as string,
       brandColor: colors[0],
       paletteQualitative10: colors,
       paletteQualitative20: colors,
@@ -281,7 +282,7 @@ export function getLabel(chart: Chart) {
             fontSize: l.fontSize,
             fontFamily: chart.fontFamily
           },
-          formatter: function (param: Datum) {
+          formatter: function (param: { value: number; field: string }) {
             return valueFormatter(param.value, l.labelFormatter)
           }
         }
@@ -303,7 +304,7 @@ export function getTooltip(chart: Chart) {
       const t = JSON.parse(JSON.stringify(customAttr.tooltip))
       if (t.show) {
         tooltip = {
-          formatter: function (param: Datum) {
+          formatter: function (param: { value: number; field: string }) {
             const value = valueFormatter(param.value, t.tooltipFormatter)
             return { name: param.field, value }
           },
@@ -331,7 +332,7 @@ export function getMultiSeriesTooltip(chart: Chart) {
       pre[next.id] = next
       return pre
     }, {}) as Record<string, SeriesFormatter>
-  const tooltip: Tooltip = {
+  const tooltip = {
     showTitle: true,
     customItems(originalItems) {
       if (!tooltipAttr.seriesTooltipFormatter?.length) {
@@ -810,9 +811,9 @@ type SliderValues = [number, number]
 type DimensionSliderMark = {
   encode?: Record<string, any>
   scale?: Record<string, any>
-  slider?: Record<string, any>
+  slider?: Record<string, any> | boolean
   interaction?: Record<string, any>
-  animate?: Record<string, any>
+  animate?: Record<string, any> | boolean
   [key: string]: any
 }
 // 调用方按图表结构声明同步策略，兼容柱图、折线图和面积图
@@ -979,9 +980,9 @@ const patchDimensionDomainMark = (
   ...(options.disableMorph && {
     // 缩略轴按维度切换域，禁用默认 morph，避免柱形从旧维度纵向过渡
     animate: {
-      ...mark.animate,
-      update: { ...mark.animate?.update, type: null },
-      exit: { ...mark.animate?.exit, type: null }
+      ...(typeof mark.animate === 'object' ? mark.animate : {}),
+      update: { ...(typeof mark.animate === 'object' && mark.animate.update), type: null },
+      exit: { ...(typeof mark.animate === 'object' && mark.animate.exit), type: null }
     }
   }),
   scale: {
@@ -1004,12 +1005,16 @@ const patchDimensionSliderMark = (
   return {
     ...patchDimensionDomainMark(mark, domain, options),
     slider: {
-      ...mark.slider,
+      ...(typeof mark.slider === 'object' ? mark.slider : {}),
       x: {
-        ...mark.slider?.x,
+        ...(typeof mark.slider === 'object' && mark.slider.x),
         values,
         formatter,
-        style: { ...mark.slider?.x?.style, ...DIMENSION_SLIDER_STYLE, formatter }
+        style: {
+          ...(typeof mark.slider === 'object' && mark.slider.x?.style),
+          ...DIMENSION_SLIDER_STYLE,
+          formatter
+        }
       }
     }
   }
@@ -1254,10 +1259,10 @@ export const configDimensionSlider = (
   options.syncMarks?.forEach(mark => {
     Object.assign(mark, patchDimensionDomainMark(mark, selectedDomain, dimensionOptions))
   })
-  const sliderX = sliderMark.slider?.x || {}
+  const sliderX = (typeof sliderMark.slider === 'object' && sliderMark.slider?.x) || {}
   // 强制使用底部横向 slider，横向条形图也保持统一布局入口
   sliderMark.slider = {
-    ...sliderMark.slider,
+    ...(typeof sliderMark.slider === 'object' ? sliderMark.slider : {}),
     x: {
       ...sliderX,
       type: 'sliderX',
@@ -1496,6 +1501,8 @@ export function configL7Label(chart: Chart): false | LabelOptions {
     fill: label.color,
     fontSize: label.fontSize,
     textAllowOverlap: true,
+    padding: undefined as [number, number],
+    fontFamily: undefined as string,
     fontWeight: 'bold'
   }
   if (!label.fullDisplay) {
@@ -1961,8 +1968,34 @@ const RESET_BTN =
   '<svg t="1717487786436" fill="${fill}" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="18361" width="14px" height="14px"><path d="M127.594667 503.274667a383.573333 383.573333 0 0 1 112.426666-263.04 380.864 380.864 0 0 1 122.24-82.474667 382.421333 382.421333 0 0 1 149.632-30.165333c51.946667 0 102.250667 10.176 149.504 30.165333a381.610667 381.610667 0 0 1 122.133334 82.474667 385.152 385.152 0 0 1 31.082666 35.093333l-67.285333 52.501333a8.96 8.96 0 0 0 3.349333 15.765334l196.352 48.042666a8.96 8.96 0 0 0 11.050667-8.597333l0.896-202.154667c0-7.466667-8.597333-11.733333-14.421333-7.04l-63.018667 49.28C795.605333 113.173333 661.973333 42.666667 511.786667 42.666667 255.786667 42.666667 47.488 247.829333 42.666667 502.826667a8.96 8.96 0 0 0 8.96 9.173333h67.029333c4.906667 0 8.832-3.925333 8.96-8.725333z m844.8 8.725333h-67.050667a8.917333 8.917333 0 0 0-8.96 8.704 381.76 381.76 0 0 1-30.037333 140.8 382.336 382.336 0 0 1-82.346667 122.24 382.656 382.656 0 0 1-271.893333 112.64 382.421333 382.421333 0 0 1-271.765334-112.64 385.152 385.152 0 0 1-31.061333-35.072l67.264-52.522667a8.96 8.96 0 0 0-3.349333-15.765333l-196.330667-48.042667a8.96 8.96 0 0 0-11.050667 8.597334l-0.789333 202.261333c0 7.488 8.597333 11.733333 14.421333 7.04l63.018667-49.28C228.394667 910.826667 362.026667 981.333333 512.213333 981.333333 768.341333 981.333333 976.512 776.042667 981.333333 521.173333a8.96 8.96 0 0 0-8.96-9.173333z" p-id="18362"></path></svg>'
 const ZOOM_OUT_BTN =
   '<svg t="1717486240292" fill="${fill}" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="13641" width="14px" height="14px"><path d="M935 423.3H89C40.2 423.3 0.3 463.2 0.3 512c0 48.8 39.9 88.7 88.7 88.7h846c48.8 0 88.7-39.9 88.7-88.7 0-48.8-39.9-88.7-88.7-88.7z" p-id="13642"></path></svg>'
+// Provider-specific methods used by the QQ, Tianditu and custom tile adapters.
+interface ProviderMap {
+  getCenter(): { lng: number; lat: number; getLng(): number; getLat(): number }
+  getZoom(): number
+  on(event: string, callback: () => void): void
+  jumpTo(options: { zoom: number; center: number[] }): void
+  checkResize(): void
+  removeStyle(): void
+  setBaseMap(options: Record<string, unknown>): void
+  deMapProvider?: string
+  deMapAutoFit?: boolean
+  deMapAutoZoom?: number
+  deMapAutoLng?: number
+  deMapAutoLat?: number
+  deMapZoom?: number
+  deMapCenter?: number[]
+  showLabel?: boolean
+}
+
+const providerMap = (service: { map?: unknown }) => service.map as ProviderMap
 export class CustomZoom extends Zoom {
-  resetButtonGroup(container) {
+  constructor(...args: ConstructorParameters<typeof Zoom>) {
+    super(...args)
+    // L7 calls this hook from its button control. Keep the adapter local to this instance.
+    Object.defineProperty(this, 'resetButtonGroup', { value: this.renderZoomButtons.bind(this) })
+  }
+
+  protected renderZoomButtons(container: HTMLElement) {
     DOM.clearChildren(container)
     this['zoomInButton'] = this['createButton'](
       this.controlOption.zoomInText,
@@ -1977,11 +2010,11 @@ export class CustomZoom extends Zoom {
       'l7-button-control',
       container,
       () => {
-        if (this.mapsService.map?.deMapProvider == 'qq') {
-          if (this.mapsService.map.deMapAutoFit) {
-            this.mapsService.setZoomAndCenter(this.mapsService.map.deMapAutoZoom, [
-              this.mapsService.map.deMapAutoLng,
-              this.mapsService.map.deMapAutoLat
+        if (providerMap(this.mapsService)?.deMapProvider == 'qq') {
+          if (providerMap(this.mapsService).deMapAutoFit) {
+            this.mapsService.setZoomAndCenter(providerMap(this.mapsService).deMapAutoZoom, [
+              providerMap(this.mapsService).deMapAutoLng,
+              providerMap(this.mapsService).deMapAutoLat
             ])
           } else {
             this.mapsService.setZoomAndCenter(
@@ -2038,13 +2071,15 @@ export class CustomZoom extends Zoom {
       ...option,
       position: PositionType.BOTTOMRIGHT,
       name: 'zoom',
-      zoomInText,
+      zoomInText: new DOMParser().parseFromString(zoomInText, 'image/svg+xml').querySelector('svg'),
       zoomInTitle: 'Zoom in',
-      zoomOutText,
+      zoomOutText: new DOMParser()
+        .parseFromString(zoomOutText, 'image/svg+xml')
+        .querySelector('svg'),
       zoomOutTitle: 'Zoom out',
       resetText,
       showZoom: false
-    } as IZoomControlOption
+    } as ReturnType<Zoom['getDefault']> & { resetText: string }
   }
 }
 
@@ -2074,7 +2109,7 @@ class CustomTileZoom extends CustomZoom {
     super.onRemove()
   }
 
-  resetButtonGroup(container) {
+  protected renderZoomButtons(container: HTMLElement) {
     DOM.clearChildren(container)
     const zoomIn = () => this.mapsService.zoomIn({ duration: 0 })
     const zoomOut = () => this.mapsService.zoomOut({ duration: 0 })
@@ -2085,7 +2120,7 @@ class CustomTileZoom extends CustomZoom {
           duration: 0
         })
       } else {
-        this.mapsService.map?.jumpTo({
+        providerMap(this.mapsService)?.jumpTo({
           zoom: this.controlOption['initZoom'],
           center: this.controlOption['center']
         })
@@ -2342,7 +2377,10 @@ export function configL7Zoom(chart: Chart, scene: Scene, mapKey?: OnlineMapConfi
               const center =
                 basicStyle.autoFit === false
                   ? [basicStyle.mapCenter.longitude, basicStyle.mapCenter.latitude]
-                  : [scene.map.getCenter().getLng(), scene.map.getCenter().getLat()]
+                  : [
+                      providerMap(scene).getCenter().getLng(),
+                      providerMap(scene).getCenter().getLat()
+                    ]
               const newZoomOptions = {
                 initZoom: initZoom,
                 center: center,
@@ -2358,7 +2396,7 @@ export function configL7Zoom(chart: Chart, scene: Scene, mapKey?: OnlineMapConfi
               const center =
                 basicStyle.autoFit === false
                   ? [basicStyle.mapCenter.longitude, basicStyle.mapCenter.latitude]
-                  : [scene.map.getCenter().lng, scene.map.getCenter().lat]
+                  : [providerMap(scene).getCenter().lng, providerMap(scene).getCenter().lat]
               const newZoomOptions = {
                 initZoom: initZoom,
                 center: center,
@@ -2369,12 +2407,12 @@ export function configL7Zoom(chart: Chart, scene: Scene, mapKey?: OnlineMapConfi
             }
             break
           default:
-            scene.map.on('complete', () => {
+            providerMap(scene).on('complete', () => {
               const initZoom = basicStyle.autoFit === false ? basicStyle.zoomLevel : scene.getZoom()
               const center =
                 basicStyle.autoFit === false
                   ? [basicStyle.mapCenter.longitude, basicStyle.mapCenter.latitude]
-                  : [scene.map.getCenter().lng, scene.map.getCenter().lat]
+                  : [providerMap(scene).getCenter().lng, providerMap(scene).getCenter().lat]
               const newZoomOptions = {
                 initZoom: initZoom,
                 center: center,
@@ -2394,25 +2432,34 @@ export function configL7Zoom(chart: Chart, scene: Scene, mapKey?: OnlineMapConfi
         newZoomOptions.initZoom = basicStyle.zoomLevel
         newZoomOptions.center = [basicStyle.mapCenter.longitude, basicStyle.mapCenter.latitude]
       } else {
-        const coordinates: [][] = []
+        const coordinates: number[][] = []
         if (chart.type === 'flow-map') {
           const startAxis = chart.xAxis
           const endAxis = chart.xAxisExt
           if (startAxis?.length === 2) {
             chart.data?.tableRow?.forEach(row => {
-              coordinates.push([row[startAxis[0].dataeaseName], row[startAxis[1].dataeaseName]])
+              coordinates.push([
+                Number(row[startAxis[0].dataeaseName]),
+                Number(row[startAxis[1].dataeaseName])
+              ])
             })
           }
           if (endAxis?.length === 2) {
             chart.data?.tableRow?.forEach(row => {
-              coordinates.push([row[endAxis[0].dataeaseName], row[endAxis[1].dataeaseName]])
+              coordinates.push([
+                Number(row[endAxis[0].dataeaseName]),
+                Number(row[endAxis[1].dataeaseName])
+              ])
             })
           }
         } else {
           const axis = chart.xAxis
           if (axis?.length === 2) {
             chart.data?.tableRow?.forEach(row => {
-              coordinates.push([row[axis[0].dataeaseName], row[axis[1].dataeaseName]])
+              coordinates.push([
+                Number(row[axis[0].dataeaseName]),
+                Number(row[axis[1].dataeaseName])
+              ])
             })
           }
         }
@@ -2423,12 +2470,16 @@ export function configL7Zoom(chart: Chart, scene: Scene, mapKey?: OnlineMapConfi
   }
 }
 
-function configCustomTileZoom(chart: Chart, scene: Scene, basicStyle: ChartBasicStyle) {
+function configCustomTileZoom(
+  chart: Chart,
+  scene: Scene,
+  basicStyle: DeepPartial<ChartBasicStyle>
+) {
   const addControl = () => {
     if (scene.getControlByName('zoom')) {
       return
     }
-    const mapCenter = scene.map?.getCenter()
+    const mapCenter = providerMap(scene)?.getCenter()
     const options = {
       initZoom: basicStyle.autoFit === false ? basicStyle.zoomLevel : scene.getZoom(),
       center:
@@ -2445,7 +2496,7 @@ function configCustomTileZoom(chart: Chart, scene: Scene, basicStyle: ChartBasic
           return
         }
         chart.data?.tableRow?.forEach(row => {
-          coordinates.push([row[axis[0].dataeaseName], row[axis[1].dataeaseName]])
+          coordinates.push([Number(row[axis[0].dataeaseName]), Number(row[axis[1].dataeaseName])])
         })
       }
       appendCoordinates(chart.xAxis)
@@ -2470,10 +2521,12 @@ function configCustomTileZoom(chart: Chart, scene: Scene, basicStyle: ChartBasic
  * @param coordinates 经纬度数组 [[lng, lat], [lng, lat], ...]
  * @returns {[[number, number], [number, number]]} 返回东北角和西南角的坐标
  */
-export function calculateBounds(coordinates: number[][]): {
-  northEast: [number, number]
-  southWest: [number, number]
-} {
+export function calculateBounds(coordinates: number[][]):
+  | [[number, number], [number, number]]
+  | {
+      northEast: [number, number]
+      southWest: [number, number]
+    } {
   if (!coordinates || coordinates.length === 0) {
     return {
       northEast: [180, 90],
@@ -2556,12 +2609,12 @@ export function mapRendering(dom: HTMLElement | string) {
 }
 
 export function qqMapRendered(scene?: Scene) {
-  if (scene?.map && scene.map.deMapProvider === 'qq') {
+  if (scene?.map && providerMap(scene).deMapProvider === 'qq') {
     setTimeout(() => {
       if (scene.map) {
-        scene.map.deMapAutoZoom = scene.map.getZoom()
-        scene.map.deMapAutoLng = scene.map.getCenter().getLng()
-        scene.map.deMapAutoLat = scene.map.getCenter().getLat()
+        providerMap(scene).deMapAutoZoom = providerMap(scene).getZoom()
+        providerMap(scene).deMapAutoLng = providerMap(scene).getCenter().getLng()
+        providerMap(scene).deMapAutoLat = providerMap(scene).getCenter().getLat()
       }
     }, 1000)
   }
@@ -2574,7 +2627,7 @@ export function mapRendered(dom: HTMLElement | string) {
   dom.classList.add('de-map-rendered')
 }
 
-export function getMapCenter(basicStyle: ChartBasicStyle) {
+export function getMapCenter(basicStyle: DeepPartial<ChartBasicStyle>) {
   let center: [number, number]
   if (basicStyle.autoFit === false) {
     const longitude = basicStyle?.mapCenter?.longitude ?? DEFAULT_BASIC_STYLE.mapCenter.longitude
@@ -2586,7 +2639,7 @@ export function getMapCenter(basicStyle: ChartBasicStyle) {
   return center
 }
 
-export function getMapStyle(mapKey: OnlineMapConfig, basicStyle: ChartBasicStyle) {
+export function getMapStyle(mapKey: OnlineMapConfig, basicStyle: DeepPartial<ChartBasicStyle>) {
   let mapStyle: any
   switch (mapKey.mapType) {
     case CUSTOM_TILE_MAP_TYPE:
@@ -2627,8 +2680,8 @@ export async function getMapScene(
   scene: Scene,
   container: string,
   mapKey: OnlineMapConfig,
-  basicStyle: ChartBasicStyle,
-  miscStyle: ChartMiscAttr,
+  basicStyle: DeepPartial<ChartBasicStyle>,
+  miscStyle: DeepPartial<ChartMiscAttr>,
   mapStyle: any,
   center?: [number, number]
 ) {
@@ -2662,7 +2715,7 @@ export async function getMapScene(
     })
   } else {
     if (mapKey.mapType === 'tianditu') {
-      scene.map?.checkResize()
+      providerMap(scene)?.checkResize()
     }
     if (scene.getLayers()?.length) {
       await scene.removeAllLayer()
@@ -2671,7 +2724,7 @@ export async function getMapScene(
       } catch (e) {}
       if (mapKey.mapType === 'tianditu') {
         if (mapStyle === 'normal') {
-          scene.map?.removeStyle()
+          providerMap(scene)?.removeStyle()
         } else {
           scene.setMapStyle(mapStyle)
         }
@@ -2679,9 +2732,9 @@ export async function getMapScene(
         scene.setMapStyle(mapStyle)
       }
 
-      scene.map.showLabel = !(basicStyle.showLabel === false)
+      providerMap(scene).showLabel = !(basicStyle.showLabel === false)
       if (mapKey.mapType === 'qq') {
-        scene.map.setBaseMap({
+        providerMap(scene).setBaseMap({
           //底图设置（参数为：VectorBaseMap对象）
           type: 'vector', //类型：失量底图
           features: basicStyle.showLabel === false ? ['base', 'building2d'] : undefined
@@ -2692,9 +2745,9 @@ export async function getMapScene(
     if (basicStyle.autoFit === false) {
       scene.setZoomAndCenter(basicStyle.zoomLevel, center)
       if (mapKey.mapType === 'qq') {
-        scene.map.deMapAutoFit = false
-        scene.map.deMapZoom = basicStyle.zoomLevel
-        scene.map.deMapCenter = center
+        providerMap(scene).deMapAutoFit = false
+        providerMap(scene).deMapZoom = basicStyle.zoomLevel
+        providerMap(scene).deMapCenter = center
       }
     }
   }
@@ -2702,7 +2755,7 @@ export async function getMapScene(
   scene.once('loaded', () => {
     mapRendered(container)
     if (mapKey.mapType === 'qq') {
-      scene.map.setBaseMap({
+      providerMap(scene).setBaseMap({
         //底图设置（参数为：VectorBaseMap对象）
         type: 'vector', //类型：失量底图
         features: basicStyle.showLabel === false ? ['base', 'building2d'] : undefined
@@ -2710,24 +2763,24 @@ export async function getMapScene(
       })
       scene.setMapStyle(mapStyle)
 
-      scene.map.deMapProvider = 'qq'
-      scene.map.deMapAutoFit = !!basicStyle.autoFit
+      providerMap(scene).deMapProvider = 'qq'
+      providerMap(scene).deMapAutoFit = !!basicStyle.autoFit
     }
     // 去除天地图自己的缩放按钮
     if (mapKey.mapType === 'tianditu') {
       if (mapStyle === 'normal') {
-        scene.map?.removeStyle()
+        providerMap(scene)?.removeStyle()
       } else {
         scene.setMapStyle(mapStyle)
       }
 
-      const tdtControl = document.querySelector(
+      const tdtControl = document.querySelector<HTMLElement>(
         `#component${chart.id} .tdt-control-zoom.tdt-bar.tdt-control`
       )
       if (tdtControl) {
         tdtControl.style.display = 'none'
       }
-      const tdtControlOuter = document.querySelectorAll(
+      const tdtControlOuter = document.querySelectorAll<HTMLElement>(
         `#wrapper-outer-id-${chart.id} .tdt-control-zoom.tdt-bar.tdt-control`
       )
       if (tdtControlOuter && tdtControlOuter.length > 0) {
@@ -2735,13 +2788,13 @@ export async function getMapScene(
           tdtControlOuter[i].style.display = 'none'
         }
       }
-      const tdtCopyrightControl = document.querySelector(
+      const tdtCopyrightControl = document.querySelector<HTMLElement>(
         `#component${chart.id} .tdt-control-copyright.tdt-control`
       )
       if (tdtCopyrightControl) {
         tdtCopyrightControl.style.display = 'none'
       }
-      const tdtCopyrightControlOuter = document.querySelectorAll(
+      const tdtCopyrightControlOuter = document.querySelectorAll<HTMLElement>(
         `#wrapper-outer-id-${chart.id} .tdt-control-copyright.tdt-control`
       )
       if (tdtCopyrightControlOuter && tdtCopyrightControlOuter.length > 0) {
@@ -2756,8 +2809,8 @@ export async function getMapScene(
 
 export function getMapObject(
   mapKey: OnlineMapConfig,
-  basicStyle: ChartBasicStyle,
-  miscStyle: ChartMiscAttr,
+  basicStyle: DeepPartial<ChartBasicStyle>,
+  miscStyle: DeepPartial<ChartMiscAttr>,
   mapStyle: any,
   center?: [number, number]
 ) {
@@ -2906,9 +2959,22 @@ function calculateTooltipPosition(
     return { x: event.clientX, y: event.clientY }
   }
 }
-export function configPlotTooltipEvent<O extends PickOptions, P extends Plot<O>>(
+export function configPlotTooltipEvent(
   chart: Chart,
-  plot: P
+  plot: {
+    options: { tooltip: { container: HTMLElement; showMarkers: boolean } }
+    on(name: string, handler: (event: unknown) => void): void
+    chart: {
+      interactions: { tooltip?: { context?: { event?: MouseEvent } } }
+      getController(name: 'tooltip'): {
+        tooltip?: { cfg: { container: HTMLElement } }
+        title: string
+        hideTooltip(): void
+      }
+      getOptions(): { tooltip: { follow: boolean } }
+      getTheme(): { components: { tooltip: { x: number; y: number } } }
+    }
+  }
 ) {
   const { tooltip } = parseJson(chart.customAttr)
   if (!tooltip.show) {
@@ -2929,12 +2995,12 @@ export function configPlotTooltipEvent<O extends PickOptions, P extends Plot<O>>
   configCarouselTooltip(plot, chart)
   // 鼠标可移入, 移入之后保持显示, 移出之后隐藏
   plot.options.tooltip.container.addEventListener('mouseenter', e => {
-    e.target.style.visibility = 'visible'
-    e.target.style.display = 'block'
+    plot.options.tooltip.container.style.visibility = 'visible'
+    plot.options.tooltip.container.style.display = 'block'
   })
   plot.options.tooltip.container.addEventListener('mouseleave', e => {
-    e.target.style.visibility = 'hidden'
-    e.target.style.display = 'none'
+    plot.options.tooltip.container.style.visibility = 'hidden'
+    plot.options.tooltip.container.style.display = 'none'
   })
   // 手动处理 tooltip 的显示和隐藏事件，需配合源码理解
   // https://github.com/antvis/G2/blob/master/src/chart/controller/tooltip.ts#showTooltip
@@ -2948,7 +3014,7 @@ export function configPlotTooltipEvent<O extends PickOptions, P extends Plot<O>>
     const event = plot.chart.interactions.tooltip?.context?.event
     // 是否时轮播模式
     const isCarousel =
-      chart.customAttr?.tooltip?.carousel &&
+      parseJson(chart.customAttr)?.tooltip?.carousel &&
       (!event || // 事件触发时，使用event的client坐标
         ['plot:leave', 'plot:mouseleave'].includes(event?.type) || //鼠标离开时，使用tooltipCtl.point
         ['pie', 'pie-rose', 'pie-donut'].includes(chart.type)) // 饼图时，使用tooltipCtl.point
@@ -3011,7 +3077,7 @@ export function configPlotTooltipEvent<O extends PickOptions, P extends Plot<O>>
       }
       const container = tooltipCtl.tooltip?.cfg.container
       for (const ele of wrapperDom.children) {
-        if (!container || container.id !== ele.id) {
+        if (ele instanceof HTMLElement && (!container || container.id !== ele.id)) {
           ele.style.display = 'none'
         }
       }
@@ -3048,8 +3114,8 @@ export function getConditions(chart: Chart) {
     for (const t of field.conditions) {
       const annotation = {
         type: 'regionFilter',
-        start: ['start', 'median'],
-        end: ['end', 'min'],
+        start: ['start', 'median'] as (number | string)[],
+        end: ['end', 'min'] as (number | string)[],
         color: t.color
       }
       // 加中线
@@ -3063,13 +3129,13 @@ export function getConditions(chart: Chart) {
         }
       }
       if (t.term === 'between') {
-        annotation.start = ['start', parseFloat(t.min)]
-        annotation.end = ['end', parseFloat(t.max)]
-        annotationLine.start = ['start', parseFloat(t.min)]
-        annotationLine.end = ['end', parseFloat(t.min)]
+        annotation.start = ['start', Number.parseFloat(String(t.min))]
+        annotation.end = ['end', Number.parseFloat(String(t.max))]
+        annotationLine.start = ['start', Number.parseFloat(String(t.min))]
+        annotationLine.end = ['end', Number.parseFloat(String(t.min))]
         annotations.push(JSON.parse(JSON.stringify(annotationLine)))
-        annotationLine.start = ['start', parseFloat(t.max)]
-        annotationLine.end = ['end', parseFloat(t.max)]
+        annotationLine.start = ['start', Number.parseFloat(String(t.max))]
+        annotationLine.end = ['end', Number.parseFloat(String(t.max))]
         annotations.push(annotationLine)
       } else if (['lt', 'le'].includes(t.term)) {
         annotation.start = ['start', t.value]
@@ -3086,6 +3152,7 @@ export function getConditions(chart: Chart) {
   return annotations
 }
 const AXIS_LABEL_TOOLTIP_STYLE = {
+  maxWidth: undefined as string,
   transition:
     'left 0.4s cubic-bezier(0.23, 1, 0.32, 1) 0s, top 0.4s cubic-bezier(0.23, 1, 0.32, 1) 0s',
   backgroundColor: 'rgb(255, 255, 255)',
@@ -3414,12 +3481,11 @@ export function configAxisLengthLimit(
 export function formatAxisLabelWithLengthLimit(value: unknown, lengthLimit?: number) {
   const label = value === null || value === undefined ? '' : `${value}`
   if (lengthLimit && label.length > lengthLimit) {
-    return new Text({
-      style: {
-        text: label.substring(0, lengthLimit) + '...',
-        originValue: label
-      }
-    })
+    const style = {
+      text: label.substring(0, lengthLimit) + '...',
+      originValue: label
+    }
+    return new Text({ style })
   }
   return label
 }
@@ -3523,7 +3589,7 @@ export const addConditionsStyleColorToData = (chart: Chart, options) => {
  * @param quotaList 指标列表
  * @param values 值
  */
-const getColorByConditions = (quotaList: [], values: number | number[], chart) => {
+const getColorByConditions = (quotaList: string[], values: number | number[], chart) => {
   const { threshold } = parseJson(chart.senior)
   const { basicStyle } = parseJson(chart.customAttr)
   const currentValue = Array.isArray(values) ? values[1] - values[0] : values
