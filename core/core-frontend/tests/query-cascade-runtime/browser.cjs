@@ -621,3 +621,30 @@ test('移动筛选贴边拖动、位置恢复、应用和重置', async ({ page 
   await expect(page.getByTestId('richtext')).toHaveText('人员甲、人员乙、人员丙')
   expect(errors).toEqual([])
 })
+
+test('移动筛选按钮紧跟最后一项，长表单滚动到底部后可操作', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 748 })
+  for (const count of [2, 12]) {
+    const errors = await open(page, '?drawer&dropdown&layout&width=393&noactions&count=' + count)
+    await page.locator('.mobile-filter-edge').click()
+    const panel = page.getByRole('dialog')
+    const fields = panel.locator('.query-item')
+    const apply = panel.locator('footer button').last()
+    await expect(fields).toHaveCount(count)
+    if (count === 2) {
+      await expect(apply).toBeInViewport()
+    } else {
+      await expect(apply).not.toBeInViewport()
+      await apply.scrollIntoViewIfNeeded()
+      await expect(apply).toBeInViewport()
+      await expect(panel.locator('header')).toBeInViewport()
+    }
+    const last = await fields.last().boundingBox()
+    const gap = (await apply.boundingBox()).y - last.y - last.height
+    expect(gap).toBeGreaterThanOrEqual(0)
+    expect(gap).toBeLessThanOrEqual(20)
+    await apply.click()
+    await expect(panel).not.toBeVisible()
+    expect(errors).toEqual([])
+  }
+})

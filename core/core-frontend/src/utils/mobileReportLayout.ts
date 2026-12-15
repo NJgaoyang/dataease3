@@ -25,10 +25,11 @@ export const observeReportLayout = (
   return () => viewport.removeEventListener('resize', resize)
 }
 
+// /panel 为 PC 手机设计器，调用处再按 inMobile 区分预览与编辑。
 export const isMobileReportPreview = () =>
   typeof window !== 'undefined' &&
   window.location?.pathname?.endsWith('/mobile.html') &&
-  /^#\/panel\/mobile(?:\?|$)/.test(window.location?.hash || '')
+  /^#\/panel(?:\/mobile)?(?:\?|$)/.test(window.location?.hash || '')
 
 interface MobileGridItem {
   id: string
@@ -64,4 +65,14 @@ export function mobileFilterLayout<T extends MobileGridItem>(items: T[]) {
     if (filters.some(covers) && !charts.some(covers)) offset += edges[index + 1] - start
   })
   return { filters, charts, offsets }
+}
+
+// 只拉伸独占一行的卡片，不能盖住并排图表或下方的组件。布局仅用于渲染。
+export function mobileCardSlot(item: MobileGridItem, charts: MobileGridItem[]) {
+  if (item.isPlayer || item.component !== 'UserView') return ''
+  const others = charts.filter(other => !other.isPlayer && other.id !== item.id)
+  if (!others.length) return 'single'
+  if (others.some(other => other.y < item.y + item.sizeY && other.y + other.sizeY > item.y))
+    return 'shared'
+  return others.some(other => other.y >= item.y + item.sizeY) ? 'row' : 'last'
 }

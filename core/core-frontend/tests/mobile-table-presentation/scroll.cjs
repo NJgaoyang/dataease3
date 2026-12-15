@@ -1,0 +1,287 @@
+const { test } = module.require('node:test')
+const assert = module.require('node:assert/strict')
+const { readFileSync } = module.require('node:fs')
+const { runInNewContext } = module.require('node:vm')
+const { webcrypto } = module.require('node:crypto')
+const { parse } = module.require('@vue/compiler-sfc')
+const { isDeepStrictEqual } = module.require('node:util')
+const ts = module.require('typescript')
+const vue = module.require('vue')
+
+const code = source =>
+  ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
+  }).outputText
+function load(file) {
+  const exports = {}
+  runInNewContext(code(readFileSync('src/' + file + '.ts', 'utf8')), {
+    exports,
+    AbortController,
+    require: name => {
+      if (name === 'decimal.js') return module.require(name)
+      assert.equal(name, 'vue')
+      return vue
+    }
+  })
+  return exports
+}
+const { createQueryScope } = load('config/axios/queryScope')
+const { resolveMobileTable } = load('utils/mobileTablePresentation')
+const { useMobileCardPages } = load('hooks/web/useMobileCardPages')
+const sfc = parse(
+  readFileSync('src/views/chart/components/views/components/ChartComponentS2.vue', 'utf8')
+).descriptor
+const script = sfc.scriptSetup.content
+const fragment = (start, end) =>
+  script.slice(script.indexOf(start), script.indexOf(end, script.indexOf(start)))
+const bindings = code(
+  fragment('const cardModel =', 'const updateMobileTable =') +
+    fragment('const bindCardPages =', '// PC 移动布局') +
+    fragment('const showPage =', 'const handleCurrentChange =') +
+    ';this.bind=bindCardPages;this.showPage=showPage'
+)
+const city = { id: '1', dataeaseName: 'city', name: '城市', deType: 0 }
+const count = { id: '2', dataeaseName: 'count', name: '新增用户数', deType: 2 }
+const rows = (start, n) =>
+  Array.from({ length: n }, (_, i) => ({ city: '城市' + (start + i), count: start + i }))
+const data = tableRow => ({ fields: [city, count], tableRow })
+const chart = {
+  id: 'table',
+  type: 'table-normal',
+  xAxis: [city],
+  yAxis: [count],
+  customAttr: { basicStyle: { tablePageMode: 'page' } }
+}
+const harness = (pageSize = 20, total = 27) => {
+  const scope = createQueryScope()
+  const query = scope.createQuery('chart-data')
+  const table = vue.shallowRef(null)
+  const pages = useMobileCardPages(table)
+  const calls = []
+  const context = {
+    crypto: webcrypto,
+    computed: vue.computed,
+    view: { value: chart },
+    PAGE_CHARTS: ['table-normal', 'table-info'],
+    mobileTable: table,
+    cardMode: vue.computed(() => table.value?.mode !== 'table'),
+    actualChart: chart,
+    canvasStyleData: { value: { mobileSetting: { metricCards: true } } },
+    state: { pageInfo: { pageSize }, totalItems: total, showPage: true },
+    handleTableEmptyStrategy: input => input.data.tableRow,
+    normalizeChartData: value => value,
+    resolveMobileTable,
+    resetCards: pages.reset,
+    isEqual: isDeepStrictEqual,
+    getData: (payload, request) =>
+      new Promise((resolve, reject) => calls.push({ payload, request, resolve, reject }))
+  }
+  runInNewContext(bindings, context)
+  function start(label, resultCount = total) {
+    context.state.totalItems = resultCount
+    query.invalidate()
+    table.value = null
+    const request = query.start()
+    table.value = resolveMobileTable(
+      { ...chart, data: data(rows(1, Math.min(resultCount, pageSize))) },
+      resultCount,
+      true
+    )
+    context.bind({ ...chart, chartExtRequest: { filter: [label], pageSize } }, request)
+    request.finish()
+  }
+  start('A')
+  return { pages, calls, scope, table, context, start }
+}
+
+test('底部多次触发只取一次第二页，沿用筛选和页大小，尾页不再请求', async () => {
+  const { pages, calls, scope, context, table } = harness()
+  assert.equal(context.showPage.value, false)
+  const pending = pages.load()
+  await pages.load()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].payload.chartExtRequest.goPage, 2)
+  assert.equal(calls[0].payload.chartExtRequest.pageSize, 20)
+  assert.equal(calls[0].payload.chartExtRequest.filter[0], 'A')
+  calls[0].resolve({ data: data(rows(21, 7)) })
+  await pending
+  assert.deepEqual(
+    Array.from(pages.rows.value, r => r.count),
+    Array.from({ length: 27 }, (_, i) => i + 1)
+  )
+  assert.equal(table.value.rows.length, 20)
+  assert.equal(pages.more.value, false)
+  await pages.load()
+  assert.equal(calls.length, 1)
+  assert.equal(scope.pendingCount, 0)
+  table.value = { mode: 'table', rows: [] }
+  assert.equal(context.showPage.value, true)
+})
+test('失败后保留已有卡片并重试原页，拒绝字段变化的结果', async () => {
+  const { pages, calls } = harness(2, 5)
+  const first = pages.load()
+  calls[0].reject(new Error('offline'))
+  await first
+  assert.equal(pages.failed.value, true)
+  assert.equal(pages.rows.value.length, 2)
+  const second = pages.load()
+  calls[1].resolve({ data: data(rows(3, 2)), yAxis: [{ ...count, hide: true }] })
+  await second
+  assert.equal(pages.failed.value, true)
+  assert.equal(pages.rows.value.length, 2)
+  const retry = pages.load()
+  calls[2].resolve({ data: data(rows(3, 2)) })
+  await retry
+  await vue.nextTick()
+  assert.equal(pages.loading.value, true)
+  calls[3].resolve({ data: data(rows(5, 1)) })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(
+    calls.map(c => c.payload.chartExtRequest.goPage),
+    [2, 2, 2, 3]
+  )
+  assert.equal(pages.rows.value.length, 5)
+  assert.equal(pages.failed.value, false)
+})
+test('筛选重置后旧页不能写入，也不能解除新请求的加载锁', async () => {
+  const { pages, calls, start, scope } = harness(2, 4)
+  const old = pages.load()
+  start('B')
+  assert.equal(calls[0].request.signal.aborted, true)
+  const latest = pages.load()
+  calls[0].resolve({ data: data(rows(30, 2)) })
+  await old
+  assert.equal(pages.loading.value, true)
+  assert.equal(pages.rows.value.length, 2)
+  assert.equal(calls[1].payload.chartExtRequest.filter[0], 'B')
+  scope.dispose()
+  calls[1].resolve({ data: data(rows(3, 2)) })
+  await latest
+  assert.equal(pages.rows.value.length, 2)
+  assert.equal(scope.pendingCount, 0)
+})
+test('大页先分批展示本地结果，整页和单页都不多请求', async () => {
+  const { pages, calls } = harness(60, 60)
+  assert.equal(pages.rows.value.length, 30)
+  await pages.load()
+  assert.equal(pages.rows.value.length, 60)
+  assert.equal(pages.more.value, false)
+  assert.equal(calls.length, 0)
+})
+
+test('空结果不显示页码、不请求后续页，重新筛选后可恢复卡片', async () => {
+  const { pages, table, context, calls, start } = harness(20, 0)
+  assert.equal(table.value.mode, 'empty')
+  assert.equal(context.showPage.value, false)
+  assert.equal(pages.more.value, false)
+  await pages.load()
+  assert.equal(calls.length, 0)
+  start('B', 27)
+  assert.equal(table.value.mode, 'card-list')
+  const pending = pages.load()
+  assert.equal(calls.length, 1)
+  start('C', 0)
+  calls[0].resolve({ data: data(rows(21, 7)) })
+  await pending
+  assert.equal(table.value.mode, 'empty')
+  assert.equal(pages.rows.value.length, 0)
+  assert.equal(pages.more.value, false)
+})
+
+test('超过一个不同城市才显示总计，不把空值、脱敏值、平均值、百分比或去重数相加', () => {
+  const fields = [
+    count,
+    { ...count, id: '3', dataeaseName: 'rate', formatterCfg: { type: 'percent' } },
+    { ...count, id: '4', dataeaseName: 'avg', summary: 'avg' },
+    { ...count, id: '5', dataeaseName: 'users', summary: 'count_distinct' },
+    { ...count, id: '6', dataeaseName: 'masked' },
+    { ...count, id: '7', dataeaseName: 'missing' },
+    { ...count, id: '8', dataeaseName: 'hidden', hide: true }
+  ]
+  const records = ['南京市', '南京市', '上海市'].map((city, i) => ({
+    city,
+    count: ['0.1', '0.2', 0][i],
+    rate: 0.1,
+    avg: 12,
+    users: 90,
+    masked: i ? '***' : 12,
+    missing: null,
+    hidden: 999
+  }))
+  const resolve = (list, dimension = city) =>
+    resolveMobileTable(
+      {
+        ...chart,
+        xAxis: [dimension],
+        yAxis: fields,
+        data: { fields: [dimension, ...fields], tableRow: list }
+      },
+      list.length,
+      true
+    )
+  const table = vue.shallowRef(resolve(records.slice(0, 1)))
+  const pages = useMobileCardPages(table)
+  assert.equal(pages.summary.value, undefined)
+  table.value = resolve(records.slice(0, 2))
+  assert.equal(pages.summary.value, undefined)
+  table.value = resolve(records)
+  assert.equal(pages.summary.value.count, 2)
+  assert.equal(pages.summary.value.row.count, '0.3')
+  for (const key of ['rate', 'avg', 'users', 'masked', 'missing', 'hidden'])
+    assert.equal(pages.summary.value.row[key], undefined)
+  table.value = resolve(records, { ...city, hide: true })
+  assert.equal(pages.summary.value, undefined)
+  table.value = resolve(records, { ...city, name: '部门' })
+  assert.equal(pages.summary.value, undefined)
+})
+
+test('总计自动跨页，拒绝残页，重试后计入全部记录，详情仍按批渲染', async () => {
+  const { pages, calls, start } = harness(20, 42)
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  await tick()
+  assert.equal(calls.length, 1)
+  assert.equal(pages.cityPending.value, true)
+  assert.equal(pages.summary.value, undefined)
+  calls[0].resolve({ data: data(rows(21, 19)) })
+  await tick()
+  assert.equal(pages.failed.value, true)
+  assert.equal(pages.summary.value, undefined)
+  const retry = pages.load()
+  calls[1].resolve({ data: data(rows(21, 20)) })
+  await retry
+  await tick()
+  assert.equal(calls[2].payload.chartExtRequest.goPage, 3)
+  assert.equal(pages.summary.value, undefined)
+  calls[2].resolve({ data: data(rows(41, 2)) })
+  await tick()
+  assert.equal(pages.summary.value.count, 42)
+  assert.equal(pages.summary.value.row.count, '903')
+  assert.equal(pages.rows.value.length, 30)
+  await pages.load()
+  assert.equal(pages.rows.value.length, 42)
+  assert.equal(calls.length, 3)
+  start('B', 1)
+  assert.equal(pages.summary.value, undefined)
+  assert.equal(pages.rows.value.length, 1)
+})
+
+test('非城市列表按需取下一页，城市分页总数发生变化时不发布旧总计', async () => {
+  const { pages, table, calls, start } = harness(2, 4)
+  table.value = { ...table.value, cityKey: undefined }
+  await vue.nextTick()
+  assert.equal(calls.length, 0)
+  assert.equal(pages.more.value, true)
+  assert.equal(pages.summary.value, undefined)
+  const pending = pages.load()
+  assert.equal(calls.length, 1)
+  start('updated')
+  calls[0].resolve({ data: data(rows(3, 2)) })
+  await pending
+  await vue.nextTick()
+  assert.equal(calls[1].payload.chartExtRequest.filter[0], 'updated')
+  calls[1].resolve({ data: data(rows(3, 2)), totalItems: 5 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pages.failed.value, true)
+  assert.equal(pages.summary.value, undefined)
+  assert.equal(pages.rows.value.length, 2)
+})

@@ -20,6 +20,8 @@ import { getData } from '@/api/chart'
 import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
 import { chartRenderFrame } from '@/utils/chartRenderFrame'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
+import { useMobileCardPages } from '@/hooks/web/useMobileCardPages'
+import type { QueryRequest } from '@/config/axios/queryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import {
   tableImageUrl,
@@ -33,6 +35,8 @@ import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
 import { storeToRefs } from 'pinia'
 import { S2ChartView } from '@/views/chart/components/js/panel/types/impl/s2'
 import { ElMessage, ElPagination } from 'element-plus-secondary'
+import MobileMetricRows from './MobileMetricRows.vue'
+import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import { defaultsDeep, cloneDeep, debounce, isEqual } from 'lodash-es'
 import { BASE_VIEW_CONFIG } from '../../editor/util/chart'
@@ -176,13 +180,23 @@ const normalizeChartData = (data?: Partial<Chart['data']> | null): Partial<Chart
 let chartData = shallowRef<Partial<Chart['data']>>(normalizeChartData())
 const mobileTable = shallowRef<MobileTableModel | null>(null)
 const cardMode = computed(() => mobileTable.value && mobileTable.value.mode !== 'table')
-// 限制一次创建的卡片数，长列表向下滚动时只追加已有结果。
-const cardLimit = ref(30)
-const cardRows = computed(() => mobileTable.value?.rows.slice(0, cardLimit.value))
-const extendCards = (event: Event) => {
-  const el = event.currentTarget as HTMLElement
-  if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) cardLimit.value += 30
-}
+const {
+  rows: cardRows,
+  summary: citySummary,
+  cityPending,
+  tail: cardTail,
+  more: moreCards,
+  loading: loadingCards,
+  failed: cardLoadFailed,
+  load: loadCards,
+  scroll: extendCards,
+  reset: resetCards
+} = useMobileCardPages(
+  mobileTable,
+  () =>
+    actualChart?.customAttr.basicStyle.tablePageMode === 'page' &&
+    state.totalItems > state.pageInfo.pageSize
+)
 const formatCardValue = (row, field: MobileField) => {
   const value = row[field.key]
   if (value === null || value === undefined) return '—'
@@ -302,6 +316,7 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
             }
             emit('onDrillFilters', res?.drillFilters)
             await renderChart(res as unknown as Chart, resetPageInfo, true)
+            if (request.isCurrent() && mobileTable.value) bindCardPages(v, request)
             if (request.isCurrent() && state.countPending) {
               const resolveTotal = async () => {
                 if (!request.isCurrent() || !state.countPending) return
@@ -468,29 +483,107 @@ const restoreDrillState = (chart: ChartObj) => {
 const isMobileDesigner = () =>
   mobileInPc.value && !inMobile.value && isDashboard() && showPosition.value === 'canvas'
 
+const cardModel = (chart: ChartObj, total: number) =>
+  resolveMobileTable(
+    {
+      ...chart,
+      data: {
+        ...chart.data,
+        tableRow: handleTableEmptyStrategy(chart) as Chart['data']['tableRow']
+      }
+    },
+    total,
+    canvasStyleData.value.mobileSetting?.metricCards
+  )
+
 const updateMobileTable = () => {
   const report =
     isMobileReportPreview() && inMobile.value && ['preview', 'canvas'].includes(showPosition.value)
-  mobileTable.value =
-    report || isMobileDesigner()
-      ? resolveMobileTable(
+  mobileTable.value = report || isMobileDesigner() ? cardModel(actualChart, state.totalItems) : null
+}
+
+const bindCardPages = (query: Chart, request: QueryRequest) => {
+  const pageSize = Number(state.pageInfo.pageSize)
+  const total = Number(state.totalItems)
+  if (
+    actualChart.customAttr.basicStyle.tablePageMode !== 'page' ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize < 1 ||
+    !Number.isSafeInteger(total) ||
+    total <= pageSize
+  ) {
+    resetCards()
+    return
+  }
+  resetCards({
+    pageSize,
+    total,
+    current: request.isCurrent,
+    fetch: async page => {
+      const next = request.fork('mobile-card-page')
+      try {
+        const response = await getData(
+          {
+            ...query,
+            monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
+              b.toString(16).padStart(2, '0')
+            ).join(''),
+            chartExtRequest: { ...query.chartExtRequest, goPage: page }
+          },
+          next,
+          true,
+          true
+        )
+        if (!next.isCurrent()) return []
+        if (response.code || !response.data?.tableRow?.length) throw new Error('Invalid card page')
+        if (
+          mobileTable.value?.cityKey &&
+          ((response.totalItems != null && Number(response.totalItems) !== total) ||
+            response.data.tableRow.length !== Math.min(pageSize, total - (page - 1) * pageSize))
+        )
+          throw new Error('City page size or total changed')
+        const result = cardModel(
           {
             ...actualChart,
-            data: {
-              ...actualChart.data,
-              tableRow: handleTableEmptyStrategy(actualChart) as Chart['data']['tableRow']
-            }
-          },
-          state.totalItems,
-          canvasStyleData.value.mobileSetting?.metricCards
+            ...response,
+            data: normalizeChartData(response.data)
+          } as ChartObj,
+          total
         )
-      : null
+        const first = mobileTable.value
+        // 后续页只能使用与首批相同的可见字段，不混合不同的授权结果。
+        if (
+          !first ||
+          result.mode === 'table' ||
+          !isEqual(result.dimensions, first.dimensions) ||
+          !isEqual(result.measures, first.measures)
+        )
+          throw new Error('Card columns changed')
+        return result.rows
+      } finally {
+        next.finish()
+      }
+    }
+  })
 }
+
 // PC 移动布局设计器只切换展示，继续使用当前授权结果和已挂载的 S2。
 watch(
   () => canvasStyleData.value.mobileSetting?.metricCards,
   () => {
-    if (actualChart && isMobileDesigner()) updateMobileTable()
+    if (!actualChart || !mobileTable.value) return
+    updateMobileTable()
+    // 在普通表格翻页后开启指标卡时，先回到首批，避免重复计入当前页。
+    if (cardMode.value && state.pageInfo.currentPage > 1) {
+      handleCurrentChange(1)
+      return
+    }
+    // 手机上预览时首屏可能只挂载了卡片，关闭优化时用现有数据恢复表格。
+    if (!cardMode.value && !myChart && showPosition.value === 'preview') {
+      nextTick(() => {
+        if (!chartComponentUnmounted && !cardMode.value && mobileTable.value) debounceRender()
+      })
+    }
   }
 )
 
@@ -512,7 +605,6 @@ const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false
   recursionTransObj(customStyleTrans, actualChart.customStyle, scale.value, terminal.value)
 
   setupPage(actualChart, resetPageInfo)
-  if (dataReady) cardLimit.value = 30
   updateMobileTable()
   // Mobile report cards have their own DOM and interaction; non-pivot exports
   // use authorized result data. Do not render an invisible S2 canvas as well.
@@ -811,7 +903,7 @@ const initScroll = () => {
 }
 
 const showPage = computed(() => {
-  if (!PAGE_CHARTS.includes(view.value.type)) {
+  if (cardMode.value || !PAGE_CHARTS.includes(view.value.type)) {
     return false
   }
   return state.showPage
@@ -1295,27 +1387,14 @@ const tablePageClass = computed(() => {
       :class="{ 's2-svg-crisp-background': useSvgCrispBackground }"
     >
       <div v-if="cardMode" class="mobile-table-cards" @scroll="extendCards">
-        <template v-if="mobileTable.mode === 'kpi-grid'">
-          <div v-if="mobileTable.dimensions.length" class="mobile-entity-title">
-            {{
-              mobileTable.dimensions
-                .map(field => field.label + '：' + formatCardValue(mobileTable.rows[0], field))
-                .join(' · ')
-            }}
-          </div>
-          <div class="mobile-metric-grid">
-            <button
-              v-for="field in mobileTable.measures"
-              :key="field.key"
-              class="mobile-metric-card"
-              type="button"
-              @click="cardClick($event, mobileTable.rows[0], field)"
-            >
-              <strong>{{ formatCardValue(mobileTable.rows[0], field) }}</strong>
-              <span>{{ field.label }}</span>
-            </button>
-          </div>
-        </template>
+        <EmptyBackground
+          v-if="mobileTable.mode === 'empty'"
+          class="mobile-card-empty"
+          role="status"
+          img-type="noneWhite"
+          :image-size="80"
+          :description="t('data_set.no_data')"
+        />
         <template v-else-if="mobileTable.mode === 'ranking-list'">
           <button
             v-for="(row, index) in mobileTable.rows"
@@ -1334,34 +1413,34 @@ const tablePageClass = computed(() => {
             /></span>
           </button>
         </template>
-        <template v-else>
-          <section v-for="(row, index) in cardRows" :key="index" class="mobile-entity-card">
-            <button
-              type="button"
-              v-if="mobileTable.dimensions.length"
-              class="mobile-entity-title"
-              @click="cardClick($event, row, mobileTable.dimensions[0])"
-            >
-              {{
-                mobileTable.dimensions
-                  .map(field => field.label + '：' + formatCardValue(row, field))
-                  .join(' · ')
-              }}
+        <MobileMetricRows
+          v-else
+          :rows="cityPending ? [] : cardRows"
+          :summary="citySummary"
+          :table="mobileTable"
+          :settings="canvasStyleData.mobileSetting"
+          :chart-id="view.id"
+          :format-value="formatCardValue"
+          @select="cardClick"
+        >
+          <div
+            v-if="cityPending || moreCards || cardRows.length > 1"
+            class="card-progress"
+            :aria-busy="loadingCards"
+            aria-live="polite"
+          >
+            <button v-if="cardLoadFailed" type="button" @click="loadCards">
+              {{ t('visualization.mobile_cards_retry') }}
             </button>
-            <div class="mobile-metric-grid">
-              <button
-                v-for="field in mobileTable.measures"
-                :key="field.key"
-                class="mobile-metric-card"
-                type="button"
-                @click="cardClick($event, row, field)"
-              >
-                <strong>{{ formatCardValue(row, field) }}</strong>
-                <span>{{ field.label }}</span>
-              </button>
-            </div>
-          </section>
-        </template>
+            <span v-else-if="cityPending">{{ t('visualization.mobile_cards_loading') }}</span>
+            <span v-else-if="moreCards" ref="cardTail">
+              {{ t('visualization.mobile_cards_loading') }}
+            </span>
+            <span v-else>{{
+              t('visualization.mobile_cards_complete', { count: cardRows.length })
+            }}</span>
+          </div>
+        </MobileMetricRows>
       </div>
       <div
         :class="{ 'mobile-table-s2-hidden': cardMode }"
@@ -1386,15 +1465,11 @@ const tablePageClass = computed(() => {
             >重试</el-button
           >
         </div>
-        <div v-else-if="cardMode" style="white-space: nowrap">
-          {{ state.pageInfo.currentPage }} /
-          {{ Math.max(1, Math.ceil(state.pageInfo.total / state.pageInfo.pageSize)) }}
-        </div>
         <div v-else style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
         <el-pagination
-          v-if="!state.countPending && (cardMode || state.pageStyle !== 'general')"
+          v-if="!state.countPending && state.pageStyle !== 'general'"
           class="table-page-content"
-          :layout="cardMode ? 'prev, next' : 'prev, pager, next'"
+          layout="prev, pager, next"
           v-model:page-size="state.pageInfo.pageSize"
           v-model:current-page="state.pageInfo.currentPage"
           :pager-count="5"
@@ -1470,59 +1545,35 @@ const tablePageClass = computed(() => {
   box-sizing: border-box;
   height: 100%;
   overflow: auto;
-  padding: 8px var(--mobile-filter-space, 8px) 8px 8px;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
   overflow-wrap: anywhere;
   color: #1f2329;
   container-type: inline-size;
-  .mobile-metric-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
   button {
     text-align: left;
     color: inherit;
     font: inherit;
     cursor: pointer;
   }
-  .mobile-metric-card {
-    min-width: 0;
-    min-height: 68px;
-    border: 1px solid #e7e9ed;
-    border-radius: 8px;
-    background: #fff;
-    padding: 9px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    strong {
-      font-size: 18px;
-      font-weight: 600;
-      overflow-wrap: anywhere;
-    }
-    span {
-      font-size: 12px;
-      color: #646a73;
-      overflow-wrap: anywhere;
-    }
+  .mobile-card-empty {
+    box-sizing: border-box;
+    padding: 0;
   }
-  .mobile-entity-card {
-    min-width: 0;
-    margin-bottom: 10px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid #e7e9ed;
-  }
-  .mobile-entity-title {
-    display: block;
-    width: 100%;
-    margin-bottom: 8px;
-    border: 0;
-    background: #f2f5fb;
-    border-radius: 6px;
-    padding: 7px 9px;
-    overflow-wrap: anywhere;
-    font-size: 13px;
-    font-weight: 600;
+  .card-progress {
+    padding: 6px 0;
+    text-align: center;
+    font-size: 12px;
+    color: #646a73;
+    button {
+      border: 0;
+      background: transparent;
+      color: #276aff;
+      min-height: 36px;
+    }
   }
   .mobile-ranking-card {
     display: grid;
@@ -1552,12 +1603,6 @@ const tablePageClass = computed(() => {
     }
   }
 }
-@container (max-width: 339px) {
-  .mobile-table-cards .mobile-metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 .canvas-content.s2-svg-crisp-background {
   // 仅调整单元格背景的抗锯齿方式，避免 SVG 在大屏缩放时出现拼接细缝。
   :deep(.de-s2-cell-background) {

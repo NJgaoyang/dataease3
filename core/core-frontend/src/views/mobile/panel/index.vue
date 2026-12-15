@@ -89,7 +89,34 @@ const syncTabPcDesign = (mobileComponent, component, viewInfos) => {
   })
 }
 
+// 预览里的筛选、联动和下钻只修改副本。保存和切回编辑始终使用设计稿。
+type MobileDesign = {
+  components: typeof dvMainStore.componentData
+  views: typeof dvMainStore.canvasViewInfo
+}
+let design: MobileDesign | undefined
+const setPreview = (enabled: boolean) => {
+  if (enabled === !!design) return
+  dvMainStore.setCurComponent({ component: null, index: null })
+  dvMainStore.setFirstLoadMap([])
+  if (enabled) {
+    design = { components: dvMainStore.componentData, views: dvMainStore.canvasViewInfo }
+    dvMainStore.setComponentData(deepCopy(design.components))
+    dvMainStore.setCanvasViewInfo(deepCopy(design.views))
+  } else if (design) {
+    dvMainStore.setComponentData(design.components)
+    dvMainStore.setCanvasViewInfo(design.views)
+    design = undefined
+  }
+  dvMainStore.setInMobile(enabled)
+}
+
 const hanedleMessage = event => {
+  if (event.source !== window.parent || !event.data) return
+  if (event.data.type === 'mobilePreview') {
+    setPreview(event.data.value === true)
+    return
+  }
   if (event.data.type === 'panelInit') {
     const { componentData, canvasStyleData, dvInfo, canvasViewInfo, isEmbedded } = event.data.value
     // 手机设计画布没有 PC 图表的交互选中状态，只接收设计配置。
@@ -128,11 +155,14 @@ const hanedleMessage = event => {
         })
       }
     })
+    design = undefined
+    dvMainStore.setInMobile(false)
     dvMainStore.setComponentData(componentData)
     dvMainStore.setMobileInPc(true)
     dvMainStore.setCanvasStyle(canvasStyleData)
     dvMainStore.updateCurDvInfo(dvInfo)
     dvMainStore.setCanvasViewInfo(canvasViewInfo)
+    setPreview(event.data.value.preview === true)
     eventBus.emit('doCanvasInit-canvas-main')
     if (isEmbedded) return
     panelInit.value = true
@@ -188,7 +218,7 @@ const hanedleMessage = event => {
     window.parent.postMessage(
       {
         type: `${event.data.type}FromMobile`,
-        value: dvMainStore.componentData.reduce((pre, next) => {
+        value: (design?.components ?? dvMainStore.componentData).reduce((pre, next) => {
           const { x, y, sizeX, sizeY, id, component, propValue, style, events, commonBackground } =
             next
           pre[id] = {
@@ -245,6 +275,7 @@ const initIframe = () => {
   })
 }
 const curComponentChangeHandle = (type, value) => {
+  if (design) return
   window.parent.postMessage({ type: type, value: value }, '*')
 }
 onBeforeMount(() => {
@@ -273,6 +304,8 @@ const mobileStatusChange = (type, value) => {
 }
 
 onBeforeUnmount(() => {
+  dvMainStore.setInMobile(false)
+  dvMainStore.setMobileInPc(false)
   window.removeEventListener('message', hanedleMessage)
 })
 </script>

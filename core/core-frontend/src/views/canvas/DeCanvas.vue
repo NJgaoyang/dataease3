@@ -165,15 +165,15 @@ const canvasInit = (isFistLoad = true) => {
   if (canvasActive.value || canvasPosition.value === 'tab') {
     renderState.value = true
     setTimeout(function () {
-      if (canvasOut.value) {
-        dashboardCanvasSizeInit()
-        nextTick(() => {
-          cyGridster.value.canvasInit() //在适当的时候初始化布局组件
-          cyGridster.value.afterInitOk(function () {
-            renderState.value = false
-          })
+      if (!canvasOut.value) return
+      dashboardCanvasSizeInit()
+      nextTick(() => {
+        if (!cyGridster.value) return
+        cyGridster.value.canvasInit()
+        cyGridster.value.afterInitOk(function () {
+          renderState.value = false
         })
-      }
+      })
       // afterInit
       dvMainStore.setDataPrepareState(true)
       if (isMainCanvas(canvasId.value) && isFistLoad) {
@@ -189,6 +189,7 @@ const canvasSizeInit = () => {
       //div容器获取tableBox.value.clientWidth
       dashboardCanvasSizeInit()
       nextTick(() => {
+        if (!cyGridster.value) return
         cyGridster.value.canvasSizeInit() //在适当的时候初始化布局组件
         // 缩放比例变化
         scaleInit()
@@ -249,13 +250,12 @@ const moveOutFromTab = component => {
   }, 500)
 }
 
-// 全局监听按键事件
+// 移动端切换编辑和预览时会重新挂载画布，监听器与当前实例一同释放。
+let resizeDetector: ReturnType<typeof elementResizeDetectorMaker> | undefined
 onMounted(() => {
   window.addEventListener('resize', canvasSizeInit)
-  const erd = elementResizeDetectorMaker()
-  erd.listenTo(document.getElementById(domId.value), () => {
-    canvasSizeInit()
-  })
+  resizeDetector = elementResizeDetectorMaker()
+  resizeDetector.listenTo(canvasInner.value, canvasSizeInit)
   canvasInit()
   if (isMainCanvas(canvasId.value)) {
     eventBus.on('handleNew', handleNewFromCanvasMain)
@@ -266,6 +266,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', canvasSizeInit)
+  if (canvasInner.value) resizeDetector?.uninstall(canvasInner.value)
   if (isMainCanvas(canvasId.value)) {
     eventBus.off('handleNew', handleNewFromCanvasMain)
     eventBus.off('event-canvas-size-init', canvasSizeInit)

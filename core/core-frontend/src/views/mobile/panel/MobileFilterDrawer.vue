@@ -129,7 +129,7 @@ const stopDrag = (event: PointerEvent) => {
       @pointercancel="stopDrag"
       @click="open"
     >
-      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path
           d="M3 4h18l-7 8v6l-4 2v-8L3 4Z"
           stroke="currentColor"
@@ -164,13 +164,13 @@ const stopDrag = (event: PointerEvent) => {
             :view="views[draft.id]"
             show-position="preview"
           />
+          <footer>
+            <el-button @click="reset">{{ t('commons.adv_search.reset') }}</el-button>
+            <el-button type="primary" @click="apply">{{
+              t('visualization.mobile_apply_filters')
+            }}</el-button>
+          </footer>
         </div>
-        <footer>
-          <el-button @click="reset">{{ t('commons.adv_search.reset') }}</el-button>
-          <el-button type="primary" @click="apply">{{
-            t('visualization.mobile_apply_filters')
-          }}</el-button>
-        </footer>
       </section>
     </div>
   </Teleport>
@@ -189,13 +189,14 @@ const stopDrag = (event: PointerEvent) => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 12px calc(8px + env(safe-area-inset-right)) 12px 8px;
+  gap: 4px;
+  padding: 10px calc(5px + env(safe-area-inset-right)) 10px 5px;
   border: 0;
-  border-radius: 14px 0 0 14px;
+  border-radius: 10px 0 0 10px;
   color: #fff;
   background: #276aff;
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 16px;
   box-shadow: 0 3px 12px #175ed141;
   z-index: 1000;
   touch-action: none;
@@ -204,7 +205,7 @@ const stopDrag = (event: PointerEvent) => {
   &::before {
     content: '';
     position: absolute;
-    inset: -4px 0 -4px -10px;
+    inset: -4px 0 -4px -18px;
   }
   span {
     writing-mode: vertical-rl;
@@ -230,7 +231,8 @@ const stopDrag = (event: PointerEvent) => {
   section {
     position: absolute;
     inset: 0 0 0 auto;
-    width: min(84vw, 400px);
+    box-sizing: border-box;
+    width: min(76vw, 340px);
     display: flex;
     flex-direction: column;
     background: #fff;
@@ -243,9 +245,10 @@ const stopDrag = (event: PointerEvent) => {
   footer {
     display: flex;
     align-items: center;
-    padding: 14px 18px;
   }
   header {
+    flex: none;
+    padding: 10px 12px;
     justify-content: space-between;
     border-bottom: 1px solid #edf0f5;
     font-weight: 600;
@@ -260,7 +263,6 @@ const stopDrag = (event: PointerEvent) => {
     }
   }
   footer {
-    border-top: 1px solid #edf0f5;
     button {
       flex: 1;
       height: 42px;
@@ -275,12 +277,12 @@ const stopDrag = (event: PointerEvent) => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 18px;
+  padding: 12px;
   :deep(.v-query-container) {
     height: auto;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
     .query-fields-container {
-      row-gap: 18px;
+      row-gap: 12px;
     }
     .query-item,
     .query-field,

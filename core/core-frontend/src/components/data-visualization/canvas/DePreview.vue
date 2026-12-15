@@ -36,7 +36,11 @@ import EmptyBackground from '../../empty-background/src/EmptyBackground.vue'
 import LinkOptBar from '@/components/data-visualization/canvas/LinkOptBar.vue'
 import { isDesktop } from '@/utils/ModelUtil'
 import { isMobile } from '@/utils/utils'
-import { isMobileReportPreview, mobileFilterLayout } from '@/utils/mobileReportLayout'
+import {
+  isMobileReportPreview,
+  mobileFilterLayout,
+  mobileCardSlot
+} from '@/utils/mobileReportLayout'
 import MobileFilterDrawer from '@/views/mobile/panel/MobileFilterDrawer.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAppStoreWithOut } from '@/store/modules/app'
@@ -80,6 +84,7 @@ const props = defineProps({
     type: String,
     default: 'preview'
   },
+  designerPreview: Boolean,
   previewActive: {
     type: Boolean,
     default: true
@@ -211,7 +216,7 @@ const baseComponentData = computed(() =>
 const mobileLayout = computed(() =>
   dashboardActive.value &&
   isMainCanvas(canvasId.value) &&
-  isMobileReportPreview() &&
+  (props.designerPreview || isMobileReportPreview()) &&
   inMobile.value &&
   showPosition.value === 'preview'
     ? mobileFilterLayout(baseComponentData.value)
@@ -427,9 +432,22 @@ const fitQueryRows = useQueryRows(
   () => curGap.value
 )
 
+const cardSlots = computed(() => {
+  const slots = new Map<string, string>()
+  const layout = mobileLayout.value
+  if (!layout || canvasStyleData.value.mobileSetting?.metricCards !== true) return slots
+  for (const item of layout.charts) {
+    const type = canvasViewInfo.value[item.id]?.type
+    if (type !== 'table-normal' && type !== 'table-info') continue
+    const slot = mobileCardSlot(item, layout.charts)
+    if (slot) slots.set(item.id, slot)
+  }
+  return slots
+})
+
 const getShapeItemShowStyle = item => {
   const offset = !item.isPlayer && mobileLayout.value?.offsets.get(item.y)
-  return fitQueryRows(
+  const style = fitQueryRows(
     item,
     getShapeItemStyle(offset ? { ...item, y: item.y - offset } : item, {
       dvModel: dvInfo.value.type,
@@ -438,6 +456,12 @@ const getShapeItemShowStyle = item => {
       curGap: curGap.value
     })
   )
+  if (!cardSlots.value.has(item.id)) return style
+  return {
+    ...style,
+    padding: `var(--mobile-card-gap, ${curGap.value || 0}px)!important`,
+    '--mobile-card-top': style.top
+  }
 }
 
 const curGap = computed(() => {
@@ -488,7 +512,6 @@ const initWatermark = (waterDomId = 'preview-canvas-main') => {
 // 目标校验： 需要校验targetSourceId 是否是当前可视化资源ID
 const winMsgHandle = event => {
   const msgInfo = event.data
-  console.info('Received Message: ' + JSON.stringify(msgInfo))
   if (msgInfo?.targetSourceId === dvInfo.value.id + '' && isMainCanvas(canvasId.value))
     if (msgInfo.type === 'attachParams') {
       winMsgOuterParamsHandle(msgInfo)
@@ -613,7 +636,9 @@ const scrollPreview = () => {
   state.scrollMain = previewCanvas.value.scrollTop
 }
 
-const showUnpublishFlag = computed(() => dvInfo.value?.status === 0 && isMainCanvas(canvasId.value))
+const showUnpublishFlag = computed(
+  () => !props.designerPreview && dvInfo.value?.status === 0 && isMainCanvas(canvasId.value)
+)
 
 const isFixedFlag = computed(
   () => isOverSize.value && canvasStyleData.value?.screenAdaptor !== 'keep'
@@ -685,6 +710,7 @@ defineExpose({
           :view-info="canvasViewInfo[item.id]"
           :key="index"
           :config="item"
+          :data-card-slot="cardSlots.get(item.id)"
           :style="getShapeItemShowStyle(item)"
           :cur-style="getShapeItemShowStyle(item)"
           :show-position="showPosition"
@@ -725,8 +751,33 @@ defineExpose({
 </template>
 
 <style lang="less" scoped>
+// 贴边按钮只在卡片内部给右对齐数字让位，卡片背景仍然铺满。
 .mobile-filter-enabled {
-  --mobile-filter-space: calc(40px + env(safe-area-inset-right));
+  --mobile-filter-inset: 28px;
+}
+// 仅在指标卡实际渲染后去掉画布间距，回退普通表格时保留设计稿的样式。
+.canvas-container :deep([data-card-slot]:has(.mobile-table-cards)) {
+  --mobile-card-gap: 0px;
+  box-sizing: border-box;
+  &:not([data-card-slot='shared']) {
+    left: 0 !important;
+    width: 100% !important;
+  }
+  &[data-card-slot='single'] {
+    top: 0 !important;
+    height: 100% !important;
+  }
+  &[data-card-slot='last'] {
+    min-height: calc(100% - var(--mobile-card-top));
+  }
+  > .wrapper-inner {
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }
+  .title-container {
+    box-sizing: border-box;
+    padding: 10px 12px 0;
+  }
 }
 .canvas-container {
   background-size: 100% 100% !important;

@@ -102,3 +102,38 @@ test('明细表支持单行和长列表，隐藏、未知、下钻、图片和�
   ])
     assert.equal(resolveMobileTable({ ...info, ...extra }, 27, true).mode, 'table')
 })
+
+test('显式开启指标卡时空结果保留卡片容器，零值与真正没有记录分开处理', () => {
+  for (const view of [chart, { ...chart, type: 'table-info', xAxis: fields, yAxis: [] }]) {
+    for (const data of [{ fields, tableRow: [] }, { fields: [], tableRow: null }, null]) {
+      const empty = { ...view, data }
+      for (const total of [0, undefined]) {
+        const model = resolveMobileTable(empty, total, true)
+        assert.equal(model.mode, 'empty')
+        assert.equal(model.rows.length + model.dimensions.length + model.measures.length, 0)
+      }
+      assert.equal(resolveMobileTable(empty, 0, false).mode, 'table')
+      assert.equal(resolveMobileTable(empty, 0).mode, 'table')
+      assert.equal(resolveMobileTable(empty, 27, true).mode, 'table')
+    }
+    const zero = resolveMobileTable({ ...view, data: { fields, tableRow: [rows[0]] } }, 1, true)
+    assert.equal(zero.mode, 'kpi-grid')
+    assert.equal(zero.rows[0]['指标1'], 0)
+  }
+})
+test('空结果不能把透视、下钻、合计、隐藏指标或没有指标的表格转换成卡片', () => {
+  for (const extra of [
+    { type: 'table-pivot' },
+    { drill: true },
+    { customAttr: { basicStyle: { showSummary: true } } },
+    { customAttr: { tableHeader: { headerGroup: true } } },
+    { yAxis: [hidden] },
+    { yAxis: [] },
+    { xAxis: [field('图片', 7)] }
+  ]) {
+    assert.equal(
+      resolveMobileTable({ ...chart, ...extra, data: { fields: [], tableRow: [] } }, 0, true).mode,
+      'table'
+    )
+  }
+})

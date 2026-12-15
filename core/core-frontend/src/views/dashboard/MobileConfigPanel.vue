@@ -16,12 +16,14 @@ import { debounce } from 'lodash-es'
 import mobileHeader from '@/assets/img/mobile-header.png'
 import ComponentStyleEditor from '@/views/common/ComponentStyleEditor.vue'
 import { deepCopy } from '@/utils/utils'
+import { primaryMetricOptions, type MetricCardStyle } from '@/utils/mobileTablePresentation'
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 
 const dvMainStore = dvMainStoreWithOut()
 const { componentData, canvasStyleData, canvasViewInfo, dvInfo } = storeToRefs(dvMainStore)
 const mobileLoading = ref(true)
+const preview = ref(true)
 const mobileStyle = ref(null)
 const emits = defineEmits(['pcMode'])
 const snapshotStore = snapshotStoreWithOut()
@@ -78,6 +80,7 @@ const handleLoad = () => {
         canvasStyleData: JSON.parse(JSON.stringify(unref(canvasStyleData))),
         canvasViewInfo: deepCopy(mobileViewInfo),
         dvInfo: JSON.parse(JSON.stringify(unref(dvInfo))),
+        preview: preview.value,
         isEmbedded: !!embeddedStore.baseUrl
       })
     )
@@ -298,19 +301,72 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', setMobileStyle)
 })
 
+const setPreview = (value: boolean) => {
+  if (preview.value === value) return
+  preview.value = value
+  activeCollapse.value = 'com'
+  dvMainStore.setCurComponentMobileConfig(null)
+  mobileStatusChange('mobilePreview', value)
+}
+
 const addToMobile = com => {
   if (mobileLoading.value) return
+  setPreview(false)
   com.inMobile = true
   changeTimes.value++
   mobileStatusChange('addToMobile', JSON.parse(JSON.stringify(unref(com))))
 }
 
 const changeTimes = ref(0)
-const changeMetricCards = (value: boolean) => {
-  canvasStyleData.value.mobileSetting.metricCards = value
+const cardOptions = ref<HTMLElement>()
+const cardStyles: MetricCardStyle[] = ['color', 'focus', 'simple']
+const metricTables = computed(() => {
+  const mobileIds = new Set<string>()
+  for (const item of componentData.value) {
+    if (!item.inMobile) continue
+    mobileIds.add(String(item.id))
+    if (item.component === 'DeTabs') {
+      item.propValue?.forEach(tab =>
+        tab.componentData?.forEach(child => mobileIds.add(String(child.id)))
+      )
+    }
+  }
+  return Array.from(mobileIds).flatMap(id => {
+    const chart: Chart = canvasViewInfoMobile.value[id]
+    if (!chart) return []
+    const fields = primaryMetricOptions(chart)
+    if (!fields.length) return []
+    const selected = canvasStyleData.value.mobileSetting.primaryMetrics?.[id]
+    return [
+      {
+        id,
+        title: chart.title || chart.name || id,
+        fields,
+        selected: fields.some(field => field.id === selected) ? selected : ''
+      }
+    ]
+  })
+})
+const syncCardSettings = () => {
   changeTimes.value++
   mobileStatusChange('setCanvasStyle', deepCopy(canvasStyleData.value))
   snapshotStore.recordSnapshotCache('commitStyle')
+}
+const changeMetricCards = (value: boolean) => {
+  canvasStyleData.value.mobileSetting.metricCards = value
+  syncCardSettings()
+}
+const changeCardStyle = (style: MetricCardStyle) => {
+  canvasStyleData.value.mobileSetting.metricCardStyle = style
+  syncCardSettings()
+}
+const changePrimaryMetric = (id: string, field: string) => {
+  const settings = canvasStyleData.value.mobileSetting
+  const primary = { ...settings.primaryMetrics }
+  if (field) primary[id] = field
+  else delete primary[id]
+  settings.primaryMetrics = primary
+  syncCardSettings()
 }
 const activeCollapse = ref('com')
 const handleBack = () => {
@@ -352,7 +408,21 @@ const save = () => {
       <div class="mobile-save">
         <span class="open-mobile">{{ t('common.openMobileTerminal') }}</span>
         <el-switch size="small" v-model="dvInfo.mobileLayout" />
-        <el-popover v-if="!mobileLoading" trigger="click" placement="bottom-end" :width="292">
+        <div v-if="!mobileLoading" class="mobile-modes" role="group">
+          <button type="button" :aria-pressed="preview" @click="setPreview(true)">
+            {{ t('visualization.mobile_view_preview') }}
+          </button>
+          <button type="button" :aria-pressed="!preview" @click="setPreview(false)">
+            {{ t('visualization.mobile_edit_layout') }}
+          </button>
+        </div>
+        <el-popover
+          @show="setPreview(true)"
+          v-if="!mobileLoading"
+          trigger="click"
+          placement="bottom-end"
+          :width="330"
+        >
           <template #reference>
             <el-button class="display-options" text>
               {{ t('visualization.mobile_display_options') }}
@@ -367,6 +437,55 @@ const save = () => {
             />
           </div>
           <div class="metric-hint">{{ t('visualization.mobile_metric_cards_hint') }}</div>
+          <div
+            v-if="canvasStyleData.mobileSetting.metricCards === true"
+            ref="cardOptions"
+            class="card-options"
+          >
+            <div>{{ t('visualization.mobile_card_style') }}</div>
+            <div class="card-styles">
+              <button
+                v-for="style in cardStyles"
+                :key="style"
+                type="button"
+                :aria-pressed="(canvasStyleData.mobileSetting.metricCardStyle || 'color') === style"
+                @click="changeCardStyle(style)"
+              >
+                <span class="style-preview" :class="style" aria-hidden="true"
+                  ><i v-for="n in 6" :key="n"
+                /></span>
+                {{ t('visualization.mobile_card_' + style) }}
+              </button>
+            </div>
+            <template v-if="canvasStyleData.mobileSetting.metricCardStyle === 'focus'">
+              <div>{{ t('visualization.mobile_primary_metric') }}</div>
+              <div class="metric-hint">{{ t('visualization.mobile_primary_hint') }}</div>
+              <div class="metric-tables">
+                <div v-for="table in metricTables" :key="table.id" class="metric-table">
+                  <span>{{ table.title }}</span>
+                  <el-select
+                    :append-to="cardOptions"
+                    size="small"
+                    :aria-label="table.title"
+                    :model-value="table.selected"
+                    :placeholder="t('visualization.mobile_primary_auto')"
+                    @change="changePrimaryMetric(table.id, $event)"
+                  >
+                    <el-option value="" :label="t('visualization.mobile_primary_auto')" />
+                    <el-option
+                      v-for="field in table.fields"
+                      :key="field.id"
+                      :label="field.label"
+                      :value="field.id"
+                    />
+                  </el-select>
+                </div>
+                <div v-if="!metricTables.length" class="metric-hint">
+                  {{ t('visualization.mobile_primary_empty') }}
+                </div>
+              </div>
+            </template>
+          </div>
         </el-popover>
         <span class="open-mobile-line"></span>
         <el-tooltip :offset="14" effect="dark" content="切换至PC端布局" placement="bottom">
@@ -381,13 +500,13 @@ const save = () => {
       <div class="mobile-header">
         <img :src="mobileHeader" alt="" srcset="" />
       </div>
-      <div class="config-panel-title">
+      <div v-if="!preview" class="config-panel-title">
         <el-icon>
           <Icon name="icon_left_outlined"><icon_left_outlined class="svg-icon" /></Icon>
         </el-icon>
         {{ dvInfo.name }}
       </div>
-      <div class="config-panel-content" v-loading="mobileLoading">
+      <div class="config-panel-content" :class="{ preview }" v-loading="mobileLoading">
         <iframe ref="newWindow" :src="iframeSrc" frameborder="0" width="375" />
       </div>
       <div class="config-panel-foot"></div>
@@ -458,6 +577,83 @@ const save = () => {
   font-size: 12px;
   color: #646a73;
 }
+.card-options {
+  margin-top: 12px;
+  border-top: 1px solid #e7e9ed;
+  padding-top: 12px;
+}
+.card-styles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 12px;
+  button {
+    padding: 8px 4px;
+    border-radius: 6px;
+    border: 1px solid #dfe4ec;
+    background: #fff;
+    font-size: 12px;
+    cursor: pointer;
+    &[aria-pressed='true'] {
+      color: #2458d5;
+      border-color: #3370ff;
+      background: #f5f8ff;
+    }
+  }
+}
+.style-preview {
+  margin: 0 auto 6px;
+  display: grid;
+  width: 56px;
+  gap: 3px;
+  grid-template-columns: repeat(3, 1fr);
+  i {
+    height: 12px;
+    background: #e1e8f2;
+    border-radius: 2px;
+  }
+  &.color i {
+    &:first-child {
+      background: #99baff;
+    }
+    &:nth-child(2) {
+      background: #70d6cb;
+    }
+    &:nth-child(3) {
+      background: #c2b5ff;
+    }
+  }
+  &.focus {
+    grid-template-columns: repeat(2, 1fr);
+    i {
+      height: 5px;
+    }
+    i:first-child {
+      grid-column: 1/-1;
+      background: #3370ff;
+      height: 11px;
+    }
+    i:last-child {
+      display: none;
+    }
+  }
+  &.simple i {
+    background: #637792;
+    margin: 4px;
+    height: 4px;
+  }
+}
+.metric-tables {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.metric-table {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
 .mobile-config-panel {
   height: 100vh;
   width: 100vw;
@@ -481,6 +677,26 @@ const save = () => {
     .mobile-save {
       display: flex;
       align-items: center;
+      .mobile-modes {
+        display: flex;
+        margin-left: 12px;
+        padding: 2px;
+        background: #ffffff1a;
+        border-radius: 6px;
+        button {
+          border: 0;
+          padding: 5px 10px;
+          border-radius: 4px;
+          color: #c6ccda;
+          background: transparent;
+          font-size: 14px;
+          cursor: pointer;
+          &[aria-pressed='true'] {
+            background: #3370ff;
+            color: white;
+          }
+        }
+      }
       .display-options {
         margin-left: 12px;
         color: #fff;
@@ -590,6 +806,9 @@ const save = () => {
     .config-panel-content {
       width: 100%;
       height: calc(100% - 127px);
+      &.preview {
+        height: calc(100% - 83px);
+      }
       border-bottom-left-radius: 45px;
       border-bottom-right-radius: 45px;
       overflow: hidden;

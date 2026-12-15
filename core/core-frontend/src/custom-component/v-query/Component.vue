@@ -93,6 +93,7 @@ useQueryRowHeight(
 const fieldsWidth = ref(0)
 const actionsWidth = ref(0)
 const dvMainStore = dvMainStoreWithOut()
+const isLayoutEditor = () => !props.drawer && dvMainStore.mobileInPc && !isMobile()
 const { curComponent, canvasViewInfo, mobileInPc, firstLoadMap, editMode } =
   storeToRefs(dvMainStore)
 const canEdit = ref(false)
@@ -503,7 +504,7 @@ const queryDataForId = id => {
     return
   }
   if (!emitterList.length) return
-  if (!(dvMainStore.mobileInPc && !isMobile())) {
+  if (!isLayoutEditor()) {
     dvMainStore.setFirstLoadMap([...new Set([...emitterList, ...firstLoadMap.value])])
   }
   fillRequireVal(emitterList)
@@ -577,7 +578,7 @@ const isConfirmSearchNoRequiredName = id => {
     return
   }
   if (!emitterList.length) return
-  if (!(dvMainStore.mobileInPc && !isMobile())) {
+  if (!isLayoutEditor()) {
     dvMainStore.setFirstLoadMap([...new Set([...emitterList, ...firstLoadMap.value])])
   }
   fillRequireVal(emitterList)
@@ -610,7 +611,7 @@ onBeforeUnmount(() => {
 })
 
 const updateQueryCriteria = () => {
-  if (dvMainStore.mobileInPc && !isMobile()) return
+  if (isLayoutEditor()) return
   Array.isArray(element.value.propValue) &&
     element.value.propValue?.forEach(ele => {
       if (ele.auto) {
@@ -657,7 +658,7 @@ onMounted(() => {
   emitter.on(`updateQueryCriteria${element.value.id}`, updateQueryCriteria)
   updateQueryCriteria()
 
-  if (dvMainStore.mobileInPc && !isMobile()) {
+  if (isLayoutEditor()) {
     queryData()
   }
 })
@@ -937,7 +938,7 @@ const queryTargets = (): string[] | undefined => {
 }
 const submitQuery = (emitterList: string[]) => {
   if (!emitterList.length) return
-  if (!(dvMainStore.mobileInPc && !isMobile())) {
+  if (!isLayoutEditor()) {
     dvMainStore.setFirstLoadMap([...new Set([...emitterList, ...firstLoadMap.value])])
   }
   emitterList.forEach(ele => {
