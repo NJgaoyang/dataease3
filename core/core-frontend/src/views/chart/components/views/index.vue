@@ -188,6 +188,12 @@ const richTextTitleEnabled = computed(() => {
   }
   return view.value.customStyle?.text?.richTextTitleEnabled === true
 })
+const displayTitle = computed(() => {
+  const mobileTitle = view.value.customStyle?.text?.mobileTitle
+  return (inMobile.value || mobileInPc.value) && mobileTitle?.trim()
+    ? mobileTitle
+    : view.value.title
+})
 const titleShow = computed(() => {
   return (
     element.value.innerType !== 'picture-group' &&
@@ -1415,10 +1421,10 @@ const clearG2Tooltip = () => {
             class="ellipsis"
             v-if="titleShow"
             :style="titleTextStyle"
-            :title="view.title || ''"
+            :title="displayTitle || ''"
             @dblclick="changeEditTitle"
           >
-            {{ view.title }}
+            {{ displayTitle }}
           </p>
         </template>
         <template v-else>

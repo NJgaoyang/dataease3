@@ -8,6 +8,7 @@ export interface MobileField {
   rank: boolean
   city: boolean
   additive: boolean
+  summary?: string
   formatter?: BaseFormatter
 }
 type Row = Record<string, unknown>
@@ -17,6 +18,7 @@ export interface MobileTableModel {
   measures: MobileField[]
   rank?: MobileField
   cityKey?: string
+  customTotals?: Record<string, unknown>
   rows: Row[]
 }
 const table = (): MobileTableModel => ({ mode: 'table', dimensions: [], measures: [], rows: [] })
@@ -39,8 +41,7 @@ const numericField = (axis: Axis) => [2, 3, 4].includes(axis.deType)
 export const primaryMetricOptions = (chart: Chart) => {
   if (!['table-normal', 'table-info'].includes(chart.type) || chart.drill) return []
   const attr = chart.customAttr
-  if (typeof attr === 'object' && (attr?.tableHeader?.headerGroup || attr?.basicStyle?.showSummary))
-    return []
+  if (typeof attr === 'object' && attr?.tableHeader?.headerGroup) return []
   const axes = [...(chart.xAxis || []), ...(chart.yAxis || [])]
   if (axes.some(axis => !axis.hide && axis.deType === 7)) return []
   const options = new Map<string, string>()
@@ -75,7 +76,11 @@ export const resolveMobileTable = (
   if (metricCards === false) return table()
   if (!['table-info', 'table-normal'].includes(chart.type) || chart.drill) return table()
   const fields = chart.data?.fields || []
-  const rows = (chart.data?.tableRow || []) as Row[]
+  const attr = chart.customAttr
+  const source = (chart.data?.tableRow || []) as Row[]
+  const withSummary = metricCards === true && attr?.basicStyle?.showSummary
+  // S2 在绘制时会往数组末尾追加 SUMMARY 行。切换 Tab 或展示方式后仍只取原始明细。
+  const rows = withSummary ? source.filter(row => row.SUMMARY !== true) : source
   if (!rows.length) {
     // 空结果可能连字段列表也没有。只用配置判断能否展示卡片，不生成任何数据或字段标签。
     // 总数仍为正时可能只是当前页为空，保留原表的翻页能力。
@@ -83,7 +88,6 @@ export const resolveMobileTable = (
       return table()
     return { mode: 'empty', dimensions: [], measures: [], rows: [] }
   }
-  const attr = chart.customAttr
   // 未配置的旧报表保留原自动识别规则。显式启用后，分批取齐城市数据再汇总。
   if (!metricCards) {
     if (rows.length > 100 || (total != null && total > rows.length)) return table()
@@ -92,8 +96,7 @@ export const resolveMobileTable = (
   if (
     attr?.tableHeader?.headerGroup ||
     // 合并只影响 S2 的绘制，卡片可以直接按原始行展示重复的维度。
-    (!metricCards && attr?.tableCell?.mergeCells) ||
-    attr?.basicStyle?.showSummary
+    (!metricCards && (attr?.tableCell?.mergeCells || attr?.basicStyle?.showSummary))
   )
     return table()
   const axes = [...(chart.xAxis || []), ...(chart.yAxis || [])]
@@ -114,6 +117,9 @@ export const resolveMobileTable = (
       ((!metricCards || chart.type === 'table-info') &&
         numericField(axis) &&
         rows.every(row => row[key] == null || numeric(row[key])))
+    const totalConfig = withSummary
+      ? attr.basicStyle.seriesSummary?.find(item => item.field === key)
+      : undefined
     visible.push({
       id: String(field.id),
       key,
@@ -122,6 +128,7 @@ export const resolveMobileTable = (
       date: axis.deType === 1,
       rank,
       city: [label, axis.name, field.name].some(name => /城市|\bcity\b/i.test(name || '')),
+      summary: totalConfig?.show === false ? 'hidden' : totalConfig?.summary,
       additive:
         (!axis.summary || ['sum', 'count'].includes(axis.summary.toLowerCase())) &&
         (!axis.compareCalc?.type || axis.compareCalc.type === 'none') &&
@@ -137,6 +144,7 @@ export const resolveMobileTable = (
     const cityKey = dimensions.find(field => field.city)?.key
     return {
       cityKey,
+      customTotals: withSummary ? chart.data?.customSumResult : undefined,
       mode: rows.length === 1 ? 'kpi-grid' : 'card-list',
       dimensions,
       measures,

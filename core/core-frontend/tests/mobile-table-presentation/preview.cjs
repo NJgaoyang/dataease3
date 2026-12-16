@@ -73,6 +73,7 @@ test('PC 初始预览保存原始条件，反复切换保留编辑位置，预�
     useAppStoreWithOut: () => ({}),
     dvMainStoreWithOut: () => store,
     deepCopy: structuredClone,
+    withMobileReportFilters: layout.withMobileReportFilters,
     clearCanvasLinkageFilters: noop,
     clearCanvasViewLinkageFilters: noop,
     default: { emit: noop }
@@ -162,4 +163,265 @@ test('查看预览独立于编辑按钮，设计器预览把查询移入侧栏�
   context.inMobile.value = true
   context.props.designerPreview = false
   assert.equal(context.layout(), null)
+})
+
+test('移动端标题按 Tab 子图独立保存，重开恢复，清空沿用 PC 标题且不改动 PC 图表', () => {
+  const pc = {
+    URL,
+    document: { baseURI: 'https://editor.example/' },
+    window: { innerHeight: 1000 }
+  }
+  runInNewContext(fixtureScript() + ';fixture.views=canvasViewInfoMobile', pc)
+  const f = pc.fixture
+  const child = { postMessage: () => {} }
+  f.newWindow.value = { contentWindow: child }
+  const send = (type, value) =>
+    f.handler({ source: child, origin: f.origin.value, data: { type, value } })
+  f.state.componentData.value = [
+    {
+      id: 'tab',
+      component: 'DeTabs',
+      inMobile: true,
+      propValue: ['a', 'b'].map(id => ({ componentData: [{ id, component: 'UserView' }] }))
+    }
+  ]
+  const original = Object.fromEntries(
+    ['a', 'b'].map(id => [
+      id,
+      { id, title: '汇总表', customAttr: {}, customStyle: { text: { show: true } } }
+    ])
+  )
+  f.state.canvasViewInfo.value = original
+  send('panelInit', true)
+  f.views.value.a.customStyle.text.mobileTitle = '在租用户统计'
+  f.views.value.b.customStyle.text.mobileTitle = '用户日报统计'
+  send('mobileSaveFromMobile', {})
+  assert.equal(original.a.customStyle.text.mobileTitle, undefined)
+  assert.equal(original.a.title, '汇总表')
+  assert.equal(original.b.customStyleMobile.text.mobileTitle, '用户日报统计')
+  send('panelInit', true)
+  const view = { value: f.views.value.a }
+  const ctx = { view, mobileInPc: { value: true }, inMobile: { value: false }, computed: fn => fn }
+  const code = parse(readFileSync('src/views/chart/components/views/index.vue', 'utf8')).descriptor
+    .scriptSetup.content
+  runInNewContext(
+    compile(
+      code.slice(code.indexOf('const displayTitle ='), code.indexOf('const titleShow =')) +
+        ';globalThis.title=displayTitle'
+    ),
+    ctx
+  )
+  assert.equal(ctx.title(), '在租用户统计')
+  view.value = f.views.value.b
+  ctx.mobileInPc.value = false
+  assert.equal(ctx.title(), '汇总表')
+  ctx.inMobile.value = true
+  assert.equal(ctx.title(), '用户日报统计')
+  view.value.customStyle.text.mobileTitle = ''
+  assert.equal(ctx.title(), '汇总表')
+  send('mobileSaveFromMobile', {})
+  send('panelInit', true)
+  assert.equal(f.views.value.a.customStyle.text.mobileTitle, '在租用户统计')
+  assert.equal(f.views.value.b.customStyle.text.mobileTitle, '')
+})
+
+test('只加入 Tab 的旧布局也能读取关联的主画布筛选，隐藏、移除和无关条件不补入', async () => {
+  const chart = { id: 'c', component: 'UserView', innerType: 'table-normal' }
+  const tab = {
+    id: 'tabs',
+    component: 'DeTabs',
+    inMobile: true,
+    editableTabsValue: 'a',
+    propValue: [
+      { name: 'a', componentData: [chart] },
+      { name: 'b', componentData: [{ ...chart, id: 'd' }] },
+      { name: 'c', componentData: [{ ...chart, id: 'e' }] },
+      { name: 'hidden', hidden: true, componentData: [{ ...chart, id: 'hidden' }] }
+    ]
+  }
+  const field = {
+    visible: true,
+    checkedFields: ['c', 'd', 'e'],
+    checkedFieldsMap: { c: 'city', d: 'city', e: 'city' }
+  }
+  const query = {
+    id: 'query',
+    component: 'VQuery',
+    isShow: true,
+    propValue: [field],
+    y: 1,
+    sizeY: 3
+  }
+  const input = [
+    tab,
+    query,
+    {
+      ...query,
+      id: 'date',
+      inMobile: false,
+      propValue: [{ ...field, checkedFieldsMap: { c: 'date', d: 'date', e: 'date' } }]
+    },
+    { ...query, id: 'removed', inMobile: false, mobileFilterExcluded: true },
+    { ...query, id: 'invisible', isShow: false },
+    { ...query, id: 'pop', category: 'hidden' },
+    {
+      ...query,
+      id: 'unused',
+      propValue: [{ visible: true, checkedFields: ['hidden'], checkedFieldsMap: { hidden: 'x' } }]
+    }
+  ]
+  const pc = {
+    URL,
+    document: { baseURI: 'https://editor.example/' },
+    window: { innerHeight: 1000 }
+  }
+  runInNewContext(fixtureScript(), pc)
+  const f = pc.fixture
+  let payload
+  const child = {
+    postMessage: msg => {
+      payload = msg.value
+    }
+  }
+  f.newWindow.value = { contentWindow: child }
+  f.state.componentData.value = structuredClone(input)
+  f.handler({ source: child, origin: f.origin.value, data: { type: 'panelInit' } })
+  const preview = layout.withMobileReportFilters(
+    payload.componentData,
+    payload.previewQueries,
+    payload.canvasViewInfo
+  )
+  assert.equal(payload.componentData.length, 1)
+  assert.deepEqual(
+    Array.from(preview, item => item.id),
+    ['tabs', 'query', 'date']
+  )
+  const canvas = readFileSync('src/utils/canvasUtils.ts', 'utf8')
+  const ctx = {
+    exports: {},
+    withMobileReportFilters: layout.withMobileReportFilters,
+    initCanvasDataPrepare: async (id, params, callback) =>
+      callback({
+        canvasDataResult: structuredClone(input),
+        canvasViewInfoPreview: {},
+        dvInfo: { id }
+      }),
+    dvMainStore: new Proxy({}, { get: () => () => {} }),
+    initTabMobileLayout: () => {},
+    getPanelAllLinkageInfo: async () => ({}),
+    queryVisualizationJumpInfo: async () => ({})
+  }
+  runInNewContext(
+    compile(
+      canvas.slice(
+        canvas.indexOf('export function initCanvasDataMobile'),
+        canvas.indexOf('export function checkCanvasChangePre')
+      )
+    ),
+    ctx
+  )
+  const mobile = await ctx.exports.initCanvasDataMobile(
+    'x',
+    { awaitLoad: true },
+    ({ canvasDataResult }) => canvasDataResult
+  )
+  assert.deepEqual(
+    Array.from(mobile, item => item.id),
+    ['tabs', 'query', 'date']
+  )
+  for (const components of [preview, mobile]) {
+    for (const tab of ['a', 'b', 'c']) {
+      components[0].editableTabsValue = tab
+      const { filters, charts } = layout.mobileFilterLayout(components)
+      assert.deepEqual(
+        Array.from(filters, f => f.id),
+        ['query', 'date']
+      )
+      assert.deepEqual(
+        Array.from(charts, c => c.id),
+        ['tabs']
+      )
+    }
+  }
+  assert.equal(layout.withMobileReportFilters(mobile, [query], {}).length, 3)
+  assert.equal(
+    layout.withMobileReportFilters(
+      [tab],
+      [{ ...query, propValue: [{ visible: true, auto: true, dataset: { id: 'ds' } }] }],
+      { c: { tableId: 'ds' } }
+    ).length,
+    2
+  )
+  assert.equal(query.y, 1)
+})
+test('主画布和当前 Tab 共用一个入口，子布局只压缩自己占用的行', () => {
+  const q = id => ({ id, component: 'VQuery', propValue: [{ visible: true }], y: 1, sizeY: 3 })
+  const a = q('a'),
+    b = q('b'),
+    global = q('global')
+  const tabs = {
+    component: 'DeTabs',
+    editableTabsValue: 'a',
+    y: 4,
+    sizeY: 12,
+    propValue: [
+      { name: 'a', componentData: [a, { component: 'UserView', y: 4, sizeY: 10 }] },
+      { name: 'b', componentData: [b] }
+    ]
+  }
+  const layoutFor = () => layout.mobileFilterLayout([global, tabs])
+  assert.deepEqual(layoutFor().filters, [global, a])
+  assert.equal(layoutFor().offsets.get(4), 3)
+  const nested = layout.mobileFilterLayout(tabs.propValue[0].componentData)
+  assert.equal(nested.charts.length, 1)
+  assert.equal(nested.offsets.get(4), 3)
+  tabs.editableTabsValue = 'b'
+  assert.deepEqual(layoutFor().filters, [global, b])
+  b.isShow = false
+  assert.deepEqual(layoutFor().filters, [global])
+  assert.equal(layout.mobileFilterLayout([tabs]).filters.length, 0)
+})
+
+test('主动移除的共用筛选不会在重开预览时出现，重新添加后只展示一个入口', () => {
+  const pc = {
+    URL,
+    document: { baseURI: 'https://editor.example/' },
+    window: { innerHeight: 1000 }
+  }
+  runInNewContext(fixtureScript() + ';fixture.addToMobile=addToMobile', pc)
+  const f = pc.fixture
+  let payload
+  const child = {
+    postMessage: message => {
+      if (message.type === 'panelInit') payload = message.value
+    }
+  }
+  f.newWindow.value = { contentWindow: child }
+  const query = {
+    id: 'q',
+    component: 'VQuery',
+    inMobile: true,
+    isShow: true,
+    propValue: [{ visible: true, checkedFields: ['chart'], checkedFieldsMap: { chart: 'city' } }]
+  }
+  f.state.componentData.value.push(query)
+  const send = (type, value) =>
+    f.handler({ source: child, origin: f.origin.value, data: { type, value } })
+  const open = () => {
+    send('panelInit')
+    const items = layout.withMobileReportFilters(
+      payload.componentData,
+      payload.previewQueries,
+      payload.canvasViewInfo
+    )
+    return layout.mobileFilterLayout(items).filters
+  }
+  assert.equal(open().length, 1)
+  send('delFromMobile', 'q')
+  assert.equal(query.inMobile, false)
+  assert.equal(open().length, 0)
+  f.addToMobile(query)
+  assert.equal(query.inMobile, true)
+  assert.equal(query.mobileFilterExcluded, undefined)
+  assert.equal(open().length, 1)
 })

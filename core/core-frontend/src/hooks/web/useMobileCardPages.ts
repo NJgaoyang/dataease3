@@ -18,8 +18,14 @@ function cityTotal(table: MobileTableModel, rows: Rows) {
   if (cities.size < 2) return
   const row: Rows[number] = Object.create(null)
   for (const field of table.measures) {
-    if (!field.additive) continue
-    let sum: Decimal | undefined
+    const method = field.summary || 'sum'
+    if (method === 'custom') {
+      // 服务端已按筛选范围计算，不能跨页再次相加。
+      row[field.key] = table.customTotals?.[field.key]
+      continue
+    }
+    if (method === 'sum' ? !field.additive : !['min', 'max', 'avg'].includes(method)) continue
+    let result: Decimal | undefined
     for (const item of rows) {
       const value = item[field.key]
       if (value == null || value === '') continue
@@ -28,12 +34,17 @@ function cityTotal(table: MobileTableModel, rows: Rows) {
         !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(String(value).trim()) ||
         !Number.isFinite(Number(value))
       ) {
-        sum = undefined
+        result = undefined
         break
       }
-      sum = (sum ?? new Decimal(0)).plus(String(value).trim())
+      const number = new Decimal(String(value).trim())
+      if (!result) result = number
+      else if (method === 'max') result = Decimal.max(result, number)
+      else if (method === 'min') result = Decimal.min(result, number)
+      else result = result.plus(number)
     }
-    row[field.key] = sum?.toString()
+    // 与原表汇总行一致，平均值以空值策略处理后的总行数为分母。
+    row[field.key] = (method === 'avg' ? result?.div(rows.length) : result)?.toString()
   }
   return { count: cities.size, row }
 }

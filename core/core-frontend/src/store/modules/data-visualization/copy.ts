@@ -303,6 +303,7 @@ function deepCopyHelper(data, idMap) {
   result.id = newComponentId
   // 复制清理移动端样式
   result.inMobile = false
+  delete result.mobileFilterExcluded
   delete result.mStyle
   delete result.mEvents
   delete result.mCommonBackground

@@ -31,7 +31,94 @@ export const isMobileReportPreview = () =>
   window.location?.pathname?.endsWith('/mobile.html') &&
   /^#\/panel(?:\/mobile)?(?:\?|$)/.test(window.location?.hash || '')
 
-interface MobileGridItem {
+interface MobileComponent {
+  id?: string | number
+  component: string
+  category?: string
+  isShow?: boolean
+  isPlayer?: boolean
+  mobileFilterExcluded?: boolean
+  editableTabsValue?: string
+  propValue?: unknown
+}
+
+const visible = (item: MobileComponent) =>
+  item.category !== 'hidden' && item.isShow !== false && !item.isPlayer
+
+const hasConditions = (item: MobileComponent) =>
+  item.component === 'VQuery' &&
+  visible(item) &&
+  Array.isArray(item.propValue) &&
+  item.propValue.some(field => field.visible)
+
+// 同一画布只挂载一个抽屉。保留查询组件原引用，应用时图表和日期都读到最新值。
+export function mobileReportFilters<T extends MobileComponent>(items: T[], allTabs = false): T[] {
+  const filters = items.filter(hasConditions)
+  for (const item of items) {
+    if (item.component !== 'DeTabs' || !visible(item) || !Array.isArray(item.propValue)) continue
+    const tabs = item.propValue.filter(tab => !tab.hidden)
+    const active = tabs.find(tab => tab.name === item.editableTabsValue) ?? tabs[0]
+    for (const tab of tabs) {
+      if ((allTabs || tab === active) && Array.isArray(tab.componentData)) {
+        filters.push(...mobileReportFilters<T>(tab.componentData, allTabs))
+      }
+    }
+  }
+  return filters
+}
+
+// inMobile 只表示是否占用手机网格。复制和还原也会设为 false，
+// 共用筛选按图表绑定进入抽屉，只有用户主动移除才记录 mobileFilterExcluded。
+export function withMobileReportFilters<T extends MobileComponent>(
+  items: T[],
+  candidates: T[],
+  views: Record<string, { tableId?: string | number }>
+): T[] {
+  if (!candidates.length) return items
+  const charts = new Set<string>()
+  const collect = (list: T[]) => {
+    for (const item of list) {
+      if (!visible(item)) continue
+      if (item.component === 'UserView' && item.id != null) charts.add(String(item.id))
+      if (item.component === 'Group' && Array.isArray(item.propValue)) collect(item.propValue)
+      if (item.component === 'DeTabs' && Array.isArray(item.propValue)) {
+        for (const tab of item.propValue) {
+          if (!tab.hidden && Array.isArray(tab.componentData)) collect(tab.componentData)
+        }
+      }
+    }
+  }
+  collect(items)
+  const ids = new Set(items.map(item => String(item.id)))
+  const extra = candidates.filter(item => {
+    if (
+      item.mobileFilterExcluded ||
+      ids.has(String(item.id)) ||
+      !hasConditions(item) ||
+      !Array.isArray(item.propValue)
+    )
+      return false
+    return item.propValue.some(field => {
+      if (!field.visible) return false
+      if (field.auto && field.dataset?.id != null) {
+        return Array.from(charts).some(
+          id =>
+            String(views[id]?.tableId) === String(field.dataset.id) &&
+            (!field.field?.chartId || String(field.field.chartId) === id)
+        )
+      }
+      const bindings = field.treeCheckedList?.length ? field.treeCheckedList : [field]
+      return bindings.some(binding =>
+        binding.checkedFields?.some(id => charts.has(String(id)) && binding.checkedFieldsMap?.[id])
+      )
+    })
+  })
+  return items.concat(
+    extra.map(item => ({ ...item, isShow: true, y: undefined, sizeY: undefined }))
+  )
+}
+
+interface MobileGridItem extends MobileComponent {
   id: string
   component: string
   y: number
@@ -42,16 +129,12 @@ interface MobileGridItem {
 
 // 仅移除查询组件独占的网格区间，保留并排图表和设计者预留的空行。
 export function mobileFilterLayout<T extends MobileGridItem>(items: T[]) {
-  const filters = items.filter(
-    item =>
-      item.component === 'VQuery' &&
-      !item.isPlayer &&
-      Array.isArray(item.propValue) &&
-      item.propValue.some(field => field.visible)
-  )
+  const filters = mobileReportFilters(items)
+  const availableFilters = mobileReportFilters(items, true)
+  const local = items.filter(hasConditions)
   const offsets = new Map<number, number>()
-  if (!filters.length) return { filters, charts: items, offsets }
-  const charts = items.filter(item => !filters.includes(item))
+  if (!local.length) return { filters, availableFilters, charts: items, offsets }
+  const charts = items.filter(item => !local.includes(item))
   const grid = items.filter(
     item => !item.isPlayer && Number.isFinite(item.y) && Number.isFinite(item.sizeY)
   )
@@ -62,9 +145,9 @@ export function mobileFilterLayout<T extends MobileGridItem>(items: T[]) {
   edges.forEach((start, index) => {
     offsets.set(start, offset)
     const covers = (item: T) => !item.isPlayer && item.y <= start && item.y + item.sizeY > start
-    if (filters.some(covers) && !charts.some(covers)) offset += edges[index + 1] - start
+    if (local.some(covers) && !charts.some(covers)) offset += edges[index + 1] - start
   })
-  return { filters, charts, offsets }
+  return { filters, availableFilters, charts, offsets }
 }
 
 // 只拉伸独占一行的卡片，不能盖住并排图表或下方的组件。布局仅用于渲染。

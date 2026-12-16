@@ -17,6 +17,7 @@ import {
 } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { getData } from '@/api/chart'
+import { getPagedSummary } from '@/utils/tableSummary'
 import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
 import { chartRenderFrame } from '@/utils/chartRenderFrame'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
@@ -162,6 +163,7 @@ const state = reactive({
   totalItems: 0,
   countPending: false,
   countFailed: false,
+  summaryFailed: false,
   showPage: false,
   pageStyle: 'simple',
   currentPageSize: 0,
@@ -256,6 +258,7 @@ let retryCount: (() => void) | undefined
 const invalidateQuery = () => {
   dataQuery.invalidate()
   state.countPending = false
+  state.summaryFailed = false
   state.countFailed = false
   retryCount = undefined
   mobileTable.value = null
@@ -263,6 +266,31 @@ const invalidateQuery = () => {
   chartRenderVersion++
   debounceRender.cancel()
   resolveRenderChart()
+}
+
+const fetchSummaryPage = async (
+  query: Chart,
+  request: QueryRequest,
+  page: number,
+  pageSize: number
+) => {
+  const next = request.fork('table-summary')
+  try {
+    return await getData(
+      {
+        ...query,
+        monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
+          b.toString(16).padStart(2, '0')
+        ).join(''),
+        chartExtRequest: { ...query.chartExtRequest, goPage: page, pageSize }
+      },
+      next,
+      true,
+      true
+    )
+  } finally {
+    next.finish()
+  }
 }
 
 const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
@@ -286,8 +314,18 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
     if (viewInfo.tableId || viewInfo['dataFrom'] === 'template') {
       isError.value = false
       const v = rendererChartRequest(viewInfo)
+      const pagedSummary =
+        attributes.basicStyle.showSummary &&
+        attributes.basicStyle.tablePageMode === 'page' &&
+        PAGE_CHARTS.includes(v.type) &&
+        !inMobile.value &&
+        !mobileInPc.value &&
+        v.dataFrom !== 'template'
       const deferred =
-        v.type === 'table-normal' && showPosition.value === 'preview' && !inMobile.value
+        v.type === 'table-normal' &&
+        showPosition.value === 'preview' &&
+        !inMobile.value &&
+        !pagedSummary
       return getData(
         deferred ? { ...v, paginationCountMode: 'defer' } : v,
         request,
@@ -303,7 +341,36 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
             isError.value = true
             errMsg.value = res.msg
           } else {
-            chartData.value = normalizeChartData(res?.data as Partial<Chart['data']> | null)
+            const data = normalizeChartData(res?.data as Partial<Chart['data']> | null)
+            if (
+              pagedSummary &&
+              data.tableRow.length &&
+              (Number(res.totalItems) !== data.tableRow.length || res.paginationCountPending)
+            ) {
+              const pageSize = Number(
+                v.chartExtRequest?.pageSize ?? attributes.basicStyle.tablePageSize ?? 20
+              )
+              try {
+                data.fullSummary = await getPagedSummary(
+                  { ...v, ...res } as Chart,
+                  Number(v.chartExtRequest?.goPage ?? 1),
+                  pageSize,
+                  attributes.basicStyle.seriesSummary,
+                  (page, size) => fetchSummaryPage(v, request, page, size),
+                  request.isCurrent,
+                  chart => handleTableEmptyStrategy(chart)
+                )
+              } catch {
+                if (!request.isCurrent()) return
+                // 保留本页明细，不用本页小计冒充总计。
+                data.fullSummary = { SUMMARY: true }
+                state.summaryFailed = true
+              }
+              if (!request.isCurrent()) return
+              // 明细弹窗从当前图表实例读取结果，保留总计但不把它写入明细数组。
+              res = { ...res, data }
+            }
+            chartData.value = data
             state.countPending = res?.paginationCountPending === true
             state.countFailed = false
             state.totalItems = res?.totalItems
@@ -795,6 +862,7 @@ const setupPage = (chart: ChartObj, resetPageInfo?: boolean) => {
   }
   if (
     state.countPending ||
+    state.summaryFailed ||
     state.totalItems > state.pageInfo.pageSize ||
     state.pageStyle === 'general'
   ) {
@@ -911,10 +979,7 @@ const showPage = computed(() => {
 
 const handleCurrentChange = pageNum => {
   if (state.countPending) return
-  let extReq = { goPage: pageNum }
-  if (chartExtRequest.value) {
-    extReq = { ...extReq, ...chartExtRequest.value }
-  }
+  const extReq = { ...chartExtRequest.value, goPage: pageNum }
   const chart = { ...view.value, chartExtRequest: extReq }
   calcData(chart, null, false)
 }
@@ -925,10 +990,7 @@ const handlePageSizeChange = pageSize => {
     state.currentPageSize = pageSize
     emitter.emit('set-page-size', pageSize)
   }
-  let extReq = { pageSize: pageSize }
-  if (chartExtRequest.value) {
-    extReq = { ...extReq, ...chartExtRequest.value }
-  }
+  const extReq = { ...chartExtRequest.value, pageSize: pageSize }
   const chart = { ...view.value, chartExtRequest: extReq }
   calcData(chart, null, false)
 }
@@ -1465,6 +1527,14 @@ const tablePageClass = computed(() => {
             >重试</el-button
           >
         </div>
+        <el-button
+          v-else-if="state.summaryFailed"
+          text
+          type="primary"
+          @click="handleCurrentChange(state.pageInfo.currentPage)"
+        >
+          {{ t('chart.summary_retry') }}
+        </el-button>
         <div v-else style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
         <el-pagination
           v-if="!state.countPending && state.pageStyle !== 'general'"

@@ -88,3 +88,17 @@ test('无筛选器、禁用默认值及空值回退到本地昨日，不改写�
   assert.equal(mobileReportDate([], false, new Date(2026, 0, 1)), '2025-12-31')
   assert.equal(mobileReportDate([], false, new Date(2024, 2, 1)), '2024-02-29')
 })
+test('没有主画布日期时读当前 Tab 日期，切换后不沿用上一页日期', () => {
+  const tabs = {
+    component: 'DeTabs',
+    editableTabsValue: 'a',
+    propValue: [
+      { name: 'a', componentData: [query(date)] },
+      { name: 'b', componentData: [query({ ...date, selectValue: '2026-12-05' })] }
+    ]
+  }
+  assert.equal(mobileReportDate([tabs], true, now), '2026-12-01')
+  tabs.editableTabsValue = 'b'
+  assert.equal(mobileReportDate([tabs], true, now), '2026-12-05')
+  assert.equal(mobileReportDate([tabs, query(date)], true, now), '2026-12-01')
+})

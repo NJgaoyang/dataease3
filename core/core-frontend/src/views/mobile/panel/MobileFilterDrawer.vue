@@ -9,6 +9,7 @@ type Filter = { id: string; propValue?: object[]; cascade?: object[] }
 const props = defineProps<{
   reportId: string
   filters: Filter[]
+  availableFilters: Filter[]
   views: Record<string, object>
 }>()
 const emit = defineEmits(['applied'])
@@ -17,34 +18,45 @@ const { wsCache } = useCache()
 const opened = ref(false)
 const trigger = ref<HTMLButtonElement>()
 const closeButton = ref<HTMLButtonElement>()
-const queries = ref<InstanceType<typeof VQuery>[]>([])
+type Query = InstanceType<typeof VQuery>
+const queries = new Map<string, Query>()
+const register = (id: string, instance: unknown) => {
+  if (instance) queries.set(id, instance as Query)
+  else queries.delete(id)
+}
 
-// 保持查询组件挂载，首屏默认值、级联和映射值仍由原组件初始化。
-// 打开后单独保留草稿，自动刷新只读取已应用的条件。
-const drafts = ref<Filter[]>([])
-const editing = ref(false)
+// Tab 首次激活才挂载查询组件。切换时保留已经初始化的控件，避免重新套用默认值。
+type Entry = { source: Filter; draft: Filter; editing: boolean }
+const drafts = ref<Entry[]>([])
 watch(
-  () => props.filters,
-  (filters, previous) => {
-    if (previous?.length === filters.length && filters.every((f, i) => f === previous[i])) return
-    drafts.value = filters.map(filter => ({ ...filter }))
-    editing.value = false
-    opened.value = false
+  [() => props.filters, () => props.availableFilters],
+  ([filters, available], [previous]) => {
+    if (
+      previous &&
+      (previous.length !== filters.length || filters.some((f, i) => f !== previous[i]))
+    ) {
+      opened.value = false
+    }
+    const entries = new Map(drafts.value.map(entry => [entry.source, entry]))
+    drafts.value = available.flatMap(source => {
+      const existing = entries.get(source)
+      if (existing) return [existing]
+      return filters.includes(source) ? [{ source, draft: { ...source }, editing: false }] : []
+    })
   },
   { immediate: true }
 )
-const commit = () => {
-  drafts.value.forEach((draft, index) => {
-    const source = props.filters[index]
-    source.propValue = cloneDeep(draft.propValue)
-    source.cascade = cloneDeep(draft.cascade)
-  })
+const commit = (entry: Entry) => {
+  entry.source.propValue = cloneDeep(entry.draft.propValue)
+  entry.source.cascade = cloneDeep(entry.draft.cascade)
 }
+const active = computed(() => drafts.value.filter(entry => props.filters.includes(entry.source)))
 const open = (event: MouseEvent) => {
   if (moved && event.detail) return
-  if (!editing.value) {
-    commit()
-    editing.value = true
+  for (const entry of active.value) {
+    if (entry.editing) continue
+    commit(entry)
+    entry.editing = true
   }
   opened.value = true
   nextTick(() => closeButton.value?.focus({ preventScroll: true }))
@@ -55,17 +67,17 @@ const close = () => {
 }
 const apply = () => {
   const targets = new Set<string>()
-  for (const query of queries.value) {
-    const ids = query.queryTargets()
+  for (const { source } of active.value) {
+    const ids = queries.get(source.id)?.queryTargets()
     if (!ids) return
     ids.forEach(id => targets.add(id))
   }
-  commit()
-  queries.value[0]?.submitQuery([...targets])
+  active.value.forEach(commit)
+  queries.get(props.filters[0]?.id)?.submitQuery([...targets])
   emit('applied')
   close()
 }
-const reset = () => queries.value.forEach(query => query.resetData())
+const reset = () => active.value.forEach(({ source }) => queries.get(source.id)?.resetData())
 
 // 只记录相对位置，不保存筛选内容。不同用户、组织及报表各自独立。
 const positionKey = [
@@ -115,7 +127,7 @@ const stopDrag = (event: PointerEvent) => {
 <template>
   <Teleport to="body">
     <button
-      v-show="!opened"
+      v-show="filters.length && !opened"
       ref="trigger"
       class="mobile-filter-edge"
       type="button"
@@ -154,16 +166,20 @@ const stopDrag = (event: PointerEvent) => {
           </button>
         </header>
         <div class="filter-content">
-          <VQuery
-            v-for="draft in drafts"
-            :key="draft.id"
-            ref="queries"
-            drawer
-            :defer-query="editing"
-            :element="draft"
-            :view="views[draft.id]"
-            show-position="preview"
-          />
+          <div
+            v-for="entry in drafts"
+            :key="entry.source.id"
+            v-show="filters.includes(entry.source)"
+          >
+            <VQuery
+              :ref="instance => register(entry.source.id, instance)"
+              drawer
+              :defer-query="entry.editing"
+              :element="entry.draft"
+              :view="views[entry.source.id]"
+              show-position="preview"
+            />
+          </div>
           <footer>
             <el-button @click="reset">{{ t('commons.adv_search.reset') }}</el-button>
             <el-button type="primary" @click="apply">{{

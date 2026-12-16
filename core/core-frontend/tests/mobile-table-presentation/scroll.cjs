@@ -285,3 +285,38 @@ test('非城市列表按需取下一页，城市分页总数发生变化时不�
   assert.equal(pages.summary.value, undefined)
   assert.equal(pages.rows.value.length, 2)
 })
+
+test('总计行每列汇总设置独立，跨页结果不重复相加，隐藏列和关闭合计列不泄漏', () => {
+  const seriesSummary = ['sum', 'avg', 'min', 'max', 'custom', 'sum', 'custom'].map(
+    (summary, i) => ({
+      field: 'm' + i,
+      summary,
+      show: i !== 5
+    })
+  )
+  const metrics = seriesSummary.map(({ field }, i) => ({
+    ...count,
+    id: field,
+    dataeaseName: field,
+    hide: i === 6
+  }))
+  const records = [
+    { city: '南京市', m0: 3, m1: 10, m2: -10, m3: 4, m4: 3, m5: 8, m6: 100 },
+    { city: '上海市', m0: 7, m1: 20, m2: 0, m3: 8, m4: 10, m5: 9, m6: 100 }
+  ]
+  const model = resolveMobileTable(
+    {
+      ...chart,
+      yAxis: metrics,
+      customAttr: { basicStyle: { showSummary: true, seriesSummary } },
+      data: { fields: [city, ...metrics], tableRow: records, customSumResult: { m4: 11, m6: 200 } }
+    },
+    2,
+    true
+  )
+  const pages = useMobileCardPages(vue.shallowRef(model))
+  assert.equal(pages.summary.value.count, 2)
+  const row = pages.summary.value.row
+  assert.deepEqual({ ...row }, { m0: '10', m1: '15', m2: '-10', m3: '8', m4: 11 })
+  assert.equal(pages.rows.value[0].m5, 8)
+})

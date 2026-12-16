@@ -1,3 +1,4 @@
+import { getSummaryRow } from '@/utils/tableSummary'
 import {
   Frame,
   FrozenFacet,
@@ -24,11 +25,9 @@ import {
   getRowIndex,
   setupMergedCellHover,
   SortTooltip,
-  summaryRowStyle,
   getLeafNodes,
   getColumns,
   drawImage,
-  getSummaryRow,
   SummaryCell,
   mapKeyToField,
   setupColumnTitle,
@@ -277,7 +276,9 @@ export class TableInfo extends S2ChartView<TableSheet> {
       }
     }
     // 空值处理
-    const newData = this.configEmptyDataStrategy(chart)
+    const details = this.configEmptyDataStrategy(chart)
+    // S2 只向渲染副本追加总计，原始明细供重绘、导出和指标卡复用。
+    const newData = basicStyle.showSummary ? details.filter(row => row.SUMMARY !== true) : details
     // data config
     const s2DataConfig: S2DataConfig = {
       fields: {
@@ -401,8 +402,6 @@ export class TableInfo extends S2ChartView<TableSheet> {
     if (tableCell.mergeCells && basicStyle.showHoverStyle !== false) {
       setupMergedCellHover(newChart)
     }
-    // 总计紧贴在单元格后面
-    summaryRowStyle(newChart, newData, tableCell, tableHeader, basicStyle.showSummary)
     // 自适应铺满
     if (basicStyle.tableColumnMode === 'adapt') {
       newChart.on(S2Event.LAYOUT_RESIZE_COL_WIDTH, () => {
@@ -489,6 +488,7 @@ export class TableInfo extends S2ChartView<TableSheet> {
     // click
     newChart.on(S2Event.DATA_CELL_CLICK, ev => {
       const cell = newChart.getCell(ev.target)
+      if (cell instanceof SummaryCell) return
       const meta = cell.getMeta() as ViewMeta
       const nameIdMap = fields.reduce((pre, next) => {
         pre[next['dataeaseName']] = next['id']
@@ -581,16 +581,13 @@ export class TableInfo extends S2ChartView<TableSheet> {
       const heightByField = {}
       heightByField[data.length] = tableHeader.tableTitleHeight
       s2Options.style.rowCell = { heightByField }
-      // 汇总行单独占一个冻结名额，避免前 N 行把汇总行占掉。
+      // 由 S2 冻结汇总行。内容放得下时紧跟末条明细，超出视口才固定在底部。
       s2Options.frozen.rowCount = Math.min(s2Options.frozen.rowCount ?? 0, data.length)
       s2Options.frozen.trailingRowCount = (s2Options.frozen.trailingRowCount ?? 0) + 1
       const axis = filter(xAxis, axis => [2, 3, 4].includes(axis.deType))
-      const summaryObj = getSummaryRow(
-        data,
-        axis,
-        basicStyle.seriesSummary,
-        chart.data.customSumResult
-      ) as any
+      const summaryObj = chart.data.fullSummary
+        ? { ...chart.data.fullSummary }
+        : (getSummaryRow(data, axis, basicStyle.seriesSummary, chart.data.customSumResult) as any)
       // 条件样式从行数据取值，需与首列实际显示的汇总标签保持一致。
       const defaultTotalLabel = summaryLabel ?? t('chart.total_show')
       if (tableHeader.showIndex) {

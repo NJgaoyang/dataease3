@@ -209,13 +209,12 @@ const baseComponentData = computed(() =>
       ele?.category !== 'hidden' &&
       ele.component !== 'GroupArea' &&
       (!ele?.dashboardHidden || (ele?.dashboardHidden && showMobileOnlyComponents())) &&
-      ele.isShow
+      (ele.isShow || (inMobile.value && ele.component === 'VQuery' && ele.isShow == null))
   )
 )
 
 const mobileLayout = computed(() =>
   dashboardActive.value &&
-  isMainCanvas(canvasId.value) &&
   (props.designerPreview || isMobileReportPreview()) &&
   inMobile.value &&
   showPosition.value === 'preview'
@@ -693,10 +692,11 @@ defineExpose({
       ></canvas-opt-bar>
       <template v-if="renderReady && !showUnpublishFlag">
         <mobile-filter-drawer
-          v-if="mobileLayout?.filters.length"
+          v-if="isMainCanvas(canvasId) && mobileLayout?.availableFilters.length"
           :key="dvInfo.id"
           :report-id="String(dvInfo.id)"
           :filters="mobileLayout.filters"
+          :available-filters="mobileLayout.availableFilters"
           @applied="emits('filtersApplied')"
           :views="canvasViewInfo"
         />

@@ -2263,6 +2263,7 @@ export default {
     table_show_col_tooltip: '开启列头提示',
     table_show_cell_tooltip: '开启单元格提示',
     table_show_header_tooltip: '开启表头提示',
+    summary_retry: '汇总失败，点击重试',
     table_summary: '总计',
     table_show_summary: '显示总计',
     table_summary_label: '总计标签',
@@ -4036,7 +4037,7 @@ export default {
     mobile_city_count: '{count} 个城市',
     mobile_back_to_total: '返回总计',
     mobile_metric_cards_hint:
-      '多城市默认展示总计，点击详情查看各城市指标。透视表和带合计行的表格保留原样。',
+      '多城市默认展示总计，点击详情查看各城市指标。支持带总计行的表格，透视表保留原样。',
     mobile_cards_loading: '正在加载更多…',
     mobile_cards_retry: '加载失败，点击重试',
     mobile_cards_complete: '已加载全部 {count} 条',

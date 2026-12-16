@@ -34,6 +34,8 @@ declare interface Chart {
     }
     customCalc: any
     customSumResult?: Record<string, any>
+    /** 仅用于本次分页表格渲染，不写入图表配置 */
+    fullSummary?: Record<string, unknown>
   }
   xAxis?: Axis[]
   xAxisExt?: Axis[]

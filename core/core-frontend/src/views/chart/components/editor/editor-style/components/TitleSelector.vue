@@ -138,9 +138,20 @@ watch(
         :label="t('chart.title')"
         class="form-item"
         :class="'form-item-' + themes"
-        v-if="!batchOptStatus && !mobileInPc"
+        v-if="!batchOptStatus"
       >
         <el-input
+          v-if="mobileInPc"
+          :effect="themes"
+          v-model="state.titleForm.mobileTitle"
+          size="small"
+          maxlength="100"
+          :placeholder="chart.title || t('chart.title')"
+          clearable
+          @input="changeTitleStyle('mobileTitle')"
+        />
+        <el-input
+          v-else
           :effect="themes"
           v-model="chart.title"
           size="small"

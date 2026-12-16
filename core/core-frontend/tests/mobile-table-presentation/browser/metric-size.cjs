@@ -134,3 +134,96 @@ test('两座城市默认总计，详情可往返，单城筛选后取消总计�
     await expect(page.locator('.mobile-metric-card').first()).toBeEnabled()
   }
 })
+
+test('手机标题输入和 Tab 切换，普通表和带总计的表都保留指标卡', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const file = path.join(
+    src,
+    'views/chart/components/editor/editor-style/components/TitleSelector.vue'
+  )
+  const title = parse(readFileSync(file, 'utf8'), { filename: file }).descriptor
+  const selector = compile(
+    compileScript(title, { id: 'data-v-editor', inlineTemplate: true }).content
+  )
+  const pages = compile(readFileSync(path.join(src, 'hooks/web/useMobileCardPages.ts'), 'utf8'))
+  const tabs = parse(readFileSync(path.join(src, 'custom-component/de-tabs/Component.vue'), 'utf8'))
+    .descriptor.scriptSetup.content
+  const activate = compile(
+    tabs.slice(tabs.indexOf('const activatedTabs ='), tabs.indexOf('const tabsAreaScroll ='))
+  )
+  await page.addScriptTag({
+    path: require.resolve('element-plus-secondary/dist/index.full.min.js')
+  })
+  await page.addScriptTag({ path: require.resolve('lodash/lodash.min.js') })
+  await page.addScriptTag({ path: require.resolve('decimal.js') })
+  await page.addScriptTag({
+    content: `
+    const editor={},paging={}
+    const stubs={
+      dvMainStoreWithOut:()=>({mobileInPc:Vue.ref(true),batchOptStatus:Vue.ref(false)}),
+      storeToRefs:store=>store,useAppearanceStoreWithOut:()=>({fontList:[]}),
+      CHART_FONT_FAMILY:[],CHART_FONT_LETTER_SPACE:[],DEFAULT_TITLE_STYLE:{show:true},
+      useI18n:()=>({t:key=>key}),default:{render:()=>null}
+    }
+    const resolve=name=>({'decimal.js':{default:Decimal},vue:Vue,'element-plus-secondary':ElementPlusSecondary,'lodash-es':_}[name]||stubs)
+    ;((exports,require)=>{${selector}})(editor,resolve)
+    ;((exports,require)=>{${pages}})(paging,resolve)
+    document.querySelector('#app').hidden=true
+    const panel=document.createElement('div')
+    document.body.appendChild(panel)
+    const {h,ref,computed,watch}=Vue
+    const city={id:'c',name:'城市',dataeaseName:'city',deType:0}
+    const measure={id:'n',name:'用户数',dataeaseName:'count',deType:2}
+    const charts=[false,true].map((showSummary,i)=>({
+      id:'t'+i,type:'table-normal',title:'汇总表',customStyle:{text:{show:true}},
+      customAttr:{basicStyle:{showSummary},tableHeader:{showIndex:true}},
+      xAxis:[city],yAxis:[measure],data:{fields:[city,measure],tableRow:[
+        {city:'南京',count:10+i},{city:'上海',count:20+i}
+      ]}
+    }))
+    const child={props:['chart'],setup(props){
+      const model=computed(()=>utils.resolveMobileTable(props.chart,2,true))
+      const cards=paging.useMobileCardPages(model)
+      return ()=>model.value.mode==='table'?h('table'):h(moduleComponent.default,{
+        table:model.value,rows:cards.rows.value,summary:cards.summary.value,chartId:props.chart.id,
+        settings:{metricCards:true,metricCardStyle:'color'},formatValue:(row,field)=>row[field.key]
+      })
+    }}
+    Vue.createApp({setup(){
+      const router={currentRoute:ref({query:{}})}
+      const element=ref({editableTabsValue:'t0'})
+      ${activate}
+      initActivatedTab()
+      const views=ref(charts)
+      const current=computed(()=>views.value.find(v=>v.id===element.value.editableTabsValue))
+      return ()=>h('main',[
+        ...views.value.map(v=>h('button',{onClick:()=>element.value.editableTabsValue=v.id},v.id)),
+        h(editor.default,{chart:current.value,onOnTextChange:value=>current.value.customStyle.text=value}),
+        ...views.value.filter(v=>isTabActivated(v.id)).map(v=>h('section',{key:v.id,hidden:v!==current.value},[
+          h('output',v.customStyle.text.mobileTitle||v.title),h(child,{chart:v})
+        ]))
+      ])
+    }}).use(ElementPlusSecondary.default).mount(panel)
+  `
+  })
+  const text = page.locator('main input[placeholder="汇总表"]')
+  const output = page.locator('main output:visible')
+  await text.fill('在租用户统计')
+  await expect(output).toHaveText('在租用户统计')
+  await page.getByRole('button', { name: 't1' }).click()
+  await expect(text).toHaveValue('')
+  await text.fill('用户日报统计')
+  for (const index of [1, 0, 1, 0]) {
+    await page.getByRole('button', { name: 't' + index }).click()
+    await expect(text).toHaveValue(index ? '用户日报统计' : '在租用户统计')
+    await expect(output).toHaveText(index ? '用户日报统计' : '在租用户统计')
+    await expect(page.locator('main .mobile-metric-card:visible strong')).toHaveText(
+      index ? '32' : '30'
+    )
+    await expect(page.locator('main table')).toHaveCount(0)
+  }
+  await text.fill('')
+  await expect(output).toHaveText('汇总表')
+  expect(errors).toEqual([])
+})

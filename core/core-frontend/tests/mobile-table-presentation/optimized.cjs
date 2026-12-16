@@ -97,7 +97,6 @@ test('明细表支持单行和长列表，隐藏、未知、下钻、图片和�
     { xAxis: fields.map(f => ({ ...f, hide: true })) },
     { xAxis: fields.map(f => ({ ...f, deType: 7 })) },
     { customAttr: { tableHeader: { headerGroup: true } } },
-    { customAttr: { basicStyle: { showSummary: true } } },
     { data: { fields, tableRow: [] } }
   ])
     assert.equal(resolveMobileTable({ ...info, ...extra }, 27, true).mode, 'table')
@@ -121,11 +120,10 @@ test('显式开启指标卡时空结果保留卡片容器，零值与真正没�
     assert.equal(zero.rows[0]['指标1'], 0)
   }
 })
-test('空结果不能把透视、下钻、合计、隐藏指标或没有指标的表格转换成卡片', () => {
+test('空结果不能把透视、下钻、隐藏指标或没有指标的表格转换成卡片', () => {
   for (const extra of [
     { type: 'table-pivot' },
     { drill: true },
-    { customAttr: { basicStyle: { showSummary: true } } },
     { customAttr: { tableHeader: { headerGroup: true } } },
     { yAxis: [hidden] },
     { yAxis: [] },
@@ -134,6 +132,29 @@ test('空结果不能把透视、下钻、合计、隐藏指标或没有指标�
     assert.equal(
       resolveMobileTable({ ...chart, ...extra, data: { fields: [], tableRow: [] } }, 0, true).mode,
       'table'
+    )
+  }
+})
+
+test('带总计和序号的 Tab 表格仅在开启优化后转卡片，不重复计算 S2 追加的总计', () => {
+  const customAttr = { basicStyle: { showSummary: true }, tableHeader: { showIndex: true } }
+  const source = [...rows, { SUMMARY: true, 城市: '总计', 指标1: 190 }]
+  for (const view of [chart, { ...chart, type: 'table-info', xAxis: fields, yAxis: [] }]) {
+    const summary = { ...view, customAttr, data: { fields, tableRow: source } }
+    for (const enabled of [false, undefined])
+      assert.equal(resolveMobileTable(summary, 20, enabled).mode, 'table')
+    const model = resolveMobileTable(summary, 20, true)
+    assert.equal(model.mode, 'card-list')
+    assert.deepEqual(model.rows, rows)
+    assert.equal(source.length, 21)
+    assert.equal(
+      resolveMobileTable({ ...summary, data: { fields, tableRow: [] } }, 0, true).mode,
+      'empty'
+    )
+    assert.equal(
+      resolveMobileTable({ ...summary, data: { fields, tableRow: rows.slice(0, 1) } }, 1, true)
+        .mode,
+      'kpi-grid'
     )
   }
 })
