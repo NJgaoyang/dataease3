@@ -16,6 +16,7 @@ import { debounce } from 'lodash-es'
 import mobileHeader from '@/assets/img/mobile-header.png'
 import ComponentStyleEditor from '@/views/common/ComponentStyleEditor.vue'
 import { deepCopy } from '@/utils/utils'
+import { parseJson } from '@/views/chart/components/js/util'
 import { primaryMetricOptions, type MetricCardStyle } from '@/utils/mobileTablePresentation'
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
@@ -76,6 +77,9 @@ const handleLoad = () => {
       JSON.stringify({
         componentData: JSON.parse(
           JSON.stringify(unref(componentData.value.filter(ele => !!ele.inMobile)))
+        ),
+        previewQueries: componentData.value.filter(
+          ele => ele.component === 'VQuery' && !ele.inMobile
         ),
         canvasStyleData: JSON.parse(JSON.stringify(unref(canvasStyleData))),
         canvasViewInfo: deepCopy(mobileViewInfo),
@@ -164,6 +168,7 @@ const hanedleMessage = (event: MessageEvent) => {
     componentData.value.some(ele => {
       if (ele.id === event.data.value) {
         ele.inMobile = false
+        if (ele.component === 'VQuery') ele.mobileFilterExcluded = true
         return true
       }
       return false
@@ -313,6 +318,7 @@ const addToMobile = com => {
   if (mobileLoading.value) return
   setPreview(false)
   com.inMobile = true
+  if (com.component === 'VQuery') delete com.mobileFilterExcluded
   changeTimes.value++
   mobileStatusChange('addToMobile', JSON.parse(JSON.stringify(unref(com))))
 }
@@ -340,7 +346,11 @@ const metricTables = computed(() => {
     return [
       {
         id,
-        title: chart.title || chart.name || id,
+        title:
+          parseJson(chart.customStyle)?.text?.mobileTitle?.trim() ||
+          chart.title ||
+          chart.name ||
+          id,
         fields,
         selected: fields.some(field => field.id === selected) ? selected : ''
       }

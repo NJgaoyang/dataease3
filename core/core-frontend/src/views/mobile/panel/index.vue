@@ -10,6 +10,7 @@ import {
 import DePreviewMobile from './MobileInPc.vue'
 import { findComponentById, initTabMobileLayout, mobileViewStyleSwitch } from '@/utils/canvasUtils'
 import { deepCopy } from '@/utils/utils'
+import { withMobileReportFilters } from '@/utils/mobileReportLayout'
 const panelInit = ref(false)
 const dvMainStore = dvMainStoreWithOut()
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
@@ -58,6 +59,7 @@ const syncTabPcDesign = (mobileComponent, component, viewInfos) => {
     dvMainStore.addCanvasViewInfo(viewInfo.id, deepCopy(viewInfo))
   })
   mobileComponent.style = deepCopy(component.style)
+  mobileComponent.tabHeading = deepCopy(component.tabHeading)
   mobileComponent.commonBackground = deepCopy(component.commonBackground)
   mobileComponent.events = deepCopy(component.events)
   // 内容跟随 PC 更新，再按稳定的组件 id 恢复移动布局；新增组件走初始排版
@@ -95,13 +97,15 @@ type MobileDesign = {
   views: typeof dvMainStore.canvasViewInfo
 }
 let design: MobileDesign | undefined
+let previewQueries: MobileDesign['components'] = []
 const setPreview = (enabled: boolean) => {
   if (enabled === !!design) return
   dvMainStore.setCurComponent({ component: null, index: null })
   dvMainStore.setFirstLoadMap([])
   if (enabled) {
     design = { components: dvMainStore.componentData, views: dvMainStore.canvasViewInfo }
-    dvMainStore.setComponentData(deepCopy(design.components))
+    const components = withMobileReportFilters(design.components, previewQueries, design.views)
+    dvMainStore.setComponentData(deepCopy(components))
     dvMainStore.setCanvasViewInfo(deepCopy(design.views))
   } else if (design) {
     dvMainStore.setComponentData(design.components)
@@ -120,6 +124,8 @@ const hanedleMessage = event => {
   if (event.data.type === 'panelInit') {
     const { componentData, canvasStyleData, dvInfo, canvasViewInfo, isEmbedded } = event.data.value
     // 手机设计画布没有 PC 图表的交互选中状态，只接收设计配置。
+    previewQueries = event.data.value.previewQueries ?? []
+    previewQueries.forEach(apdataQuery)
     clearCanvasLinkageFilters(componentData)
     clearCanvasViewLinkageFilters(canvasViewInfo)
     componentData.forEach(ele => {
@@ -203,6 +209,7 @@ const hanedleMessage = event => {
 
   if (event.data.type === 'addToMobile') {
     const component = event.data.value
+    previewQueries = previewQueries.filter(query => query.id !== component.id)
     checkItemPosition(component)
     // 首次加入移动布局的 Tab 也需初始化子布局，避免直接沿用 PC 坐标
     initTabMobileLayout(component)

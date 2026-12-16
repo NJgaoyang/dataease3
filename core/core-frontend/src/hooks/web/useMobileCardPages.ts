@@ -11,15 +11,41 @@ type PageSource = {
 }
 
 // 仅使用已授权的原始数值。非加性指标、脱敏值和全空列不能推算成数值。
-function cityTotal(table: MobileTableModel, rows: Rows) {
+function cityTotal(table: MobileTableModel, total?: number) {
+  const rows = table.rows
   const key = table.cityKey
-  if (!key || rows.length < 2) return
-  const cities = new Set(rows.map(row => String(row[key] ?? '').trim()).filter(Boolean))
-  if (cities.size < 2) return
+  if (!key) return
+  // 跨页只接受同一查询返回的全量统计，后续明细的追加不会重置详情展开状态。
+  const remote = total == null ? undefined : table.citySummary
+  if (
+    total != null &&
+    (!remote ||
+      remote.cityKey !== key ||
+      remote.total !== total ||
+      !Number.isSafeInteger(remote.count) ||
+      remote.count > total ||
+      !remote.row)
+  )
+    return
+  const count =
+    remote?.count ?? new Set(rows.map(row => String(row[key] ?? '').trim()).filter(Boolean)).size
+  if (count < 2) return
   const row: Rows[number] = Object.create(null)
   for (const field of table.measures) {
-    if (!field.additive) continue
-    let sum: Decimal | undefined
+    const method = field.summary || 'sum'
+    if (method === 'custom') {
+      // 服务端已按筛选范围计算，不能跨页再次相加。
+      row[field.key] = table.customTotals?.[field.key]
+      continue
+    }
+    if (method === 'sum' ? !field.additive : !['min', 'max', 'avg'].includes(method)) continue
+    if (remote) {
+      const value = remote.row[field.key]
+      if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value)))
+        row[field.key] = value
+      continue
+    }
+    let result: Decimal | undefined
     for (const item of rows) {
       const value = item[field.key]
       if (value == null || value === '') continue
@@ -28,14 +54,19 @@ function cityTotal(table: MobileTableModel, rows: Rows) {
         !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(String(value).trim()) ||
         !Number.isFinite(Number(value))
       ) {
-        sum = undefined
+        result = undefined
         break
       }
-      sum = (sum ?? new Decimal(0)).plus(String(value).trim())
+      const number = new Decimal(String(value).trim())
+      if (!result) result = number
+      else if (method === 'max') result = Decimal.max(result, number)
+      else if (method === 'min') result = Decimal.min(result, number)
+      else result = result.plus(number)
     }
-    row[field.key] = sum?.toString()
+    // 与原表汇总行一致，平均值以空值策略处理后的总行数为分母。
+    row[field.key] = (method === 'avg' ? result?.div(rows.length) : result)?.toString()
   }
-  return { count: cities.size, row }
+  return { count, row }
 }
 
 // 每个图表独立保留已展示的行，不修改原始查询结果或 PC 表格的页码。
@@ -60,13 +91,10 @@ export function useMobileCardPages(
     const remote = source.value
     return !!remote && page.value * remote.pageSize < remote.total
   })
-  const cityPending = computed(
-    () => !!table.value?.cityKey && (remoteMore.value || (!source.value && hasRemotePages()))
-  )
   const summary = computed(() => {
     const model = table.value
-    if (!model?.cityKey || cityPending.value) return
-    return cityTotal(model, model.rows.concat(extra.value))
+    if (!model?.cityKey || (!source.value && hasRemotePages())) return
+    return cityTotal(model, source.value?.total)
   })
   const more = computed(
     () =>
@@ -93,7 +121,7 @@ export function useMobileCardPages(
 
   const load = async () => {
     if (loading.value || !more.value || !table.value || table.value.mode === 'table') return
-    if (!cityPending.value && rows.value.length < table.value.rows.length + extra.value.length) {
+    if (rows.value.length < table.value.rows.length + extra.value.length) {
       limit.value += 30
       return
     }
@@ -107,7 +135,7 @@ export function useMobileCardPages(
       if (!current()) return
       extra.value = extra.value.concat(batch)
       page.value++
-      if (!table.value?.cityKey) limit.value += 30
+      limit.value += Math.min(batch.length, 30)
     } catch {
       if (current()) failed.value = true
     } finally {
@@ -115,18 +143,19 @@ export function useMobileCardPages(
     }
   }
 
-  // 跨页总计必须使用完整结果。逐页加载并复用为详情，详情的 DOM 仍按需分批渲染。
-  watch([cityPending, source, page, failed], () => {
-    if (cityPending.value && remoteMore.value && !failed.value) void load()
-  })
-
   // 首批不足一屏时也能继续。每次追加后重新观察，直到尾部离开视口。
   watch(
     [tail, page, limit, more, failed],
     ([el], _, cleanup) => {
       if (!el || !more.value || failed.value || typeof IntersectionObserver === 'undefined') return
       const observer = new IntersectionObserver(entries => {
-        if (entries.some(entry => entry.isIntersecting) && !failed.value) void load()
+        if (
+          tail.value === el &&
+          !el.closest('.switch-hidden') &&
+          entries.some(entry => entry.isIntersecting) &&
+          !failed.value
+        )
+          void load()
       })
       observer.observe(el)
       cleanup(() => observer.disconnect())
@@ -135,7 +164,8 @@ export function useMobileCardPages(
   )
   const scroll = (event: Event) => {
     const el = event.currentTarget as HTMLElement
+    if (summary.value && !tail.value) return
     if (!failed.value && el.scrollHeight - el.scrollTop - el.clientHeight < 100) void load()
   }
-  return { rows, summary, cityPending, tail, more, loading, failed, load, scroll, reset }
+  return { rows, summary, tail, more, loading, failed, load, scroll, reset }
 }

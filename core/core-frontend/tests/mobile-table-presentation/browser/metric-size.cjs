@@ -134,3 +134,398 @@ test('两座城市默认总计，详情可往返，单城筛选后取消总计�
     await expect(page.locator('.mobile-metric-card').first()).toBeEnabled()
   }
 })
+
+test('手机标题输入和 Tab 切换，普通表和带总计的表都保留指标卡', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const file = path.join(
+    src,
+    'views/chart/components/editor/editor-style/components/TitleSelector.vue'
+  )
+  const title = parse(readFileSync(file, 'utf8'), { filename: file }).descriptor
+  const selector = compile(
+    compileScript(title, { id: 'data-v-editor', inlineTemplate: true }).content
+  )
+  const pages = compile(readFileSync(path.join(src, 'hooks/web/useMobileCardPages.ts'), 'utf8'))
+  const tabs = parse(readFileSync(path.join(src, 'custom-component/de-tabs/Component.vue'), 'utf8'))
+    .descriptor.scriptSetup.content
+  const activate = compile(
+    tabs.slice(tabs.indexOf('const activatedTabs ='), tabs.indexOf('const tabsAreaScroll ='))
+  )
+  await page.addScriptTag({
+    path: require.resolve('element-plus-secondary/dist/index.full.min.js')
+  })
+  await page.addScriptTag({ path: require.resolve('lodash/lodash.min.js') })
+  await page.addScriptTag({ path: require.resolve('decimal.js') })
+  await page.addScriptTag({
+    content: `
+    const editor={},paging={}
+    const stubs={
+      dvMainStoreWithOut:()=>({mobileInPc:Vue.ref(true),batchOptStatus:Vue.ref(false)}),
+      storeToRefs:store=>store,useAppearanceStoreWithOut:()=>({fontList:[]}),
+      CHART_FONT_FAMILY:[],CHART_FONT_LETTER_SPACE:[],DEFAULT_TITLE_STYLE:{show:true},
+      useI18n:()=>({t:key=>key}),default:{render:()=>null}
+    }
+    const resolve=name=>({'decimal.js':{default:Decimal},vue:Vue,'element-plus-secondary':ElementPlusSecondary,'lodash-es':_}[name]||stubs)
+    ;((exports,require)=>{${selector}})(editor,resolve)
+    ;((exports,require)=>{${pages}})(paging,resolve)
+    document.querySelector('#app').hidden=true
+    const panel=document.createElement('div')
+    document.body.appendChild(panel)
+    const {h,ref,computed,watch}=Vue
+    const city={id:'c',name:'城市',dataeaseName:'city',deType:0}
+    const measure={id:'n',name:'用户数',dataeaseName:'count',deType:2}
+    const charts=[false,true].map((showSummary,i)=>({
+      id:'t'+i,type:'table-normal',title:'汇总表',customStyle:{text:{show:true}},
+      customAttr:{basicStyle:{showSummary},tableHeader:{showIndex:true}},
+      xAxis:[city],yAxis:[measure],data:{fields:[city,measure],tableRow:[
+        {city:'南京',count:10+i},{city:'上海',count:20+i}
+      ]}
+    }))
+    const child={props:['chart'],setup(props){
+      const model=computed(()=>utils.resolveMobileTable(props.chart,2,true))
+      const cards=paging.useMobileCardPages(model)
+      return ()=>model.value.mode==='table'?h('table'):h(moduleComponent.default,{
+        table:model.value,rows:cards.rows.value,summary:cards.summary.value,chartId:props.chart.id,
+        settings:{metricCards:true,metricCardStyle:'color'},formatValue:(row,field)=>row[field.key]
+      })
+    }}
+    Vue.createApp({setup(){
+      const router={currentRoute:ref({query:{}})}
+      const element=ref({editableTabsValue:'t0'})
+      ${activate}
+      initActivatedTab()
+      const views=ref(charts)
+      const current=computed(()=>views.value.find(v=>v.id===element.value.editableTabsValue))
+      return ()=>h('main',[
+        ...views.value.map(v=>h('button',{onClick:()=>element.value.editableTabsValue=v.id},v.id)),
+        h(editor.default,{chart:current.value,onOnTextChange:value=>current.value.customStyle.text=value}),
+        ...views.value.filter(v=>isTabActivated(v.id)).map(v=>h('section',{key:v.id,hidden:v!==current.value},[
+          h('output',v.customStyle.text.mobileTitle||v.title),h(child,{chart:v})
+        ]))
+      ])
+    }}).use(ElementPlusSecondary.default).mount(panel)
+  `
+  })
+  const text = page.locator('main input[placeholder="汇总表"]')
+  const output = page.locator('main output:visible')
+  await text.fill('在租用户统计')
+  await expect(output).toHaveText('在租用户统计')
+  await page.getByRole('button', { name: 't1' }).click()
+  await expect(text).toHaveValue('')
+  await text.fill('用户日报统计')
+  for (const index of [1, 0, 1, 0]) {
+    await page.getByRole('button', { name: 't' + index }).click()
+    await expect(text).toHaveValue(index ? '用户日报统计' : '在租用户统计')
+    await expect(output).toHaveText(index ? '用户日报统计' : '在租用户统计')
+    await expect(page.locator('main .mobile-metric-card:visible strong')).toHaveText(
+      index ? '32' : '30'
+    )
+    await expect(page.locator('main table')).toHaveCount(0)
+  }
+  await text.fill('')
+  await expect(output).toHaveText('汇总表')
+  expect(errors).toEqual([])
+})
+
+test('手机总计紧跟下一区块，详情展开、切换 Tab、筛选和旋转后按内容重新排版', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const read = file => readFileSync(path.join(src, file), 'utf8')
+  const preview = read('components/data-visualization/canvas/DePreview.vue')
+  const renderStyle = preview.slice(
+    preview.indexOf('const getShapeItemShowStyle ='),
+    preview.indexOf('const curGap =')
+  )
+  await page.addStyleTag({
+    content: `
+    #report {position:relative;height:620px;overflow:auto}
+    .mobile-table-cards {overflow:auto;container-type:inline-size;height:100%}
+    .tab-pane {position:relative;height:calc(100% - 100px)}
+    .mobile-metric-body {display:flow-root}
+    [data-mobile-card-row] {position:absolute;width:100%}
+  `
+  })
+  await page.addScriptTag({
+    content: `
+    const layout={},auto={}
+    ;((exports)=>{${compile(read('utils/mobileReportLayout.ts'))}})(layout)
+    ;((exports,require)=>{${compile(
+      read('hooks/web/useMobileCardHeight.ts')
+    )}})(auto,key=>key==='vue'?Vue:layout)
+    document.querySelector('#app').hidden=true
+    const root=document.createElement('div')
+    document.body.appendChild(root)
+    const {h,ref,reactive,computed}=Vue
+    const cityRows=Array.from({length:22},(_,i)=>({city:'城市'+i,0:100+i,1:200+i,2:300+i}))
+    const chart=id=>({id,component:'UserView',y:1,sizeY:22,isShow:true})
+    const tabs=['a','b'].map(name=>({name,componentData:[chart(name)]}))
+    const users=reactive({id:'users',component:'DeTabs',y:4,sizeY:25,editableTabsValue:'a',propValue:tabs})
+    const query={id:'filter',component:'VQuery',y:1,sizeY:3,propValue:[{visible:true}]}
+    const data=reactive([query,users,{id:'orders',component:'DeTabs',y:29,sizeY:20}])
+    const current=ref(22)
+    window.reportState={users,current,data}
+    const card={props:['id'],setup(props){
+      const {body}=auto.useMobileCardHeight(()=>props.id)
+      const count=computed(()=>props.id==='a'?current.value:1)
+      const total=computed(()=>count.value>1?{row:cityRows[0],count:count.value}:undefined)
+      return ()=>h('div',{class:'mobile-table-cards',id:props.id,style:{display:users.editableTabsValue===props.id?'block':'none'}},
+        h('div',{ref:body,class:'mobile-metric-body'},h(moduleComponent.default,{
+          table:{dimensions:[{key:'city',label:'城市'}],measures},rows:cityRows.slice(0,count.value),
+          summary:total.value,chartId:props.id,settings:{metricCards:true,metricCardStyle:state.metricCardStyle},
+          formatValue:(row,field)=>row[field.key]
+        })))
+    }}
+    const pane={props:['tab'],setup(props){
+      const el=ref()
+      const rows=auto.useMobileCardRows(()=>layout.mobileFilterLayout(props.tab.componentData),
+        ()=>20,()=>el.value,()=>'users--'+props.tab.name,()=>20)
+      return ()=>{
+        const id=props.tab.name
+        const size=rows.value.get(id)?.height || 440
+        return h('div',{ref:el,class:'tab-pane',style:{display:users.editableTabsValue===id?'block':'none'}},
+          h('div',{'data-mobile-card-row':id,style:{height:size+'px'}},h(card,{id})))
+      }
+    }}
+    Vue.createApp({setup(){
+      const report=ref()
+      const mobileLayout=computed(()=>layout.mobileFilterLayout(data))
+      const cellHeight=ref(20),cellWidth=ref(5),curGap=ref(0),fillTabTable=ref(false),dvInfo=ref({type:'dashboard'})
+      const cardSlots=ref(new Map()),fitQueryRows=(_,s)=>s
+      const getShapeItemStyle=(item,grid)=>({top:(item.y-1)*grid.cellHeight+'px',height:item.sizeY*grid.cellHeight+'px'})
+      const mobileCardRows=auto.useMobileCardRows(()=>mobileLayout.value,()=>cellHeight.value,()=>report.value,()=>"canvas-main",()=>20)
+      ${renderStyle}
+      return ()=>h('div',{ref:report,id:'report'},mobileLayout.value.charts.map(item=>h('div',{
+        'data-mobile-card-row':item.id,id:item.id,style:getShapeItemShowStyle(item)
+      },item.id==='users'?[h('header',{style:{height:'100px'}},'用户'),...tabs.map(tab=>h(pane,{tab,key:tab.name}))]:'订单')))
+    }}).mount(root)
+  `
+  })
+  const gap = () =>
+    page.evaluate(
+      () =>
+        document.querySelector('#orders').offsetTop -
+        document.querySelector('.mobile-table-cards:not([style*="none"]) .mobile-metric-body')
+          .offsetHeight -
+        100
+    )
+  const height = () => page.locator('#users').evaluate(el => el.offsetHeight)
+  const top = () => page.locator('#orders').evaluate(el => el.offsetTop)
+  for (const style of ['color', 'focus', 'simple']) {
+    await page.evaluate(style => {
+      state.metricCardStyle = style
+      reportState.current.value = 22
+    }, style)
+    await expect.poll(gap).toBe(0)
+    const compact = await height()
+    expect(compact).toBeLessThan(500)
+    await page.getByRole('button', { name: '详情', exact: true }).click()
+    await expect.poll(top).toBe(620)
+    await expect.poll(height).toBe(620)
+    expect(await page.locator('#a').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    await page.evaluate(() => (reportState.users.editableTabsValue = 'b'))
+    await expect.poll(gap).toBe(0)
+    await page.evaluate(() => (reportState.users.editableTabsValue = 'a'))
+    await expect.poll(top).toBe(620)
+    await page.getByRole('button', { name: '返回总计' }).click()
+    await expect.poll(top).toBe(compact)
+    await page.evaluate(() => (reportState.current.value = 1))
+    await expect.poll(gap).toBe(0)
+  }
+  await page.setViewportSize({ width: 282, height: 600 })
+  await expect.poll(gap).toBe(0)
+  await page.evaluate(() =>
+    reportState.data.push({ id: 'side', component: 'VText', y: 4, sizeY: 5 })
+  )
+  await expect.poll(top).toBe(500)
+  expect(await page.evaluate(() => reportState.users.sizeY)).toBe(25)
+  expect(errors).toEqual([])
+})
+
+test('22 城市只取首批和全量统计，滑到底部才取下一批，收起后不会续取', async ({ page }) => {
+  const requests = []
+  await page.route('https://cards.test/list*', async route => {
+    const url = new URL(route.request().url())
+    const number = Number(url.searchParams.get('page'))
+    requests.push(number)
+    const rows = Array.from({ length: number === 3 ? 2 : 10 }, (_, idx) => {
+      const n = (number - 1) * 10 + idx + 1
+      return { city: '城市' + n, 0: n, 1: n, 2: n }
+    })
+    await route.fulfill({
+      json: {
+        rows,
+        citySummary:
+          number === 1
+            ? { cityKey: 'city', count: 22, total: 22, row: { 0: '253', 1: '253', 2: '253' } }
+            : undefined
+      },
+      headers: { 'access-control-allow-origin': '*' }
+    })
+  })
+  const paging = compile(readFileSync(path.join(src, 'hooks/web/useMobileCardPages.ts'), 'utf8'))
+  await page.addScriptTag({ path: require.resolve('decimal.js') })
+  await page.addScriptTag({
+    content: `
+    const paging={}
+    ;((exports,require)=>{${paging}})(paging,k=>k==='vue'?Vue:{default:Decimal})
+    document.querySelector('#app').hidden=true
+    const mount=document.createElement('div')
+    document.body.appendChild(mount)
+    const {h,shallowRef}=Vue
+    const fetchPage=async page=>(await fetch('https://cards.test/list?page='+page)).json()
+    Vue.createApp({setup(){
+      const model=shallowRef(null)
+      const pages=paging.useMobileCardPages(model)
+      fetchPage(1).then(first=>{
+        model.value={...first,cityKey:'city',mode:'card-list',dimensions:[{key:'city',label:'城市'}],measures:measures.map(m=>({...m,additive:true}))}
+        pages.reset({total:22,pageSize:10,current:()=>true,fetch:async page=>(await fetchPage(page)).rows})
+      })
+      return ()=>h('main',{style:'height:380px;overflow:auto;container-type:inline-size',onScroll:pages.scroll},
+        model.value?[h(moduleComponent.default,{table:model.value,chartId:'test',summary:pages.summary.value,rows:pages.rows.value,
+          settings:{metricCards:true},formatValue:(r,f)=>r[f.key]},{
+          default:()=>pages.more.value?h('div',{ref:pages.tail},'正在加载'):null
+        })]:[])
+    }}).mount(mount)
+  `
+  })
+  const scroll = () =>
+    page.locator('main').evaluate(el => {
+      el.scrollTop = el.scrollHeight
+      for (let i = 0; i < 4; i++) el.dispatchEvent(new Event('scroll'))
+    })
+  const cities = page.locator('main .mobile-entity-title')
+  const bar = page.locator('main .city-summary-bar')
+  await expect(bar).toContainText('22 个城市')
+  await expect(page.locator('main strong').first()).toHaveText('253')
+  await scroll()
+  expect(requests).toEqual([1])
+  await bar.getByRole('button', { name: '详情' }).click()
+  await expect(cities).toHaveCount(10)
+  expect(requests).toEqual([1])
+  await scroll()
+  await expect(cities).toHaveCount(20)
+  await bar.getByRole('button', { name: '返回总计' }).click()
+  await expect(cities).toHaveCount(0)
+  await scroll()
+  expect(requests).toEqual([1, 2])
+  await bar.getByRole('button', { name: '详情' }).click()
+  await expect(cities).toHaveCount(20)
+  await scroll()
+  await expect(cities).toHaveCount(22)
+  await scroll()
+  expect(requests).toEqual([1, 2, 3])
+})
+
+test('同一 Tab 内空卡片、普通表格和图表随数据伸缩，分页和下方组件不被覆盖', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  const read = file => readFileSync(path.join(src, file), 'utf8')
+  const chart = read('views/chart/components/views/components/ChartComponentS2.vue')
+  const measure = chart.slice(
+    chart.indexOf('const initScroll = () => {'),
+    chart.indexOf('  if (scrollTimer)', chart.indexOf('const initScroll = () => {'))
+  )
+  await page.addScriptTag({ path: path.resolve(src, '../node_modules/@antv/s2/dist/s2.min.js') })
+  await page.addStyleTag({
+    content: `
+    #report {position:relative;height:600px;overflow:auto}
+    #pane {position:relative;height:calc(100% - 70px);overflow:auto}
+    [data-mobile-card-row] {position:absolute;width:100%}
+    .card-body {overflow:auto;height:100%}
+    #sheet-box {height:calc(100% - 32px);overflow:hidden}
+    #sheet {height:100%}
+    #pager {height:32px}
+  `
+  })
+  await page.addScriptTag({
+    content: `
+    const layout={},auto={}
+    ;((exports)=>{${compile(read('utils/mobileReportLayout.ts'))}})(layout)
+    ;((exports,require)=>{${compile(
+      read('hooks/web/useMobileCardHeight.ts')
+    )}})(auto,key=>key==='vue'?Vue:layout)
+    document.querySelector('#app').hidden=true
+    const {h,ref,reactive,onMounted}=Vue
+    const root=document.createElement('div')
+    document.body.appendChild(root)
+    const item=(id,y,sizeY,component='UserView')=>({id,y,sizeY,component})
+    const contents=reactive([item('first',1,8),item('second',9,9),item('chart',18,3)])
+    const tabs={...item('tab',1,25,'DeTabs'),editableTabsValue:'a',propValue:[{name:'a',componentData:contents}]}
+    const report=[tabs,item('next',26,5)]
+    const mode=ref(0)
+    const card={setup(){
+      const {body}=auto.useMobileCardHeight(()=>'first')
+      return ()=>h('div',{class:'card-body'},h('div',{ref:body,style:{height:(mode.value||54)+'px'}},mode.value?'明细':'暂无数据'))
+    }}
+    const ordinaryTable={setup(){
+      const {table,sheetHeight}=auto.useMobileCardHeight(()=>'second')
+      const PAGE_CHARTS=['table-normal','table-info'], view=ref({type:'table-normal'}),mobileTable=ref({mode:'table'})
+      let myChart
+      ${measure}
+      }
+      window.loadRows=async count=>{
+        myChart?.destroy()
+        const data=Array.from({length:count},(_,index)=>({city:'城市'+index,value:index}))
+        data.push({city:'总计',value:200})
+        myChart=new S2.TableSheet(table.value,{fields:{columns:['city','value']},data},
+          {width:360,height:250,frozen:{trailingRowCount:1},style:{dataCell:{height:30},colCell:{height:30}}})
+        await myChart.render()
+        initScroll()
+        return myChart.facet.getContentHeight()
+      }
+      onMounted(async()=>{window.readyHeight=await loadRows(2)})
+      return ()=>[h('div',{id:'sheet-box'},h('div',{ref:table,id:'sheet'})),h('div',{id:'pager'},'1 / 2')]
+    }}
+    function canvas(id,items,render){
+      const el=ref()
+      const height=ref(430)
+      onMounted(()=>new ResizeObserver(()=>height.value=el.value.clientHeight).observe(el.value))
+      const cell=()=>id==='report'?20:height.value/20
+      const rows=auto.useMobileCardRows(()=>layout.mobileFilterLayout(items),cell,()=>el.value,()=>id==='report'?'canvas-main':'tab--a',()=>20)
+      return ()=>h('div',{id,ref:el},items.map(item=>{
+        const size=rows.value.get(item.id)
+        const top=(item.y-1)*cell()+(size?.shift||0)
+        return h('div',{id:item.id,'data-mobile-card-row':item.id,
+          style:{top:top+'px',height:(size?.height||item.sizeY*cell())+'px'}},render(item.id))
+      }))
+    }
+    const pane={setup:()=>canvas('pane',contents,id=>id==='first'?h(card):id==='second'?h(ordinaryTable):'折线图')}
+    Vue.createApp({setup:()=>canvas('report',report,id=>id==='tab'?[h('div',{style:{height:'70px'}},'标题'),h(pane)]:'订单')}).mount(root)
+    window.changeHeight=n=>mode.value=n
+    window.geometry=()=>['first','second','chart','next'].map(id=>{
+      const el=document.getElementById(id)
+      return [el.offsetTop,el.offsetHeight]
+    })
+  `
+  })
+  expect(errors).toEqual([])
+  await page.waitForFunction(() => window.readyHeight > 0)
+  const initial = await page.evaluate(() => window.readyHeight)
+  expect(initial).toBeGreaterThanOrEqual(120)
+  const check = async (first, table) => {
+    const second = Math.min(530, table + 32)
+    const chart = first + second
+    await expect
+      .poll(() => page.evaluate(() => window.geometry()))
+      .toEqual([
+        [0, first],
+        [first, second],
+        [chart, 65],
+        [70 + chart + 65, 100]
+      ])
+  }
+  await check(54, initial)
+  await page.evaluate(() => window.changeHeight(210))
+  await check(210, initial)
+  const long = await page.evaluate(() => window.loadRows(25))
+  expect(long).toBeGreaterThan(600)
+  await check(210, long)
+  await page.evaluate(() => window.changeHeight(0))
+  const short = await page.evaluate(() => window.loadRows(1))
+  await check(54, short)
+  expect(
+    await page.locator('#pane').evaluate(el => el.scrollHeight - el.clientHeight)
+  ).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
+})

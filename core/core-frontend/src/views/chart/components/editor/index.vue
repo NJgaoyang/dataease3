@@ -1185,6 +1185,14 @@ const onBasicStyleChange = (chartForm: ChartEditorForm<ChartBasicStyle>, prop: s
   const { data, requestData, render } = chartForm
   const val = get(data, prop)
   set(view.value.customAttr.basicStyle, prop, val)
+  if (
+    (prop === 'showSummary' ||
+      (prop === 'seriesSummary' && view.value.customAttr.basicStyle.showSummary)) &&
+    view.value.customAttr.basicStyle.tablePageMode === 'page'
+  ) {
+    calcData(view.value)
+    return
+  }
   if (requestData) {
     calcData(view.value)
   }

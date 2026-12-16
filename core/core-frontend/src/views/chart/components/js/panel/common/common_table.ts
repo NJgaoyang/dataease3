@@ -49,8 +49,7 @@ import {
   updateShapeAttr,
   ViewMeta
 } from '@antv/s2'
-import { cloneDeep, filter, find, intersection, keys, maxBy, merge, minBy, repeat } from 'lodash-es'
-import Decimal from 'decimal.js'
+import { cloneDeep, filter, find, intersection, keys, merge, repeat } from 'lodash-es'
 import { createVNode, render } from 'vue'
 import TableTooltip from '@/views/chart/components/editor/common/TableTooltip.vue'
 import Exceljs from 'exceljs'
@@ -3159,104 +3158,6 @@ export class CustomDataCell extends TableDataCell {
       updateShapeAttr(shape, SHAPE_STYLE_MAP.borderColor, 'transparent')
     })
   }
-}
-
-export function getSummaryRow(data, axis, sumCon = [], customSumResult = {}) {
-  const summaryObj = { SUMMARY: true }
-  for (let i = 0; i < axis.length; i++) {
-    const a = axis[i].dataeaseName
-    let savedAxis = find(sumCon, s => s.field === a)
-    if (savedAxis) {
-      if (savedAxis.summary == undefined) {
-        savedAxis.summary = 'sum'
-      }
-      if (savedAxis.show == undefined) {
-        savedAxis.show = true
-      }
-    } else {
-      savedAxis = {
-        field: a,
-        summary: 'sum',
-        show: true
-      }
-    }
-    if (!savedAxis.show) {
-      continue
-    }
-    // 用十进制运算避免 JavaScript number 连续统计产生浮点尾差
-    const fieldValues = data.map(d => new Decimal(parseFloat(d[a]) || 0))
-    switch (savedAxis.summary) {
-      case 'sum':
-        summaryObj[a] = Decimal.sum(...fieldValues).toNumber()
-        break
-      case 'avg':
-        summaryObj[a] = Decimal.sum(...fieldValues)
-          .dividedBy(fieldValues.length)
-          .toNumber()
-        break
-      case 'max':
-        summaryObj[a] = maxBy(
-          filter(data, d => parseFloat(d[a]) !== undefined),
-          d => parseFloat(d[a])
-        )[a]
-        break
-      case 'min':
-        summaryObj[a] = minBy(
-          filter(data, d => parseFloat(d[a]) !== undefined),
-          d => parseFloat(d[a])
-        )[a]
-        break
-      case 'var_pop': //方差
-        if (data.length < 2) {
-          continue
-        } else {
-          const mean = Decimal.sum(...fieldValues).dividedBy(fieldValues.length) // 计算均值
-          const squaredDeviations = fieldValues.map(value => value.minus(mean).pow(2)) // 计算偏差平方
-          summaryObj[a] = Decimal.sum(...squaredDeviations)
-            .dividedBy(fieldValues.length - 1)
-            .toNumber() // 样本方差（分母n-1）
-        }
-        break
-      case 'stddev_pop': //标准差
-        if (data.length < 2) {
-          continue
-        } else {
-          const mean = Decimal.sum(...fieldValues).dividedBy(fieldValues.length) // 计算均值
-          const squaredDeviations = fieldValues.map(value => value.minus(mean).pow(2)) // 计算偏差平方
-          const sampleVariance = Decimal.sum(...squaredDeviations).dividedBy(fieldValues.length - 1) // 样本方差（分母n-1）
-          summaryObj[a] = sampleVariance.sqrt().toNumber() // 样本标准差
-        }
-        break
-      case 'custom':
-        summaryObj[a] = customSumResult[a]
-        break
-    }
-  }
-  return summaryObj
-}
-
-/**
- * 汇总行样式,紧贴在单元格后面
- * @param newChart
- * @param newData
- * @param tableCell
- * @param tableHeader
- * @param showSummary
- */
-export const summaryRowStyle = (newChart, newData, tableCell, tableHeader, showSummary) => {
-  if (!showSummary || !newData.length) return
-  newChart.on(S2Event.LAYOUT_BEFORE_RENDER, () => {
-    const showHeader = tableHeader.showTableHeader === true
-    // 不显示表头时，减少一个表头的高度
-    const headerAndSummaryHeight = showHeader ? 2 : 1
-    const totalHeight =
-      tableHeader.tableTitleHeight * headerAndSummaryHeight +
-      tableCell.tableItemHeight * (newData.length - 1)
-    if (totalHeight < newChart.container.context.config.height) {
-      newChart.options.height =
-        totalHeight < newChart.container.context.config.height - 8 ? totalHeight + 8 : totalHeight
-    }
-  })
 }
 
 export function calcTreeWidth(node) {

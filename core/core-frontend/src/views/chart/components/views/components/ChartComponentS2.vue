@@ -17,9 +17,11 @@ import {
 } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { getData } from '@/api/chart'
+import { getPagedSummary } from '@/utils/tableSummary'
 import { rendererChartRequest } from '@/utils/chartRequestSnapshot'
 import { chartRenderFrame } from '@/utils/chartRenderFrame'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
+import { useMobileCardHeight } from '@/hooks/web/useMobileCardHeight'
 import { useMobileCardPages } from '@/hooks/web/useMobileCardPages'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
@@ -36,7 +38,6 @@ import { storeToRefs } from 'pinia'
 import { S2ChartView } from '@/views/chart/components/js/panel/types/impl/s2'
 import { ElMessage, ElPagination } from 'element-plus-secondary'
 import MobileMetricRows from './MobileMetricRows.vue'
-import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import { defaultsDeep, cloneDeep, debounce, isEqual } from 'lodash-es'
 import { BASE_VIEW_CONFIG } from '../../editor/util/chart'
@@ -47,6 +48,7 @@ import { isDashboard, trackBarStyleCheck } from '@/utils/canvasUtils'
 import { S2Event, type S2CellType, type SpreadSheet } from '@antv/s2'
 import { parseJson } from '../../js/util'
 import {
+  mobileCardRequest,
   resolveMobileTable,
   type MobileTableModel,
   type MobileField
@@ -162,6 +164,7 @@ const state = reactive({
   totalItems: 0,
   countPending: false,
   countFailed: false,
+  summaryFailed: false,
   showPage: false,
   pageStyle: 'simple',
   currentPageSize: 0,
@@ -179,11 +182,15 @@ const normalizeChartData = (data?: Partial<Chart['data']> | null): Partial<Chart
 // 图表数据不用全响应式
 let chartData = shallowRef<Partial<Chart['data']>>(normalizeChartData())
 const mobileTable = shallowRef<MobileTableModel | null>(null)
+const {
+  body: metricBody,
+  table: sheetContainer,
+  sheetHeight
+} = useMobileCardHeight(() => view.value.id)
 const cardMode = computed(() => mobileTable.value && mobileTable.value.mode !== 'table')
 const {
   rows: cardRows,
   summary: citySummary,
-  cityPending,
   tail: cardTail,
   more: moreCards,
   loading: loadingCards,
@@ -256,6 +263,7 @@ let retryCount: (() => void) | undefined
 const invalidateQuery = () => {
   dataQuery.invalidate()
   state.countPending = false
+  state.summaryFailed = false
   state.countFailed = false
   retryCount = undefined
   mobileTable.value = null
@@ -263,6 +271,31 @@ const invalidateQuery = () => {
   chartRenderVersion++
   debounceRender.cancel()
   resolveRenderChart()
+}
+
+const fetchSummaryPage = async (
+  query: Chart,
+  request: QueryRequest,
+  page: number,
+  pageSize: number
+) => {
+  const next = request.fork('table-summary')
+  try {
+    return await getData(
+      {
+        ...query,
+        monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
+          b.toString(16).padStart(2, '0')
+        ).join(''),
+        chartExtRequest: { ...query.chartExtRequest, goPage: page, pageSize }
+      },
+      next,
+      true,
+      true
+    )
+  } finally {
+    next.finish()
+  }
 }
 
 const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
@@ -285,9 +318,26 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
     }
     if (viewInfo.tableId || viewInfo['dataFrom'] === 'template') {
       isError.value = false
-      const v = rendererChartRequest(viewInfo)
+      const snapshot = rendererChartRequest(viewInfo)
+      const v =
+        inMobile.value &&
+        showPosition.value === 'preview' &&
+        canvasStyleData.value.mobileSetting?.metricCards === true &&
+        isMobileReportPreview()
+          ? mobileCardRequest(snapshot, attributes)
+          : snapshot
+      const pagedSummary =
+        attributes.basicStyle.showSummary &&
+        attributes.basicStyle.tablePageMode === 'page' &&
+        PAGE_CHARTS.includes(v.type) &&
+        !inMobile.value &&
+        !mobileInPc.value &&
+        v.dataFrom !== 'template'
       const deferred =
-        v.type === 'table-normal' && showPosition.value === 'preview' && !inMobile.value
+        v.type === 'table-normal' &&
+        showPosition.value === 'preview' &&
+        !inMobile.value &&
+        !pagedSummary
       return getData(
         deferred ? { ...v, paginationCountMode: 'defer' } : v,
         request,
@@ -303,7 +353,36 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
             isError.value = true
             errMsg.value = res.msg
           } else {
-            chartData.value = normalizeChartData(res?.data as Partial<Chart['data']> | null)
+            const data = normalizeChartData(res?.data as Partial<Chart['data']> | null)
+            if (
+              pagedSummary &&
+              data.tableRow.length &&
+              (Number(res.totalItems) !== data.tableRow.length || res.paginationCountPending)
+            ) {
+              const pageSize = Number(
+                v.chartExtRequest?.pageSize ?? attributes.basicStyle.tablePageSize ?? 20
+              )
+              try {
+                data.fullSummary = await getPagedSummary(
+                  { ...v, ...res } as Chart,
+                  Number(v.chartExtRequest?.goPage ?? 1),
+                  pageSize,
+                  attributes.basicStyle.seriesSummary,
+                  (page, size) => fetchSummaryPage(v, request, page, size),
+                  request.isCurrent,
+                  chart => handleTableEmptyStrategy(chart)
+                )
+              } catch {
+                if (!request.isCurrent()) return
+                // 保留本页明细，不用本页小计冒充总计。
+                data.fullSummary = { SUMMARY: true }
+                state.summaryFailed = true
+              }
+              if (!request.isCurrent()) return
+              // 明细弹窗从当前图表实例读取结果，保留总计但不把它写入明细数组。
+              res = { ...res, data }
+            }
+            chartData.value = data
             state.countPending = res?.paginationCountPending === true
             state.countFailed = false
             state.totalItems = res?.totalItems
@@ -499,11 +578,24 @@ const cardModel = (chart: ChartObj, total: number) =>
 const updateMobileTable = () => {
   const report =
     isMobileReportPreview() && inMobile.value && ['preview', 'canvas'].includes(showPosition.value)
-  mobileTable.value = report || isMobileDesigner() ? cardModel(actualChart, state.totalItems) : null
+  const model = report || isMobileDesigner() ? cardModel(actualChart, state.totalItems) : null
+  // 已知整表为空才收起表头和分页，计数中、翻页越界或查询失败仍保留原有处理。
+  if (
+    report &&
+    model?.mode === 'table' &&
+    PAGE_CHARTS.includes(actualChart.type) &&
+    !actualChart.data.tableRow?.length &&
+    !state.countPending &&
+    !state.countFailed &&
+    !state.summaryFailed &&
+    !(state.totalItems > 0)
+  )
+    model.mode = 'empty'
+  mobileTable.value = model
 }
 
 const bindCardPages = (query: Chart, request: QueryRequest) => {
-  const pageSize = Number(state.pageInfo.pageSize)
+  const pageSize = Number(query.chartExtRequest?.pageSize ?? state.pageInfo.pageSize)
   const total = Number(state.totalItems)
   if (
     actualChart.customAttr.basicStyle.tablePageMode !== 'page' ||
@@ -528,7 +620,7 @@ const bindCardPages = (query: Chart, request: QueryRequest) => {
             monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
               b.toString(16).padStart(2, '0')
             ).join(''),
-            chartExtRequest: { ...query.chartExtRequest, goPage: page }
+            chartExtRequest: { ...query.chartExtRequest, goPage: page, mobileCityKey: undefined }
           },
           next,
           true,
@@ -795,6 +887,7 @@ const setupPage = (chart: ChartObj, resetPageInfo?: boolean) => {
   }
   if (
     state.countPending ||
+    state.summaryFailed ||
     state.totalItems > state.pageInfo.pageSize ||
     state.pageStyle === 'general'
   ) {
@@ -838,6 +931,10 @@ const mouseLeave = (event: MouseEvent) => {
 
 let scrollTimer: ReturnType<typeof setTimeout> | null = null
 const initScroll = () => {
+  if (mobileTable.value?.mode === 'table' && PAGE_CHARTS.includes(view.value.type)) {
+    // S2 按当页实际行高计算，包含多层表头、冻结汇总行和边框。
+    sheetHeight.value = Math.ceil(myChart?.facet?.getContentHeight() || 0)
+  }
   if (scrollTimer) {
     clearTimeout(scrollTimer)
   }
@@ -911,10 +1008,7 @@ const showPage = computed(() => {
 
 const handleCurrentChange = pageNum => {
   if (state.countPending) return
-  let extReq = { goPage: pageNum }
-  if (chartExtRequest.value) {
-    extReq = { ...extReq, ...chartExtRequest.value }
-  }
+  const extReq = { ...chartExtRequest.value, goPage: pageNum }
   const chart = { ...view.value, chartExtRequest: extReq }
   calcData(chart, null, false)
 }
@@ -925,10 +1019,7 @@ const handlePageSizeChange = pageSize => {
     state.currentPageSize = pageSize
     emitter.emit('set-page-size', pageSize)
   }
-  let extReq = { pageSize: pageSize }
-  if (chartExtRequest.value) {
-    extReq = { ...extReq, ...chartExtRequest.value }
-  }
+  const extReq = { ...chartExtRequest.value, pageSize: pageSize }
   const chart = { ...view.value, chartExtRequest: extReq }
   calcData(chart, null, false)
 }
@@ -1387,64 +1478,61 @@ const tablePageClass = computed(() => {
       :class="{ 's2-svg-crisp-background': useSvgCrispBackground }"
     >
       <div v-if="cardMode" class="mobile-table-cards" @scroll="extendCards">
-        <EmptyBackground
-          v-if="mobileTable.mode === 'empty'"
-          class="mobile-card-empty"
-          role="status"
-          img-type="noneWhite"
-          :image-size="80"
-          :description="t('data_set.no_data')"
-        />
-        <template v-else-if="mobileTable.mode === 'ranking-list'">
-          <button
-            v-for="(row, index) in mobileTable.rows"
-            :key="index"
-            type="button"
-            class="mobile-ranking-card"
-            @click="cardClick($event, row, mobileTable.dimensions[0] || mobileTable.rank)"
-          >
-            <span>{{ formatCardValue(row, mobileTable.rank) }}</span>
-            <span class="mobile-ranking-title">{{
-              mobileTable.dimensions[0] ? formatCardValue(row, mobileTable.dimensions[0]) : ''
-            }}</span>
-            <strong>{{ formatCardValue(row, mobileTable.measures[0]) }}</strong>
-            <span class="mobile-ranking-track"
-              ><span :style="{ width: rankWidth(row, mobileTable.measures[0]) }"
-            /></span>
-          </button>
-        </template>
-        <MobileMetricRows
-          v-else
-          :rows="cityPending ? [] : cardRows"
-          :summary="citySummary"
-          :table="mobileTable"
-          :settings="canvasStyleData.mobileSetting"
-          :chart-id="view.id"
-          :format-value="formatCardValue"
-          @select="cardClick"
-        >
-          <div
-            v-if="cityPending || moreCards || cardRows.length > 1"
-            class="card-progress"
-            :aria-busy="loadingCards"
-            aria-live="polite"
-          >
-            <button v-if="cardLoadFailed" type="button" @click="loadCards">
-              {{ t('visualization.mobile_cards_retry') }}
-            </button>
-            <span v-else-if="cityPending">{{ t('visualization.mobile_cards_loading') }}</span>
-            <span v-else-if="moreCards" ref="cardTail">
-              {{ t('visualization.mobile_cards_loading') }}
-            </span>
-            <span v-else>{{
-              t('visualization.mobile_cards_complete', { count: cardRows.length })
-            }}</span>
+        <div ref="metricBody" class="mobile-metric-body">
+          <div v-if="mobileTable.mode === 'empty'" class="mobile-card-empty" role="status">
+            {{ t('data_set.no_data') }}
           </div>
-        </MobileMetricRows>
+          <template v-else-if="mobileTable.mode === 'ranking-list'">
+            <button
+              v-for="(row, index) in mobileTable.rows"
+              :key="index"
+              type="button"
+              class="mobile-ranking-card"
+              @click="cardClick($event, row, mobileTable.dimensions[0] || mobileTable.rank)"
+            >
+              <span>{{ formatCardValue(row, mobileTable.rank) }}</span>
+              <span class="mobile-ranking-title">{{
+                mobileTable.dimensions[0] ? formatCardValue(row, mobileTable.dimensions[0]) : ''
+              }}</span>
+              <strong>{{ formatCardValue(row, mobileTable.measures[0]) }}</strong>
+              <span class="mobile-ranking-track"
+                ><span :style="{ width: rankWidth(row, mobileTable.measures[0]) }"
+              /></span>
+            </button>
+          </template>
+          <MobileMetricRows
+            v-else
+            :rows="cardRows"
+            :summary="citySummary"
+            :table="mobileTable"
+            :settings="canvasStyleData.mobileSetting"
+            :chart-id="view.id"
+            :format-value="formatCardValue"
+            @select="cardClick"
+          >
+            <div
+              v-if="moreCards || cardRows.length > 1"
+              class="card-progress"
+              :aria-busy="loadingCards"
+              aria-live="polite"
+            >
+              <button v-if="cardLoadFailed" type="button" @click="loadCards">
+                {{ t('visualization.mobile_cards_retry') }}
+              </button>
+              <span v-else-if="moreCards" ref="cardTail">
+                {{ t('visualization.mobile_cards_loading') }}
+              </span>
+              <span v-else>{{
+                t('visualization.mobile_cards_complete', { count: cardRows.length })
+              }}</span>
+            </div>
+          </MobileMetricRows>
+        </div>
       </div>
       <div
         :class="{ 'mobile-table-s2-hidden': cardMode }"
         :aria-hidden="cardMode ? true : undefined"
+        ref="sheetContainer"
         :id="containerId"
         style="position: relative; height: 100%"
         @mousemove="mouseMove"
@@ -1465,6 +1553,14 @@ const tablePageClass = computed(() => {
             >重试</el-button
           >
         </div>
+        <el-button
+          v-else-if="state.summaryFailed"
+          text
+          type="primary"
+          @click="handleCurrentChange(state.pageInfo.currentPage)"
+        >
+          {{ t('chart.summary_retry') }}
+        </el-button>
         <div v-else style="white-space: nowrap">共{{ state.pageInfo.total }}条</div>
         <el-pagination
           v-if="!state.countPending && state.pageStyle !== 'general'"
@@ -1559,9 +1655,14 @@ const tablePageClass = computed(() => {
     font: inherit;
     cursor: pointer;
   }
+  .mobile-metric-body {
+    display: flow-root;
+  }
   .mobile-card-empty {
-    box-sizing: border-box;
-    padding: 0;
+    padding: 16px 0;
+    text-align: center;
+    line-height: 22px;
+    color: var(--N600, #646a73);
   }
   .card-progress {
     padding: 6px 0;

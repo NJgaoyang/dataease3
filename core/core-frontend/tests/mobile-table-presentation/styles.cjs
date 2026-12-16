@@ -80,7 +80,8 @@ test('设计器只提供可用的汇总指标和数值明细，不列出隐藏�
     xAxis: [city, count, focus, rank, hidden],
     yAxis: []
   }
-  for (const view of [chart, info]) {
+  const withSummary = view => ({ ...view, customAttr: { basicStyle: { showSummary: true } } })
+  for (const view of [chart, info, withSummary(chart), withSummary(info)]) {
     assert.deepEqual(
       Array.from(primaryMetricOptions(view), x => x.label),
       ['用户数', '渠道人数']
@@ -89,7 +90,7 @@ test('设计器只提供可用的汇总指标和数值明细，不列出隐藏�
   for (const extra of [
     { type: 'table-pivot' },
     { drill: true },
-    { customAttr: { basicStyle: { showSummary: true } } },
+    { customAttr: { tableHeader: { headerGroup: true } } },
     { xAxis: [field('i', '图片', { deType: 7 })] }
   ]) {
     assert.equal(primaryMetricOptions({ ...chart, ...extra }).length, 0)
@@ -99,6 +100,7 @@ test('PC 预览即时同步，Tab 子表独立选择，切换样式保留选择�
   const posted = []
   const context = {
     primaryMetricOptions,
+    parseJson: v => (typeof v === 'string' ? JSON.parse(v) : v),
     URL,
     document: { baseURI: 'https://editor.example/app/' }
   }
@@ -118,7 +120,15 @@ test('PC 预览即时同步，Tab 子表独立选择，切换样式保留选择�
     },
     { id: 'pc', inMobile: false }
   )
-  f.state.canvasViewInfo.value = { chart, second: { ...chart, id: 'second' }, pc: chart }
+  f.state.canvasViewInfo.value = {
+    chart,
+    second: {
+      ...chart,
+      id: 'second',
+      customStyle: JSON.stringify({ text: { mobileTitle: '用户日报统计' } })
+    },
+    pc: chart
+  }
   f.handler({
     source: f.newWindow.value.contentWindow,
     origin: f.origin.value,
@@ -128,6 +138,7 @@ test('PC 预览即时同步，Tab 子表独立选择，切换样式保留选择�
     Array.from(f.metricTables.value, x => x.id),
     ['chart', 'second']
   )
+  assert.equal(f.metricTables.value[1].title, '用户日报统计')
   f.changeCardStyle('focus')
   f.changePrimaryMetric('chart', focus.id)
   f.changePrimaryMetric('second', count.id)

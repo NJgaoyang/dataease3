@@ -11,8 +11,26 @@
     class="custom-tabs-head"
     ref="tabComponentRef"
   >
+    <div
+      v-if="heading.height"
+      class="tab-container-heading"
+      role="heading"
+      aria-level="2"
+      :title="heading.title"
+      :style="{
+        fontFamily,
+        fontSize: heading.config.fontSize + 'px',
+        lineHeight: heading.height + 'px',
+        color: heading.config.color,
+        fontWeight: heading.config.bold ? 'bold' : 'normal',
+        textAlign: heading.config.align
+      }"
+    >
+      {{ heading.title }}
+    </div>
     <de-custom-tab
       v-model="element.editableTabsValue"
+      :style="heading.height ? { height: 'calc(100% - ' + heading.height + 'px)' } : undefined"
       @tab-add="addTab"
       :addable="isEditMode"
       :font-color="fontColor"
@@ -149,6 +167,7 @@
 
 <script setup lang="ts">
 import { ArrowDown } from '@element-plus/icons-vue'
+import { resolveTabHeading } from './tabHeading'
 import {
   computed,
   getCurrentInstance,
@@ -351,6 +370,14 @@ const showTabTitleFlag = computed(() => {
 
 const isEditMode = computed(() => editMode.value === 'edit' && isEdit.value && !mobileInPc.value)
 const curThemes = isDashboard() ? 'light' : 'dark'
+const heading = computed(() => resolveTabHeading(element.value, curThemes === 'dark'))
+watch(
+  () => heading.value.height,
+  () => {
+    if (dvInfo.value.type === 'dataV') groupSizeStyleAdaptor(element.value)
+  },
+  { flush: 'post' }
+)
 const calcTabLength = () => {
   setTimeout(() => {
     const visibleTabs = element.value.propValue.filter(tabItem => !tabItem.hidden)
@@ -774,9 +801,7 @@ onMounted(() => {
   }
   currentInstance = getCurrentInstance()
   initCarousel()
-  nextTick(() => {
-    groupSizeStyleAdaptor(element.value)
-  })
+  if (dvInfo.value.type === 'dataV') nextTick(() => groupSizeStyleAdaptor(element.value))
   setTimeout(() => {
     viewToolTipsChange()
   }, 1000)
@@ -809,6 +834,11 @@ onBeforeMount(() => {
 })
 </script>
 <style lang="less" scoped>
+.tab-container-heading {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .title-hidde-tab {
   :deep(.ed-tabs__content) {
     height: 100% !important;

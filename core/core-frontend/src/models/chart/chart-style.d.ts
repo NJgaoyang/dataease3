@@ -37,6 +37,8 @@ declare interface ChartStyle {
  * 标题样式设置
  */
 declare interface ChartTextStyle {
+  /** 移动布局专用标题，留空时沿用 PC 图表标题 */
+  mobileTitle?: string
   /**
    * 显隐
    */

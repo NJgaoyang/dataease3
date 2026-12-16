@@ -1,4 +1,5 @@
 import { hasErrorContract } from '@/config/axios/error'
+import { withMobileReportFilters } from '@/utils/mobileReportLayout'
 import { beginReportPerformance } from '@/utils/reportPerformance'
 import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
@@ -773,14 +774,15 @@ export async function backCanvasData(dvId, mobileViewInfo, busiFlag, callBack) {
     dvId,
     { busiFlag },
     function ({ canvasDataResult, canvasStyleResult, canvasViewInfoPreview }) {
-      const componentDataCopy = canvasDataResult.filter(ele => !!ele.inMobile)
-      const componentDataId = componentDataCopy.map(ele => ele.id)
       componentData.value.forEach(ele => {
-        ele.inMobile = componentDataId.includes(ele.id)
+        const saved = canvasDataResult.find(item => item.id === ele.id)
+        ele.inMobile = !!saved?.inMobile
+        if (ele.component === 'VQuery') {
+          if (saved?.mobileFilterExcluded) ele.mobileFilterExcluded = true
+          else delete ele.mobileFilterExcluded
+        }
         if (ele.inMobile) {
-          const { mx, my, mSizeX, mSizeY, mEvents, mCommonBackground } = componentDataCopy.find(
-            itx => itx.id === ele.id
-          )
+          const { mx, my, mSizeX, mSizeY, mEvents, mCommonBackground } = saved
           ele.mx = mx
           ele.my = my
           ele.mSizeX = mSizeX
@@ -821,7 +823,6 @@ export function initCanvasDataMobile(dvId, params, callBack) {
     dvId,
     params,
     function ({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview }) {
-      const componentData = canvasDataResult.filter(ele => !!ele.inMobile)
       canvasDataResult.forEach(ele => {
         const {
           mx,
@@ -871,6 +872,11 @@ export function initCanvasDataMobile(dvId, params, callBack) {
           viewInfo['customStyle'] = customStyleMobile || viewInfo['customStyle']
         })
       }
+      const componentData = withMobileReportFilters(
+        canvasDataResult.filter(ele => !!ele.inMobile),
+        canvasDataResult.filter(ele => ele.component === 'VQuery' && !ele.inMobile),
+        canvasViewInfoPreview
+      )
       dvMainStore.setComponentData(componentData)
       dvMainStore.setCanvasStyle(canvasStyleResult)
       dvMainStore.updateCurDvInfo(dvInfo)

@@ -1,3 +1,4 @@
+import { resolveTabHeading } from '@/custom-component/de-tabs/tabHeading'
 import { sin, cos, toPercent } from '@/utils/translate'
 import { imgUrlTrans } from '@/utils/imgUtils'
 import { hexColorToRGBA } from '@/views/chart/components/js/util'
@@ -17,16 +18,63 @@ export function getShapeStyle(style) {
   return result
 }
 
+type TabLayer = CanvasLayer & {
+  innerType?: string
+  tabManualHeight?: boolean
+  category?: string
+}
+type TabViews = Record<string, { type?: string }>
+
+// 高度与列宽独立。保留表格的横向位置和宽度，隐藏组件和临时框选层不占布局。
+function singleTabTable(items: TabLayer[], views: TabViews) {
+  const visible = items.filter(
+    item => item.isShow !== false && item.component !== 'GroupArea' && item.category !== 'hidden'
+  )
+  if (visible.length !== 1) return
+  const item = visible[0]
+  if (
+    item.component === 'UserView' &&
+    ['table-normal', 'table-info', 'table-pivot'].includes(views[item.id]?.type || item.innerType)
+  )
+    return item
+}
+
+export function shouldFillTabTable(canvasId: string, items: TabLayer[], views: TabViews) {
+  if (!isTabCanvas(canvasId) || dvMainStore.mobileInPc || dvMainStore.inMobile) return false
+  const item = singleTabTable(items, views)
+  return (
+    !!item &&
+    !item.tabManualHeight &&
+    item.y >= 1 &&
+    item.y - 1 + item.sizeY <= dvMainStore.pcMatrixCount.y
+  )
+}
+
+// 手动调整内表后，再拖动外层 Tab 高度时恢复自动适配。与外框变化一起进入撤销快照。
+export function restoreTabTableHeight(panes: { componentData?: TabLayer[] }[], views: TabViews) {
+  for (const pane of panes) {
+    const table = singleTabTable(pane.componentData || [], views)
+    if (table?.tabManualHeight) delete table.tabManualHeight
+  }
+}
+
+export function tabTableHeight(top: number) {
+  return top ? `calc(100% - ${top}px)` : '100%'
+}
+
 export function getShapeItemStyle(
   item,
-  { dvModel, cellWidth, cellHeight, curGap, showPosition = 'preview' }
+  { dvModel, cellWidth, cellHeight, curGap, showPosition = 'preview', fillHeight = false }
 ) {
   let result = {}
   if (dvModel === 'dashboard' && !item['isPlayer']) {
     result = {
       padding: curGap + 'px!important',
       width: cellWidth * item.sizeX + 'px',
-      height: cellHeight * item.sizeY + 'px',
+      height:
+        fillHeight && item.component === 'UserView'
+          ? tabTableHeight(cellHeight * (item.y - 1))
+          : cellHeight * item.sizeY + 'px',
       left: cellWidth * (item.x - 1) + 'px',
       top: cellHeight * (item.y - 1) + 'px'
     }
@@ -249,20 +297,22 @@ export function createGroupStyle(groupComponent) {
   })
 }
 
+// 大屏子组件的相对坐标以扣除容器标题和页签后的内容区为准。
+function tabContentHeight(component, height = component.style.height) {
+  const contentHeight = height - (component.style.showTabTitle ? 46 : 0)
+  const headingHeight = resolveTabHeading(component).height
+  return headingHeight ? Math.max(1, contentHeight - headingHeight) : contentHeight
+}
+
 function dataVTabSizeStyleAdaptor(tabComponent) {
   const parentStyleAdaptor = { ...tabComponent.style }
-  const offset = parentStyleAdaptor.showTabTitle ? 46 : 0
   const domId =
     dvMainStore.editMode === 'edit'
       ? 'component' + tabComponent.id
       : 'enlarge-inner-content' + tabComponent.id
   const tabDom = document.getElementById(domId)
-  if (tabDom) {
-    parentStyleAdaptor.height = tabDom.clientHeight - offset
-    parentStyleAdaptor.width = tabDom.clientWidth
-  } else {
-    parentStyleAdaptor.height = parentStyleAdaptor.height - offset
-  }
+  parentStyleAdaptor.height = tabContentHeight(tabComponent, tabDom?.clientHeight)
+  if (tabDom) parentStyleAdaptor.width = tabDom.clientWidth
 
   tabComponent.propValue?.forEach(tabItem => {
     tabItem.componentData?.forEach(tabComponent => {
@@ -297,7 +347,7 @@ export function groupStyleRevertBatch(groupComponent, parentStyle) {
 export function tabInnerStyleRevert(tabOuterComponent) {
   const parentStyle = {
     width: tabOuterComponent.style.width,
-    height: tabOuterComponent.style.height - (tabOuterComponent.style.showTabTitle ? 46 : 0)
+    height: tabContentHeight(tabOuterComponent)
   }
   tabOuterComponent.propValue?.forEach(tabItem => {
     tabItem.componentData?.forEach(tabComponent => {
@@ -330,8 +380,6 @@ export function dataVTabComponentAdd(innerComponent, parentComponent) {
   innerComponent.style.top = 0
   innerComponent.style.left = 0
   const parentStyleAdaptor = { ...parentComponent.style }
-  // 去掉tab头部高度
-  const offset = parentStyleAdaptor.showTabTitle ? 46 : 0
-  parentStyleAdaptor.height = parentStyleAdaptor.height - offset
+  parentStyleAdaptor.height = tabContentHeight(parentComponent)
   groupStyleRevert(innerComponent, parentStyleAdaptor)
 }

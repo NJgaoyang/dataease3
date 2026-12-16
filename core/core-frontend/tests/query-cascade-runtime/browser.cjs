@@ -50,13 +50,13 @@ test.beforeAll(async () => {
     'Empty.vue': '<template><span /></template>',
     'store.ts': `import { createPinia, defineStore } from 'pinia';
 export const pinia=createPinia(); const useStore=defineStore('fixture',{state:()=>({curComponent:{id:''},canvasViewInfo:{},mobileInPc:false,firstLoadMap:[],editMode:'preview',dvInfo:{type:'dataV'},componentData:[],componentDataMultiply:[],canvasStyleData:{popupAvailable:true}}),actions:{setFirstLoadMap(v){this.firstLoadMap=v}}}); export const dvMainStoreWithOut=()=>useStore(pinia)`,
-    'bridge.ts': `import {ref} from 'vue'; export const useI18n=()=>({t:k=>new URLSearchParams(location.search).has('layout')?({'commons.adv_search.search':'查询','commons.clear':'清空','commons.adv_search.reset':'重置'}[k]||k):k}); export const snapshotStoreWithOut=()=>({recordSnapshotCache(){}});export const isMobile=()=>false;export const isISOMobile=()=>false;export const mixColor=()=>'';export const colorStringToHex=v=>v;export const getCSSVariable=()=> '#3370ff';export const comInfo=()=>({datasetFieldList:ref([{id:'rich',tableId:'ds',title:'rich'},{id:'parent-chart',tableId:'ds',title:'parent-chart'}])});export const infoFormat=v=>v;export {splitConditionValues} from '@/custom-component/v-query/condition-utils';`,
+    'bridge.ts': `import {ref} from 'vue'; export const useI18n=()=>({t:k=>new URLSearchParams(location.search).has('layout')?({'commons.adv_search.search':'查询','commons.clear':'清空','commons.adv_search.reset':'重置'}[k]||k):k}); export const snapshotStoreWithOut=()=>({recordSnapshotCache(){}});export const isMobile=()=>false;export const isISOMobile=()=>false;export const mixColor=()=>'';export const colorStringToHex=v=>v;export const getCSSVariable=()=> '#3370ff';export const comInfo=()=>({datasetFieldList:ref([{id:'rich',tableId:'ds',title:'rich'},{id:'parent-chart',tableId:'ds',title:'parent-chart'},...(location.search.includes('sharedTabs')?[{id:'third',tableId:'ds'}]:[])])});export const infoFormat=v=>v;export {splitConditionValues} from '@/custom-component/v-query/condition-utils';`,
     'api.ts': `export const enumValueObj=async(data,signal)=>{const r=await fetch('/fixture/enum',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal});return r.json()};export const getEnumValue=async(data,signal)=>{const r=await fetch('/fixture/auto',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal});return r.json()};`,
     'main.ts': `import {createApp,reactive,ref,h,onBeforeUnmount} from 'vue';
 import ElementPlus from 'element-plus-secondary'; import 'element-plus-secondary/dist/index.css';
 import Query from '@/custom-component/v-query/Component.vue';
 import Drawer from '@/views/mobile/panel/MobileFilterDrawer.vue';
-import {mobileFilterLayout} from '@/utils/mobileReportLayout';
+import {mobileFilterLayout,withMobileReportFilters} from '@/utils/mobileReportLayout';
 import { useQueryRows } from '@/custom-component/v-query/query-row';
 import { getComponentBackgroundStyle } from '@/utils/backgroundStyleUtils';
 import {pinia,dvMainStoreWithOut} from './store'; import {useEmitt} from '@/hooks/web/useEmitt';import {useFilter} from '@/hooks/web/useFilter';
@@ -87,6 +87,30 @@ const store=dvMainStoreWithOut();store.componentData=[element];
 if(params.has('drawer')){
  store.dvInfo.type='dashboard';store.mobileInPc=true;store.inMobile=true;
  Object.assign(element,{y:1,sizeY:3});
+ if(params.has('sharedTabs')){
+  const ids=['rich','parent-chart','third'];
+  const tabs=reactive({component:'DeTabs',innerType:'DeTabs',id:'tabs',inMobile:true,editableTabsValue:'rich',
+   propValue:ids.map((id,i)=>({name:id,title:'新建Tab'+(i+1),componentData:[{component:'UserView',id,isShow:true}]}))});
+  Object.assign(element,{inMobile:false,isShow:true,cascade:[]});
+  Object.assign(conditions[0],{name:'城市'});
+  Object.assign(conditions[1],{name:'日期',displayType:'7',timeGranularity:'date',timeGranularityMultiple:'daterange',timeRange:{intervalType:'none'},optionValueSource:0});
+  for(const field of conditions){
+   field.checkedFields=ids.slice();
+   field.checkedFieldsMap=Object.fromEntries(ids.map(id=>[id,field.id]));
+  }
+  const payload=window.previewPayload([element,tabs]);
+  store.componentData=withMobileReportFilters(payload.componentData,payload.previewQueries,payload.canvasViewInfo);
+  window.switchTab=name=>{store.componentData[0].editableTabsValue=name;return useFilter(name,false,'preview').filter};
+ }
+ if(params.has('tabs')){
+  const tabs=reactive({component:'DeTabs',innerType:'DeTabs',editableTabsValue:'first',propValue:[
+   {name:'first',componentData:[element]},
+   {name:'second',componentData:[{...element,id:'other',propValue:[make('dept','另一个部门')]}]},
+   {name:'empty',componentData:[]}
+  ]});
+  store.componentData=[tabs];
+  window.switchTab=name=>{tabs.editableTabsValue=name};
+ }
 }
 const Card = {setup(){
   const scale=Number(params.get('scale')||1)
@@ -106,7 +130,7 @@ const Card = {setup(){
     h('div',{style:position(below)},[h('div',{id:'below'},'chart')])
   ])
 }};
-createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);let generation=0;const emitter=useEmitt().emitter;const query=async()=>{const version=++generation;const {filter}=useFilter('rich',false,'preview');last.value=filter;count.value++;const r=await fetch('/fixture/chart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customFilter:filter})});const data=await r.json();if(version===generation)result.value=data.text};emitter.on('query-data-rich',query);onBeforeUnmount(()=>emitter.off('query-data-rich',query));return()=>h('main',{style:params.has('layout')?{width:(params.get('width')||'1200')+'px',height:'240px'}:{}},[params.has('drawer')?h(Drawer,{filters:mobileFilterLayout(store.componentData).filters,views:{query:view},reportId:'demo'}):params.has('card')?h(Card):h(Query,{element,view,showPosition:'preview'}),h('output',{'data-testid':'richtext'},result.value),h('pre',{'data-testid':'filters'},JSON.stringify(last.value)),h('pre',{'data-testid':'state'},JSON.stringify(element.propValue.map(c=>({id:c.id,value:c.selectValue,map:c.mapValue})))),h('span',{'data-testid':'query-count'},count.value)])}}).use(pinia).use(ElementPlus,{namespace:'ed'}).component('Icon',{render:()=>h('span')}).use({install(app){app.config.globalProperties.$t=k=>k==='cron.to'?'至':k}}).mount('#app');`
+createApp({setup(){const result=ref('等待查询'),count=ref(0),last=ref([]);let generation=0;const emitter=useEmitt().emitter;const query=async()=>{const version=++generation;const {filter}=useFilter('rich',false,'preview');last.value=filter;count.value++;const r=await fetch('/fixture/chart',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customFilter:filter})});const data=await r.json();if(version===generation)result.value=data.text};emitter.on('query-data-rich',query);onBeforeUnmount(()=>emitter.off('query-data-rich',query));return()=>h('main',{style:params.has('layout')?{width:(params.get('width')||'1200')+'px',height:'240px'}:{}},[params.has('drawer')?h(Drawer,{filters:mobileFilterLayout(store.componentData).filters,availableFilters:mobileFilterLayout(store.componentData).availableFilters,views:{query:view},reportId:'demo'}):params.has('card')?h(Card):h(Query,{element,view,showPosition:'preview'}),h('output',{'data-testid':'richtext'},result.value),h('pre',{'data-testid':'filters'},JSON.stringify(last.value)),h('pre',{'data-testid':'state'},JSON.stringify(element.propValue.map(c=>({id:c.id,value:c.selectValue,map:c.mapValue})))),h('span',{'data-testid':'query-count'},count.value)])}}).use(pinia).use(ElementPlus,{namespace:'ed'}).component('Icon',{render:()=>h('span')}).use({install(app){app.config.globalProperties.$t=k=>k==='cron.to'?'至':k}}).mount('#app');`
   }
   await Promise.all(
     Object.entries(files).map(([name, content]) => fs.writeFile(path.join(dir, name), content))
@@ -619,6 +643,73 @@ test('移动筛选贴边拖动、位置恢复、应用和重置', async ({ page 
   await edge.click()
   await apply.click()
   await expect(page.getByTestId('richtext')).toHaveText('人员甲、人员乙、人员丙')
+  expect(errors).toEqual([])
+})
+
+test('移动筛选在只加入三个 Tab 的手机预览中恢复共用日期和城市，选择对三个图表生效', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 769 })
+  const { fixtureScript } = module.require('../mobile-config-message/harness.cjs')
+  await page.addInitScript({
+    content: `(()=>{
+      ${fixtureScript()}
+      window.previewPayload=components=>{
+        let payload
+        const child={postMessage:message=>{payload=message.value}}
+        fixture.newWindow.value={contentWindow:child}
+        fixture.state.componentData.value=components
+        fixture.handler({source:child,origin:fixture.origin.value,data:{type:'panelInit'}})
+        return payload
+      }
+    })()`
+  })
+  const errors = await open(page, '?drawer&sharedTabs&dropdown&layout&count=2&width=375&noactions')
+  const edge = page.locator('.mobile-filter-edge')
+  const panel = page.getByRole('dialog')
+  const rect = await edge.boundingBox()
+  expect(rect.x + rect.width).toBeCloseTo(375)
+  await edge.click()
+  await expect(panel.getByText('城市', { exact: true })).toBeVisible()
+  await expect(panel.locator('.range-paste-editor .ed-date-editor')).toBeVisible()
+  await panel.getByRole('combobox').first().click()
+  await page.getByText('部门B', { exact: true }).last().click()
+  await panel.locator('footer button').last().click()
+  await expect(page.getByTestId('richtext')).toHaveText('人员丙')
+  for (const id of ['parent-chart', 'third', 'rich']) {
+    const filters = await page.evaluate(name => window.switchTab(name), id)
+    expect(filters).toHaveLength(1)
+    expect(filters[0].value).toEqual(['部门B'])
+    await expect(edge).toHaveCount(1)
+    await expect(edge).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
+
+test('移动筛选切换 Tab 只有一个贴边入口，条件随当前页切换，已应用值保留', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const errors = await open(page, '?drawer&tabs&dropdown&layout&count=2&width=390&noactions')
+  const edge = page.locator('.mobile-filter-edge')
+  const panel = page.getByRole('dialog')
+  await edge.click()
+  await expect(panel.getByRole('combobox')).toHaveCount(2)
+  await panel.getByRole('combobox').first().click()
+  await page.getByText('部门B', { exact: true }).last().click()
+  await panel.locator('footer button').last().click()
+  await expect(page.getByTestId('richtext')).toHaveText('人员丙')
+  await page.evaluate(() => window.switchTab('second'))
+  await expect(edge).toHaveCount(1)
+  await edge.click()
+  await expect(panel.getByRole('combobox')).toHaveCount(1)
+  await panel.locator('footer button').first().click()
+  await panel.locator('header button').click()
+  await page.evaluate(() => window.switchTab('empty'))
+  await expect(edge).toBeHidden()
+  await page.evaluate(() => window.switchTab('first'))
+  await expect(edge).toBeVisible()
+  await edge.click()
+  await expect(panel.getByRole('combobox')).toHaveCount(2)
+  await expect(panel.getByText('部门B', { exact: true })).toBeVisible()
   expect(errors).toEqual([])
 })
 

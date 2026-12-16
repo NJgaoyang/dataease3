@@ -26,7 +26,7 @@ function load(file) {
   return exports
 }
 const { createQueryScope } = load('config/axios/queryScope')
-const { resolveMobileTable } = load('utils/mobileTablePresentation')
+const { resolveMobileTable, mobileCardRequest } = load('utils/mobileTablePresentation')
 const { useMobileCardPages } = load('hooks/web/useMobileCardPages')
 const sfc = parse(
   readFileSync('src/views/chart/components/views/components/ChartComponentS2.vue', 'utf8')
@@ -133,8 +133,11 @@ test('失败后保留已有卡片并重试原页，拒绝字段变化的结果',
   calls[2].resolve({ data: data(rows(3, 2)) })
   await retry
   await vue.nextTick()
-  assert.equal(pages.loading.value, true)
+  assert.equal(pages.loading.value, false)
+  assert.equal(calls.length, 3)
+  const last = pages.load()
   calls[3].resolve({ data: data(rows(5, 1)) })
+  await last
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(
     calls.map(c => c.payload.chartExtRequest.goPage),
@@ -235,34 +238,82 @@ test('超过一个不同城市才显示总计，不把空值、脱敏值、平�
   assert.equal(pages.summary.value, undefined)
 })
 
-test('总计自动跨页，拒绝残页，重试后计入全部记录，详情仍按批渲染', async () => {
-  const { pages, calls, start } = harness(20, 42)
-  const tick = () => new Promise(resolve => setImmediate(resolve))
-  await tick()
-  assert.equal(calls.length, 1)
-  assert.equal(pages.cityPending.value, true)
-  assert.equal(pages.summary.value, undefined)
+test('手机列表单批最多十条，不改写 PC、筛选、较小的分页大小或不支持的图表', () => {
+  const source = { ...chart, chartExtRequest: { goPage: 3, filter: ['A'] } }
+  for (const mode of ['pull', 'page']) {
+    const attr = { basicStyle: { tablePageMode: mode, tablePageSize: 50 } }
+    const next = mobileCardRequest(source, attr)
+    assert.equal(next.chartExtRequest.pageSize, 10)
+    assert.equal(next.chartExtRequest.goPage, 1)
+    assert.equal(next.chartExtRequest.mobileCityKey, 'city')
+    assert.equal(next.customAttr.basicStyle.tablePageMode, 'page')
+    assert.equal(next.customAttr.basicStyle.tablePageSize, 10)
+    assert.equal(next.chartExtRequest.filter[0], 'A')
+    assert.equal(attr.basicStyle.tablePageMode, mode)
+    assert.equal(attr.basicStyle.tablePageSize, 50)
+  }
+  assert.equal(source.chartExtRequest.goPage, 3)
+  assert.equal(source.chartExtRequest.mobileCityKey, undefined)
+  assert.equal(
+    mobileCardRequest(source, { basicStyle: { tablePageMode: 'page', tablePageSize: 3 } })
+      .chartExtRequest.pageSize,
+    3
+  )
+  const pivot = { ...source, type: 'table-pivot' }
+  assert.equal(mobileCardRequest(pivot, chart.customAttr), pivot)
+})
+
+test('首批含全量统计，不预取城市明细，拒绝残页且重试和追加不重置详情', async () => {
+  const { pages, table, calls, start } = harness(20, 42)
+  table.value = {
+    ...table.value,
+    citySummary: { cityKey: 'city', count: 42, total: 42, row: { count: '903', secret: '999' } }
+  }
+  const summary = pages.summary.value
+  assert.equal(summary.count, 42)
+  assert.equal(summary.row.count, '903')
+  assert.equal(summary.row.secret, undefined)
+  await vue.nextTick()
+  pages.scroll({ currentTarget: { scrollHeight: 10, clientHeight: 10, scrollTop: 0 } })
+  assert.equal(calls.length, 0)
+  const second = pages.load()
+  assert.equal(calls[0].payload.chartExtRequest.mobileCityKey, undefined)
   calls[0].resolve({ data: data(rows(21, 19)) })
-  await tick()
+  await second
   assert.equal(pages.failed.value, true)
-  assert.equal(pages.summary.value, undefined)
   const retry = pages.load()
   calls[1].resolve({ data: data(rows(21, 20)) })
   await retry
-  await tick()
+  await vue.nextTick()
+  assert.equal(calls.length, 2)
+  assert.equal(pages.summary.value, summary)
+  assert.equal(pages.rows.value.length, 40)
+  const last = pages.load()
   assert.equal(calls[2].payload.chartExtRequest.goPage, 3)
-  assert.equal(pages.summary.value, undefined)
   calls[2].resolve({ data: data(rows(41, 2)) })
-  await tick()
-  assert.equal(pages.summary.value.count, 42)
-  assert.equal(pages.summary.value.row.count, '903')
-  assert.equal(pages.rows.value.length, 30)
-  await pages.load()
+  await last
   assert.equal(pages.rows.value.length, 42)
-  assert.equal(calls.length, 3)
+  assert.equal(pages.summary.value, summary)
   start('B', 1)
   assert.equal(pages.summary.value, undefined)
   assert.equal(pages.rows.value.length, 1)
+})
+
+test('跨页统计缺失或城市标识、总条数不一致时只显示明细，不使用本页小计', async () => {
+  const { pages, table, calls } = harness(10, 22)
+  const valid = { cityKey: 'city', total: 22, count: 22, row: { count: '253' } }
+  for (const citySummary of [
+    undefined,
+    { ...valid, cityKey: 'wrong' },
+    { ...valid, total: 9 },
+    { ...valid, count: 1 }
+  ]) {
+    table.value = { ...table.value, citySummary }
+    await vue.nextTick()
+    assert.equal(pages.summary.value, undefined)
+    assert.equal(pages.rows.value.length, 10)
+    assert.equal(calls.length, 0)
+  }
 })
 
 test('非城市列表按需取下一页，城市分页总数发生变化时不发布旧总计', async () => {
@@ -278,10 +329,92 @@ test('非城市列表按需取下一页，城市分页总数发生变化时不�
   calls[0].resolve({ data: data(rows(3, 2)) })
   await pending
   await vue.nextTick()
+  assert.equal(calls.length, 1)
+  const latest = pages.load()
   assert.equal(calls[1].payload.chartExtRequest.filter[0], 'updated')
   calls[1].resolve({ data: data(rows(3, 2)), totalItems: 5 })
+  await latest
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(pages.failed.value, true)
   assert.equal(pages.summary.value, undefined)
   assert.equal(pages.rows.value.length, 2)
+})
+
+test('总计行每列汇总设置独立，跨页结果不重复相加，隐藏列和关闭合计列不泄漏', () => {
+  const seriesSummary = ['sum', 'avg', 'min', 'max', 'custom', 'sum', 'custom'].map(
+    (summary, i) => ({
+      field: 'm' + i,
+      summary,
+      show: i !== 5
+    })
+  )
+  const metrics = seriesSummary.map(({ field }, i) => ({
+    ...count,
+    id: field,
+    dataeaseName: field,
+    hide: i === 6
+  }))
+  const records = [
+    { city: '南京市', m0: 3, m1: 10, m2: -10, m3: 4, m4: 3, m5: 8, m6: 100 },
+    { city: '上海市', m0: 7, m1: 20, m2: 0, m3: 8, m4: 10, m5: 9, m6: 100 }
+  ]
+  const model = resolveMobileTable(
+    {
+      ...chart,
+      yAxis: metrics,
+      customAttr: { basicStyle: { showSummary: true, seriesSummary } },
+      data: { fields: [city, ...metrics], tableRow: records, customSumResult: { m4: 11, m6: 200 } }
+    },
+    2,
+    true
+  )
+  const pages = useMobileCardPages(vue.shallowRef(model))
+  assert.equal(pages.summary.value.count, 2)
+  const row = pages.summary.value.row
+  assert.deepEqual({ ...row }, { m0: '10', m1: '15', m2: '-10', m3: '8', m4: 11 })
+  assert.equal(pages.rows.value[0].m5, 8)
+})
+
+test('手机普通表格只在整表无数据时收起，零值、空页、计数失败和 PC 预览保留原展示', () => {
+  const context = {
+    actualChart: { ...chart, data: data([]) },
+    state: { totalItems: 0 },
+    mobileTable: vue.shallowRef(null),
+    canvasStyleData: { value: { mobileSetting: { metricCards: false } } },
+    isMobileDesigner: () => false,
+    isMobileReportPreview: () => true,
+    inMobile: { value: true },
+    showPosition: { value: 'preview' },
+    PAGE_CHARTS: ['table-normal', 'table-info'],
+    handleTableEmptyStrategy: input => input.data.tableRow,
+    resolveMobileTable
+  }
+  runInNewContext(
+    code(fragment('const cardModel =', 'const bindCardPages =') + ';this.update=updateMobileTable'),
+    context
+  )
+  const mode = () => {
+    context.update()
+    return context.mobileTable.value?.mode
+  }
+  for (const type of ['table-normal', 'table-info']) {
+    context.actualChart.type = type
+    assert.equal(mode(), 'empty')
+    for (const flag of ['countPending', 'countFailed', 'summaryFailed']) {
+      context.state[flag] = true
+      assert.equal(mode(), 'table')
+      context.state[flag] = false
+    }
+    context.state.totalItems = 10
+    assert.equal(mode(), 'table')
+    context.state.totalItems = 0
+    context.actualChart.data = data([{ city: 'A', count: 0 }])
+    assert.equal(mode(), 'table')
+    context.actualChart.data = data([])
+  }
+  context.actualChart.type = 'table-pivot'
+  assert.equal(mode(), 'table')
+  context.actualChart.type = 'table-normal'
+  context.inMobile.value = false
+  assert.equal(mode(), undefined)
 })

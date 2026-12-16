@@ -140,6 +140,12 @@ public class TableInfoHandler extends DefaultChartHandler {
         data = ChartDataUtil.resultCustomSort(xAxis, Collections.emptyList(), view.getSortPriority(), data);
         //数据重组逻辑可重载
         var result = this.buildResult(view, formatResult, filterResult, data);
+        MobileCitySummary.append(view, formatResult, originSql, datasourceRequest, result, sql -> {
+            var summaryRequest = new DatasourceRequest();
+            fillDatasourceRequest(summaryRequest, crossDs, dsMap, sqlMap);
+            summaryRequest.setQuery(provider.rebuildSQL(sql, sqlMeta, crossDs, dsMap));
+            return (List<String[]>) provider.fetchResultField(summaryRequest).get("data");
+        });
         T calcResult = (T) new ChartCalcDataResult();
         calcResult.setData(result);
         calcResult.setContext(filterResult.getContext());

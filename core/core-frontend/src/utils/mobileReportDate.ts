@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import { mobileReportFilters } from './mobileReportLayout'
 import {
   DynamicTimeError,
   evaluateRuntimeDynamicDefault,
@@ -60,21 +61,13 @@ const conditionDate = (item: DateCondition, applied: boolean, now: Date) => {
     .join('、')
 }
 
-// 顶栏只读主画布筛选器，按配置顺序选取第一个有效日期。昨日仅为显示值。
+// 顶栏优先读主画布，再读当前 Tab 的第一个有效日期。昨日仅为显示值。
 export function mobileReportDate(
   components: ReportComponent[],
   applied: boolean,
   now = new Date()
 ) {
-  for (const component of components) {
-    if (
-      component.component !== 'VQuery' ||
-      component.category === 'hidden' ||
-      component.isShow === false ||
-      component.isPlayer ||
-      !Array.isArray(component.propValue)
-    )
-      continue
+  for (const component of mobileReportFilters(components)) {
     for (const item of component.propValue) {
       try {
         const label = conditionDate(item, applied, now)

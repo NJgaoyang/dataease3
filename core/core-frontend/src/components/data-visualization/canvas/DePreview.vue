@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { useMobileCardRows } from '@/hooks/web/useMobileCardHeight'
 import { useQueryRows } from '@/custom-component/v-query/query-row'
 import { provideQueryScope, useLatestQuery } from '@/hooks/web/useQueryScope'
 const refreshQuery = useLatestQuery('canvas-refresh')
 import { registerCanvasRuntime } from '@/hooks/web/useChartRuntimeCache'
 import { isChartRefreshPreview, useChartRefreshTimer } from '@/hooks/web/useChartRefreshTimer'
-import { getCanvasStyle, getShapeItemStyle } from '@/utils/style'
+import { getCanvasStyle, getShapeItemStyle, shouldFillTabTable } from '@/utils/style'
 import ComponentWrapper from './ComponentWrapper.vue'
 import { changeStyleWithScale } from '@/utils/translate'
 import {
@@ -209,13 +210,12 @@ const baseComponentData = computed(() =>
       ele?.category !== 'hidden' &&
       ele.component !== 'GroupArea' &&
       (!ele?.dashboardHidden || (ele?.dashboardHidden && showMobileOnlyComponents())) &&
-      ele.isShow
+      (ele.isShow || (inMobile.value && ele.component === 'VQuery' && ele.isShow == null))
   )
 )
 
 const mobileLayout = computed(() =>
   dashboardActive.value &&
-  isMainCanvas(canvasId.value) &&
   (props.designerPreview || isMobileReportPreview()) &&
   inMobile.value &&
   showPosition.value === 'preview'
@@ -432,10 +432,24 @@ const fitQueryRows = useQueryRows(
   () => curGap.value
 )
 
+const metricCardsEnabled = computed(
+  () =>
+    !!mobileLayout.value &&
+    (canvasStyleData.value.mobileSetting ?? dvMainStore.canvasStyleData.mobileSetting)
+      ?.metricCards === true
+)
+const mobileCardRows = useMobileCardRows(
+  () => mobileLayout.value,
+  () => cellHeight.value,
+  () => previewCanvas.value,
+  () => canvasId.value,
+  () => (dashboardScaleWithWidth.value ? 0 : pcMatrixCount.value.y)
+)
+
 const cardSlots = computed(() => {
   const slots = new Map<string, string>()
   const layout = mobileLayout.value
-  if (!layout || canvasStyleData.value.mobileSetting?.metricCards !== true) return slots
+  if (!layout || !metricCardsEnabled.value) return slots
   for (const item of layout.charts) {
     const type = canvasViewInfo.value[item.id]?.type
     if (type !== 'table-normal' && type !== 'table-info') continue
@@ -445,6 +459,13 @@ const cardSlots = computed(() => {
   return slots
 })
 
+const fillTabTable = computed(
+  () =>
+    dashboardActive.value &&
+    Array.isArray(componentData.value) &&
+    shouldFillTabTable(canvasId.value, componentData.value, canvasViewInfo.value)
+)
+
 const getShapeItemShowStyle = item => {
   const offset = !item.isPlayer && mobileLayout.value?.offsets.get(item.y)
   const style = fitQueryRows(
@@ -453,14 +474,17 @@ const getShapeItemShowStyle = item => {
       dvModel: dvInfo.value.type,
       cellWidth: cellWidth.value,
       cellHeight: cellHeight.value,
+      fillHeight: fillTabTable.value,
       curGap: curGap.value
     })
   )
+  const row = mobileCardRows?.value.get(item.id)
+  if (row?.height) style.height = row.height + 'px'
+  if (row?.shift) style.top = parseFloat(style.top) + row.shift + 'px'
   if (!cardSlots.value.has(item.id)) return style
   return {
     ...style,
-    padding: `var(--mobile-card-gap, ${curGap.value || 0}px)!important`,
-    '--mobile-card-top': style.top
+    padding: `var(--mobile-card-gap, ${curGap.value || 0}px)!important`
   }
 }
 
@@ -693,10 +717,11 @@ defineExpose({
       ></canvas-opt-bar>
       <template v-if="renderReady && !showUnpublishFlag">
         <mobile-filter-drawer
-          v-if="mobileLayout?.filters.length"
+          v-if="isMainCanvas(canvasId) && mobileLayout?.availableFilters.length"
           :key="dvInfo.id"
           :report-id="String(dvInfo.id)"
           :filters="mobileLayout.filters"
+          :available-filters="mobileLayout.availableFilters"
           @applied="emits('filtersApplied')"
           :views="canvasViewInfo"
         />
@@ -711,6 +736,7 @@ defineExpose({
           :key="index"
           :config="item"
           :data-card-slot="cardSlots.get(item.id)"
+          :data-mobile-card-row="mobileLayout ? item.id : undefined"
           :style="getShapeItemShowStyle(item)"
           :cur-style="getShapeItemShowStyle(item)"
           :show-position="showPosition"
@@ -765,10 +791,6 @@ defineExpose({
   }
   &[data-card-slot='single'] {
     top: 0 !important;
-    height: 100% !important;
-  }
-  &[data-card-slot='last'] {
-    min-height: calc(100% - var(--mobile-card-top));
   }
   > .wrapper-inner {
     padding: 0 !important;
