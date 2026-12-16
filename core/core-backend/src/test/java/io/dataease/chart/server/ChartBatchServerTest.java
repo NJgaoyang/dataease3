@@ -14,11 +14,14 @@ import io.dataease.permission.util.V3UserUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.context.support.StaticMessageSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -145,6 +148,31 @@ class ChartBatchServerTest {
         assertNotEquals("private detail", response.items().get(1).msg());
         verify(policy).requireCurrentScoped(snapshot, Set.of(100L));
         assertEquals(snapshot.identity(), EnterpriseIdentityContext.get());
+    }
+
+    @Test void dataFailureIsLocalizedWithoutReturningPrivateDetails() throws Exception {
+        identity(10, 20, false);
+        var messages = new ResourceBundleMessageSource();
+        messages.setBasename("i18n/core");
+        messages.setFallbackToSystemLocale(false);
+        var previous = LocaleContextHolder.getLocaleContext();
+        new Translator().setMessageSource(messages);
+        try {
+            when(charts.getData(any())).thenThrow(new DEException(40001, "private detail"));
+            for (var locale : List.of(Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.US, Locale.ROOT)) {
+                LocaleContextHolder.setLocale(locale);
+                var response = server.batch(List.of(item(1, 100)), request);
+                var failure = response.items().getFirst();
+                assertNotEquals(0, failure.code());
+                assertNull(failure.data());
+                String expected = messages.getMessage("i18n_data_error", null, locale);
+                assertEquals(expected, failure.msg());
+                assertTrue(expected.contains("图表") || expected.contains("圖表") || expected.contains("chart data"));
+            }
+        } finally {
+            LocaleContextHolder.setLocaleContext(previous);
+            new Translator().setMessageSource(new StaticMessageSource());
+        }
     }
 
     @Test void differentUsersAndOrganizationsDoNotInheritAdminContext() throws Exception {

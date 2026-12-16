@@ -10,6 +10,9 @@ import {
   getStyle,
   getComponentRotatedStyle,
   getShapeItemStyle,
+  shouldFillTabTable,
+  restoreTabTableHeight,
+  tabTableHeight,
   getCanvasStyle,
   syncShapeItemStyle
 } from '@/utils/style'
@@ -420,9 +423,16 @@ const curGap = computed(() => {
     : 0
 })
 
+const fillTabTable = computed(
+  () =>
+    dashboardActive.value &&
+    shouldFillTabTable(canvasId.value, componentData.value, canvasViewInfo.value)
+)
+
 const baseCellInfo = computed(() => {
   return {
     baseWidth: baseWidth.value,
+    fillHeight: fillTabTable.value,
     baseHeight: dashboardScaleWithWidth.value ? baseWidth.value * 1.6 : baseHeight.value,
     curGap: curGap.value
   }
@@ -668,6 +678,7 @@ const getShapeItemShowStyle = item => {
       cellWidth: cellWidth.value,
       cellHeight: cellHeight.value,
       curGap: curGap.value,
+      fillHeight: fillTabTable.value,
       showPosition: 'edit'
     })
   )
@@ -1312,14 +1323,19 @@ const addItemBox = item => {
   })
 }
 
-const onStartResize = (e, item, index) => {
-  // 移动时 换算矩阵和悬浮位置大小
+const syncInteractionStyle = item => {
   syncShapeItemStyle(item, cellWidth.value, cellHeight.value)
+  if (fillTabTable.value) item.style.height = container.value.clientHeight - item.style.top
+}
+
+const onStartResize = (e, item, index) => {
+  syncInteractionStyle(item)
   if (!resizable.value) return
   resizeStart.value(e, item, index)
   if (!infoBox.value) {
     infoBox.value = {}
   }
+  infoBox.value.initialHeight = item.style.height
   infoBox.value.resizeItem = item
   infoBox.value.resizeItemIndex = index
 
@@ -1338,8 +1354,7 @@ const onStartResize = (e, item, index) => {
 }
 
 const onStartMove = (e, item, index) => {
-  // 移动时 换算矩阵和悬浮位置大小
-  syncShapeItemStyle(item, cellWidth.value, cellHeight.value)
+  syncInteractionStyle(item)
   if (!infoBox.value) {
     infoBox.value = {}
   }
@@ -1400,6 +1415,13 @@ const onResizing = (e, item) => {
   let resizeItem = get(infoBoxTemp, 'resizeItem')
   //调整大小时
   resizing.value(e, resizeItem, resizeItem._dragId)
+  if (Math.abs(height - infoBoxTemp.initialHeight) > 1) {
+    if (fillTabTable.value) resizeItem.tabManualHeight = true
+    if (resizeItem.component === 'DeTabs' && !mobileInPc.value && !infoBoxTemp.tabHeightRestored) {
+      restoreTabTableHeight(resizeItem.propValue, canvasViewInfo.value)
+      infoBoxTemp.tabHeightRestored = true
+    }
+  }
   resizeItem['isPlayer'] = true
   let nowSizeX =
     width % cellWidth.value > (cellWidth.value / 4) * 3
@@ -1771,6 +1793,7 @@ defineExpose({
     <drag-shadow
       v-if="infoBox && infoBox.moveItem && editMode !== 'preview'"
       :style="{
+        ...(fillTabTable ? { height: tabTableHeight((infoBox.moveItem.y - 1) * cellHeight) } : {}),
         visibility: infoBox.resizeItem || infoBox.moveItem.isPlayer ? 'visible' : 'hidden'
       }"
       :base-height="dashboardScaleWithWidth ? baseWidth * 1.6 : baseHeight"

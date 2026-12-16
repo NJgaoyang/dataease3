@@ -168,7 +168,7 @@ const querySource = component.slice(
   component.indexOf('const fetchSummaryPage ='),
   component.indexOf('// 图表对象不用响应式')
 )
-function renderer({ mobile = false, denied = false } = {}) {
+function renderer({ mobile = false, denied = false, metricCards = false } = {}) {
   const calls = []
   const state = { pageInfo: { currentPage: 2, pageSize: 20 }, currentPageSize: 0 }
   const chartData = {}
@@ -198,6 +198,9 @@ function renderer({ mobile = false, denied = false } = {}) {
     mobileTable: {},
     showPosition: { value: 'preview' },
     inMobile: { value: mobile },
+    canvasStyleData: { value: { mobileSetting: { metricCards } } },
+    isMobileReportPreview: () => mobile,
+    mobileCardRequest: load(read('utils/mobileTablePresentation.ts')).mobileCardRequest,
     mobileInPc: { value: false },
     chartRenderFrame: async () => true,
     normalizeChartData: data => ({ ...data }),
@@ -222,6 +225,8 @@ function renderer({ mobile = false, denied = false } = {}) {
       {
         tableId: 1,
         type: 'table-normal',
+        xAxis: [{ ...fields[0], name: '城市' }],
+        yAxis: fields.slice(1),
         chartExtRequest: { goPage: 2, filters: { limit } },
         customAttr: {
           basicStyle: {
@@ -282,4 +287,19 @@ test('移动端和未开启合计的 PC 表格不额外取数', async () => {
     assert.equal(data.fullSummary, undefined)
     assert.equal(calls.length, 1)
   }
+})
+
+test('启用指标卡只发一个首批请求，保留筛选，关闭指标卡时保持原分页', async () => {
+  const mobile = renderer({ mobile: true, metricCards: true })
+  const page = await mobile.run(27)
+  assert.equal(page.tableRow.length, 10)
+  assert.equal(mobile.calls.length, 1)
+  const request = mobile.calls[0].chartExtRequest
+  assert.equal(request.goPage, 1)
+  assert.equal(request.mobileCityKey, 'city')
+  assert.equal(request.filters.limit, 27)
+  const standard = renderer({ mobile: true })
+  await standard.run(27)
+  assert.equal(standard.calls[0].chartExtRequest.goPage, 2)
+  assert.equal(standard.calls[0].chartExtRequest.mobileCityKey, undefined)
 })

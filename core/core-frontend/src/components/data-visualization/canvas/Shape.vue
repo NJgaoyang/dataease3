@@ -486,7 +486,8 @@ const getPointStyle = point => {
     marginTop: '-4px',
     left: `${newLeft}px`,
     top:
-      dashboardActive.value && element.value.component === 'VQuery'
+      dashboardActive.value &&
+      (element.value.component === 'VQuery' || baseCellInfo.value.fillHeight)
         ? hasT
           ? '0%'
           : hasB
@@ -698,11 +699,17 @@ const handleMouseDownOnShape = (e, forceMove = false) => {
       }
 
       //如果当前组件是Group分组 则要进行内部组件深度计算
-      if (['DeTabs', 'Group'].includes(element.value.component)) {
+      if (
+        element.value.component === 'Group' ||
+        (!dashboardActive.value && element.value.component === 'DeTabs')
+      ) {
         groupSizeStyleAdaptor(element.value)
       }
       //如果当前画布是Group内部画布 则对应组件定位在resize时要还原到groupStyle中
-      if (isGroupCanvas(canvasId.value) || isTabCanvas(canvasId.value)) {
+      if (
+        isGroupCanvas(canvasId.value) ||
+        (!dashboardActive.value && isTabCanvas(canvasId.value))
+      ) {
         groupStyleRevert(element.value, {
           width: parentNode.value.offsetWidth,
           height: parentNode.value.offsetHeight
@@ -919,13 +926,15 @@ const handleMouseDownOnPoint = (point, e) => {
     //如果当前组件是Group分组或者Tab 则要进行内部组件深度计算
     if (
       ['Group'].includes(element.value.component) ||
-      (['DeTabs'].includes(element.value.component) && !element.value.resizeInnerKeep)
+      (!dashboardActive.value &&
+        element.value.component === 'DeTabs' &&
+        !element.value.resizeInnerKeep)
     ) {
       groupSizeStyleAdaptor(element.value)
     }
 
     //如果当前画布是Group内部画布 则对应组件定位在resize时要还原到groupStyle中
-    if (isGroupCanvas(canvasId.value) || isTabCanvas(canvasId.value)) {
+    if (isGroupCanvas(canvasId.value) || (!dashboardActive.value && isTabCanvas(canvasId.value))) {
       groupStyleRevert(element.value, {
         width: parentNode.value.offsetWidth,
         height: parentNode.value.offsetHeight
@@ -935,7 +944,11 @@ const handleMouseDownOnPoint = (point, e) => {
 
   const up = () => {
     // 如果内部组件保持尺寸时，这里在鼠标抬起时，重新计算一下内部组件占比
-    if (['DeTabs'].includes(element.value.component) && element.value.resizeInnerKeep) {
+    if (
+      !dashboardActive.value &&
+      element.value.component === 'DeTabs' &&
+      element.value.resizeInnerKeep
+    ) {
       tabInnerStyleRevert(element.value)
     }
 

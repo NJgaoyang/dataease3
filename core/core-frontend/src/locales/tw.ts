@@ -4069,6 +4069,7 @@ export default {
     carousel_tips: '輪播退出編輯模式開始生效',
     carousel_tips2: '啟用條件樣式後，輪播失效',
     background: '背景',
+    show_tab_heading: '顯示標題',
     tab_title: 'Tab標籤',
     style: '樣式',
     event: '事件',

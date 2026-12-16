@@ -59,6 +59,7 @@ const syncTabPcDesign = (mobileComponent, component, viewInfos) => {
     dvMainStore.addCanvasViewInfo(viewInfo.id, deepCopy(viewInfo))
   })
   mobileComponent.style = deepCopy(component.style)
+  mobileComponent.tabHeading = deepCopy(component.tabHeading)
   mobileComponent.commonBackground = deepCopy(component.commonBackground)
   mobileComponent.events = deepCopy(component.events)
   // 内容跟随 PC 更新，再按稳定的组件 id 恢复移动布局；新增组件走初始排版

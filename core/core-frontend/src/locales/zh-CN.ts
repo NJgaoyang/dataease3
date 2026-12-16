@@ -4089,6 +4089,7 @@ export default {
     carousel_tips: '轮播退出编辑模式开始生效',
     carousel_tips2: '启用条件样式后，轮播失效',
     background: '背景',
+    show_tab_heading: '显示标题',
     tab_title: 'Tab标签',
     style: '样式',
     event: '事件',

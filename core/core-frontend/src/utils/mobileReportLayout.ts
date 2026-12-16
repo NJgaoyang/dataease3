@@ -118,13 +118,18 @@ export function withMobileReportFilters<T extends MobileComponent>(
   )
 }
 
-interface MobileGridItem extends MobileComponent {
+export interface MobileGridItem extends MobileComponent {
   id: string
   component: string
   y: number
   sizeY: number
   isPlayer?: boolean
-  propValue?: { visible?: boolean }[]
+  propValue?: {
+    visible?: boolean
+    name?: string
+    hidden?: boolean
+    componentData?: MobileGridItem[]
+  }[]
 }
 
 // 仅移除查询组件独占的网格区间，保留并排图表和设计者预留的空行。
@@ -158,4 +163,13 @@ export function mobileCardSlot(item: MobileGridItem, charts: MobileGridItem[]) {
   if (others.some(other => other.y < item.y + item.sizeY && other.y + other.sizeY > item.y))
     return 'shared'
   return others.some(other => other.y >= item.y + item.sizeY) ? 'row' : 'last'
+}
+
+// 与 DeTabs 子画布的 canvasId 一致，非当前页签的测量值不参与外层排版。
+export function mobileMetricSource(item: MobileGridItem) {
+  if (item.component === 'UserView') return String(item.id)
+  if (item.component !== 'DeTabs' || !Array.isArray(item.propValue)) return
+  const tabs = item.propValue.filter(tab => !tab.hidden)
+  const active = tabs.find(tab => tab.name === item.editableTabsValue) ?? tabs[0]
+  if (active) return item.id + '--' + active.name
 }

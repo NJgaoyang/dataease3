@@ -18,6 +18,7 @@ export interface MobileTableModel {
   measures: MobileField[]
   rank?: MobileField
   cityKey?: string
+  citySummary?: Chart['data']['mobileCitySummary']
   customTotals?: Record<string, unknown>
   rows: Row[]
 }
@@ -55,6 +56,36 @@ export const primaryMetricOptions = (chart: Chart) => {
   return Array.from(options, ([id, label]) => ({ id, label }))
 }
 
+const cityLabel = (name?: string) => /城市|\bcity\b/i.test(name || '')
+
+// 只调整本次手机请求，保留 PC 的页码、分页模式和设计稿。
+export function mobileCardRequest(chart: Chart, attr: DeepPartial<ChartAttr>): Chart {
+  if (chart.dataFrom === 'template' || !primaryMetricOptions({ ...chart, customAttr: attr }).length)
+    return chart
+  const basic = attr.basicStyle
+  const configured = Number(chart.chartExtRequest?.pageSize ?? basic.tablePageSize)
+  const pageSize =
+    basic.tablePageMode === 'page' && Number.isSafeInteger(configured) && configured > 0
+      ? Math.min(configured, 10)
+      : 10
+  const city = chart.xAxis?.find(
+    field => !field.hide && [field.chartShowName, field.name].some(cityLabel)
+  )
+  return {
+    ...chart,
+    customAttr: {
+      ...attr,
+      basicStyle: { ...basic, tablePageMode: 'page', tablePageSize: pageSize }
+    },
+    chartExtRequest: {
+      ...chart.chartExtRequest,
+      pageSize,
+      goPage: 1,
+      mobileCityKey: city?.dataeaseName
+    }
+  }
+}
+
 export const metricCardLayout = (
   measures: MobileField[],
   settings: MetricCardSettings | undefined,
@@ -88,7 +119,7 @@ export const resolveMobileTable = (
       return table()
     return { mode: 'empty', dimensions: [], measures: [], rows: [] }
   }
-  // 未配置的旧报表保留原自动识别规则。显式启用后，分批取齐城市数据再汇总。
+  // 未配置的旧报表保留原自动识别规则。显式启用时只需当前页即可展示明细。
   if (!metricCards) {
     if (rows.length > 100 || (total != null && total > rows.length)) return table()
     if (attr?.basicStyle?.tablePageMode === 'page' && Number(total) !== rows.length) return table()
@@ -127,7 +158,7 @@ export const resolveMobileTable = (
       measure: measure && !rank,
       date: axis.deType === 1,
       rank,
-      city: [label, axis.name, field.name].some(name => /城市|\bcity\b/i.test(name || '')),
+      city: [label, axis.name, field.name].some(cityLabel),
       summary: totalConfig?.show === false ? 'hidden' : totalConfig?.summary,
       additive:
         (!axis.summary || ['sum', 'count'].includes(axis.summary.toLowerCase())) &&
@@ -144,6 +175,7 @@ export const resolveMobileTable = (
     const cityKey = dimensions.find(field => field.city)?.key
     return {
       cityKey,
+      citySummary: chart.data?.mobileCitySummary,
       customTotals: withSummary ? chart.data?.customSumResult : undefined,
       mode: rows.length === 1 ? 'kpi-grid' : 'card-list',
       dimensions,

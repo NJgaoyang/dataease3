@@ -4248,6 +4248,7 @@ export default {
     carousel_tips: 'Carousel takes effect after exiting edit mode',
     carousel_tips2: 'Carousel will be disabled after enabling conditional styling',
     background: 'Background',
+    show_tab_heading: 'Show container title',
     tab_title: 'Tab Title',
     style: 'Style',
     event: 'Event',

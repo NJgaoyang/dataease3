@@ -518,10 +518,21 @@ public class ChartBatchServer {
             return new ItemResult(item.requestId(), 0, null, data);
         } catch (DEException e) {
             ErrorCategory category = ErrorResponses.category(e);
-            return failure(item, category == null ? ErrorCategory.INTERNAL : category);
+            return workerFailure(item, category == null ? ErrorCategory.INTERNAL : category, locale);
         } catch (Exception e) {
             LogUtil.error("Chart batch item failed", e);
-            return failure(item, ErrorCategory.INTERNAL);
+            return workerFailure(item, ErrorCategory.INTERNAL, locale);
+        }
+    }
+
+    private ItemResult workerFailure(Item item, ErrorCategory category, Locale locale) {
+        // 进入 catch 时 ChartBatchContext 已关闭，只在翻译错误消息时恢复请求语言。
+        var previous = LocaleContextHolder.getLocaleContext();
+        try {
+            LocaleContextHolder.setLocale(locale);
+            return failure(item, category);
+        } finally {
+            LocaleContextHolder.setLocaleContext(previous);
         }
     }
 
