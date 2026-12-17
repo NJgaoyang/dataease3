@@ -80,6 +80,9 @@ public class AiAuditManage {
                 entry.setStepId(step); entry.setPreviousEntryId(previous.put(step, entry.getId())); entry.setKind(kind);
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
                 entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision()); entry.setCredentialRevision(row.getCredentialRevision());
+                // The first failed exchange keeps its original identifier. Each retry records its actual route.
+                if ("MODEL".equals(kind) && recovery != null)
+                    row.setModelIdentifier(recovery.routedIdentifier(row.getModelIdentifier()));
                 entry.setSettingRevision(row.getSettingRevision()); entry.setModelIdentifier(row.getModelIdentifier());
                 entry.setStartedAt(System.currentTimeMillis()); entry.setStatus("RUNNING"); entry.setIncomplete(true);
                 if (secret != null) knownSecret = secret;

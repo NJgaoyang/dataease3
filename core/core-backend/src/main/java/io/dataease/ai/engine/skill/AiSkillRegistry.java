@@ -23,15 +23,34 @@ public final class AiSkillRegistry {
         public String versionFor(NativeSkill skill) {
             return skill.version() + "/" + version;
         }
+        /** Only edges between enabled stages survive recipe selection. Neither the model nor a
+         * personal recipe can supply its own edges, executable stage or confirmation policy. */
+        public Map<String,List<String>> dependencies() {
+            var graph = new LinkedHashMap<String,List<String>>();
+            for (var stage : stages) {
+                var needs = switch (stage.id()) {
+                    case "field-map" -> List.<String>of();
+                    case "visual-reference" -> List.of("field-map");
+                    case "chart-plan" -> List.of("field-map","visual-reference");
+                    case "layout", "filters" -> List.of("chart-plan");
+                    case "validate" -> List.of("chart-plan","layout","filters");
+                    case "preview" -> List.of("validate");
+                    case "draft" -> List.of("preview");
+                    default -> throw AiErrors.error("unsupported");
+                };
+                graph.put(stage.id(),needs.stream().filter(this::includes).toList());
+            }
+            return Collections.unmodifiableMap(graph);
+        }
     }
 
     // Java owns the finite executable stages; Markdown supplies descriptions, never code or permissions.
     private static final List<Stage> REPORT = List.of(
             new Stage("field-map", "字段映射", "AUTHORIZED_CONTEXT", "Identify dimensions and compatible metrics from currently authorized metadata."),
-            new Stage("visual-reference", "视觉识别", "MODEL", "Use an uploaded screenshot only as a visual reference; flag unmatched components."),
-            new Stage("chart-plan", "图表规划", "MODEL", "Select native charts using the requested business measures and dimensions."),
-            new Stage("layout", "布局和主题", "MODEL", "Use bounded native layout, theme and palette; omit positions for automatic layout."),
-            new Stage("filters", "筛选和联动", "MODEL", "Only propose filters and linkage using explicitly supported fields and consistent business meaning."),
+            new Stage("visual-reference", "参考图布局核对", "MODEL_AND_NATIVE", "Supply the screenshot's chart positions and flag unmatched components."),
+            new Stage("chart-plan", "图表规划", "MODEL_AND_NATIVE", "Select native charts using the requested business measures and dimensions."),
+            new Stage("layout", "布局和主题", "MODEL_AND_NATIVE", "Use bounded native layout, theme and palette; omit positions for automatic layout."),
+            new Stage("filters", "筛选和联动", "MODEL_AND_NATIVE", "Only propose filters and linkage using explicitly supported fields and consistent business meaning."),
             new Stage("validate", "原生方案校验", "NATIVE_TOOL", "Call propose_dashboard and incorporate its validation response."),
             new Stage("preview", "授权查询预览", "USER_INTERFACE", "Preview via the existing permission-checked chart query APIs; never infer real values."),
             new Stage("draft", "创建未发布草稿", "EXPLICIT_CONFIRMATION", "Draft creation is a separate explicit native action; never publish automatically."));
@@ -53,8 +72,9 @@ public final class AiSkillRegistry {
         if("image".equals(mode))required.add("visual-reference");
         else required.remove("visual-reference");
         var ordered=REPORT.stream().filter(stage->required.contains(stage.id())).toList();
-        // Version 2 also enforces the optional interactive-filter and layout stages at validation.
-        return new Workflow("report-"+mode,"2-"+hash(mode+"|"+ordered).substring(0,12),ordered);
+        var selectedWorkflow = new Workflow("report-"+mode,"",ordered);
+        return new Workflow(selectedWorkflow.id(),"3-"+hash(mode+"|"+ordered+"|"
+                +selectedWorkflow.dependencies()).substring(0,12), ordered);
     }
 
     /** A recipe may choose optional stages, but cannot remove validation, add tools or bypass confirmation. */

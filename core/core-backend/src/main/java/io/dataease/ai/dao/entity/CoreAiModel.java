@@ -30,6 +30,13 @@ public class CoreAiModel extends AiConfigEntity {
     @Column(name = "model_identifier", length = 256, nullable = false)
     @Comment("model_identifier")
     private String modelIdentifier;
+    @Column(name = "fallback_identifier", length = 256)
+    @Comment("管理员已验证的同一地址和凭据下的备用模型，空表示关闭")
+    private String fallbackIdentifier;
+    @Column(name = "fallback_vision")
+    @Comment("备用模型是否获准接收图片且已通过视觉工具测试")
+    private Boolean fallbackVision;
+
     @Column(name = "key_envelope", length = 8192)
     @Comment("key_envelope")
     private String keyEnvelope;

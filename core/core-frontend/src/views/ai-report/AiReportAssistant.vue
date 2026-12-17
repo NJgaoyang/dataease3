@@ -38,6 +38,12 @@ import {
   type AiConversationSession
 } from '@/api/aiConversation'
 import { followConversation } from '@/api/aiConversationDelivery'
+import {
+  lookupReportExecution,
+  restoreReportPreview,
+  saveReportCheckpoint
+} from '@/api/aiReportRecovery'
+import { useI18n } from 'vue-i18n'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
@@ -55,7 +61,53 @@ import AiReportComparison from './AiReportComparison.vue'
 import AiReportDetailJoin from './AiReportDetailJoin.vue'
 import { aiEditorHref } from './workbenchHandoff'
 import { storeHandoff, readHandoff, consumeHandoff } from './handoffContext'
-import { replayReportOperation, uncertainReportResponse } from './reportRecovery'
+import { pendingReport } from './reportCheckpoint'
+import {
+  replayReportOperation,
+  uncertainReportResponse,
+  waitForReportNetwork,
+  type ReportCheckpoint
+} from './reportRecovery'
+
+const { t: recoveryMessage } = useI18n({
+  useScope: 'local',
+  fallbackLocale: 'zh-CN',
+  messages: {
+    'zh-CN': {
+      cancelled: '已取消预览，迟到的查询结果不会显示。',
+      unverified: '查询失败或权限发生变化，已清空预览。请检查数据集和字段后重新查询。',
+      joined: '联合数据集已创建。请刷新后核对数据集访问权限。',
+      archive: '仅本轮保存对话和方案到历史（含公式、筛选值，保留30天），供服务重启后恢复预览',
+      failed: '未确认历史保存成功，服务重启后可能无法接续预览。',
+      readOnly: '已从历史恢复只读预览。如需保存，请发送需求重新校验。',
+      resumed: '已接回原任务，预览数据将按当前权限重新查询。',
+      stopped: '原任务已失效、服务已重启或权限已变化，未重新提交。',
+      offline: '无法连接原任务。恢复网络后重新打开报表助手即可再次核对。'
+    },
+    tw: {
+      cancelled: '已取消預覽，遲到的查詢結果不會顯示。',
+      unverified: '查詢失敗或權限發生變化，已清空預覽。請檢查資料集和欄位後重新查詢。',
+      joined: '聯合資料集已建立。請重新整理並核對資料集存取權限。',
+      archive: '僅本輪儲存對話和方案至歷史（含公式、篩選值，保留30天），供服務重啟後恢復預覽',
+      failed: '未確認歷史儲存成功，服務重啟後可能無法接續預覽。',
+      readOnly: '已從歷史恢復唯讀預覽。如需儲存，請傳送需求重新校驗。',
+      resumed: '已接回原任務，預覽資料將按目前權限重新查詢。',
+      stopped: '原任務已失效、服務已重啟或權限已變更，未重新提交。',
+      offline: '無法連接原任務。網路恢復後重新開啟報表助手即可再次核對。'
+    },
+    en: {
+      cancelled: 'Preview cancelled. Late results will be discarded.',
+      unverified: 'Preview cleared. Check dataset access and fields before trying again.',
+      joined: 'The joined dataset was created. Refresh and check dataset access.',
+      archive: 'Save this conversation and plan, including formulas and filters, to 30-day history for preview recovery',
+      failed: 'History save unconfirmed. Preview recovery may be unavailable after server restart.',
+      readOnly: 'Restored a read-only preview. Send a new request to validate before saving.',
+      resumed: 'Reconnected to your task. Preview data will be queried with current permissions.',
+      stopped: 'Task expired, server restarted or permissions changed. Nothing was resubmitted.',
+      offline: 'Unable to reconnect. Reopen the assistant when online to check the original task.'
+    }
+  }
+})
 
 const props = defineProps<{
   modelValue: boolean
@@ -146,6 +198,8 @@ let analysisReader: AbortController | undefined
 let analysisSession: AiConversationSession | undefined
 const error = ref('')
 const recovering = ref(false)
+const archiveForRecovery = ref(false)
+const previewOnly = ref(false)
 const messages = ref<{ role: 'user' | 'assistant'; text: string; metering?: AiAnswerMetering }[]>(
   []
 )
@@ -164,6 +218,9 @@ type ReportRun = {
   session?: AiConversationSession
   run?: AiConversationExecution
   retry?: { executionId: string; attemptId: string; key: string }
+  restored?: ReportCheckpoint
+  autoReads?: number
+  archiveConsent?: boolean
 }
 const pendingRun = shallowRef<ReportRun>()
 const retryableRun = shallowRef<ReportRun>()
@@ -200,8 +257,21 @@ const editorId = () =>
     ''
   )
 let editor = editorId()
+let checkpoint: ReportCheckpoint | undefined
+const forgetCheckpoint = () => {
+  if (checkpoint) pendingReport.clear(checkpoint.submissionKey)
+  checkpoint = undefined
+}
+const checkpointPreview = (queue: number[]) => {
+  if (!checkpoint) return
+  if (!queue.length) pendingReport.clear(checkpoint.submissionKey)
+  else if (authCurrent() && !policyRuntimeBlocked())
+    pendingReport.write({ ...checkpoint, queue })
+}
+const readDelay = (signal: AbortSignal) => (delay: number) =>
+  waitForReportNetwork(signal, navigator.onLine === false ? 30000 : delay)
 const memoryProposal = computed<AiKnowledgeProposal | undefined>(() =>
-  suggestion.value?.reportPlan && session && execution
+  !previewOnly.value && suggestion.value?.reportPlan && session && execution
     ? { sessionId: session.sessionId, executionId: execution, contextVersion: session.contextVersion, draftVersion: session.draftVersion }
     : undefined
 )
@@ -235,6 +305,7 @@ const {
   steps: previewSteps,
   previewChart,
   previewAll,
+  resumePreviews,
   retryFailed,
   stopPreview,
   clearPreview
@@ -243,17 +314,41 @@ const {
   request: () => draftRequest(),
   active: () => authCurrent() && visible.value && !policyRuntimeBlocked(),
   disabled: () => busy.value || saving.value || analyzing.value || historyLoading.value,
+  checkpoint: checkpointPreview,
+  reconnect: async (failure, signal) => {
+    if (
+      (failure as { messageKey?: string })?.messageKey === 'i18n_ai_execution_route_unavailable' &&
+      checkpoint?.archived &&
+      !previewOnly.value &&
+      !signal.aborted &&
+      authCurrent() &&
+      visible.value &&
+      !policyRuntimeBlocked()
+    ) {
+      const item = pendingReport.claim()
+      if (item?.submissionKey === checkpoint.submissionKey) {
+        void load(item)
+        return false
+      }
+    }
+    if (!uncertainReportResponse(failure)) return false
+    await readDelay(signal)(1500)
+    return !signal.aborted && authCurrent() && visible.value && !policyRuntimeBlocked()
+  },
   prepare: () => {
     releasePolicy ??= retainPolicyRuntime(reset)
     analysisText.value = ''
     analysisIndex.value = -1
     error.value = ''
   },
-  onError: message => {
-    error.value = message
+  onError: key => {
+    error.value = recoveryMessage(key)
   }
 })
 const reset = () => {
+  forgetCheckpoint()
+  archiveForRecovery.value = false
+  previewOnly.value = false
   clearImage()
   knowledgeEnabled.value = false
   knowledgeSkillId.value = ''
@@ -392,7 +487,25 @@ const chooseHandoff = () => {
   if (!carried.value) errorMessageForHandoff()
   else error.value = ''
 }
-const load = async () => {
+const selectJoinedDataset = async (created: AiConversationResource) => {
+  const epoch = generation
+  if (!current(epoch) || policyRuntimeBlocked()) return
+  try {
+    const list = await getAiReportDatasets()
+    if (!current(epoch) || policyRuntimeBlocked()) return
+    if (!list.some(item => item.id === created.id)) throw new Error('scope changed')
+    datasets.value = list
+    joining.value = false
+    dataset.value = created.id
+    datasetHint.value = created.name
+  } catch {
+    if (current(epoch)) {
+      joining.value = false
+      error.value = recoveryMessage('joined')
+    }
+  }
+}
+const load = async (restart?: ReportCheckpoint): Promise<void> => {
   additionalDatasets.value = []
   replaceId.value = ''
   canvasType.value = 'dashboard'
@@ -400,14 +513,163 @@ const load = async () => {
   reset()
   authCurrent = captureAuthScope()
   datasets.value = []
+  const interrupted = !props.targetId && (restart ?? pendingReport.claim())
+  if (interrupted) {
+    if (restart) pendingReport.write(interrupted)
+    checkpoint = interrupted
+    busy.value = true
+    recovering.value = true
+  }
   const epoch = generation
   try {
     const [list] = await Promise.all([getAiReportDatasets(), loadFolders()])
     if (!current(epoch)) return
     datasets.value = list
     if (!list.length) error.value = '当前组织没有可用于 AI 制作报表的数据集。'
+    if (interrupted) await recoverAcceptedReport(interrupted, epoch)
+  } catch (failure) {
+    if (!current(epoch)) return
+    if (!interrupted) {
+      error.value = 'AI 服务不可用或当前账号没有访问权限。请检查模型配置。'
+      return
+    }
+    busy.value = false
+    recovering.value = false
+    if (uncertainReportResponse(failure)) {
+      checkpoint = undefined
+      error.value = recoveryMessage('offline')
+    } else {
+      forgetCheckpoint()
+      error.value = recoveryMessage('stopped')
+    }
+  }
+}
+
+// The server identifies the exact attempt from the authenticated operation binding.
+// Never recreate the prompt or accept a session or dataset from browser storage.
+const recoverAcceptedReport = async (item: ReportCheckpoint, epoch: number) => {
+  reader = new AbortController()
+  const signal = reader.signal
+  const active = () => current(epoch) && !signal.aborted && !policyRuntimeBlocked()
+  const recovered = await replayReportOperation(
+    () => lookupReportExecution(item.submissionKey, item.retryKey, signal),
+    active,
+    readDelay(signal)
+  ).catch(async failure => {
+    const unavailable =
+      failure?.response?.status === 403 ||
+      (String(failure?.code) === '70001' && failure?.messageKey === 'i18n_ai_forbidden')
+    if (!active() || !item.archived || !unavailable) throw failure
+    await recoverArchivedPreview(item, signal, active)
+    return undefined
+  })
+  if (!recovered) return
+  if (!active()) throw new Error('scope changed')
+  const { run, datasetIds } = recovered
+  const context = run.context
+  if (
+    !context ||
+    context.scene !== 'report-create' ||
+    context.sessionId !== run.sessionId ||
+    context.contextVersion !== run.contextVersion ||
+    !run.executionId ||
+    !datasetIds.includes(context.resourceId) ||
+    datasetIds.length > 4 ||
+    new Set(datasetIds).size !== datasetIds.length ||
+    datasetIds.some(id => !datasets.value.some(d => d.id === id))
+  )
+    throw new Error('invalid report recovery')
+  // These synchronous watchers retire any previous dataset and preview readers.
+  checkpoint = undefined
+  canvasType.value = item.canvasType
+  dataset.value = context.resourceId
+  additionalDatasets.value = datasetIds.filter(id => id !== context.resourceId)
+  askMode.value = item.ask && datasetIds.length === 1
+  session = context
+  editor = context.editorId
+  checkpoint = item
+  memorySession.value = recovered.memory
+  // Recovery never opts the next turn in to sending personal knowledge.
+  knowledgeChanged.value = recovered.memory
+  for (const turn of recovered.previous) {
+    messages.value.push(
+      { role: 'user', text: turn.question },
+      { role: 'assistant', text: turn.answer, metering: turn.metering }
+    )
+  }
+  messages.value.push({ role: 'user', text: recovered.question }, { role: 'assistant', text: '' })
+  datasetHint.value = recoveryMessage('resumed')
+  pendingRun.value = {
+    opening: { scene: 'report-create', resourceId: dataset.value, editorId: editor, sql: '' },
+    question: recovered.question,
+    imageTask: recovered.image,
+    submitKey: item.submissionKey,
+    answerIndex: messages.value.length - 1,
+    cursor: 0,
+    ask: askMode.value,
+    owner: authCurrent,
+    session,
+    run,
+    restored: item
+  }
+  await resumeRun()
+}
+
+const recoverArchivedPreview = async (
+  item: ReportCheckpoint,
+  signal: AbortSignal,
+  active: () => boolean
+) => {
+  const restored = await restoreReportPreview(item.submissionKey, item.retryKey, signal)
+  const { session: opened, proposal, datasetIds, previewId } = restored
+  if (
+    !active() ||
+    !proposal?.reportPlan ||
+    proposal.resourceId !== opened.resourceId ||
+    proposal.resourceVersion !== opened.resourceVersion ||
+    !previewId.startsWith('preview-') ||
+    !datasetIds.includes(opened.resourceId) ||
+    datasetIds.some(id => !datasets.value.some(d => d.id === id))
+  ) {
+    if (authCurrent()) void closeConversation(opened.sessionId).catch(() => undefined)
+    throw new Error('scope changed')
+  }
+  try {
+    requireNativeReportPlan(proposal.reportPlan)
+  } catch (failure) {
+    void closeConversation(opened.sessionId).catch(() => undefined)
+    throw failure
+  }
+  checkpoint = undefined
+  canvasType.value = item.canvasType
+  dataset.value = opened.resourceId
+  additionalDatasets.value = datasetIds.filter(id => id !== opened.resourceId)
+  askMode.value = item.ask && !multi.value
+  session = opened
+  editor = opened.editorId
+  checkpoint = item
+  execution = previewId
+  previewOnly.value = true
+  suggestion.value = proposal
+  busy.value = true
+  releasePolicy ??= retainPolicyRuntime(reset)
+  const epoch = generation
+  reader = new AbortController()
+  const lookup = reader.signal
+  try {
+    const labels = await readAiReportLabels(draftRequest(), lookup)
+    if (!current(epoch) || lookup.aborted) return
+    if (policyRuntimeBlocked()) throw new Error('policy changed')
+    fieldNames.value = labels
+    messages.value = [{ role: 'assistant', text: recoveryMessage('readOnly') }]
+    busy.value = false
+    if (item.queue) await resumePreviews(item.queue)
+    else if (askMode.value) await previewChart(0)
+    else await previewAll()
   } catch {
-    if (current(epoch)) error.value = 'AI 服务不可用或当前账号没有访问权限。请检查模型配置。'
+    if (!current(epoch) || lookup.aborted) return
+    reset()
+    error.value = recoveryMessage('stopped')
   }
 }
 watch(
@@ -617,7 +879,11 @@ const send = async () => {
     imageTask: !!image,
     knowledgeEnabled: knowledgeEnabled.value || undefined,
     knowledgeSkillId: knowledgeSkillId.value || undefined,
-    submitKey: editorId(),
+    archiveConsent:
+      archiveForRecovery.value && !props.targetId && !carried.value && !carriedSession.value &&
+      !knowledgeEnabled.value && !knowledgeSkillId.value && !memorySession.value,
+    submitKey:
+      (!props.targetId && !carried.value && !carriedSession.value ? 'report-' : '') + editorId(),
     answerIndex: messages.value.length - 1,
     cursor: 0,
     ask: askMode.value && !multi.value,
@@ -625,11 +891,14 @@ const send = async () => {
     session
   }
   retryableRun.value = undefined
+  forgetCheckpoint()
+  archiveForRecovery.value = false
+  previewOnly.value = false
   pendingRun.value = task
   await resumeRun()
 }
 
-const resumeRun = async () => {
+const resumeRun = async (): Promise<void> => {
   const task = pendingRun.value
   if (
     !task ||
@@ -643,7 +912,7 @@ const resumeRun = async () => {
   const epoch = generation
   const answer = messages.value[task.answerIndex]
   if (!answer || answer.role !== 'assistant') return
-  const readFirst = !!task.run
+  let readFirst = !!task.run
   reader?.abort()
   reader = new AbortController()
   const signal = reader.signal
@@ -669,6 +938,17 @@ const resumeRun = async () => {
     }
     const owned = task.session
     if (!task.run) {
+      if (task.submitKey.startsWith('report-')) {
+        checkpoint = {
+          submissionKey: task.submitKey,
+          retryKey: task.retry?.key,
+          canvasType: canvasType.value,
+          ask: task.ask,
+          expiresAt: Math.min(owned.expiresAt, Date.now() + 1800000),
+          restores: 0
+        }
+        pendingReport.write(checkpoint)
+      }
       const run = await replayReportOperation(
         () =>
           task.retry
@@ -689,7 +969,25 @@ const resumeRun = async () => {
                 task.knowledgeSkillId
               ),
         active
-      )
+      ).catch(async failure => {
+        if (!active() || !checkpoint || !uncertainReportResponse(failure)) throw failure
+        // The submission may have reached the server without an acknowledgement.
+        // Look up that exact key, never create another execution during reconnection.
+        recovering.value = true
+        const recovered = await replayReportOperation(
+          () => lookupReportExecution(task.submitKey, task.retry?.key, signal),
+          active,
+          readDelay(signal)
+        )
+        if (
+          recovered.run.sessionId !== owned.sessionId ||
+          recovered.run.contextVersion !== owned.contextVersion ||
+          !recovered.run.executionId
+        )
+          throw new Error('scope changed')
+        readFirst = true
+        return recovered.run
+      })
       if (!active()) {
         if (task.owner())
           void stopConversationExecution(owned.sessionId, run.executionId).catch(() => undefined)
@@ -711,7 +1009,8 @@ const resumeRun = async () => {
       recovering: value => {
         if (active()) recovering.value = value
       },
-      terminalReadError: error => [401, 403, 404, 409].includes((error as any)?.response?.status),
+      terminalReadError: error =>
+        !uncertainReportResponse(error) && [401, 403, 404, 409].includes((error as any)?.response?.status),
       update: page => {
         if (!active()) return
         if (
@@ -725,9 +1024,13 @@ const resumeRun = async () => {
           if (event.sequence <= task.cursor) continue
           if (event.sequence !== task.cursor + 1) throw new Error('event gap')
           if (event.type === 'TEXT') answer.text += event.text ?? ''
-          if (event.type === 'TOOL' && event.tool) {
+          if ((event.type === 'TOOL' || event.type === 'SKILL') && event.tool) {
             const tool = event.tool
-            const item = { callId: tool.callId, name: tool.name, status: tool.status }
+            const item = {
+              callId: tool.callId,
+              name: tool.name,
+              status: tool.outcome === 'INVALID' ? ('FAILED' as const) : tool.status
+            }
             const index = skillTrace.value.findIndex(value => value.callId === tool.callId)
             if (index >= 0) skillTrace.value[index] = item
             else skillTrace.value.push(item)
@@ -771,8 +1074,18 @@ const resumeRun = async () => {
         }
       }
     })
-    if (!completed && active())
-      error.value = '连接中断，尚未确认生成状态。可继续读取同一次执行，不会重复提交模型任务。'
+    if (!completed && active()) {
+      if ((task.autoReads ?? 0) < 2 && Date.now() < owned.expiresAt) {
+        task.autoReads = (task.autoReads ?? 0) + 1
+        await readDelay(signal)(2000)
+        if (active() && !policyRuntimeBlocked()) {
+          await resumeRun()
+          return
+        }
+      }
+      if (active())
+        error.value = '连接中断，尚未确认生成状态。可继续读取同一次执行，不会重复提交模型任务。'
+    }
     if (
       completedStatus &&
       current(epoch) &&
@@ -782,7 +1095,11 @@ const resumeRun = async () => {
       const plan = suggestion.value.reportPlan
       releasePolicy ??= retainPolicyRuntime(reset)
       try {
-        const labels = await readAiReportLabels(draftRequest(), signal)
+        const labels = await replayReportOperation(
+          () => readAiReportLabels(draftRequest(), signal),
+          () => current(epoch) && !signal.aborted && !policyRuntimeBlocked(),
+          readDelay(signal)
+        )
         if (!current(epoch) || signal.aborted || suggestion.value?.reportPlan !== plan) return
         fieldNames.value = labels
       } catch {
@@ -792,8 +1109,23 @@ const resumeRun = async () => {
         }
         return
       }
+      if (task.archiveConsent && checkpoint && !memorySession.value) {
+        task.archiveConsent = false
+        const item = checkpoint
+        try {
+          await saveReportCheckpoint(item.submissionKey, item.retryKey)
+          if (!current(epoch) || signal.aborted || checkpoint !== item) return
+          item.archived = true
+          pendingReport.write(item)
+        } catch {
+          if (!current(epoch) || signal.aborted) return
+          datasetHint.value = recoveryMessage('failed')
+        }
+      }
       busy.value = false
-      if (task.ask) await previewChart(0)
+      const queue = task.restored?.queue
+      if (queue) await resumePreviews(queue)
+      else if (task.ask) await previewChart(0)
       else if (!props.targetId) await previewAll()
     }
   } catch (failure) {
@@ -812,6 +1144,7 @@ const resumeRun = async () => {
     }
   } finally {
     if (current(epoch) && !signal.aborted) {
+      if (pendingRun.value !== task) checkpointPreview([])
       busy.value = false
       recovering.value = false
     }
@@ -832,6 +1165,8 @@ const retryLastRun = async () => {
   )
     return
   task.run = undefined
+  task.restored = undefined
+  task.autoReads = 0
   task.cursor = 0
   const answer = messages.value[task.answerIndex]
   if (!answer) return
@@ -842,6 +1177,7 @@ const retryLastRun = async () => {
   await resumeRun()
 }
 const stop = async () => {
+  forgetCheckpoint()
   const owned = session
   const id = pendingRun.value?.run?.executionId || execution
   pendingRun.value = undefined
@@ -1265,6 +1601,7 @@ const confirmReportMappings = async (plan: AiReportPlan, epoch: number) => {
   return current(epoch)
 }
 const apply = async () => {
+  if (previewOnly.value) return
   if (
     !session ||
     !execution ||
@@ -1418,7 +1755,12 @@ const apply = async () => {
         @append="emit('append', $event)"
         @close="comparing = false"
       />
-      <AiReportDetailJoin v-else :datasets="datasets" @close="joining = false" />
+      <AiReportDetailJoin
+        v-else
+        :datasets="datasets"
+        @created="selectJoinedDataset"
+        @close="joining = false"
+      />
     </div>
     <div v-else class="report-assistant">
       <aside class="assistant-sidebar" aria-label="报表配置">
@@ -1444,6 +1786,11 @@ const apply = async () => {
             </el-radio-group>
           </div>
           <div v-if="targetId" class="field-label">编辑方式与布局</div>
+          <slot
+            v-if="targetId"
+            name="batch"
+            :disabled="busy || !!pendingRun || saving || previewing || analyzing || historyLoading"
+          />
           <div v-if="targetId" class="report-controls editor-controls">
             <el-select
               v-model="replaceId"
@@ -1578,6 +1925,14 @@ const apply = async () => {
         </section>
         <section class="assistant-card">
           <h3>能力入口</h3>
+          <el-checkbox
+            v-if="!targetId && !carried && !carriedSession && !memorySession && !knowledgeEnabled && !knowledgeSkillId && dataset"
+            v-model="archiveForRecovery"
+            :disabled="busy || saving || previewing || analyzing || historyLoading || !!pendingRun"
+            class="report-recovery-consent"
+          >
+            <span style="white-space: normal">{{ recoveryMessage('archive') }}</span>
+          </el-checkbox>
           <div class="capability-buttons">
             <el-button
               :disabled="
@@ -1616,7 +1971,7 @@ const apply = async () => {
               >
               <el-button
                 size="small"
-                :disabled="memorySession || !suggestion?.reportPlan || busy || saving || previewing || analyzing"
+                :disabled="previewOnly || memorySession || !suggestion?.reportPlan || busy || saving || previewing || analyzing"
                 @click="prepareHandoff"
                 >携带方案到其他助手</el-button
               >
@@ -1666,6 +2021,7 @@ const apply = async () => {
               size="small"
               :disabled="
                 !messages.length ||
+                previewOnly ||
                 carriedSession ||
                 memorySession ||
                 busy ||
@@ -1742,6 +2098,8 @@ const apply = async () => {
             <AiReportLayoutPreview
               v-if="suggestion.reportPlan.design"
               :plan="suggestion.reportPlan"
+              :new-canvas="!targetId"
+              :screen="canvasType === 'dataV'"
               :previews="previews"
               :reference-image="referencePreview"
               :refine-disabled="!!input.trim() || busy || saving || previewing || analyzing || !!pendingRun"
@@ -1855,7 +2213,7 @@ const apply = async () => {
                 }}</el-button
               >
               <el-button
-                v-if="previews[index] && chart.metrics.length && chart.dimensions.length <= 1"
+                v-if="!previewOnly && previews[index] && chart.metrics.length && chart.dimensions.length <= 1"
                 text
                 size="small"
                 :disabled="busy || saving || previewing || analyzing || historyLoading"
@@ -1924,6 +2282,7 @@ const apply = async () => {
               </el-select>
               <el-button
                 type="primary"
+                v-if="!previewOnly"
                 :loading="saving"
                 :disabled="busy || saving || previewing || analyzing || historyLoading"
                 @click="apply"
@@ -2051,6 +2410,11 @@ const apply = async () => {
 </style>
 
 <style scoped lang="less">
+.report-recovery-consent {
+  height: auto;
+  margin: 6px 0;
+  line-height: 1.5;
+}
 .report-assistant {
   display: grid;
   grid-template-columns: minmax(290px, 36%) minmax(0, 1fr);

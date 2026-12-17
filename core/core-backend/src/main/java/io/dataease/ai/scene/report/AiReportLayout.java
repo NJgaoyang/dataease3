@@ -32,13 +32,21 @@ final class AiReportLayout {
         for(var component:components){
             boolean kpi="indicator".equals(component.get("innerType"));
             boolean filter="VQuery".equals(component.get("component"));
+            boolean heading="ScrollText".equals(component.get("component"));
             if(!kpi&&indicator!=0){y+=8;indicator=0;}
-            int h=kpi?8:filter?Math.max(6,((List<?>)component.get("propValue")).size()*4+3):14;
+            int h=heading?4:kpi?8:filter?Math.max(6,((List<?>)component.get("propValue")).size()*4+3):14;
             int w=kpi?36:72,x=kpi?1+indicator*36:1;
             component.put("inMobile",true);component.put("mx",x);component.put("my",y);
             component.put("mSizeX",w);component.put("mSizeY",h);
-            component.put("mStyle",Map.of("adaptation","adaptation","left",(x-1)*5,"top",(y-1)*12,
+            var mobileStyle=new LinkedHashMap<String,Object>();
+            if(component.get("style") instanceof Map<?,?> style
+                    && (heading||Boolean.TRUE.equals(style.get("borderActive")))) {
+                style.forEach((key,value)->mobileStyle.put((String)key,value));
+                if(heading)mobileStyle.put("fontSize",18);
+            }
+            mobileStyle.putAll(Map.of("adaptation","adaptation","left",(x-1)*5,"top",(y-1)*12,
                     "width",w*5,"height",h*12,"rotate",0,"opacity",1));
+            component.put("mStyle",mobileStyle);
             component.put("mCommonBackground",component.get("commonBackground"));
             if(filter){
                 @SuppressWarnings("unchecked")

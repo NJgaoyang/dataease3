@@ -24,7 +24,7 @@ const types = [
   'indicator'
 ]
 
-function fixture(size = 3) {
+function fixture(size = 3, recovery = {}) {
   const calls = []
   const patches = []
   const errors = []
@@ -58,6 +58,7 @@ function fixture(size = 3) {
     next: output
   }
   const actions = createReportPreviewWorkflow({
+    ...recovery,
     plan: () => state.plan,
     request: () => state.request,
     active: () => state.active,
@@ -73,6 +74,64 @@ function fixture(size = 3) {
   })
   return { ...actions, calls, patches, errors, state, output, last: () => patches.at(-1) }
 }
+
+test('reload resumes pending charts first and never trusts previous preview rows', async () => {
+  const checkpoints = []
+  const ui = fixture(3, { checkpoint: order => checkpoints.push(order) })
+  await ui.previewAll()
+  assert.deepEqual(checkpoints, [[0, 1, 2], [1, 2, 0], [2, 0, 1], []])
+  const fresh = fixture()
+  await fresh.resumePreviews(checkpoints[2])
+  assert.deepEqual(fresh.calls, [2, 0, 1])
+  assert.equal(Object.keys(fresh.last().previews).length, 3)
+  for (const invalid of [[], [3, 2], [-1], [0, 1, 0], [0.5]]) {
+    const denied = fixture()
+    await denied.resumePreviews(invalid)
+    assert.deepEqual(denied.calls, [])
+    assert.deepEqual(denied.errors, ['unverified'])
+  }
+})
+
+test('lost preview connection clears displayed rows before a bounded read-only restart', async () => {
+  let waits = 0
+  const ui = fixture(3, {
+    reconnect: async error => {
+      waits++
+      assert.deepEqual(ui.last().previews, {})
+      return error.code === 'ERR_NETWORK'
+    }
+  })
+  ui.state.next = index => {
+    if (!waits && index === 1) throw { code: 'ERR_NETWORK' }
+    return ui.output(index)
+  }
+  await ui.previewAll()
+  assert.deepEqual(ui.calls, [0, 1, 1, 2, 0])
+  assert.equal(waits, 1)
+  assert.deepEqual(ui.errors, [])
+  const offline = fixture(3, { reconnect: async () => true })
+  offline.state.next = () => { throw { code: 'ERR_NETWORK' } }
+  await offline.previewAll()
+  assert.deepEqual(offline.calls, [0, 0])
+  assert.deepEqual(offline.errors, ['unverified'])
+})
+
+test('cancelling or switching organization during offline wait prevents all resumed reads', async () => {
+  for (const cancel of [true, false]) {
+    const ui = fixture(3, {
+      reconnect: async () => {
+        if (cancel) ui.stopPreview()
+        else ui.state.active = false
+        return true
+      }
+    })
+    ui.state.next = () => { throw { code: 'ERR_NETWORK' } }
+    await ui.previewAll()
+    assert.deepEqual(ui.calls, [0])
+    assert.deepEqual(ui.last().previews, {})
+    assert.deepEqual(ui.errors, cancel ? ['cancelled'] : [])
+  }
+})
 
 test('query all renders authorized native types in order and never overlaps reads', async () => {
   const ui = fixture(24)

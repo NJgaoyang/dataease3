@@ -183,6 +183,19 @@ export interface AiReportPlan {
     palette?: string[]
     positions: { x: number; y: number; width: number; height: number; donut?: boolean }[]
     unmatched?: string[]
+    skin?: {
+      background: string
+      panel: string
+      titleColor: string
+      titleSize: number
+      font: 'PingFang' | 'Microsoft YaHei'
+      align: 'left' | 'center' | 'right'
+      bold: boolean
+      radius: number
+      frame: 'plain' | 'line' | 'board'
+      heading: boolean
+      groups: number[][]
+    } | null
   }
   linkages?: {
     sourceChart: number
@@ -494,6 +507,51 @@ export interface AiReportNativeJoinResult {
   rows: (string | null)[][]
   limited: boolean
 }
+export interface AiJoinPlan {
+  engine: 'native' | 'bounded'
+  query: {
+    left: AiReportDetailJoinSide
+    right: AiReportDetailJoinSide
+    mode: 'inner' | 'left'
+    confirmed: boolean
+  }
+}
+export interface AiJoinEntry extends AiConversationResource {
+  createdAt: number
+}
+const joinPlans = '/ai/report/native-join/plans'
+export const previewJoinPlan = (plan: AiJoinPlan, signal: AbortSignal) =>
+  scopedReportRead('ai-report-' + plan.engine + '-join', signal, queryRequest =>
+    data<{
+      ticket: string
+      datasetCandidate: boolean
+      result: AiReportNativeJoinResult | AiReportDetailJoinResult
+    }>(
+      request.post({
+        url: joinPlans + '/preview',
+        data: plan,
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+export const listJoinPlans = () =>
+  data<AiJoinEntry[]>(request.get({ url: joinPlans, handleErrorLocally: true }))
+export const readJoinPlan = (id: string) =>
+  data<AiJoinPlan>(
+    request.get({ url: joinPlans + '/' + encodeURIComponent(id), handleErrorLocally: true })
+  )
+export const removeJoinPlan = (id: string) =>
+  request.delete({ url: joinPlans + '/' + encodeURIComponent(id), handleErrorLocally: true })
+export const saveJoinPlan = (ticket: string, name: string, independentDataset: boolean) =>
+  data<AiConversationResource>(
+    request.post({
+      url: joinPlans,
+      data: { ticket, name, independentDataset },
+      handleErrorLocally: true
+    })
+  )
+
 export const joinAiReportNative = (
   left: AiReportDetailJoinSide,
   right: AiReportDetailJoinSide,
@@ -518,6 +576,43 @@ export interface AiReportCombinationDefinition {
   comparable: boolean
   formula: string
 }
+export interface AiNativeCombinationRequest {
+  canvasId: string
+  title: string
+  source: AiReportCombinationDefinition
+  mapping: {
+    datasetId: string
+    fieldIds: string[]
+    groupField?: string
+    dateField?: string
+    confirmed: boolean
+  }
+  chartType: 'indicator' | 'bar' | 'line'
+  breakdown: boolean
+  selector: boolean
+  appearances: AiReportDraftRequest['appearances']
+}
+export interface AiNativeCombinationResult {
+  expression: string
+  preview: AiReportPreview
+  patch: AiReportEditorPatch | null
+}
+export const prepareNativeCombination = (
+  input: AiNativeCombinationRequest,
+  signal: AbortSignal,
+  stage = false
+) =>
+  scopedReportRead('ai-report-native-combination', signal, queryRequest =>
+    data<AiNativeCombinationResult>(
+      request.post({
+        url: '/ai/report/compare/native-combination',
+        params: { stage },
+        data: input,
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
 export const stageAiReportCombination = (
   canvasId: string,
   title: string,

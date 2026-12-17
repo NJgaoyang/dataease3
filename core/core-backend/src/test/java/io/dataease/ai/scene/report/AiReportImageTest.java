@@ -41,4 +41,14 @@ class AiReportImageTest extends MessageSourceTestSupport {
         assertThrows(RuntimeException.class,()->AiReportImage.validate(jpeg(2049,1)));
         assertThrows(RuntimeException.class,()->AiReportImage.validate(AiReportImage.PREFIX+"A".repeat(1048600)));
     }
+
+    @Test void extractsOnlyBoundedRasterColorsAndOmitsImageFromDebugText() throws Exception {
+        var image=new BufferedImage(100,60,BufferedImage.TYPE_INT_RGB);
+        for(int x=0;x<100;x++)for(int y=0;y<60;y++)
+            image.setRGB(x,y,x<4||x>95||y<4||y>55?0x142241:x>80?0x12cc33:0xf3f6ff);
+        assertEquals("Edge mode #142241, area mode #F3F6FF, accent candidates [#12CC33]", AiReportImage.sample(image));
+        var reference=AiReportImage.prepare(jpeg(1,1));
+        assertTrue(reference.colors().contains("#000000"));
+        assertFalse(reference.toString().contains(reference.jpeg()));
+    }
 }

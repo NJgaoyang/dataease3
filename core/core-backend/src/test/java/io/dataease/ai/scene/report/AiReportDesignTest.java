@@ -37,4 +37,27 @@ class AiReportDesignTest {
         assertThrows(IllegalArgumentException.class,()->AiReportDesign.validate(
                 new AiReportPlan.Design("dark",null,null,List.of("<script>")),charts));
     }
+
+    private static AiReportPlan.Design reference(String background, String font, String frame,
+                                                 List<List<Integer>> groups) {
+        return new AiReportPlan.Design("dark", null, null, null, new AiReportPlan.Skin(background,
+                null,null,18,font,"center",true,8,frame,true,groups));
+    }
+
+    @Test void rejectsCssInjectionMissingMembersAndOverlappingGroupBoxes() {
+        var charts=Collections.nCopies(4, chart("bar"));
+        var design=AiReportDesign.validate(reference("#162344","PingFang","line",
+                List.of(List.of(1,0),List.of(2,3))),charts);
+        assertEquals(List.of(0,1),design.skin().groups().getFirst());
+        assertEquals(design,AiReportDesign.validate(design,charts));
+        for (var invalid:List.of(reference("url(x)",null,null,null),
+                reference(null,"font-family: serif",null,null),
+                reference(null,null,"board/board_2.svg",null),
+                reference(null,null,null,List.of(List.of(0,3))),
+                reference(null,null,null,List.of(List.of(0,1),List.of(0,2))),
+                reference(null,null,null,List.of(List.of(0,4))),
+                reference(null,null,null,List.of(List.of(0,0))))) {
+            assertThrows(IllegalArgumentException.class,()->AiReportDesign.validate(invalid,charts));
+        }
+    }
 }

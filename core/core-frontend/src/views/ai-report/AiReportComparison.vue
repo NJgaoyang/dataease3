@@ -16,12 +16,31 @@ import {
   type AiReportOperand
 } from '@/api/aiConversation'
 import { reportAppearance } from './reportDraft'
+import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
+import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
+import {
+  applyCombinationEdit,
+  combinationSignature,
+  editableCombinations
+} from './reportCombinationEdit'
+import AiReportNativeCombination from './AiReportNativeCombination.vue'
+import { useReportCombinationI18n } from './reportCombinationI18n'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 
 const props = defineProps<{ datasets: AiConversationResource[]; targetId?: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'append', patch: AiReportEditorPatch): void }>()
 const identity = captureAuthScope()
+const { t } = useReportCombinationI18n()
+const canvas = dvMainStoreWithOut()
+const editing = ref('')
+const updated = ref(false)
+let signature = ''
+const existing = computed(() =>
+  props.targetId && String(canvas.dvInfo.id) === props.targetId && canvas.dvInfo.type === 'dashboard'
+    ? editableCombinations(canvas.componentData)
+    : []
+)
 let releasePolicy: (() => void) | undefined
 const initial = (): AiReportOperand => ({ datasetId: '', fieldId: '', aggregation: 'sum' })
 const operands = reactive([initial(), initial(), initial(), initial()])
@@ -93,6 +112,7 @@ const valid = computed(() =>
 )
 const invalidate = () => {
   epoch++
+  updated.value = false
   query?.abort()
   query = undefined
   busy.value = false
@@ -135,8 +155,35 @@ for (const index of [0, 1, 2, 3]) {
     () => {
       if (!available(index).some(field => field.id === operands[index].fieldId))
         operands[index].fieldId = ''
-    }
+    },
+    { flush: 'sync' }
   )
+}
+const loadCombination = (id: string) => {
+  if (!identity() || busy.value || policyRuntimeBlocked()) return
+  const item = existing.value.find(candidate => String(candidate.id) === id)
+  if (id && !item) return
+  invalidate()
+  editing.value = id
+  signature = item ? combinationSignature(item) : ''
+  const definition = item?.propValue
+  componentTitle.value = item?.name ?? '组合指标'
+  combination.value = true
+  operandCount.value = definition?.operands.length ?? 3
+  grouped.value = definition?.grouped ?? false
+  formula.value = definition?.formula ?? '(A - B) / C * 100'
+  operands.forEach((operand, index) => {
+    const selected = definition?.operands[index]
+    const source = selected?.operand ?? initial()
+    operand.datasetId = source.datasetId
+    operand.aggregation = source.aggregation
+    operand.fieldId = source.fieldId
+    operand.dateField = source.dateField ?? undefined
+    operand.from = source.from ?? undefined
+    operand.until = source.until ?? undefined
+    keys.value[index] = selected?.key ?? ''
+  })
+  comparable.value = false
 }
 watch(
   [operands, keys, grouped, operation, combination, operandCount, formula],
@@ -228,11 +275,21 @@ const run = async () => {
     if (current === epoch) busy.value = false
   }
 }
-const stage = async () => {
+const stage = async (replace = false) => {
   const result = combinedResult.value
   const target = props.targetId
-  if (!result || !target || busy.value || !identity() || !componentTitle.value.trim()) return
+  if (
+    !result ||
+    !target ||
+    busy.value ||
+    !identity() ||
+    policyRuntimeBlocked() ||
+    !componentTitle.value.trim()
+  )
+    return
   const current = epoch
+  const selected = editing.value
+  const expected = signature
   busy.value = true
   error.value = ''
   try {
@@ -242,10 +299,21 @@ const stage = async () => {
       comparable: true,
       formula: result.formula
     })
-    if (current === epoch && identity() && target === props.targetId) emit('append', patch)
+    if (current !== epoch || !identity() || target !== props.targetId || policyRuntimeBlocked())
+      return
+    if (!replace) {
+      emit('append', patch)
+      return
+    }
+    const item = existing.value.find(value => String(value.id) === selected)
+    if (!item || editing.value !== selected) throw new Error('stale')
+    applyCombinationEdit(canvas.componentData, selected, expected, patch)
+    signature = combinationSignature(item)
+    snapshotStoreWithOut().recordSnapshotCache('calcData', selected)
+    updated.value = true
   } catch {
     if (current === epoch && identity())
-      error.value = '组合组件暂存失败，请检查仪表板权限和指标配置。'
+      error.value = replace ? t('stale') : '组合组件暂存失败，请检查仪表板权限和指标配置。'
   } finally {
     if (current === epoch) busy.value = false
   }
@@ -286,6 +354,21 @@ onBeforeUnmount(() => {
     <p class="muted">
       分别查询已授权指标，不关联明细、不调用大模型、不写入报表。日期结束日不包含当天。分组模式仅对齐完整汇总结果（每侧最多49组）。
     </p>
+    <el-select
+      v-if="existing.length"
+      :model-value="editing"
+      :placeholder="t('edit')"
+      :disabled="busy"
+      @change="loadCombination"
+    >
+      <el-option value="" :label="t('fresh')" />
+      <el-option
+        v-for="item in existing"
+        :key="item.id"
+        :value="String(item.id)"
+        :label="t('edit') + ' · ' + item.name"
+      />
+    </el-select>
     <el-switch
       v-model="grouped"
       active-text="按维度联合计算"
@@ -434,7 +517,13 @@ onBeforeUnmount(() => {
           :disabled="busy"
           placeholder="组合指标组件名称"
         />
-        <el-button :disabled="busy || !componentTitle.trim()" @click="stage"
+        <el-button
+          v-if="editing"
+          :disabled="busy || !componentTitle.trim()"
+          @click="stage(true)"
+        >{{ t('update') }}</el-button>
+        <small v-if="updated" role="status">{{ t('saved') }}</small>
+        <el-button :disabled="busy || !componentTitle.trim()" @click="stage(false)"
           >追加实时组合指标组件</el-button
         >
         <small
@@ -466,6 +555,16 @@ onBeforeUnmount(() => {
       <small
         >独立授权查询，不保证同一数据库事务快照。缺失分组不视为零；查询结果不会写入仪表板。</small
       >
+      <AiReportNativeCombination
+        v-if="targetId"
+        :target-id="targetId"
+        :datasets="datasets"
+        :choices="choices"
+        :result="combinedResult"
+        :title="componentTitle"
+        :disabled="busy"
+        @append="emit('append', $event)"
+      />
     </div>
     <div v-if="groupedResult" class="result">
       <strong

@@ -14,7 +14,16 @@ public record AiReportPlan(String name, List<Chart> charts, Integer columns, Lis
     /** 72 columns by 48 rows, top-left origin, chart order. Pure geometry, never HTML or native JSON. */
     public record Position(int x, int y, int width, int height, Boolean donut) {}
     /** Unmatched items are display-only; they never bind fields or generate fake data. */
-    public record Design(String theme, List<String> palette, List<Position> positions, List<String> unmatched) {}
+    public record Design(String theme, List<String> palette, List<Position> positions, List<String> unmatched,
+                         Skin skin) {
+        public Design(String theme, List<String> palette, List<Position> positions, List<String> unmatched) {
+            this(theme, palette, positions, unmatched, null);
+        }
+    }
+    /** Native editor intents only. A heading uses the validated plan name. Groups contain chart indices. */
+    public record Skin(String background, String panel, String titleColor, Integer titleSize, String font,
+                       String align, Boolean bold, Integer radius, String frame, Boolean heading,
+                       List<List<Integer>> groups) {}
     public AiReportPlan(String name, List<Chart> charts) {
         this(name, charts, null, null, null);
     }

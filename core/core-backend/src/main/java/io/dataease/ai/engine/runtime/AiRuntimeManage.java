@@ -162,11 +162,15 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model) {
             this.stream = transport.stream(context.background(), context.snapshot() != null); this.model = model; this.recovery = new AiRecovery(settings);
+            if (context.snapshot() != null) recovery.enableStandby(context.snapshot().model(), false);
             if (audit != null) recovery.audit(auditSession(context, model, settings.getRevision(), recovery, settings.getAuditRetentionDays()));
             this.context = context; this.prompt = prompt; this.connection = connection; this.settings = settings; this.verify = verify; this.delivery = delivery;
         }
         public String executionId() { return context.executionId(); }
-        public ModelSnapshot model() { return model; }
+        public ModelSnapshot model() {
+            return new ModelSnapshot(model.id(), model.revision(), model.credentialRevision(),
+                    recovery.routedIdentifier(model.identifier()));
+        }
         public AiRecovery recovery() { return recovery; }
         public long deadline() { return context.deadline(); }
         public void verifyDelivery() { delivery.run(); }
@@ -266,7 +270,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             updateAdmission(settings, latest); return current;
         }
         public AiRecovery recovery() { return recovery; }
-        public ModelSnapshot model() { return new ModelSnapshot(modelId, configRevision, credentialRevision, modelIdentifier); }
+        public ModelSnapshot model() {
+            return new ModelSnapshot(modelId, configRevision, credentialRevision, recovery.routedIdentifier(modelIdentifier));
+        }
         public void verifyDelivery() { verify(false); }
         public void verifyStep() { verify(true); }
         public void result(String result) { budget.result(result); }
@@ -322,7 +328,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         var original = settings(request); var model = resolve(request, original); toolFeature.authorizeToolInput(request, input);
         Context detached = new Context(request.executionId(), request.feature(), request.actorId(), request.organizationId(), request.background(),
                 request.deadline(), null, request.proxyBinding(), request.taskId(), request.taskVersion(), request.scope(), request.deployment(), request.usageRevision(), request.snapshot(), request.sessionFamily());
-        return new ToolStreaming(detached, json.convertValue(original, CoreAiSetting.class), model, limit);
+        var stream = new ToolStreaming(detached, json.convertValue(original, CoreAiSetting.class), model, limit);
+        if (detached.snapshot() != null) {
+            stream.recovery().enableStandby(model, input.messages().stream().anyMatch(message -> message.image() != null));
+        }
+        return stream;
     }
     private void inspect(Context context, Prompt prompt) {
         java.util.List<org.springframework.ai.chat.messages.Message> messages = prompt.getInstructions().stream().map(message ->

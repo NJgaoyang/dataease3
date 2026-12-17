@@ -29,13 +29,31 @@ public final class AiConfigDtos {
         private String testProof;
         /** Optional maintenance-only synthetic vision/tool probe; never saved as a model property. */
         private Boolean visionOnly;
+        /** Null preserves an unchanged route on old clients. An empty identifier disables it. */
+        @Size(max = 256) private String fallbackIdentifier;
+        private Boolean fallbackVision;
+        private Boolean fallbackProbe;
+        @Size(max = 4096) private String fallbackTestProof;
     }
     public record Draft(@JsonSerialize(using = ToStringSerializer.class) Long id, String draftHandle) { }
     public record Model(@JsonSerialize(using = ToStringSerializer.class) Long id, String name,
             String provider, String baseUrl, String modelIdentifier, boolean keyConfigured,
             boolean enabled, boolean validated, Long configRevision, Long rowVersion,
             String processingLocation, String processingNote, String outputTokenParameter, String lastTestStatus,
-            Long lastTestTime, String lastTestErrorCode, long organizationReferences, boolean systemDefault, List<String> organizationNames, long historicalOrganizationReferences) { }
+            Long lastTestTime, String lastTestErrorCode, long organizationReferences, boolean systemDefault, List<String> organizationNames, long historicalOrganizationReferences,
+            String fallbackIdentifier, boolean fallbackVision) {
+        public Model(Long id, String name, String provider, String baseUrl, String modelIdentifier,
+                     boolean keyConfigured, boolean enabled, boolean validated, Long configRevision,
+                     Long rowVersion, String processingLocation, String processingNote,
+                     String outputTokenParameter, String lastTestStatus, Long lastTestTime,
+                     String lastTestErrorCode, long organizationReferences, boolean systemDefault,
+                     List<String> organizationNames, long historicalOrganizationReferences) {
+            this(id, name, provider, baseUrl, modelIdentifier, keyConfigured, enabled, validated,
+                    configRevision, rowVersion, processingLocation, processingNote, outputTokenParameter,
+                    lastTestStatus, lastTestTime, lastTestErrorCode, organizationReferences,
+                    systemDefault, organizationNames, historicalOrganizationReferences, null, false);
+        }
+    }
     public record TestResult(boolean basic, boolean structured, String errorCode, String testProof) { }
     public record Recovery(@Min(0) @Max(5) int stepRetries, @Min(0) @Max(5) int attemptRetries,
                            @Min(100) @Max(10000) int initialDelayMillis) { }

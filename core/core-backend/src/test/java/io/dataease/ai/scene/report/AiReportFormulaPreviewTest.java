@@ -144,7 +144,7 @@ class AiReportFormulaPreviewTest extends MessageSourceTestSupport {
         order.verify(policy).requireCurrent(snapshot, 19L);
         order.verify(charts).getData(any());
         order.verify(policy).requireCurrent(snapshot, 19L);
-        order.verify(drafts).verify(input);
+        order.verify(drafts).verifyRead(input);
         order.verify(policy).requireCurrent(snapshot, 19L);
 
         doNothing().doThrow(AiErrors.error("scope_changed")).when(policy).requireCurrent(snapshot, 19L);

@@ -269,7 +269,7 @@ public class AiTransport {
                             var options = (org.springframework.ai.openai.OpenAiChatOptions) prompt.getOptions();
                             var payload = json.createObjectNode();
                             if (acceptedConversation) payload.putObject("stream_options").put("include_usage", true);
-                            payload.put("model", options.getModel()); payload.put("stream", true); payload.put("n", 1);
+                            payload.put("model", recovery.routedIdentifier(options.getModel())); payload.put("stream", true); payload.put("n", 1);
                             if (options.getMaxTokens() != null) payload.put("max_tokens", options.getMaxTokens());
                             if (options.getMaxCompletionTokens() != null) payload.put("max_completion_tokens", options.getMaxCompletionTokens());
                             if (options.getTemperature() != null) payload.put("temperature", options.getTemperature());
@@ -286,9 +286,11 @@ public class AiTransport {
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
                                         if (response.getStatusCode().value() >= 300) throw providerError(response);
+                                        // The provider accepted the request. Never replay a partial stream.
+                                        delivered.set(true);
                                         MediaType type = response.getHeaders().getContentType();
                                         if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
-                                        readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage);
+                                        readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, delta, budget, usage);
                                         return Boolean.TRUE;
                                     });
                         }, recovery.audit(), acceptedConversation));
@@ -332,13 +334,16 @@ public class AiTransport {
                             if (next > 0) payload.put(payload.has("max_completion_tokens") ? "max_completion_tokens" : "max_tokens", next);
                         }, () -> perform(connection, settings, background, deadline, recheck, cancellation, builder -> {
                             var usage = measure(builder, recovery);
+                            routeToolPayload(payload, recovery, settings.getMaxInputChars());
                             return builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
                                 .post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                 .exchange((request, response) -> {
                                     if (response.getStatusCode().value() >= 300) throw providerError(response);
+                                    // A partial tool fragment may precede the first visible text delta.
+                                    delivered.set(true);
                                     var type = response.getHeaders().getContentType();
                                     if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
-                                    return readToolEvents(response.getBody(), currentAllocation.get(), budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage);
+                                    return readToolEvents(response.getBody(), currentAllocation.get(), budget, guard, delta, usage);
                                 });
                         }, recovery.audit(), acceptedConversation));
                         guard.run(); if (!cancellation.cancelled()) completed.accept(result);
@@ -351,6 +356,24 @@ public class AiTransport {
             closed = true; cancellation.cancel(); if (future != null) { future.cancel(true); executor.purge(); }
         }
     }
+    static void routeToolPayload(com.fasterxml.jackson.databind.node.ObjectNode payload,
+                                 AiRecovery recovery, int maxInputChars) {
+        String primary = payload.path("model").asText();
+        String selected = recovery.routedIdentifier(primary);
+        if (primary.equals(selected)) return;
+        payload.put("model", selected);
+        String serialized = payload.toString();
+        boolean image = false;
+        for (var message : payload.path("messages")) {
+            if (message.path("content").isArray()) { image = true; break; }
+        }
+        if (image) recovery.verifyRoutedImage();
+        String text = image ? AiToolProtocol.redactImagePayload(serialized) : serialized;
+        if (maxInputChars > 0 && text.codePointCount(0, text.length()) > maxInputChars
+                || serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4 * 1024 * 1024)
+            throw AiErrors.error("input_limit");
+    }
+
     public ToolStream toolStream() { return new ToolStream(false, false); }
     public ToolStream toolStream(boolean background, boolean acceptedConversation) { return new ToolStream(background, acceptedConversation); }
     public ToolStream toolStream(boolean background) { return new ToolStream(background, false); }

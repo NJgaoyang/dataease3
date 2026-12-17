@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { CSSProperties } from 'vue'
 import AiReportRegion from './AiReportRegion.vue'
 import { useReportImageI18n } from './reportImageI18n'
 import { fits, suggestReferenceBounds } from './reportImage'
@@ -9,6 +10,8 @@ import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 
 const props = defineProps<{
   plan: AiReportPlan
+  newCanvas?: boolean
+  screen?: boolean
   previews: Record<number, AiReportPreview>
   referenceImage?: string
   refineDisabled?: boolean
@@ -21,6 +24,60 @@ const stable = ref(false)
 const index = ref(0)
 const region = ref<ReportRegion>({ x: 0, y: 0, width: 0, height: 0 })
 const positions = computed(() => props.plan.design?.positions ?? [])
+const skin = computed(() => props.plan.design?.skin)
+const titleStyle = computed<CSSProperties>(() => {
+  const value = skin.value
+  if (!value) return {}
+  return {
+    color: value.titleColor,
+    fontFamily: value.font,
+    fontSize: Math.max(10, Math.round(value.titleSize * 0.6)) + 'px',
+    fontWeight: value.bold ? 700 : 400,
+    textAlign: value.align
+  }
+})
+
+function groupAccent(group: number) {
+  const palette = props.plan.design?.palette
+  return palette?.length
+    ? palette[Math.max(0, group) % palette.length]
+    : skin.value?.titleColor || '#409eff'
+}
+
+function tileStyle(index: number): CSSProperties {
+  const position = positions.value[index]
+  const value = skin.value
+  const style: CSSProperties = {
+    gridColumn: position.x + 1 + ' / span ' + position.width,
+    gridRow: position.y + 1 + ' / span ' + position.height
+  }
+  if (!value) return { ...style, borderTopColor: groupAccent(index) }
+  const group = value.groups.findIndex(indices => indices.includes(index))
+  const frame = value.frame !== 'plain' || (!props.screen && group >= 0)
+  return {
+    ...style,
+    backgroundColor: value.panel,
+    borderRadius: value.radius / 2 + 'px',
+    border: frame ? '1px solid ' + groupAccent(group) : 'none',
+    boxShadow: value.frame === 'board' ? 'inset 0 0 6px ' + groupAccent(group) : undefined
+  }
+}
+
+const outlines = computed<CSSProperties[]>(() => {
+  if (!props.newCanvas || !props.screen || !skin.value) return []
+  return skin.value.groups.map((indices, group) => {
+    const rects = indices.map(i => positions.value[i])
+    const left = Math.min(...rects.map(r => r.x))
+    const top = Math.min(...rects.map(r => r.y))
+    const right = Math.max(...rects.map(r => r.x + r.width))
+    const bottom = Math.max(...rects.map(r => r.y + r.height))
+    return {
+      gridColumn: left + 1 + ' / ' + (right + 1),
+      gridRow: top + 1 + ' / ' + (bottom + 1),
+      outline: '1px dashed ' + groupAccent(group)
+    }
+  })
+})
 const valid = computed(
   () => fits(region.value, 72, 48) && region.value.width >= 8 && region.value.height >= 4
 )
@@ -118,18 +175,30 @@ function refine() {
     </div>
     <div class="ai-layout-result">
       <strong>生成布局预览</strong>
-      <div :class="['ai-layout-grid', { dark: plan.design.theme === 'dark' }]">
+      <div
+        v-if="newCanvas && skin?.heading"
+        class="ai-layout-heading"
+        :style="{ ...titleStyle, textAlign: 'left', backgroundColor: skin.background }"
+      >
+        {{ plan.name }}
+      </div>
+      <div
+        :class="['ai-layout-grid', { dark: plan.design.theme === 'dark' }]"
+        :style="{ backgroundColor: skin?.background }"
+      >
+        <div
+          v-for="(outline, group) in outlines"
+          :key="'group-' + group"
+          :style="outline"
+          aria-hidden="true"
+        ></div>
         <div
           v-for="(position, index) in plan.design.positions"
           :key="index"
           class="ai-layout-tile"
-          :style="{
-            gridColumn: (position.x + 1) + ' / span ' + position.width,
-            gridRow: (position.y + 1) + ' / span ' + position.height,
-            borderTopColor: plan.design.palette?.[index % (plan.design.palette?.length || 1)] || '#409eff'
-          }"
+          :style="tileStyle(index)"
         >
-          <strong>{{ plan.charts[index]?.title }}</strong>
+          <strong :style="titleStyle">{{ plan.charts[index]?.title }}</strong>
           <AiReportPreviewVisual
             v-if="previews[index]"
             :preview="previews[index]"
@@ -151,6 +220,14 @@ function refine() {
   </section>
 </template>
 <style scoped>
+.ai-layout-heading {
+  margin-top: 6px;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+.ai-layout-heading + .ai-layout-grid {
+  margin-top: 0;
+}
 .compare-positions {
   max-height: 64vh;
   overflow: auto;

@@ -37,8 +37,12 @@ public final class AiReportValidator {
         catch (java.io.IOException e) { throw new IllegalArgumentException("invalid plan"); }
     }
     static AiReportPlan parseScoped(String value,String primary,Map<String,Map<String,Field>> scopes) {
+        return validateScoped(decodeCandidate(value),primary,scopes);
+    }
+    /** Untrusted input for the proposal graph only. Never deliver or save it without validateScoped. */
+    static AiReportPlan decodeCandidate(String value) {
         if(value==null||value.length()>7500)throw invalid();
-        try{return validateScoped(JSON.readValue(value,AiReportPlan.class),primary,scopes);}
+        try{return JSON.readValue(value,AiReportPlan.class);}
         catch(java.io.IOException malformed){throw invalid();}
     }
     static AiReportPlan validateScoped(AiReportPlan plan,String primary,Map<String,Map<String,Field>> scopes) {

@@ -2,7 +2,9 @@ package io.dataease.ai.scene.report;
 
 import io.dataease.api.ai.conversation.AiReportPlan;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /** Finite visual design shared by text and screenshot generation. No CSS, URLs or executable objects. */
@@ -40,7 +42,61 @@ final class AiReportDesign {
             }
         }
         return new AiReportPlan.Design(design.theme(), palette == null ? null : List.copyOf(palette),
-                List.copyOf(positions), unmatched == null ? List.of() : List.copyOf(unmatched));
+                List.copyOf(positions), unmatched == null ? List.of() : List.copyOf(unmatched),
+                skin(design.skin(), "dark".equals(design.theme()), positions));
+    }
+
+    private static String color(String value, String fallback) {
+        if (value == null) return fallback;
+        if (!value.matches("#[0-9a-fA-F]{6}")) throw invalid();
+        return value;
+    }
+
+    private static AiReportPlan.Skin skin(AiReportPlan.Skin input, boolean dark,
+                                          List<AiReportPlan.Position> positions) {
+        if (input == null) return null;
+        var size = Objects.requireNonNullElse(input.titleSize(), 16);
+        var radius = Objects.requireNonNullElse(input.radius(), 0);
+        var font = Objects.requireNonNullElse(input.font(), "PingFang");
+        var align = Objects.requireNonNullElse(input.align(), "left");
+        var frame = Objects.requireNonNullElse(input.frame(), "plain");
+        if (size < 12 || size > 32 || radius < 0 || radius > 24
+                || !Set.of("PingFang", "Microsoft YaHei").contains(font)
+                || !Set.of("left", "center", "right").contains(align)
+                || !Set.of("plain", "line", "board").contains(frame)) throw invalid();
+        var groups = new ArrayList<List<Integer>>();
+        var assigned = new HashSet<Integer>();
+        var bounds = new ArrayList<AiReportPlan.Position>();
+        if (input.groups() != null) {
+            if (input.groups().size() > 12) throw invalid();
+            for (var members : input.groups()) {
+                if (members == null || members.size() < 2 || members.size() > positions.size()) throw invalid();
+                int left = WIDTH, top = HEIGHT, right = 0, bottom = 0;
+                for (var i : members) {
+                    if (i == null || i < 0 || i >= positions.size() || !assigned.add(i)) throw invalid();
+                    var p = positions.get(i);
+                    left = Math.min(left, p.x());
+                    top = Math.min(top, p.y());
+                    right = Math.max(right, p.x() + p.width());
+                    bottom = Math.max(bottom, p.y() + p.height());
+                }
+                // A native group owns its whole bounding box, including gaps between its children.
+                // Never cover an unrelated chart or another group's interactive region.
+                for (int i = 0; i < positions.size() + bounds.size(); i++) {
+                    if (i < positions.size() && members.contains(i)) continue;
+                    var p = i < positions.size() ? positions.get(i) : bounds.get(i - positions.size());
+                    if (left < p.x() + p.width() && p.x() < right
+                            && top < p.y() + p.height() && p.y() < bottom) throw invalid();
+                }
+                bounds.add(new AiReportPlan.Position(left, top, right - left, bottom - top, false));
+                groups.add(members.stream().sorted().toList());
+            }
+        }
+        return new AiReportPlan.Skin(color(input.background(), dark ? "#020408" : "#f5f6f7"),
+                color(input.panel(), dark ? "#111d30" : "#ffffff"),
+                color(input.titleColor(), dark ? "#ffffff" : "#1f2329"), size, font, align,
+                Objects.requireNonNullElse(input.bold(), true), radius, frame,
+                Boolean.TRUE.equals(input.heading()), List.copyOf(groups));
     }
 
     /** Deterministic fallback, compact KPI rows followed by full-width tables or paired charts. */

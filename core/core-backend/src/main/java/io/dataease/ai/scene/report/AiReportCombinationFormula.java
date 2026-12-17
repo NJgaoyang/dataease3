@@ -4,15 +4,36 @@ import io.dataease.ai.support.AiErrors;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.*;
+import java.util.function.Function;
 
 /** Small arithmetic language on aggregate operands A..D. Not SQL, SpEL, JS or a model tool. */
 final class AiReportCombinationFormula {
-    private interface Node { BigDecimal evaluate(List<BigDecimal> values); }
+    private record Node(Function<List<BigDecimal>,BigDecimal> calculate, Function<List<String>,String> render) {
+        BigDecimal evaluate(List<BigDecimal> values) { return calculate.apply(values); }
+        String nativeText(List<String> values) { return render.apply(values); }
+    }
+    private static Node binary(char op, Node left, Node right) {
+        return new Node(v -> arithmetic(op,left.evaluate(v),right.evaluate(v)), fields -> {
+            var a=left.nativeText(fields);
+            var b=right.nativeText(fields);
+            return op=='/' ? "ROUND("+a+" / NULLIF("+b+",0),12)" : "("+a+" "+op+" "+b+")";
+        });
+    }
     private final String source;
     private final Node root;
     private final int count;
     private AiReportCombinationFormula(String source,Node root,int count){this.source=source;this.root=root;this.count=count;}
     String source(){return source;}
+    /** Only render symbols from a validated aggregate mapping. The caller rechecks field permissions
+     * and the complete expression in the ordinary report formula validator before preview or save. */
+    String nativeExpression(List<String> symbols) {
+        if (symbols==null || symbols.size()!=count || symbols.stream().anyMatch(symbol ->
+                symbol==null || !symbol.matches("(SUM|AVG|COUNT|MIN|MAX)\\(\\[[1-9][0-9]{0,18}]\\)")))
+            throw AiErrors.error("invalid");
+        var expression=root.nativeText(symbols);
+        if (expression.length()>512) throw AiErrors.error("invalid");
+        return expression;
+    }
     static AiReportCombinationFormula parse(String source,int count){
         if(source==null||source.length()>256||count<2||count>4||
                 !source.matches("[A-D0-9.()+*/ \\-]+"))throw AiErrors.error("invalid");
@@ -59,7 +80,7 @@ final class AiReportCombinationFormula {
             Node value=term(depth);
             while(peek()=='+'||peek()=='-'){
                 char op=source.charAt(pos++);Node left=value,right=term(depth);node();
-                value=v->arithmetic(op,left.evaluate(v),right.evaluate(v));
+                value=binary(op,left,right);
             }
             return value;
         }
@@ -67,23 +88,29 @@ final class AiReportCombinationFormula {
             Node value=factor(depth);
             while(peek()=='*'||peek()=='/'){
                 char op=source.charAt(pos++);Node left=value,right=factor(depth);node();
-                value=v->arithmetic(op,left.evaluate(v),right.evaluate(v));
+                value=binary(op,left,right);
             }
             return value;
         }
         Node factor(int depth){
             if(depth>12)throw AiErrors.error("invalid");
             node();char c=peek();
-            if(c=='-'){pos++;Node child=factor(depth+1);return v->{var n=child.evaluate(v);return n==null?null:bounded(n.negate());};}
+            if(c=='-'){
+                pos++;
+                Node child=factor(depth+1);
+                return new Node(v->{var n=child.evaluate(v);return n==null?null:bounded(n.negate());},
+                        fields -> "(0 - "+child.nativeText(fields)+")");
+            }
             if(c=='('){pos++;Node value=expression(depth+1);if(peek()!=')')throw AiErrors.error("invalid");pos++;return value;}
             if(c>='A'&&c<='D'){
-                pos++;int index=c-'A';if(index>=count)throw AiErrors.error("invalid");used.add(index);return v->v.get(index);
+                pos++;int index=c-'A';if(index>=count)throw AiErrors.error("invalid");used.add(index);
+                return new Node(v -> v.get(index), fields -> fields.get(index));
             }
             int start=pos;
             while(pos<source.length()&&((source.charAt(pos)>='0'&&source.charAt(pos)<='9')||source.charAt(pos)=='.'))pos++;
             String literal=source.substring(start,pos);
             if(!literal.matches("[0-9]{1,12}(\\.[0-9]{1,12})?"))throw AiErrors.error("invalid");
-            var n=new BigDecimal(literal);return v->n;
+            var n=new BigDecimal(literal);return new Node(v -> n, fields -> literal);
         }
     }
 }

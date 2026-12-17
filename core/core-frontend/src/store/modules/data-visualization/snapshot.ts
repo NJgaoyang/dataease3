@@ -147,6 +147,26 @@ export const snapshotStore = defineStore('snapshot', {
         this.recordSnapshot('snapshotCatchToStore')
       }
     },
+    // Isolate pending manual edits and ensure the proposed change cannot evict its undo point.
+    canUndoViewBatch(components: unknown[], views: object) {
+      if (
+        !draftOwner?.() ||
+        !dataPrepareState.value ||
+        mobileInPc.value ||
+        Date.now() <= this.snapshotDisableTime
+      )
+        return false
+      this.snapshotCatchToStore()
+      if (this.snapshotIndex < 0) this.recordSnapshot('beforeViewBatch')
+      const base = this.snapshotData[this.snapshotIndex]
+      if (!base) return false
+      const proposed = { ...base, componentData: components, canvasViewInfo: views }
+      // Reserve space for the additional view IDs in the render/refresh queue.
+      return (
+        this.snapshotSizes[this.snapshotIndex] + estimateSnapshotBytes(proposed) + 8192 <=
+        SNAPSHOT_MAX_BYTES
+      )
+    },
     checkpointDraft(): boolean {
       if (!this.snapshotCacheTimes) return true
       if (!dataPrepareState.value) return false

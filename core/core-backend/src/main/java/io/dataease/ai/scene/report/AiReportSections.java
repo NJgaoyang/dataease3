@@ -22,7 +22,8 @@ final class AiReportSections {
         charts.addAll(addition.charts());
         var design = base.design();
         if (design != null)
-            design = new AiReportPlan.Design(design.theme(), design.palette(), AiReportDesign.auto(charts), design.unmatched());
+            design = new AiReportPlan.Design(design.theme(), design.palette(), AiReportDesign.auto(charts),
+                    design.unmatched(), design.skin());
         return new AiReportPlan(base.name(), List.copyOf(charts), base.columns(), base.selectors(),
                 base.linkages(), design, base.selectorButtons());
     }

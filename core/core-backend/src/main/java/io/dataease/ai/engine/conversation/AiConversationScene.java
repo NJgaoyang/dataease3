@@ -99,6 +99,14 @@ public interface AiConversationScene {
                                     String authorText, AiConversationDtos.Result previous) {
         return beginTurn(context, workflow);
     }
+    /** Read-only, bounded metadata hints matched from the current authorized scope. */
+    default List<?> reportFieldSuggestions(Context context, String question) { return List.of(); }
+    default ToolExecution beginTurn(Context context, io.dataease.ai.engine.skill.AiSkillRegistry.Workflow workflow,
+                                    String authorText, AiConversationDtos.Result previous,
+                                    java.util.function.Consumer<io.dataease.ai.engine.skill.AiSkillRun.Transition> observer,
+                                    java.util.function.Supplier<List<AiConversationDtos.Tool>> completed) {
+        return beginTurn(context,workflow,authorText,previous);
+    }
     /** Rebind only an owned history checkpoint to freshly authorized data. */
     default AiReportPlan restoreReport(Context context, AiReportPlan plan) {
         throw AiErrors.error("unsupported");

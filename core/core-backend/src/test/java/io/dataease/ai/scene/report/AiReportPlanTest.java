@@ -63,6 +63,50 @@ class AiReportPlanTest extends MessageSourceTestSupport {
                 new AiReportPlan.Design("dark",null,null,null));
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(unsupported,FIELDS));
     }
+    @Test void nativeHeadingAndScreenLayersKeepEditableViewsAndMobileOrder() throws Exception {
+        var positions=List.of(new AiReportPlan.Position(0,0,72,8,false),
+                new AiReportPlan.Position(0,8,36,40,false),new AiReportPlan.Position(36,8,36,40,false));
+        var skin=new AiReportPlan.Skin("#010203","#0d2139","#ffffff",20,"PingFang",
+                "center",true,8,"board",true,List.of(List.of(1,2)));
+        var design=new AiReportPlan.Design("dark",List.of("#4488FF"),positions,List.of(),skin);
+        var candidate=new AiReportPlan("R&D",plan().charts(),2,null,null,design);
+        var fields=List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET));
+        var json=new ObjectMapper();
+        for(String type:List.of("dataV","dashboard")){
+            var sequence=new AtomicLong(1000);
+            var appearance=new AiReportDraftService.Appearance(Map.of(),Map.of("text",Map.of()),Map.of());
+            var input=new AiReportDraftService.Create("s","e","c","d","0","{\"dvType\":\""+type+"\"}",
+                    Collections.nCopies(3,appearance),type);
+            var draft=AiReportDraftService.assemble(input,candidate,DATASET,0L,fields,sequence::incrementAndGet);
+            assertEquals("#010203",json.readTree(draft.getCanvasStyleData()).path("backgroundColor").asText());
+            assertEquals(3,draft.getCanvasViewInfo().size());
+            var title=json.valueToTree(draft.getCanvasViewInfo().get(1001L).getCustomStyle()).path("text");
+            assertEquals("center",title.path("hPosition").asText());
+            assertEquals(20,title.path("fontSize").asInt());
+            var layers=json.readTree(draft.getComponentData());
+            assertEquals("ScrollText",layers.get(0).path("component").asText());
+            assertEquals("R&amp;D",layers.get(0).path("propValue").asText());
+            assertTrue(layers.get(1).path("commonBackground").path("backgroundImageEnable").asBoolean());
+            if("dataV".equals(type)){
+                assertEquals(3,layers.size());
+                var group=layers.get(2);
+                assertEquals("Group",group.path("component").asText());
+                assertEquals(2,group.path("propValue").size());
+                for(var child:group.path("propValue")){
+                    assertEquals("Group-"+group.path("id").asText(),child.path("canvasId").asText());
+                    assertTrue(draft.getCanvasViewInfo().containsKey(child.path("id").asLong()));
+                    assertFalse(child.path("isLock").asBoolean());
+                    assertTrue(child.path("groupStyle").path("width").asDouble()>0);
+                }
+            }else{
+                assertEquals(4,layers.size());
+                assertEquals(5,layers.get(1).path("my").asInt());
+                assertEquals(4,layers.get(1).path("y").asInt());
+                assertEquals("UserView",layers.get(2).path("component").asText());
+            }
+        }
+    }
+
     @Test void usesNativeDonutComponentAndRejectsFabricatedTypesOrAppearances() throws Exception {
         var pie=new AiReportPlan.Chart("pie","占比",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
         var design=new AiReportPlan.Design("light",List.of("#4488FF"),List.of(new AiReportPlan.Position(0,0,72,48,true)),List.of());

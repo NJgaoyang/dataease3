@@ -112,6 +112,36 @@ class AiReportFormulaTest extends MessageSourceTestSupport {
         assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(),plan(EXPRESSION),19L,0L,
                 List.of(field(101,false),field(102,true)),seq::incrementAndGet));
     }
+    @Test void checkpointReadVerifiesBothSidesOfAssemblyAndCannotSave() {
+        var access = mock(AiAccess.class);
+        when(access.capture()).thenReturn(new AiAccess.Identity(1L,2L,null,null,"family"));
+        var conversations = mock(AiConversationManage.class);
+        var restored = new Result("REPORT_SUGGESTION","",null,"19","销售","revision","editor","draft",
+                List.of(),null,plan(EXPRESSION));
+        when(conversations.checkRestoredPreview(eq("s"),eq("preview-test"),any())).thenReturn(restored);
+        when(conversations.checkApplication(eq("s"),eq("preview-test"),any())).thenThrow(AiErrors.error("forbidden"));
+        var metadata = mock(DatasetTableFieldManage.class);
+        when(metadata.listFieldsWithPermissions(19L)).thenReturn(List.of(field(101,false),field(102,false)));
+        var canvas = mock(DataVisualizationApi.class);
+        var service = new AiReportDraftService(conversations,access,mock(AiRuntimeManage.class),metadata,
+                mock(VisualizationResourceGuard.class),mock(ResourceAuthorizationService.class),
+                mock(RootFolderCreatePermissionManage.class),canvas,mock(VisualizationLinkageApi.class),
+                mock(ChartDataApi.class),mock(DatasetTableApi.class),new AiReportQueryAdmission());
+        var preview = new AiReportDraftService.Create("s","preview-test","c","d","0",
+                input().canvasStyleData(),input().appearances());
+        var seq = new AtomicLong(1000);
+        try (var identity = mockStatic(EnterpriseIdentityContext.class); var ids = mockStatic(IDUtils.class)) {
+            identity.when(EnterpriseIdentityContext::requireVerifiedActor).thenReturn(
+                    new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true));
+            ids.when(IDUtils::snowID).thenAnswer(invocation -> seq.incrementAndGet());
+            assertEquals(1, service.prepare(preview,false).getCanvasViewInfo().size());
+            verify(conversations,times(2)).checkRestoredPreview(eq("s"),eq("preview-test"),any());
+            verify(conversations,never()).checkApplication(any(),any(),any());
+            assertThrows(AiErrors.Failure.class, () -> service.create(preview));
+            verifyNoInteractions(canvas);
+        }
+    }
+
     @Test void savingChecksNativeSqlBeforeCreatingCanvasAndChartField() throws Exception {
         var access=mock(AiAccess.class);
         var owner=new AiAccess.Identity(1L,2L,null,null,"family");

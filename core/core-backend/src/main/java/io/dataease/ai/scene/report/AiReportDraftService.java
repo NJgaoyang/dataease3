@@ -349,9 +349,16 @@ public class AiReportDraftService {
         return result;
     }
 
+    io.dataease.api.ai.conversation.AiConversationDtos.Result verifyRead(Create input) {
+        if (!input.executionId().startsWith("preview-")) return verify(input);
+        runtime.verifyUsage(access.capture());
+        return conversations.checkRestoredPreview(input.sessionId(), input.executionId(),
+                new Application(input.contextVersion(), input.draftVersion()));
+    }
+
     /** Only names referenced by the owned validated plan. Includes fields discovered by a late search. */
     public Map<String,Map<String,String>> fieldLabels(Create input) {
-        var result = verify(input);
+        var result = verifyRead(input);
         var plan = result.reportPlan();
         var wanted = new LinkedHashMap<String,Set<String>>();
         var dataset = (java.util.function.IntFunction<String>) index ->
@@ -396,12 +403,12 @@ public class AiReportDraftService {
             }
             labels.put(key,Map.copyOf(names));
         });
-        verify(input);
+        verifyRead(input);
         return Map.copyOf(labels);
     }
 
     public DataVisualizationBaseRequest prepare(Create input, boolean checkDestination) {
-        var result=verify(input);
+        var result=checkDestination ? verify(input) : verifyRead(input);
         Long dataset=parseId(result.resourceId(),false);
         Long pid=parseId(input.pid(),true);
         var fresh=new LinkedHashMap<Long,List<DatasetTableFieldDTO>>();
@@ -414,9 +421,11 @@ public class AiReportDraftService {
         }
         if (checkDestination) destinations.check(pid,"dataV".equals(input.type())?BusiResourceEnum.SCREEN:BusiResourceEnum.PANEL);
         AiReportNativeComponents.requireAppearance(result.reportPlan(),input.appearances());
-        var request=assembleScoped(input,result.reportPlan(),dataset,pid,fresh,IDUtils::snowID);
-        conversations.checkApplication(input.sessionId(),input.executionId(),
-                new Application(input.contextVersion(),input.draftVersion()));
+        var request=assembleScoped(input,result.reportPlan(),dataset,pid,fresh,IDUtils::snowID,checkDestination);
+        // A restored preview has no executable run. Repeat the same check after binding fields
+        // without giving its read-only marker the authority to create or edit a canvas.
+        if (checkDestination) verify(input);
+        else verifyRead(input);
         return request;
     }
 
@@ -443,6 +452,11 @@ public class AiReportDraftService {
     }
     static DataVisualizationBaseRequest assembleScoped(Create input,AiReportPlan plan,Long primary,Long pid,
             Map<Long,List<DatasetTableFieldDTO>> fresh,Supplier<Long> ids){
+        return assembleScoped(input,plan,primary,pid,fresh,ids,true);
+    }
+
+    private static DataVisualizationBaseRequest assembleScoped(Create input,AiReportPlan plan,Long primary,Long pid,
+            Map<Long,List<DatasetTableFieldDTO>> fresh,Supplier<Long> ids,boolean newCanvas){
         var canonicalScopes=new LinkedHashMap<String,Map<String,DatasetTableFieldDTO>>();
         var projections=new LinkedHashMap<String,Map<String,AiReportValidator.Field>>();
         fresh.forEach((dataset,fields)->{
@@ -468,8 +482,18 @@ public class AiReportDraftService {
             int columns=plan.columns()==null?2:plan.columns();
             int width=72/columns;
             boolean selectors=plan.selectors()!=null&&!plan.selectors().isEmpty();
-            int header=selectors?6:0;
             var design=plan.design();
+            var skin=design==null?null:design.skin();
+            boolean heading=newCanvas && skin!=null && skin.heading();
+            int header=(selectors?6:0)+(heading?3:0);
+            if(skin!=null){
+                var canvasStyle=(com.fasterxml.jackson.databind.node.ObjectNode)canvas;
+                canvasStyle.put("backgroundColorSelect",true);
+                canvasStyle.put("backgroundImageEnable",false);
+                canvasStyle.put("background","");
+                canvasStyle.put("backgroundColor",skin.background());
+                canvasStyle.put("fontFamily",skin.font());
+            }
             boolean dark=design==null?screen:"dark".equals(design.theme());
             if(screen){
                 // v3 native actual-pixel coordinates; never let client scale create off-canvas geometry.
@@ -583,7 +607,7 @@ public class AiReportDraftService {
                 }).toList());
                 view.setCustomFilter(filterTree);
                 view.setCustomAttr(style.customAttr());
-                view.setCustomStyle(style.customStyle());
+                view.setCustomStyle(AiReportDecorations.chartStyle(style.customStyle(),skin));
                 view.setSenior(style.senior());
                 views.put(id,view);
 
@@ -624,7 +648,7 @@ public class AiReportDraftService {
                 component.put("propValue",Map.of("textValue","","urlList",List.of()));
                 if(screen){
                     var rect=design==null?AiReportLayout.screenRect(i,plan.charts().size(),columns,selectors?144:0):
-                            AiReportLayout.designedRect(design.positions().get(i),true,selectors?144:0);
+                            AiReportLayout.designedRect(design.positions().get(i),true,(selectors?144:0)+(heading?72:0));
                     component.put("style",rect);
                 }
                 if(dark){
@@ -632,6 +656,7 @@ public class AiReportDraftService {
                     panel.put("backgroundColor","rgba(17,29,48,1)");
                     component.put("commonBackground",panel);
                 }
+                if(skin!=null)AiReportDecorations.panel(component,design,i,screen);
                 components.add(component);
             }
             if(selectors) {
@@ -640,6 +665,13 @@ public class AiReportDraftService {
                 var query=AiReportQueryComponent.buildScoped(queryId,primary,plan.selectors(),canonicalScopes,views,plan.selectorButtons());
                 if(screen){
                     query.component().put("style",AiReportLayout.screenSelectorRect());
+                }
+                if(heading){
+                    query.component().put("y",4);
+                    var rect=new LinkedHashMap<String,Object>(screen?AiReportLayout.screenSelectorRect():
+                            Map.of("adaptation","adaptation","width",1200,"height",132,"left",0,"rotate",0,"opacity",1));
+                    rect.put("top",screen?88:66);
+                    query.component().put("style",rect);
                 }
                 if(dark){
                     var panel=background();
@@ -654,11 +686,13 @@ public class AiReportDraftService {
                         query.view().setCustomStyle(queryStyle);
                     }
                 }
+                if(skin!=null)AiReportDecorations.panel(query.component(),design,-1,screen);
                 components.addFirst(query.component());
                 views.put(queryId,query.view());
             }
-            if(!screen)AiReportLayout.mobile(components,views);
             AiReportNativeComponents.requireInventory(plan,components,views);
+            if(newCanvas && skin!=null)AiReportDecorations.wrap(plan,components,screen,allocated,ids);
+            if(!screen)AiReportLayout.mobile(components,views);
             var request=new DataVisualizationBaseRequest();
             request.setName(plan.name());
             request.setPid(pid);

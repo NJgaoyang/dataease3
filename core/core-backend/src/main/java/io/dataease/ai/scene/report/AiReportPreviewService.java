@@ -50,13 +50,13 @@ public class AiReportPreviewService {
             if(!generated.isEmpty()){
                 if(snapshot.link()!=null)throw AiErrors.error("forbidden");
                 for(var field:generated)drafts.validateNativeFormula(field);
-                drafts.verify(request.proposal());
+                drafts.verifyRead(request.proposal());
                 policy.requireCurrent(snapshot,view.getTableId());
                 view=AiReportPreviewFields.bind(view,generated);
             }
             var projected=query(view);
             policy.requireCurrent(snapshot,view.getTableId());
-            drafts.verify(request.proposal());
+            drafts.verifyRead(request.proposal());
             policy.requireCurrent(snapshot,view.getTableId());
             JdbcQueryCancellation.requireNotCancelled();
             return projected;

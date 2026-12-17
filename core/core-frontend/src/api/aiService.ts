@@ -40,6 +40,8 @@ export interface AiModel {
   provider: string
   baseUrl: string
   modelIdentifier: string
+  fallbackIdentifier?: string | null
+  fallbackVision?: boolean
   keyConfigured: boolean
   enabled: boolean
   validated: boolean
@@ -69,6 +71,9 @@ export interface AiCandidate {
   processingLocation: string
   processingNote: string
   testProof?: string
+  fallbackIdentifier?: string
+  fallbackVision?: boolean
+  fallbackTestProof?: string
 }
 export interface AiOrg {
   id: string
@@ -107,6 +112,10 @@ export const discoverAiModels = (candidate: AiCandidate, signal: AbortSignal) =>
 export const testAiCandidate = (candidate: AiCandidate, signal: AbortSignal) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null; testProof: string | null }>(
     request.post({ url: '/ai/models/test', data: candidate, signal })
+  )
+export const testAiFallback = (candidate: AiCandidate, signal: AbortSignal) =>
+  data<{ testProof: string | null; errorCode: string | null }>(
+    request.post({ url: '/ai/models/test', data: { ...candidate, fallbackProbe: true }, signal })
   )
 export const testAiVisionCandidate = (candidate: AiCandidate, signal: AbortSignal) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null }>(

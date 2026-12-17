@@ -43,4 +43,46 @@ class AiSkillRegistryTest extends MessageSourceTestSupport {
         assertEquals(1,calls.get());
         assertEquals("ok",AiSkillRegistry.invoke("report-create",List.of(tool),tool,()->{},Long.MAX_VALUE,()->"ok"));
     }
+
+    @Test void executesTheCanonicalGraphAndStopsBeforeEitherUserAction() {
+        var workflow = AiSkillRegistry.workflow("image",List.of("layout","filters"));
+        assertEquals(List.of("field-map","visual-reference"),workflow.dependencies().get("chart-plan"));
+        assertEquals(List.of("chart-plan","layout","filters"),workflow.dependencies().get("validate"));
+        var calls = new ArrayList<String>();
+        var handlers = new HashMap<String,java.util.function.UnaryOperator<String>>();
+        for (String id : List.of("filters","layout","field-map","validate","chart-plan","visual-reference"))
+            handlers.put(id,value -> { calls.add(id); return value + "/" + id; });
+        var events = new ArrayList<AiSkillRun.Transition>();
+        assertEquals("input/field-map/visual-reference/chart-plan/layout/filters/validate",
+                AiSkillRun.plan(workflow,"input",handlers,()->{},Long.MAX_VALUE,events::add));
+        assertEquals(6,calls.size());
+        assertEquals(12,events.size());
+        assertEquals("SUCCEEDED",events.getLast().status());
+        assertEquals(events.getFirst().id(),events.get(1).id());
+        assertNotEquals(events.getFirst().id(),events.getLast().id());
+        handlers.put("draft",value -> { fail("draft action must not run"); return value; });
+        assertThrows(AiErrors.Failure.class,()->AiSkillRun.plan(workflow,"",handlers,()->{},Long.MAX_VALUE,events::add));
+        assertEquals(6,calls.size());
+    }
+
+    @Test void missingDependencyChangedSignatureAndCancellationFailClosed() {
+        var workflow = AiSkillRegistry.workflow("text",List.of("chart-plan"));
+        var handlers = new HashMap<String,java.util.function.UnaryOperator<String>>();
+        var calls = new AtomicInteger();
+        handlers.put("field-map",value -> { calls.incrementAndGet(); return "mapped"; });
+        handlers.put("validate",value -> { fail("validation should not run"); return value; });
+        var events = new ArrayList<AiSkillRun.Transition>();
+        assertThrows(AiErrors.Failure.class,()->AiSkillRun.plan(workflow,"",handlers,()->{},Long.MAX_VALUE,events::add));
+        handlers.put("chart-plan",value -> value);
+        var stale = new AiSkillRegistry.Workflow(workflow.id(),"old",workflow.stages());
+        assertThrows(AiErrors.Failure.class,()->AiSkillRun.plan(stale,"",handlers,()->{},Long.MAX_VALUE,events::add));
+        assertThrows(AiErrors.Failure.class,()->AiSkillRun.plan(workflow,"",handlers,()->{},0,events::add));
+        assertEquals(0,calls.get());
+        assertTrue(events.isEmpty());
+        var failure = assertThrows(AiErrors.Failure.class,()->AiSkillRun.plan(workflow,"",handlers,()-> {
+            if (calls.get() > 0) throw AiErrors.error("cancelled");
+        },Long.MAX_VALUE,events::add));
+        assertEquals("cancelled",failure.safeCode());
+        assertEquals(List.of("RUNNING","CANCELLED"),events.stream().map(AiSkillRun.Transition::status).toList());
+    }
 }

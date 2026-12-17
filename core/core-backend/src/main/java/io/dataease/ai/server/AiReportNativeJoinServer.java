@@ -3,6 +3,7 @@ package io.dataease.ai.server;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.scene.report.AiReportDetailJoinService;
 import io.dataease.ai.scene.report.AiReportQueryAdmission;
+import io.dataease.ai.scene.report.AiReportJoinPlanService;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.dataset.manage.DatasetAuthorizedJoinQuery;
@@ -21,6 +22,38 @@ import java.util.*;
 @RequestMapping("/ai/report/native-join")
 @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
 public class AiReportNativeJoinServer {
+    @jakarta.annotation.Resource
+    private AiReportJoinPlanService plans;
+    @jakarta.annotation.Resource
+    private AiReportDetailJoinService details;
+
+    @PostMapping("/plans/preview")
+    public AiReportJoinPlanService.Preview preview(@Valid @RequestBody AiReportJoinPlanService.Plan plan) throws Exception {
+        var scope = plans.begin();
+        Object result = "native".equals(plan.engine()) ? query(plan.query()) : details.join(plan.query());
+        return plans.accept(scope, plan, result);
+    }
+
+    @PostMapping("/plans")
+    public AiReportJoinPlanService.Created save(@Valid @RequestBody AiReportJoinPlanService.Save input) throws Exception {
+        return plans.save(input);
+    }
+
+    @GetMapping("/plans")
+    public List<AiReportJoinPlanService.Entry> list() {
+        return plans.list();
+    }
+
+    @GetMapping("/plans/{id}")
+    public AiReportJoinPlanService.Plan read(@PathVariable String id) throws Exception {
+        return plans.read(id);
+    }
+
+    @DeleteMapping("/plans/{id}")
+    public void delete(@PathVariable String id) {
+        plans.delete(id);
+    }
+
     private final DatasetAuthorizedJoinQuery joins;
     private final AiAccess access;
     private final AiRuntimeManage runtime;

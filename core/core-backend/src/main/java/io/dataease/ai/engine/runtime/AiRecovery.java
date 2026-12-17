@@ -1,6 +1,7 @@
 package io.dataease.ai.engine.runtime;
 
 import io.dataease.ai.dao.entity.CoreAiSetting;
+import io.dataease.ai.dao.entity.CoreAiModel;
 import io.dataease.ai.support.AiErrors;
 
 import java.util.Set;
@@ -17,6 +18,28 @@ public final class AiRecovery {
     private int stepLimit, attemptLimit, delay;
     private boolean frozen;
     private int retries, corrections, modelSends, toolSends;
+    private String standby;
+    private boolean switched, standbyVision;
+
+    /** Called only for a detached foreground snapshot. Retain no credentials or mutable model entity. */
+    synchronized void enableStandby(CoreAiModel model, boolean image) {
+        if (progress.stepId() != null || standby != null) throw AiErrors.error("conflict");
+        String identifier = model.getFallbackIdentifier();
+        if (identifier == null || identifier.isBlank() || identifier.equalsIgnoreCase(model.getModelIdentifier())
+                || identifier.length() > 256 || identifier.chars().anyMatch(Character::isISOControl)
+                || image && !Boolean.TRUE.equals(model.getFallbackVision())) return;
+        standby = identifier;
+        standbyVision = Boolean.TRUE.equals(model.getFallbackVision());
+    }
+
+    synchronized void verifyRoutedImage() {
+        if (switched && !standbyVision) throw AiErrors.error("unsupported");
+    }
+
+    /** Same policy ID, revision, endpoint and key. Only the tested request-body identifier changes. */
+    public synchronized String routedIdentifier(String primary) {
+        return switched ? standby : primary;
+    }
     private io.dataease.api.ai.runtime.AiExecutionLink link;
     public synchronized void link(io.dataease.api.ai.runtime.AiExecutionLink link) {
         if (modelSends != 0 || this.link != null) throw AiErrors.error("conflict"); this.link = java.util.Objects.requireNonNull(link);
@@ -74,6 +97,12 @@ public final class AiRecovery {
                 synchronized (this) {
                     if (delivered.getAsBoolean() || !Set.of("connection_failed", "provider_rate_limit", "provider_unavailable").contains(code)
                             || retry >= stepLimit || retries >= attemptLimit || System.currentTimeMillis() >= deadline) throw failure;
+                    // Only the first MODEL send can change routes. Never switch following a tool step,
+                    // a successful stream, an ambiguous connection failure or a provider auth error.
+                    if ("MODEL".equals(kind) && modelSends == 1 && toolSends == 0 && standby != null
+                            && ("provider_rate_limit".equals(code) || "provider_unavailable".equals(code))) {
+                        switched = true;
+                    }
                     retry++; retries++; publish(step, kind, code);
                 }
                 long vendor = failure instanceof AiErrors.Failure known ? known.retryAfterMillis() : 0;

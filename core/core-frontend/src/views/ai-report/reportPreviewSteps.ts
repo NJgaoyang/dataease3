@@ -18,6 +18,8 @@ export interface PreviewOptions {
   disabled: () => boolean
   prepare: () => void
   onError: (message: string) => void
+  reconnect?: (error: unknown, signal: AbortSignal) => Promise<boolean>
+  checkpoint?: (queue: number[]) => void
 }
 
 type PreviewRunner = PreviewOptions & {
@@ -48,7 +50,7 @@ const isolatedFailure = (error: unknown) => {
   )
 }
 
-const matchesChart = (
+export const matchesChart = (
   chart: AiReportPlan['charts'][number],
   nativeType: string | undefined,
   result: AiReportPreview
@@ -95,6 +97,7 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
     owner = undefined
     revision = ''
     previous?.abort()
+    if (previous) options.checkpoint?.([])
     publish(empty())
   }
   const stopPreview = () => {
@@ -102,7 +105,7 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
     clearPreview()
     options.onError('cancelled')
   }
-  const run = async (selection: 'all' | 'failed' | number) => {
+  const run = async (selection: 'all' | 'failed' | number | number[]) => {
     if (controller || options.disabled()) return
     const plan = options.plan()
     if (!options.active() || !plan) {
@@ -130,6 +133,13 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
       if (selection === 'failed' && !same) throw new Error('stale retry')
       if (typeof selection === 'number' && (!Number.isInteger(selection) || !plan.charts[selection]))
         throw new Error('invalid chart')
+      if (
+        Array.isArray(selection) &&
+        (!selection.length ||
+          new Set(selection).size !== selection.length ||
+          selection.some(i => !Number.isInteger(i) || !plan.charts[i]))
+      )
+        throw new Error('invalid resume queue')
 
       owner = plan
       revision = key
@@ -141,6 +151,7 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
         const selected =
           selection === 'all' ||
           selection === index ||
+          (Array.isArray(selection) && selection.includes(index)) ||
           (selection === 'failed' && previous?.status === 'failed')
         if (!selected) return previous ?? { status: 'idle', attempts: 0 }
         delete previews[index]
@@ -148,11 +159,18 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
         return { status: 'queued', attempts: previous?.attempts ?? 0 }
       })
       if (!queue.length) return
+      if (Array.isArray(selection)) queue.splice(0, queue.length, ...selection)
       const progress = () =>
         publish({ steps: [...steps], previews: { ...previews }, running: true })
       // Admission permits one report read per actor and organization. Preserve serial order.
-      for (const index of queue) {
+      let reconnected = false
+      while (queue.length) {
         if (!current()) return
+        const index = queue.shift()!
+        // No data values are cached. After refresh, prioritize unfinished work before
+        // re-querying previously displayed rows under the current authorization.
+        const completed = Object.keys(previews).map(Number)
+        options.checkpoint?.([index, ...queue, ...completed])
         const attempts = steps[index].attempts + 1
         steps[index] = { status: 'running', attempts }
         progress()
@@ -162,7 +180,19 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
           result = await options.query(request, index, task.signal)
         } catch (failure) {
           if (!current()) return
-          if (!isolatedFailure(failure)) throw failure
+          if (!isolatedFailure(failure)) {
+            if (reconnected || !options.reconnect) throw failure
+            for (const previous of completed) {
+              delete previews[previous]
+              steps[previous] = { ...steps[previous], status: 'queued' }
+            }
+            progress()
+            if (!(await options.reconnect(failure, task.signal)) || !current()) throw failure
+            queue.unshift(index)
+            queue.push(...completed)
+            reconnected = true
+            continue
+          }
           steps[index] = { status: 'failed', attempts }
           progress()
           continue
@@ -184,12 +214,14 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
         else {
           controller = undefined
           publish({ ...snapshot, running: false })
+          options.checkpoint?.([])
         }
       }
     }
   }
   return {
     previewAll: () => run('all'),
+    resumePreviews: (indices: number[]) => run(indices),
     previewChart: (index: number) => run(index),
     retryFailed: () => run('failed'),
     clearPreview,

@@ -2,6 +2,7 @@ package io.dataease.ai.engine.conversation;
 
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.skill.AiSkillRegistry;
+import io.dataease.ai.engine.skill.AiSkillRun;
 import io.dataease.ai.knowledge.AiKnowledgePolicy;
 import io.dataease.ai.knowledge.AiKnowledgeService;
 import io.dataease.ai.engine.runtime.AiToolConversationFeature;
@@ -63,6 +64,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         final Set<String> deliveredTasks = new HashSet<>();
         Map<String, Object> selectedSuggestion = Map.of();
         Result latestReportProposal;
+        String restoredPreview;
         Handoff handoff;
         int turns;
         long historyVersion;
@@ -155,7 +157,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         Run(State state, Task task, AiRuntimeManage.StreamHandle stream, long startedNanos, boolean editor) {
             this.startedNanos = startedNanos;
             leaseMillis = editor ? EDITOR_GRACE_MILLIS : LEASE_MILLIS;
-            lease = task.synchronousHistory ? stream.deadline() : System.currentTimeMillis() + leaseMillis;
+            lease = task.synchronousHistory || recoverableReport(state, task)
+                    ? stream.deadline() : System.currentTimeMillis() + leaseMillis;
             this.state = state; this.task = task; this.question = task.request.text(); this.stream = stream;
             sourceAttemptId = task.latest == null ? null : task.latest.attemptId;
             attemptNumber = task.latest == null ? 1 : task.latest.attemptNumber + 1;
@@ -579,7 +582,9 @@ public class AiConversationManage implements AiToolConversationFeature {
                     +"\nThe server-selected report workflow mode is "+mode+". Follow this bounded stage list: "
                     +AiToolProtocol.result(workflow)));
         }
-        String question = authorized(state, () -> currentQuestion(state, request, dialogue));
+        boolean discoverFields = workflow != null && definitions.stream().anyMatch(tool ->
+                "search_report_fields".equals(tool.name()) && tool.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY);
+        String question = authorized(state, () -> currentQuestion(state, request, dialogue, discoverFields));
         if (knowledgeReference != null)
             question = AiToolProtocol.result(Map.of("currentRequest", question, "businessReference", knowledgeReference));
         messages.add(new UserMessage(question));
@@ -587,9 +592,10 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (request.reportImage() != null) {
             if (!"report-create".equals(state.view.scene()) || state.single || definitions.isEmpty())
                 throw AiErrors.error("unsupported");
-            var media = io.dataease.ai.scene.report.AiReportImage.validate(request.reportImage());
+            var media = io.dataease.ai.scene.report.AiReportImage.prepare(request.reportImage());
             var multimodal = new ArrayList<>(toolInput.messages());
-            multimodal.set(multimodal.size() - 1, new AiToolProtocol.Message("user", question, List.of(), null, media));
+            var reference = question + "\nSampled reference colors (visual hints only): " + media.colors();
+            multimodal.set(multimodal.size() - 1, new AiToolProtocol.Message("user", reference, List.of(), null, media.jpeg()));
             toolInput = new AiToolProtocol.Input(multimodal, toolInput.tools());
         }
         return new Task(state, request, new Prompt(List.copyOf(messages)),
@@ -687,7 +693,16 @@ public class AiConversationManage implements AiToolConversationFeature {
                 stream = runtime.getObject().stream(code(), scope, prompt);
             }
             var run = new Run(state, task, stream, startedNanos, !state.single && scene(state.view.scene()).editorConversation());
-            run.tools = scene(state.view.scene()).beginTurn(state.context,task.workflow,task.request.text(),task.previousReport);
+            var handler = scene(state.view.scene());
+            run.tools = task.workflow == null
+                    ? handler.beginTurn(state.context,null,task.request.text(),task.previousReport)
+                    : handler.beginTurn(state.context,task.workflow,task.request.text(),task.previousReport,
+                            transition -> skillEvent(run,transition), () -> {
+                                synchronized (run.state) {
+                                    progress(run);
+                                    return List.copyOf(run.resultTools);
+                                }
+                            });
             stream.recovery().link(new AiExecutionLink(task.id, run.attemptId, run.attemptNumber, run.sourceAttemptId));
             if (stream instanceof AiRuntimeManage.ToolStreaming) run.transcript.addAll(input.messages());
             for (Run old : state.runs.values()) discardText(old, scene(state.view.scene()).editorConversation());
@@ -709,6 +724,56 @@ public class AiConversationManage implements AiToolConversationFeature {
         old.events = new ArrayList<>(old.events.stream()
                 .filter(event -> !"TEXT".equals(event.type()) && (keepToolEvents || event.tool() == null)).toList());
     }
+    private static boolean recoverableReport(State state, Task task) {
+        return !state.single && !state.retired && state.handoff == null && state.owner.proxy() == null
+                && "report-create".equals(state.view.scene())
+                && !Objects.toString(state.opening.sql(), "").startsWith("chart:")
+                && task.request.submissionKey() != null
+                && task.request.submissionKey().matches("report-[0-9a-f]{32}");
+    }
+
+    public record ReportExecution(Execution run, List<String> datasetIds, String question,
+                                  boolean image, boolean memory, List<ReportArchiveTurn> previous) {}
+
+    /**
+     * Read only the latest accepted report attempt. A lost POST acknowledgement is resolved by
+     * the original owner's key, never by re-running a prompt. The key conveys no authorization.
+     * Execution and previous messages stay in this process until the original session expires.
+     */
+    public ReportExecution reportExecution(String submissionKey, String retryKey) {
+        var owner = identity();
+        var binding = operations.get(new OperationKey(owner, "task", submissionKey));
+        State state = binding == null ? null : binding.state;
+        if (state == null) throw AiErrors.error("forbidden");
+        synchronized (state) {
+            Task task = binding.task;
+            if (binding.state != state || state.closed || task == null || task.state != state
+                    || !recoverableReport(state, task) || !Objects.equals(task.request.submissionKey(), submissionKey))
+                throw AiErrors.error("forbidden");
+            Run run = retryKey == null ? task.first : task.retries.get(retryKey);
+            // Previous runs may have lost their text events after a newer turn started.
+            if (run == null || run != task.latest
+                    || run != state.runs.values().stream().reduce((prior, latest) -> latest).orElse(null))
+                throw AiErrors.error("scope_changed");
+            runtime.getObject().verifyUsage(owner);
+            check(state);
+            enforceDeadline(run, System.currentTimeMillis());
+            var previous = new ArrayList<ReportArchiveTurn>();
+            for (var completed : state.runs.values()) {
+                if (completed.task == task || completed.result == null || !"COMPLETED".equals(completed.status)) continue;
+                previous.add(new ReportArchiveTurn(archiveText(completed.task.request.text(), 4000),
+                        archiveText(completed.result.text(), 8000), completed.metering));
+            }
+            if ("COMPLETED".equals(run.status) || "RUNNING".equals(run.status))
+                authorized(state, () -> { run.stream.verifyDelivery(); return null; });
+            check(state);
+            var ids = scene("report-create").reportArchiveDatasets(state.context);
+            return new ReportExecution(execution(run, true), List.copyOf(ids), archiveText(task.request.text(), 4000),
+                    task.imageTask, state.knowledgeHistoryRevision != null,
+                    List.copyOf(previous.subList(Math.max(0, previous.size() - 20), previous.size())));
+        }
+    }
+
     public Events events(String id, String execution, long after) {
         return events(owned(id), execution, after, true);
     }
@@ -740,7 +805,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     synchronized (state) {
                         long now = System.currentTimeMillis();
                         if (run.leaseMillis == EDITOR_GRACE_MILLIS && now < run.lease && "RUNNING".equals(run.status))
-                            run.lease = now + run.leaseMillis;
+                            run.lease = Math.max(run.lease, now + run.leaseMillis);
                     }
                 }
             };
@@ -768,7 +833,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             long now = System.currentTimeMillis();
             enforceDeadline(run, now);
-            if (renewLease) run.lease = now + run.leaseMillis;
+            if (renewLease) run.lease = Math.max(run.lease, now + run.leaseMillis);
             return view(run, after);
         }
     }
@@ -819,6 +884,16 @@ public class AiConversationManage implements AiToolConversationFeature {
     /** Only server-owned completed turns; no user-supplied result, preview rows or session credentials. */
     public ReportArchive reportArchive(String id) {
         return reportArchive(id, false);
+    }
+    public ReportArchive reportCheckpointArchive(String id, String execution) {
+        State state = owned(id);
+        synchronized (state) {
+            Run run = run(state, execution);
+            if (run.result == null || run.result != state.latestReportProposal
+                    || run != state.runs.values().stream().reduce((prior, latest) -> latest).orElse(null))
+                throw AiErrors.error("scope_changed");
+            return reportArchive(id, true);
+        }
     }
     public ReportArchive reportArchive(String id, boolean includePlan) {
         State state=owned(id);
@@ -884,6 +959,32 @@ public class AiConversationManage implements AiToolConversationFeature {
     private static String archiveText(String value,int limit) {
         if(value==null)return "";
         return value.length()<=limit?value:value.substring(0,limit)+"…";
+    }
+
+    public record RestoredPreview(Session session, String previewId, Result proposal, List<String> datasetIds) {}
+
+    /** Never register this read-only marker as a run. checkApplication only accepts real runs. */
+    public RestoredPreview restorePreview(ReportArchive archive) {
+        var opened = resumeReport(archive, UUID.randomUUID().toString());
+        State state = owned(opened.sessionId());
+        synchronized (state) {
+            check(state);
+            state.restoredPreview = "preview-" + UUID.randomUUID();
+            return new RestoredPreview(opened, state.restoredPreview, state.latestReportProposal, archive.datasetIds());
+        }
+    }
+
+    public Result checkRestoredPreview(String id, String preview, Application request) {
+        State state = owned(id);
+        synchronized (state) {
+            if (state.retired || state.restoredPreview == null || !state.restoredPreview.equals(preview)
+                    || state.latestReportProposal == null || !state.runs.isEmpty() || request == null
+                    || !state.view.contextVersion().equals(request.contextVersion())
+                    || !Objects.equals(state.view.draftVersion(), request.draftVersion()))
+                throw AiErrors.error("scope_changed");
+            check(state);
+            return state.latestReportProposal;
+        }
     }
 
     /** Checks authority and the immutable source revision; the editor still performs its own draft CAS. */
@@ -1167,6 +1268,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         return Map.copyOf(selected);
     }
     private String currentQuestion(State state, Turn request, EditorDialogue dialogue) {
+        return currentQuestion(state,request,dialogue,false);
+    }
+    private String currentQuestion(State state, Turn request, EditorDialogue dialogue, boolean discoverFields) {
         String question = request.text();
         var scene = scene(state.view.scene());
         if (scene.editorConversation()) {
@@ -1182,6 +1286,10 @@ public class AiConversationManage implements AiToolConversationFeature {
                 envelope.put("selectedSuggestion", state.selectedSuggestion);
             if (dialogue.omitted() > 0) envelope.put("earlierDialogue", dialogue.notes());
             if(state.handoff!=null)envelope.put("crossSceneReference",state.handoff.reference());
+            if (discoverFields && "report-create".equals(scene.code())) {
+                var fields = scene.reportFieldSuggestions(state.context,question);
+                if (!fields.isEmpty()) envelope.put("authorizedFieldSuggestions",fields);
+            }
             if("report-create".equals(scene.code())&&state.latestReportProposal!=null){
                 var previous=state.latestReportProposal;
                 if(!Objects.equals(previous.resourceId(),state.context.resourceId())||
@@ -1262,6 +1370,15 @@ public class AiConversationManage implements AiToolConversationFeature {
         var tools = new ArrayList<>(business);
         tools.add(EditorStepSearch.TOOL);
         return AiSkillRegistry.discover(scene.code(),tools);
+    }
+    /** A substep is UI progress only. It is not a model call, a tool grant or historical evidence. */
+    private void skillEvent(Run run, AiSkillRun.Transition transition) {
+        synchronized (run.state) {
+            if (!"RUNNING".equals(run.status) || run.state.closed) return;
+            if (run.events.size() >= 20000) throw AiErrors.error("output_limit");
+            var detail = new Tool(transition.id(),transition.title(),transition.status(),Map.of(),null);
+            run.events.add(new Event(++run.sequence,"SKILL",null,null,detail));
+        }
     }
     private void toolEvent(Run run, AiToolProtocol.Call call, String status, Map<String, String> arguments, String result, String error) {
         synchronized (run.state) {
@@ -1453,7 +1570,16 @@ public class AiConversationManage implements AiToolConversationFeature {
         if ("connection_interrupted".equals(error)) run.state.interrupted = true;
         run.cursorBeforeTermination = run.sequence;
         // Model text resumes only after the current tool ends. Use the visible event so a cleared projection stays cleared.
-        Tool active = run.events.isEmpty() ? null : run.events.getLast().tool();
+        int last = run.events.size()-1;
+        if (error != null && !run.state.closed && last >= 0 && "SKILL".equals(run.events.get(last).type())) {
+            var nested = run.events.get(last).tool();
+            if ("RUNNING".equals(nested.status())) {
+                var ended = new Tool(nested.callId(),nested.name(),status,Map.of(),null);
+                run.events.add(new Event(++run.sequence,"SKILL",null,error,ended));
+            }
+            while (last >= 0 && "SKILL".equals(run.events.get(last).type())) last--;
+        }
+        Tool active = last < 0 ? null : run.events.get(last).tool();
         if (error != null && !run.state.closed && active != null && Set.of("STARTED", "RUNNING").contains(active.status())) {
             var ended = new Tool(active.callId(), active.name(), status, active.parameters(), null, null, null, active.stepNumber(), null);
             if (active.stepNumber() != null)
