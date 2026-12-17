@@ -34,7 +34,8 @@ public class AiReportAnalysisRegistry {
             throw AiErrors.error("invalid");
         long metrics=preview.columns().stream().filter(AiReportPreviewService.Column::metric).count();
         if(metrics<1||metrics>4||preview.columns().size()-metrics>1||
-                metrics>1&&!Set.of("bar","line").contains(preview.type()))
+                metrics>1&&!AiReportNativeComponents.acceptsAxes(preview.type(),
+                        preview.columns().size()-(int)metrics,(int)metrics))
             throw AiErrors.error("invalid");
         var rows=new ArrayList<List<String>>();
         for(var row:preview.rows().stream().limit(20).toList()){

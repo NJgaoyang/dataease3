@@ -117,6 +117,13 @@ final class AiReportVerifiedNarrative {
                 }
             }
         }
+        if (dimension>=0) for (var check:AiReportNumbers.outliers(preview)) {
+            var groups = new ArrayList<String>();
+            for (int index:check.rowIndices()) groups.add(label(preview.rows().get(index).get(dimension)));
+            facts.add(new Fact("sample_outliers",name+"在 "+check.observations()+" 个有效汇总行中，有 "
+                    +groups.size()+" 行超出样本四分位距法（1.5 倍）的范围 ["+check.lower()+", "+check.upper()+"]"
+                    +unit+"，涉及 "+groupLabels(groups)+"。仅提示复核，不代表业务异常。"));
+        }
         for(int i=0;i<Math.min(preview.rows().size(),20);i++){
             var row=preview.rows().get(i);
             if(row.size()!=preview.columns().size())continue;

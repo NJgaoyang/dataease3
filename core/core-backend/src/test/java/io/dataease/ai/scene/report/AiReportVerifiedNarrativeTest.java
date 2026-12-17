@@ -140,4 +140,32 @@ class AiReportVerifiedNarrativeTest extends MessageSourceTestSupport {
         assertTrue(result.contains("不是原始明细或全量中位数"));
         assertTrue(result.contains("已截断"));
     }
+
+    @Test void outliersAreSampleBoundedAndRemainIndependentAcrossUnits() {
+        var columns=List.of(new AiReportPreviewService.Column("1","区域","none",false),
+                new AiReportPreviewService.Column("2","租金","sum",true),
+                new AiReportPreviewService.Column("3","台数","sum",true));
+        var rows=new ArrayList<List<String>>();
+        rows.add(Arrays.asList("缺失",null,"1"));
+        for(int i=1;i<=7;i++)rows.add(List.of("组"+i,String.valueOf(i),"1"));
+        rows.add(List.of("区域甲","100.00000000000001","1"));
+        var preview=new AiReportPreviewService.Preview("组合","area",columns,rows,true);
+        var checks=AiReportNumbers.outliers(preview);
+        assertEquals(1,checks.size());
+        assertEquals(new AiReportNumbers.OutlierCheck(1,8,"-3.5","12.5",List.of(8)),checks.getFirst());
+        var catalog=AiReportVerifiedNarrative.catalog(AiReportAnalysisRegistry.aggregate(preview));
+        var result=AiReportVerifiedNarrative.render(catalog,"{\"facts\":[\"m1_sample_outliers\"]}");
+        assertTrue(result.contains("已截断"));
+        assertTrue(result.contains("区域甲"));
+        assertTrue(result.contains("不代表业务异常"));
+        assertFalse(result.contains("台数"));
+        assertTrue(AiReportNumbers.outliers(new AiReportPreviewService.Preview("少量","area",columns,
+                rows.subList(0,8),false)).isEmpty());
+        rows.set(8,List.of("边界","12.50","1"));
+        assertTrue(AiReportNumbers.outliers(preview).isEmpty());
+        rows.set(8,List.of("边界","12.50000000000001","1"));
+        assertEquals(List.of(8),AiReportNumbers.outliers(preview).getFirst().rowIndices());
+        rows.set(7,List.of("非法","NaN","1"));
+        assertTrue(AiReportNumbers.outliers(preview).isEmpty());
+    }
 }

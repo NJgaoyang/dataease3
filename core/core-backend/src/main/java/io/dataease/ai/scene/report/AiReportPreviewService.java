@@ -22,6 +22,8 @@ public class AiReportPreviewService {
     public record Request(@Valid @NotNull AiReportDraftService.Create proposal, @Min(0) @Max(23) int chartIndex) {}
     public record Column(String id,String name,String aggregation,boolean metric) {}
     public record Preview(String title,String type,List<Column> columns,List<List<String>> rows,boolean limitReached) {
+        @com.fasterxml.jackson.annotation.JsonProperty("outlierChecks")
+        public List<AiReportNumbers.OutlierCheck> outlierChecks() { return AiReportNumbers.outliers(this); }
         @com.fasterxml.jackson.annotation.JsonProperty("facts")
         public AiReportNumbers.Facts facts(){return AiReportNumbers.facts(this);}
     }

@@ -1855,7 +1855,7 @@ const apply = async () => {
                 }}</el-button
               >
               <el-button
-                v-if="previews[index] && chart.metrics.length"
+                v-if="previews[index] && chart.metrics.length && chart.dimensions.length <= 1"
                 text
                 size="small"
                 :disabled="busy || saving || previewing || analyzing || historyLoading"
@@ -1869,6 +1869,12 @@ const apply = async () => {
               </div>
               <div v-if="previews[index]" class="result-table">
                 <AiReportPreviewVisual :preview="previews[index]" />
+                <div v-for="check in previews[index].outlierChecks" :key="check.column" class="muted">
+                  {{ previews[index].columns[check.column].name }} · 预览中第
+                  {{ check.rowIndices.map(row => row + 1).join('、') }} 行超出参考范围
+                  [{{ check.lower }}, {{ check.upper }}]。范围按本次 {{ check.observations }}
+                  个有效汇总行的 1.5 倍四分位距计算，仅供复核。
+                </div>
                 <div v-if="previews[index].facts" class="muted">
                   服务端核算（仅本次返回数据）：
                   {{ previews[index].facts.numericRows }} 个数值，{{

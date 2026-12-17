@@ -594,6 +594,13 @@ export interface AiReportPreview {
   columns: { id: string; name: string; aggregation: string; metric: boolean }[]
   rows: (string | null)[][]
   limitReached: boolean
+  outlierChecks?: {
+    column: number
+    observations: number
+    lower: string
+    upper: string
+    rowIndices: number[]
+  }[]
   facts?: AiReportFacts | null
 }
 export const previewAiReport = (
