@@ -17,7 +17,12 @@ import mobileHeader from '@/assets/img/mobile-header.png'
 import ComponentStyleEditor from '@/views/common/ComponentStyleEditor.vue'
 import { deepCopy } from '@/utils/utils'
 import { parseJson } from '@/views/chart/components/js/util'
-import { primaryMetricOptions, type MetricCardStyle } from '@/utils/mobileTablePresentation'
+import {
+  mobileTableAttributes,
+  type CardGrouping,
+  primaryMetricOptions,
+  type MetricCardStyle
+} from '@/utils/mobileTablePresentation'
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 
@@ -66,7 +71,7 @@ const handleLoad = () => {
   if (!!mobileViewInfo) {
     Object.keys(mobileViewInfo).forEach(key => {
       const { customAttrMobile, customStyleMobile, customAttr, customStyle } = mobileViewInfo[key]
-      mobileViewInfo[key]['customAttr'] = customAttrMobile || customAttr
+      mobileViewInfo[key]['customAttr'] = mobileTableAttributes(customAttr, customAttrMobile)
       mobileViewInfo[key]['customStyle'] = customStyleMobile || customStyle
     })
   }
@@ -352,6 +357,13 @@ const metricTables = computed(() => {
           chart.name ||
           id,
         fields,
+        dates: (chart.xAxis || []).filter(
+          field => !field.hide && !field.desensitized && field.deType === 1
+        ),
+        dimensions: (chart.xAxis || []).filter(
+          field => !field.hide && !field.desensitized && field.deType === 0
+        ),
+        grouping: (canvasStyleData.value.mobileSetting.groupTotals?.[id] || {}) as CardGrouping,
         selected: fields.some(field => field.id === selected) ? selected : ''
       }
     ]
@@ -376,6 +388,14 @@ const changePrimaryMetric = (id: string, field: string) => {
   if (field) primary[id] = field
   else delete primary[id]
   settings.primaryMetrics = primary
+  syncCardSettings()
+}
+const changeGrouping = (id: string, patch: CardGrouping) => {
+  const settings = canvasStyleData.value.mobileSetting
+  settings.groupTotals = {
+    ...settings.groupTotals,
+    [id]: { ...settings.groupTotals?.[id], ...patch }
+  }
   syncCardSettings()
 }
 const activeCollapse = ref('com')
@@ -495,6 +515,62 @@ const save = () => {
                 </div>
               </div>
             </template>
+            <el-collapse v-if="metricTables.length" class="metric-grouping">
+              <el-collapse-item :title="t('visualization.mobile_grouping')" name="group">
+                <div v-for="table in metricTables" :key="table.id" class="metric-table">
+                  <b>{{ table.title }}</b>
+                  <el-select
+                    size="small"
+                    :append-to="cardOptions"
+                    :model-value="table.grouping.fieldId || ''"
+                    :aria-label="t('visualization.mobile_grouping')"
+                    @change="changeGrouping(table.id, { fieldId: $event })"
+                  >
+                    <el-option value="" :label="t('visualization.mobile_group_auto')" />
+                    <el-option
+                      v-for="dim in table.dimensions"
+                      :key="dim.id"
+                      :value="String(dim.id)"
+                      :label="dim.chartShowName || dim.name"
+                    />
+                  </el-select>
+                  <el-select
+                    v-if="table.dates.length"
+                    size="small"
+                    clearable
+                    :append-to="cardOptions"
+                    :model-value="table.grouping.updatedField"
+                    :placeholder="t('visualization.mobile_update_field')"
+                    :aria-label="t('visualization.mobile_update_field')"
+                    @change="changeGrouping(table.id, { updatedField: $event })"
+                  >
+                    <el-option
+                      v-for="dim in table.dates"
+                      :key="dim.id"
+                      :value="String(dim.id)"
+                      :label="dim.chartShowName || dim.name"
+                    />
+                  </el-select>
+                  <label
+                    >{{ t('visualization.mobile_threshold') }}
+                    <el-input-number
+                      size="small"
+                      :min="1"
+                      :precision="0"
+                      :max="9999"
+                      :model-value="table.grouping.threshold || 1"
+                      @change="changeGrouping(table.id, { threshold: $event || 1 })"
+                    />
+                  </label>
+                  <el-checkbox
+                    :model-value="!!table.grouping.details"
+                    @change="changeGrouping(table.id, { details: !!$event })"
+                  >
+                    {{ t('visualization.mobile_default_details') }}
+                  </el-checkbox>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
           </div>
         </el-popover>
         <span class="open-mobile-line"></span>
@@ -652,6 +728,11 @@ const save = () => {
     margin: 4px;
     height: 4px;
   }
+}
+.metric-grouping {
+  max-height: 36vh;
+  overflow-y: auto;
+  margin-top: 10px;
 }
 .metric-tables {
   max-height: 30vh;

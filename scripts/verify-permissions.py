@@ -71,9 +71,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Response:
-    def __init__(self,status,code,data,elapsed,empty_body=False,headers=None,raw=b""):
+    def __init__(self,status,code,data,elapsed,empty_body=False,headers=None,raw=b"",success=None):
         self.status=status
         self.code=code
+        self.success=success
         self.data=data
         self.elapsed=elapsed
         self.empty_body=empty_body
@@ -109,7 +110,8 @@ def request(path, body=None, token=None, method=None, headers=None, binary=False
         obj={}
     if not isinstance(obj, dict):
         obj = {}
-    return Response(status, obj.get('code'), obj.get('data'), round((time.monotonic()-start)*1000),not raw.strip(),response_headers,raw if binary else b'')
+    return Response(status, obj.get('code'), obj.get('data'), round((time.monotonic()-start)*1000),
+                    not raw.strip(), response_headers, raw if binary else b'', success=obj.get('success'))
 
 
 def record(label, passed, detail=''):

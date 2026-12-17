@@ -142,6 +142,8 @@ const { view, showPosition, scale, terminal, drillLength, suffixId } = toRefs(pr
 
 const isError = ref(false)
 const errMsg = ref('')
+const failedId = ref('')
+let retryChart: (() => void) | undefined
 const chartExtRequest = inject('chartExtRequest') as ShallowRef<object>
 
 const state = reactive({
@@ -281,9 +283,12 @@ const fetchSummaryPage = async (
 ) => {
   const next = request.fork('table-summary')
   try {
+    const attr =
+      typeof query.customAttr === 'string' ? parseJson(query.customAttr) : query.customAttr
     return await getData(
       {
         ...query,
+        customAttr: { ...attr, basicStyle: { ...attr?.basicStyle, showSummary: false } },
         monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
           b.toString(16).padStart(2, '0')
         ).join(''),
@@ -298,7 +303,8 @@ const fetchSummaryPage = async (
   }
 }
 
-const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
+let summaryAt = 0
+const calcData = (viewInfo: Chart, callback, resetPageInfo = true, pageTurn = false) => {
   const complete = callback || pendingQueryCallback
   invalidateQuery()
   pendingQueryCallback = complete
@@ -324,22 +330,32 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
         showPosition.value === 'preview' &&
         canvasStyleData.value.mobileSetting?.metricCards === true &&
         isMobileReportPreview()
-          ? mobileCardRequest(snapshot, attributes)
+          ? mobileCardRequest(
+              snapshot,
+              attributes,
+              canvasStyleData.value.mobileSetting?.groupTotals?.[snapshot.id]
+            )
           : snapshot
       const pagedSummary =
         attributes.basicStyle.showSummary &&
         attributes.basicStyle.tablePageMode === 'page' &&
         PAGE_CHARTS.includes(v.type) &&
-        !inMobile.value &&
-        !mobileInPc.value &&
+        v === snapshot &&
         v.dataFrom !== 'template'
+      const previous =
+        pageTurn && pagedSummary && Date.now() - summaryAt < 30000 ? chartData.value : undefined
+      const tag = previous?.fullSummary && previous.summaryTag
       const deferred =
         v.type === 'table-normal' &&
         showPosition.value === 'preview' &&
         !inMobile.value &&
         !pagedSummary
       return getData(
-        deferred ? { ...v, paginationCountMode: 'defer' } : v,
+        tag
+          ? { ...v, customAttr: { ...attributes, pageSummaryTag: tag } }
+          : deferred
+          ? { ...v, paginationCountMode: 'defer' }
+          : v,
         request,
         ['preview', 'edit-preview', 'multiplexing'].includes(showPosition.value),
         true
@@ -352,10 +368,27 @@ const calcData = (viewInfo: Chart, callback, resetPageInfo = true) => {
           if (res.code && res.code !== 0) {
             isError.value = true
             errMsg.value = res.msg
+            failedId.value = v.monitorQueryId || ''
+            retryChart = () => {
+              if (!request.isCurrent()) return
+              const monitorQueryId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
+                b.toString(16).padStart(2, '0')
+              ).join('')
+              void calcData({ ...viewInfo, monitorQueryId }, undefined, resetPageInfo)
+            }
           } else {
             const data = normalizeChartData(res?.data as Partial<Chart['data']> | null)
+            if (data.summaryUnchanged && tag && data.summaryTag === tag) {
+              data.fullSummary = previous.fullSummary
+              data.customSumResult = previous.customSumResult
+              res = { ...res, data }
+            } else {
+              summaryAt = data.summaryTag && data.fullSummary ? Date.now() : 0
+            }
+            if (tag && 'customAttr' in res) res.customAttr = attributes
             if (
               pagedSummary &&
+              !data.fullSummary &&
               data.tableRow.length &&
               (Number(res.totalItems) !== data.tableRow.length || res.paginationCountPending)
             ) {
@@ -572,7 +605,8 @@ const cardModel = (chart: ChartObj, total: number) =>
       }
     },
     total,
-    canvasStyleData.value.mobileSetting?.metricCards
+    canvasStyleData.value.mobileSetting?.metricCards,
+    canvasStyleData.value.mobileSetting?.groupTotals?.[chart.id]
   )
 
 const updateMobileTable = () => {
@@ -614,9 +648,15 @@ const bindCardPages = (query: Chart, request: QueryRequest) => {
     fetch: async page => {
       const next = request.fork('mobile-card-page')
       try {
+        const attr =
+          typeof query.customAttr === 'string' ? parseJson(query.customAttr) : query.customAttr
         const response = await getData(
           {
             ...query,
+            customAttr: {
+              ...attr,
+              basicStyle: { ...attr?.basicStyle, showSummary: false, mobileUpdatedField: undefined }
+            },
             monitorQueryId: Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
               b.toString(16).padStart(2, '0')
             ).join(''),
@@ -629,15 +669,17 @@ const bindCardPages = (query: Chart, request: QueryRequest) => {
         if (!next.isCurrent()) return []
         if (response.code || !response.data?.tableRow?.length) throw new Error('Invalid card page')
         if (
-          mobileTable.value?.cityKey &&
+          (mobileTable.value?.cityKey || mobileTable.value?.updatedAt) &&
           ((response.totalItems != null && Number(response.totalItems) !== total) ||
             response.data.tableRow.length !== Math.min(pageSize, total - (page - 1) * pageSize))
         )
-          throw new Error('City page size or total changed')
+          throw new Error('Card page size or total changed')
         const result = cardModel(
           {
             ...actualChart,
             ...response,
+            // 续页关闭汇总查询，渲染仍沿用首批已经确认的列配置。
+            customAttr: actualChart.customAttr,
             data: normalizeChartData(response.data)
           } as ChartObj,
           total
@@ -677,6 +719,20 @@ watch(
       })
     }
   }
+)
+
+watch(
+  () => canvasStyleData.value.mobileSetting?.groupTotals?.[view.value.id],
+  (group, before) => {
+    if (!actualChart || !mobileTable.value || isEqual(group, before)) return
+    if (
+      showPosition.value === 'preview' &&
+      (group?.fieldId !== before?.fieldId || group?.updatedField !== before?.updatedField)
+    ) {
+      handleCurrentChange(1)
+    } else updateMobileTable()
+  },
+  { deep: true }
 )
 
 const renderChart = (viewInfo: Chart, resetPageInfo?: boolean, dataReady = false) => {
@@ -1010,7 +1066,7 @@ const handleCurrentChange = pageNum => {
   if (state.countPending) return
   const extReq = { ...chartExtRequest.value, goPage: pageNum }
   const chart = { ...view.value, chartExtRequest: extReq }
-  calcData(chart, null, false)
+  calcData(chart, null, false, true)
 }
 
 const handlePageSizeChange = pageSize => {
@@ -1021,7 +1077,7 @@ const handlePageSizeChange = pageSize => {
   }
   const extReq = { ...chartExtRequest.value, pageSize: pageSize }
   const chart = { ...view.value, chartExtRequest: extReq }
-  calcData(chart, null, false)
+  calcData(chart, null, false, true)
 }
 
 const pointClickTrans = () => {
@@ -1585,7 +1641,13 @@ const tablePageClass = computed(() => {
         />
       </div>
     </el-row>
-    <chart-error v-if="isError" :err-msg="errMsg" />
+    <chart-error
+      v-if="isError"
+      :err-msg="errMsg"
+      :chart-title="view?.title"
+      :query-id="failedId"
+      @retry="retryChart?.()"
+    />
   </div>
   <!-- 移动端仅通过关闭按钮退出，避免 touchend 打开后补发的 click 误关弹层。 -->
   <el-dialog

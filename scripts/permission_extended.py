@@ -614,10 +614,10 @@ class Suite:
         self.a.check('SSO cannot read foreign report','dataVisualization/findById',
                      {'id':self.foreign,'busiFlag':'dashboard','resourceTable':'core'},t,expect='deny')
         r=self.a.request('tpa/wechat-mini-app/url',url_body,headers=hdr)
-        if self.a.record('SSO URL issued',r.ok and isinstance(r.data,dict) and bool(r.data.get('url')),
-                         'HTTP='+str(r.status)+' code='+str(r.code)):
+        if self.a.record('SSO URL issued',r.status==200 and r.success is True and isinstance(r.data,str) and bool(r.data),
+                         'HTTP='+str(r.status)):
             # Parse only the ticket. Do not open the returned URL or print it.
-            fragment=urllib.parse.urlsplit(r.data['url']).fragment
+            fragment=urllib.parse.urlsplit(r.data).fragment
             ticket=urllib.parse.parse_qs(urllib.parse.urlsplit(fragment).query).get('ticket',[None])[0]
             if not self.a.record('SSO URL contains one-time ticket',bool(ticket)):return
             r=self.a.request('tpa/wechat-mini-app/exchange',{'ticket':ticket})

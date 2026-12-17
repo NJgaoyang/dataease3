@@ -3,6 +3,38 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import request from '@/config/axios'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import dayjs from 'dayjs'
+import { useI18n } from '@/hooks/web/useI18n'
+
+declare const __DE_PLUGIN_CACHE_VERSION__: string
+const { t } = useI18n()
+const frontendBuild =
+  typeof __DE_PLUGIN_CACHE_VERSION__ === 'string' ? __DE_PLUGIN_CACHE_VERSION__ : '—'
+type RuntimeInfo = {
+  backend: string
+  commit?: string
+  worktree?: string
+  artifact?: string
+  built?: string
+  migration?: string
+  uptime: number
+}
+const runtime = ref<RuntimeInfo>()
+const unavailable = ref(false)
+const showRuntime = async (event: Event) => {
+  if (!(event.target as HTMLDetailsElement).open) return
+  const current = captureAuthScope()
+  unavailable.value = false
+  runtime.value = undefined
+  try {
+    const result = await request.get<{ data: RuntimeInfo }>({
+      url: '/community/performance/runtime',
+      handleErrorLocally: true
+    })
+    if (current()) runtime.value = result.data
+  } catch {
+    if (current()) unavailable.value = true
+  }
+}
 
 type MonitorRow = {
   id: string
@@ -419,6 +451,27 @@ onBeforeUnmount(() => {
 <template>
   <div class="performance-page">
     <div class="page-title">性能监控</div>
+    <details class="release-info" @toggle="showRuntime">
+      <summary>{{ t('about.runtime') }}</summary>
+      <div v-if="runtime">
+        <span>{{ t('about.frontend') }} {{ frontendBuild }}</span>
+        <span
+          >{{ t('about.backend') }} {{ runtime.backend }} ·
+          {{ runtime.artifact?.slice(0, 12) || '—' }}</span
+        >
+        <span>Git {{ runtime.commit?.slice(0, 12) || '—' }} {{ runtime.worktree }}</span>
+        <span
+          >{{ t('about.built') }}
+          {{ runtime.built ? dayjs(runtime.built).format('YYYY-MM-DD HH:mm:ss') : '—' }}</span
+        >
+        <span>{{ t('about.schema') }} {{ runtime.migration || '—' }}</span>
+        <span
+          >{{ t('about.uptime') }} {{ Math.floor(runtime.uptime / 3600000) }}h
+          {{ Math.floor(runtime.uptime / 60000) % 60 }}min</span
+        >
+      </div>
+      <span v-else>{{ unavailable ? t('about.unavailable') : '…' }}</span>
+    </details>
     <div class="description">
       查看报表画布加载及实际 SQL 执行记录，默认查询当天。数据异步写入，保留 7 天。
     </div>
@@ -444,7 +497,7 @@ onBeforeUnmount(() => {
       />
       <el-input
         v-model="keyword"
-        placeholder="报表、用户、数据源或 SQL"
+        :placeholder="t('chart.query_lookup')"
         maxlength="128"
         clearable
         style="width: 240px"
@@ -718,6 +771,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="less">
+.release-info {
+  margin: 8px 0;
+  font-size: 13px;
+  summary {
+    cursor: pointer;
+    color: var(--ed-color-primary);
+  }
+  div {
+    display: flex;
+    gap: 8px 24px;
+    flex-wrap: wrap;
+    padding: 10px 0;
+  }
+}
 .performance-page {
   display: flex;
   flex-direction: column;

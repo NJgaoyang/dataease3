@@ -2,11 +2,12 @@
 """Offline tests for the acceptance harness itself; never log in or modify resources."""
 import copy
 import io
+import json
 import runpy
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import permission_extended as ext
 
 ROOT=Path(__file__).resolve().parent
@@ -90,7 +91,6 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(ident,'100')
         self.assertEqual(len(stored),32)
         self.assertEqual(suite.a.cleanup,[('PANEL','100','1','dashboard')])
-        import json
         comps=json.loads(created[0][1]['componentData'])
         self.assertEqual(len({(v['x'],v['y']) for v in comps}),32)
         self.assertEqual(created[1][1]['activeViewIds'],[v['id'] for v in views])
@@ -127,6 +127,32 @@ class HarnessTest(unittest.TestCase):
             with patch.dict(g,{'request':lambda *a,**k:base['Response'](http,code,None,1,empty)}):
                 check('synthetic classifier','test',expect=expected)
                 self.assertEqual(g['results'][-1],passed)
+
+    def test_sso_exchanges_only_a_successful_url_string(self):
+        url = 'https://bi.example.com/bi/#/authorization?ticket=fixture'
+        for flag, data, accepted in [(True, url, True), (False, url, False), ('true', url, False),
+                                     (True, {'url': url}, False), (False, None, False)]:
+            with self.subTest(success=flag, data=data), patch('urllib.request.build_opener') as opener:
+                http = opener.return_value.open.return_value.__enter__.return_value
+                http.status = 200
+                http.read.return_value = json.dumps({'success': flag, 'data': data, 'message': ''}).encode()
+                response = base['request']('tpa/wechat-mini-app/url', {})
+                api = Mock()
+                token = base['Response'](200, 0, {'token': 'fixture'}, 1)
+                denied = base['Response'](401, 20001, None, 1)
+                api.request.side_effect = [token, denied, response, token, denied]
+                api.identity.return_value = {'id': '7'}
+                api.record.side_effect = lambda label, passed, *args: passed
+                suite = ext.Suite.__new__(ext.Suite)
+                suite.a, suite.args, suite.org, suite.foreign = api, Mock(sso=True), '1', '2'
+                suite.second_actor = lambda: ('role', '7', 'session', '13800138001')
+                suite.query = Mock()
+                with patch('builtins.input', return_value=''), patch('getpass.getpass', return_value='x' * 32):
+                    suite.sso()
+                calls = [args[1] for args, _ in api.request.call_args_list
+                         if args[0] == 'tpa/wechat-mini-app/exchange']
+                # The second exchange checks rejection of ticket re-use.
+                self.assertEqual(calls, [{'ticket': 'fixture'}] * (2 if accepted else 0))
 
 
 if __name__=='__main__':

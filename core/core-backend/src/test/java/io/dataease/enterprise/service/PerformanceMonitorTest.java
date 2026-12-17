@@ -56,6 +56,10 @@ class PerformanceMonitorTest {
             monitor.client(new PerformanceMonitor.ClientEvent("CHART_CLIENT",100L,200L,TRACE,"ab".repeat(16),180L,true,java.util.Map.of("queue",20L,"render",40L)));
             assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM core_performance_event",Integer.class));
             monitor.flush();
+            assertEquals(2, monitor.search(search("SQL", "ab".repeat(16), null, null, null, null)).total());
+            jdbc.execute("CREATE TABLE de_standalone_version(installed_rank INT, version VARCHAR(50), success BOOLEAN)");
+            jdbc.update("INSERT INTO de_standalone_version VALUES(1, '1.0', true), (2, '2.0', true)");
+            assertEquals("2.0", monitor.runtimeInfo().migration());
             var report=monitor.search(search("REPORT","Sales",null,null,null,null));
             assertTrue(report.available());
             assertEquals(1,report.total());
@@ -82,6 +86,7 @@ class PerformanceMonitorTest {
             assertFalse(PerformanceMonitor.validStages(java.util.Map.of("injected",1L)));
             assertFalse(PerformanceMonitor.validStages(java.util.Map.of("render",-1L)));
             EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(2L,10L,false,true,"org",true));
+            assertThrows(DEException.class, monitor::runtimeInfo);
             assertThrows(DEException.class,()->monitor.search(search("SQL",null,null,null,null,null)));
         } finally {
             EnterpriseIdentityContext.clear();

@@ -1,20 +1,28 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { captureAuthScope } from '@/utils/authSessionScope'
+import { rememberMobileSelections, restoreMobileSelections } from '@/utils/mobileFilterMemory'
 import DePreview from '@/components/data-visualization/canvas/DePreview.vue'
 import CanvasOptBar from '@/components/visualization/CanvasOptBar.vue'
 import MobileReportHeader from './MobileReportHeader.vue'
 import type { ReportComponent } from '@/utils/mobileReportDate'
 
-defineProps<{
+const props = defineProps<{
   desktop?: boolean
   designer?: boolean
-  dvInfo: { name: string }
+  dvInfo: { id?: string; name: string; contentId?: string; updateTime?: number }
   componentData: ReportComponent[]
   canvasStyleData: object
   canvasViewInfo: object
   downloadStatus?: boolean
 }>()
 const filtersApplied = ref(false)
+const session = captureAuthScope()
+if (!props.designer) restoreMobileSelections(props.dvInfo, props.componentData)
+const onApplied = () => {
+  filtersApplied.value = true
+  if (!props.designer) rememberMobileSelections(props.dvInfo, props.componentData, session)
+}
 const preview = ref<InstanceType<typeof DePreview>>()
 defineExpose({ restore: () => preview.value?.restore() })
 </script>
@@ -43,7 +51,7 @@ defineExpose({ restore: () => preview.value?.restore() })
         :canvas-view-info="canvasViewInfo"
         :download-status="downloadStatus"
         :show-linkage-button="false"
-        @filters-applied="filtersApplied = true"
+        @filters-applied="onApplied"
       />
     </div>
   </div>

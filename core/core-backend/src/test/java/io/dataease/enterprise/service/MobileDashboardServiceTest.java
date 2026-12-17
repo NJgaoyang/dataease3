@@ -96,4 +96,20 @@ class MobileDashboardServiceTest extends MessageSourceTestSupport {
         doThrow(new IllegalStateException("stale")).when(policy).requireCurrent(snapshot);
         assertThrows(IllegalStateException.class,service::list);
     }
+    @Test void catalogRechecksPermissionsAndOnlyIncludesAuthorizedFolderLabels() {
+        actor(false, false);
+        jdbc.execute("ALTER TABLE data_visualization_info ADD COLUMN update_time BIGINT");
+        jdbc.update("UPDATE data_visualization_info SET pid=14, update_time=123 WHERE id=11");
+        when(policy.capture()).thenReturn(snapshot);
+        when(authorization.currentBusinessPermissions(BusiResourceEnum.PANEL,List.of(11L,14L,LARGE)))
+                .thenReturn(Map.of(11L,read())).thenReturn(Map.of(11L,read(),14L,read()));
+        var result = service.catalog(null);
+        assertEquals(1, result.items().size());
+        assertNull(result.items().getFirst().category());
+        assertNull(service.catalog(result.revision()).items());
+        var refreshed = service.catalog("outdated");
+        assertEquals("report-14", refreshed.items().getFirst().category());
+        assertEquals(123L, refreshed.items().getFirst().updatedAt());
+        verify(authorization, times(2)).currentBusinessPermissions(eq(BusiResourceEnum.PANEL), anyCollection());
+    }
 }

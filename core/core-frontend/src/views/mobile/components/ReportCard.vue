@@ -33,54 +33,58 @@ defineEmits<{ (event: 'open'): void }>()
 
 <style scoped>
 .report-card {
-  box-sizing: border-box;
+  display: flex;
   width: 100%;
   min-width: 0;
   min-height: 104px;
-  aspect-ratio: 1 / 1.08;
+  padding: 8px;
+  cursor: pointer;
   background: #fff;
   border: 0;
   border-radius: 10px;
-  padding: 8px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
-  display: flex;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 5%);
+  box-sizing: border-box;
+  aspect-ratio: 1 / 1.08;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+
 .report-card:active {
   background: #f5f9ff;
   transform: scale(0.98);
 }
+
 .report-card:focus-visible {
   outline: 2px solid #1677ff;
   outline-offset: -2px;
 }
+
 .report-icon {
+  display: flex;
   width: 32px;
   height: 32px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  background: #e7f0ff;
   color: #1677ff;
-  display: flex;
+  background: #e7f0ff;
+  border-radius: 8px;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
 }
+
 .report-name {
+  display: -webkit-box;
   width: 100%;
+  overflow: hidden;
   font-size: 13px;
   font-weight: 500;
-  color: #1f2329;
   line-height: 18px;
+  color: #1f2329;
   text-align: center;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
   -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
   -webkit-line-clamp: 2;
-  overflow: hidden;
 }
 </style>

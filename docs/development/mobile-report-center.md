@@ -1,9 +1,11 @@
 # 移动端小程序仪表板宫格
 
 ## 页面规范
-仅移动端 /mobile.html#/index 显示蓝色渐变 48px 品牌栏，名称读取系统外观配置；未配置或仍为默认 DataEase 时，移动端显示“宜租乐BI”，PC 端名称不变。白色圆角响应式宫格卡片，12px 外边距、8px 间距，32px 图标背景、18px 柱状图图标，13px 两行名称。无副标题、数量标题条、搜索、分类、缩略图、用户信息、个人中心、退出登录、底部导航、收藏和大屏入口。PC 页面不变。
+移动端 `/mobile.html#/index` 显示蓝色渐变 48px 品牌栏，名称读取系统外观配置。未配置或仍为默认 DataEase 时，移动端显示“宜租乐BI”，PC 端名称不变。白色圆角响应式宫格卡片，12px 外边距、8px 间距，32px 图标背景、18px 柱状图图标，13px 两行名称。
 
-首页通过 GET /de2api/community/mobile/dashboards 获得仅含字符串 id、name 的列表。服务端筛选正式表、已发布（状态 1、2）、非删除、非目录、非私有复制占位，且与资源目录中的组织及叶节点一致，按创建时间和 ID 倒序。批量复用 RBAC 查看权限和权限版本重验。系统管理员全局、组织管理员本组织、业务角色按授权。接口不在匿名白名单，不允许分享或代理身份。GET /de2api/community/mobile/dashboards/{id} 在移动预览前重新验证。现有图表查询及行列权限保持不变。窄屏使用移动布局，未配置时明确提示；宽屏使用已发布 PC 布局，不依赖移动布局。所有终端均不读草稿。
+普通手机浏览器和微信小程序共用 `/mobile.html#/index` 首页。品牌栏下按服务端顺序直接列出当前账号有权查看的已发布报表，卡片只显示图标和名称。首页不显示搜索、分类、收藏、最近访问或修改时间，也不读写历史收藏和最近访问记录。列表样式不依赖 `miniProgram=1`，现有小程序免登录链接仍可使用。两种入口都保留报表内部的筛选器。
+
+首页通过 `GET /de2api/community/mobile/dashboards/catalog` 获取列表和版本号。后台刷新时携带上次的版本号，版本未变时保留当前列表。服务端筛选正式表、已发布（状态 1、2）、非删除、非目录、非私有复制占位，且与资源目录中的组织及叶节点一致，按创建时间和 ID 倒序。批量复用 RBAC 查看权限和权限版本重验。系统管理员全局、组织管理员本组织、业务角色按授权。接口不在匿名白名单，不允许分享或代理身份。GET /de2api/community/mobile/dashboards/{id} 在移动预览前重新验证。现有图表查询及行列权限保持不变。窄屏使用移动布局，未配置时明确提示。宽屏使用已发布 PC 布局，不依赖移动布局。所有终端均不读草稿。
 
 普通浏览器（包括使用 /index?miniProgram=1 免登录的 PC/手机浏览器）点击卡片使用现有 /panel/mobile?dvId=ID 路由，浏览器原生后退返回列表。miniProgram=1 仅标记小程序展示及会话模式，不证明微信原生导航能力；只有实际微信环境提示或已存在且 getEnv 确认的小程序桥接才使用原生导航。普通浏览器无桥接时不加载微信 SDK。列表恢复滚动位置，前台定期及恢复可见时重验授权；会话变化清除旧列表及预览内容。小程序会话过期显示重新进入提示，不提供密码登录入口。普通移动浏览器保留账号密码登录。完整签名协议的默认 SSO redirectUrl /workbranch/index：普通浏览器按 768px 宽度决定入口，小程序始终进入 /index。三参数免登录 URL 固定 /index?miniProgram=1，普通浏览器也可直接打开报表。
 
@@ -46,7 +48,9 @@ DataEase 已实现 wx.miniProgram.navigateTo 适配，优先使用宿主已有�
 <web-view wx:if="{{url}}" src="{{url}}" />
 ```
 
-示例预览页 JS（宿主需将请求方法替换为自己的已认证业务后端；接口返回结构示例为 {url: ...}）：
+三参数和完整签名的 `/url` 请求都返回 `success`、`data`、`message`。成功时 `data` 是可直接打开的一次性地址，失败时为 `null`。业务后端应保留 HTTP 状态和这三个字段。接入方需将原先读取 `data.url` 的代码改为读取 `data`，详见[免登录接口说明](external-api-login.md)。
+
+下面的示例中，`requestBiUrl` 调用宿主已认证的业务后端，返回解析后的 JSON 响应体。
 
 ```js
 Page({
@@ -61,7 +65,11 @@ Page({
       // requestBiUrl is the host app's authenticated business API wrapper.
       // The backend derives the account from its authenticated user.
       const result = await requestBiUrl({ dvId })
-      this.setData({ url: result.url })
+      if (result.success !== true || typeof result.data !== 'string' || !result.data) {
+        wx.showToast({ title: result.message || '报表加载失败', icon: 'none' })
+        return
+      }
+      this.setData({ url: result.data })
     } catch {
       wx.showToast({ title: '报表加载失败', icon: 'none' })
     }
@@ -73,7 +81,7 @@ Page({
 
 ## 验证
 - 后端：mvn -f core/core-backend/pom.xml -Pstandalone -Dcheckstyle.skip=true test
-- 前端：node --test tests/mobile-report-center/regression.cjs tests/external-login/regression.cjs tests/auth-session-scope/regression.cjs tests/policy-runtime/regression.cjs tests/scoped-query/regression.cjs tests/session-refresh/regression.cjs tests/canvas-load-error/regression.cjs
+- 前端：node --test tests/mobile-report-center/*.cjs tests/external-login/regression.cjs tests/auth-session-scope/regression.cjs tests/policy-runtime/regression.cjs tests/scoped-query/regression.cjs tests/session-refresh/regression.cjs tests/canvas-load-error/regression.cjs
 - 生产部署后验证真实账号权限、未开启移动布局的报表、手机宽度、列表返回及会话过期；PC 原有工作台和分享流程保持现状。
 
 ## 移动端表格自适应展示（Datart 风格）

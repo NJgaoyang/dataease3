@@ -29,16 +29,22 @@ function cityTotal(table: MobileTableModel, total?: number) {
     return
   const count =
     remote?.count ?? new Set(rows.map(row => String(row[key] ?? '').trim()).filter(Boolean)).size
-  if (count < 2) return
+  if (count <= Math.max(1, table.grouping?.threshold || 1)) return
   const row: Rows[number] = Object.create(null)
   for (const field of table.measures) {
     const method = field.summary || 'sum'
-    if (method === 'custom') {
+    if (method === 'hidden') continue
+    if (
+      ['ratio', 'custom', 'recompute', 'closing'].includes(method) ||
+      Object.prototype.hasOwnProperty.call(table.customTotals || {}, field.key)
+    ) {
       // 服务端已按筛选范围计算，不能跨页再次相加。
-      row[field.key] = table.customTotals?.[field.key]
+      const totalValue = table.customTotals?.[field.key]
+      if (totalValue != null) row[field.key] = totalValue
       continue
     }
-    if (method === 'sum' ? !field.additive : !['min', 'max', 'avg'].includes(method)) continue
+    if (method === 'sum' ? !field.additive : !['min', 'max', 'avg', 'avgZero'].includes(method))
+      continue
     if (remote) {
       const value = remote.row[field.key]
       if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value)))
@@ -46,9 +52,13 @@ function cityTotal(table: MobileTableModel, total?: number) {
       continue
     }
     let result: Decimal | undefined
+    let valid = 0
     for (const item of rows) {
       const value = item[field.key]
-      if (value == null || value === '') continue
+      if (value == null || value === '') {
+        if (method === 'avgZero' && !result) result = new Decimal(0)
+        continue
+      }
       if (
         (typeof value !== 'string' && typeof value !== 'number') ||
         !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(String(value).trim()) ||
@@ -57,14 +67,16 @@ function cityTotal(table: MobileTableModel, total?: number) {
         result = undefined
         break
       }
+      valid++
       const number = new Decimal(String(value).trim())
       if (!result) result = number
       else if (method === 'max') result = Decimal.max(result, number)
       else if (method === 'min') result = Decimal.min(result, number)
       else result = result.plus(number)
     }
-    // 与原表汇总行一致，平均值以空值策略处理后的总行数为分母。
-    row[field.key] = (method === 'avg' ? result?.div(rows.length) : result)?.toString()
+    if (method === 'avg' && valid) result = result?.div(valid)
+    if (method === 'avgZero') result = result?.div(rows.length)
+    row[field.key] = result?.toString()
   }
   return { count, row }
 }

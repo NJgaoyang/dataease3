@@ -14,7 +14,10 @@ function load(src, context = {}) {
   runInNewContext(js, { exports, require, ...context })
   return exports
 }
-const { getSummaryRow, getPagedSummary } = load(read('utils/tableSummary.ts'))
+const presentation = load(read('utils/mobileTablePresentation.ts'))
+const { getSummaryRow, getPagedSummary } = load(read('utils/tableSummary.ts'), {
+  require: name => (name === './mobileTablePresentation' ? presentation : require(name))
+})
 const fields = ['city', 'n', 'avg', 'min', 'max', 'custom', 'disabled', 'secret'].map(
   (dataeaseName, id) => ({ dataeaseName, id, deType: id ? 2 : 0, hide: dataeaseName === 'secret' })
 )
@@ -106,7 +109,7 @@ test('保留小数精度和样本统计口径，排除重复合计和隐藏列',
     { field: 'v', summary: 'var_pop' },
     { field: 's', summary: 'stddev_pop' }
   ])
-  assert.deepEqual({ ...result }, { SUMMARY: true, n: 0.3, v: 2, s: Math.sqrt(2), min: 9, avg: 2 })
+  assert.deepEqual({ ...result }, { SUMMARY: true, n: 0.3, v: 2, s: Math.sqrt(2), min: 9, avg: 4 })
 })
 test('只有自定义合计时直接使用服务端结果', async () => {
   const source = pageOf(rows, 2, 20)
@@ -168,7 +171,7 @@ const querySource = component.slice(
   component.indexOf('const fetchSummaryPage ='),
   component.indexOf('// 图表对象不用响应式')
 )
-function renderer({ mobile = false, denied = false, metricCards = false } = {}) {
+function renderer({ mobile = false, denied = false, metricCards = false, server = false } = {}) {
   const calls = []
   const state = { pageInfo: { currentPage: 2, pageSize: 20 }, currentPageSize: 0 }
   const chartData = {}
@@ -216,10 +219,19 @@ function renderer({ mobile = false, denied = false, metricCards = false } = {}) 
       calls.push(query)
       const { goPage, pageSize = 20, filters } = query.chartExtRequest
       if (denied && goPage === 1) return { code: 403 }
-      return pageOf(rows.slice(0, filters.limit), goPage, pageSize)
+      const result = pageOf(rows.slice(0, filters.limit), goPage, pageSize)
+      if (server) {
+        result.data.summaryTag = 'revision-' + filters.limit
+        if (result.data.summaryTag === query.customAttr.pageSummaryTag) {
+          result.data.summaryUnchanged = true
+        } else {
+          result.data.fullSummary = { SUMMARY: true, n: (filters.limit * (filters.limit + 1)) / 2 }
+        }
+      }
+      return result
     }
   })
-  const run = async (limit, showSummary = true) => {
+  const run = async (limit, showSummary = true, pageTurn = false) => {
     let ok
     await calcData(
       {
@@ -240,7 +252,8 @@ function renderer({ mobile = false, denied = false, metricCards = false } = {}) 
       success => {
         ok = success
       },
-      false
+      false,
+      pageTurn
     )
     assert.equal(ok, true)
     assert.equal(finished, calls.length)
@@ -280,10 +293,13 @@ test('补页失败保留明细并提示重试，不显示当前页小计', async
   assert.equal(data.tableRow.length, 7)
   assert.equal(state.summaryFailed, true)
 })
-test('移动端和未开启合计的 PC 表格不额外取数', async () => {
+test('移动端普通分页表与 PC 一样显示全量合计，未开启时不额外取数', async () => {
+  const mobile = renderer({ mobile: true })
+  assert.equal((await mobile.run(27)).fullSummary.n, 378)
+  assert.equal(mobile.calls[1].customAttr.basicStyle.showSummary, false)
   for (const mobile of [true, false]) {
     const { run, calls } = renderer({ mobile })
-    const data = await run(27, mobile)
+    const data = await run(27, false)
     assert.equal(data.fullSummary, undefined)
     assert.equal(calls.length, 1)
   }
@@ -302,4 +318,119 @@ test('启用指标卡只发一个首批请求，保留筛选，关闭指标卡�
   await standard.run(27)
   assert.equal(standard.calls[0].chartExtRequest.goPage, 2)
   assert.equal(standard.calls[0].chartExtRequest.mobileCityKey, undefined)
+})
+
+test('预计算比例默认不求和，保留显式平均、自定义、隐藏和零值', async () => {
+  const rate = { ...fields[1], name: '转化率', dataeaseName: 'rate' }
+  const data = [{ rate: 0.5 }, { rate: 9 / 98 }]
+  for (const field of [
+    rate,
+    { dataeaseName: 'rate', formatterCfg: { type: 'percent' } },
+    { dataeaseName: 'rate', formatterCfg: { suffix: '％' } },
+    { dataeaseName: 'rate', chartShowName: '销售占比' },
+    { dataeaseName: 'rate', compareCalc: { type: 'percent' } },
+    { dataeaseName: 'rate', name: 'success_rate' }
+  ]) {
+    assert.equal(getSummaryRow(data, [field]).rate, '—')
+    assert.equal(
+      getSummaryRow(data, [field], [{ field: 'rate', summary: 'custom' }], { rate: 0 }).rate,
+      0
+    )
+  }
+  const sum = [{ field: 'rate', summary: 'sum', show: true }]
+  assert.equal(getSummaryRow(data, [rate], sum).rate, '—')
+  assert.equal(
+    getSummaryRow(data, [{ dataeaseName: 'rate' }], [{ field: 'rate', summary: 'ratio' }]).rate,
+    '—'
+  )
+  assert.equal(
+    getSummaryRow(data, [rate], [{ field: 'rate', summary: 'custom' }], { rate: 0.12 }).rate,
+    0.12
+  )
+  assert.equal(
+    getSummaryRow(data, [rate], [{ field: 'rate', show: false }], { rate: 0.1 }).rate,
+    undefined
+  )
+  assert.equal(
+    getSummaryRow([{ rate: 0.1 }, { rate: 0.5 }], [rate], [{ field: 'rate', summary: 'avg' }]).rate,
+    0.3
+  )
+  const chart = {
+    type: 'table-normal',
+    yAxis: [rate],
+    totalItems: 2,
+    data: { fields: [rate], tableRow: data.slice(0, 1), customSumResult: { rate: 0.1 } }
+  }
+  const options = [{ field: 'rate', summary: 'ratio', numeratorId: '11', denominatorId: '12' }]
+  const total = await getPagedSummary(chart, 1, 1, options, assert.fail, current, visible)
+  assert.equal(total.rate, 0.1)
+  assert.equal(getSummaryRow(data, [rate], options, { rate: 0 }).rate, 0)
+  assert.equal(getSummaryRow(data, [rate], options, {}).rate, '—')
+})
+
+test('PC 的比例设置覆盖旧手机副本，保留手机样式，取消配置后清除旧分子分母', () => {
+  const ratio = {
+    field: 'conversion',
+    summary: 'ratio',
+    numeratorId: '9007199254740993',
+    denominatorId: '2'
+  }
+  const pc = { basicStyle: { seriesSummary: [ratio] } }
+  const mobile = {
+    basicStyle: {
+      tablePageSize: 8,
+      seriesSummary: [
+        { field: 'conversion', summary: 'sum' },
+        { field: 'n', summary: 'max' }
+      ]
+    }
+  }
+  const next = presentation.mobileTableAttributes(pc, mobile)
+  assert.equal(next.basicStyle.tablePageSize, 8)
+  assert.deepEqual({ ...next.basicStyle.seriesSummary[1] }, ratio)
+  assert.equal(next.basicStyle.seriesSummary[0].summary, 'max')
+  assert.equal(mobile.basicStyle.seriesSummary[0].summary, 'sum')
+  const reset = presentation.mobileTableAttributes({ basicStyle: { seriesSummary: [] } }, next)
+  assert.equal(reset.basicStyle.seriesSummary.length, 1)
+  assert.equal(reset.basicStyle.seriesSummary[0].field, 'n')
+})
+
+test('服务端合计首屏和翻页均无补页，只有当前查询确认后才复用', async () => {
+  const { run, calls } = renderer({ server: true })
+  assert.equal((await run(27)).fullSummary.n, 378)
+  assert.equal((await run(27, true, true)).fullSummary.n, 378)
+  assert.equal(calls[1].customAttr.pageSummaryTag, 'revision-27')
+  assert.equal((await run(21, true, true)).fullSummary.n, 231)
+  assert.equal((await run(27)).fullSummary.n, 378)
+  assert.equal(calls[3].customAttr.pageSummaryTag, undefined)
+  assert.equal(calls.length, 4)
+})
+
+test('空值策略、按原指标重算和手动求和独立生效', () => {
+  const axis = [
+    { dataeaseName: 'power', name: '设备功率' },
+    { dataeaseName: 'people', summary: 'count_distinct' },
+    { dataeaseName: 'eff', agg: true },
+    { dataeaseName: 'cost' }
+  ]
+  const list = [
+    { power: 2, people: 100, eff: 8.63, cost: 10 },
+    { power: 3, people: 200, eff: 8.35, cost: null }
+  ]
+  const settings = [
+    { field: 'power', summary: 'sum', manual: true },
+    { field: 'cost', summary: 'avgZero' }
+  ]
+  const totals = getSummaryRow(list, axis, settings, { people: 270, eff: 9.95 })
+  assert.deepEqual({ ...totals }, { SUMMARY: true, power: 5, people: 270, eff: 9.95, cost: 5 })
+  assert.equal(getSummaryRow(list, axis, settings).people, '—')
+  assert.equal(getSummaryRow(list, axis, settings).eff, '—')
+})
+
+test('期末合计只接受服务端按时间维度重算的总计，缺少结果时不能跨期求和', () => {
+  const rows = [{ balance: 999 }, { balance: 7 }, { balance: 3 }]
+  const axis = [{ dataeaseName: 'balance' }]
+  const config = [{ field: 'balance', summary: 'closing', periodId: '1' }]
+  assert.equal(getSummaryRow(rows, axis, config, { balance: 10 }).balance, 10)
+  assert.equal(getSummaryRow(rows, axis, config).balance, '—')
 })

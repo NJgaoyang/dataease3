@@ -376,6 +376,7 @@ declare interface ChartBasicStyle {
    * 汇总表显示总计
    */
   showSummary: boolean
+  mobileUpdatedField?: string
   /**
    * 汇总表总计标签
    */
@@ -385,6 +386,10 @@ declare interface ChartBasicStyle {
     show: boolean
     field: string
     summary: string
+    manual?: boolean
+    numeratorId?: string
+    denominatorId?: string
+    periodId?: string
     originName?: string
   }>
   /**

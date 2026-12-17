@@ -394,59 +394,14 @@ public class ExportCenterDownLoadManage {
                     cellStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
                     cellStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
 
-                    List<Object[]> details = new ArrayList<>();
-                    Sheet detailsSheet;
-                    Integer sheetIndex = 1;
                     if ("dataset".equals(request.getDownloadType()) || request.getViewInfo().getType().equalsIgnoreCase("table-info") || request.getViewInfo().getType().equalsIgnoreCase("table-normal")) {
-                        boolean summaryEnabled = !"dataset".equals(request.getDownloadType()) && excelExportContentService.isSummaryEnabled(request.getViewInfo());
-                        ExcelExportContentService.SummaryConfig summaryConfig = null;
-                        ExcelExportContentService.SummaryAccumulator summaryAcc = null;
-                        List<ChartViewFieldDTO> allExportColumns = null;
-                        Map<String, java.math.BigDecimal> customSumResult = null;
-                        if (summaryEnabled) {
-                            summaryConfig = excelExportContentService.parseSummaryConfig(request.getViewInfo());
-                            summaryAcc = new ExcelExportContentService.SummaryAccumulator();
-                            allExportColumns = excelExportContentService.getAllExportColumns(request.getViewInfo());
-                        }
-
-                        request.getViewInfo().getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
-                        ChartViewDTO chartViewDTO = exportContentService.findExcelData(request);
-                        for (long i = 1; i < chartViewDTO.getTotalPage() + 1; i++) {
-                            request.getViewInfo().getChartExtRequest().setGoPage(i);
-                            request.getViewInfo().setExtStack(request.getViewInfo().getExtStack().stream().filter(ele -> !ele.isHide()).collect(Collectors.toList()));
-                            ChartViewDTO pageDto = exportContentService.findExcelData(request);
-                            details.addAll(request.getDetails());
-
-                            if (summaryEnabled) {
-                                excelExportContentService.accumulatePageStats(summaryAcc, request.getDetails(), allExportColumns, summaryConfig);
-                                if (i == chartViewDTO.getTotalPage() && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
-                                    customSumResult = (Map<String, java.math.BigDecimal>) pageDto.getData().get("customSumResult");
-                                }
-                            }
-
-                            if (((details.size() + extractPageSize) > SHEET_LIMIT) || i == chartViewDTO.getTotalPage()) {
-                                boolean hasSummaryRow = i == chartViewDTO.getTotalPage() && summaryEnabled && summaryAcc.totalCount > 0;
-                                if (hasSummaryRow) {
-                                    Object[] totalRow = excelExportContentService.buildSummaryRow(allExportColumns, summaryConfig, summaryAcc, customSumResult);
-                                    details.add(totalRow);
-                                }
-
-                                detailsSheet = wb.createSheet("数据" + sheetIndex);
-                                Integer[] excelTypes = request.getExcelTypes();
-                                ViewDetailField[] detailFields = request.getDetailFields();
-                                Object[] header = excelExportContentService.filterExportHeader(request.getHeader(), request.getViewInfo());
-                                details.add(0, header);
-                                List<Integer> columnIndexs = excelExportContentService.getHiddenExportColumnIndexes(header, request.getViewInfo());
-                                removeColumn(details, columnIndexs);
-                                excelExportContentService.setExcelData(detailsSheet, cellStyle, header, details, detailFields, excelTypes, null, request.getViewInfo(), wb, hasSummaryRow);
-                                sheetIndex++;
-                                details.clear();
-                            }
-                            double exportProgress = (double) ((double) i / (chartViewDTO.getTotalPage()));
-                            DecimalFormat df = new DecimalFormat("#.##");
-                            String formattedResult = df.format((exportProgress) * 100);
-                            updateExportTask(exportTarget.taskId(), "IN_PROGRESS", formattedResult, null, null, null);
-                        }
+                        exportContentService.writeTable(request, wb, cellStyle, extractPageSize, excelExportContentService,
+                                () -> {
+                                    if (isCancelled(exportTarget.taskId())) throw new java.util.concurrent.CancellationException();
+                                    exportSecurity.requireSnapshot(exportTask, exportTask.getUserId(), exportTask.getOrganizationId());
+                                },
+                                progress -> updateExportTask(exportTarget.taskId(), "IN_PROGRESS",
+                                        new DecimalFormat("#.##").format(progress * 100), null, null, null));
                     } else {
                         downloadNotTableInfoData(request, wb);
                     }

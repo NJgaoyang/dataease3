@@ -77,6 +77,11 @@ package_fixture() {
   bash package.sh "$@" > output.log 2>&1 || { cat output.log; exit 1; }
   (cd target && sha256sum --strict --check "$archive.sha256" >/dev/null)
   tar -xOzf "target/$archive" dataease-1.2.3/web/mobile.html | cmp - "$front/src/component.vue"
+  tar -xOzf "target/$archive" dataease-1.2.3/SOURCE-REVISION > revision
+  grep -Eq '^built=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' revision
+  local backend_hash
+  backend_hash="$(tar -xOzf "target/$archive" dataease-1.2.3/lib/dataease-server.jar | sha256sum | cut -d ' ' -f1)"
+  grep -Fxq "backend=$backend_hash" revision
   for step in lint:check ts:check backend; do grep -q "$step" "$CALLS"; done
 }
 package_fixture

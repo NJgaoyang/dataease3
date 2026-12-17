@@ -131,6 +131,8 @@ const { view, showPosition, scale, terminal, suffixId } = toRefs(props)
 
 const isError = ref(false)
 const errMsg = ref('')
+const failedId = ref('')
+let retryChart: (() => void) | undefined
 // G2 重绘后只用这些原始字段回放选中，避免旧 datum 的对象引用参与匹配
 const LINKAGE_REPLAY_FIELDS = [
   'field',
@@ -572,6 +574,14 @@ const calcData = async (view, callback, autoRefresh = false) => {
           if (res.code && res.code !== 0) {
             isError.value = true
             errMsg.value = res.msg
+            failedId.value = v.monitorQueryId || ''
+            retryChart = () => {
+              if (!request.isCurrent()) return
+              const monitorQueryId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
+                b.toString(16).padStart(2, '0')
+              ).join('')
+              void calcData({ ...view, monitorQueryId }, undefined)
+            }
             complete(false)
           } else {
             if (mockRefreshResponse) {
@@ -1545,7 +1555,13 @@ onBeforeUnmount(() => {
       class="canvas-content"
       :id="containerId"
     ></div>
-    <chart-error v-if="isError" :err-msg="errMsg" />
+    <chart-error
+      v-if="isError"
+      :err-msg="errMsg"
+      :chart-title="view?.title"
+      :query-id="failedId"
+      @retry="retryChart?.()"
+    />
   </div>
 </template>
 

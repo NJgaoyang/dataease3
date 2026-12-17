@@ -77,6 +77,21 @@ public class QueryResultReuse {
         return () -> { if (previous == null) CURRENT.remove(); else CURRENT.set(previous); };
     }
 
+    private static final ObjectMapper PAGE_JSON = new ObjectMapper();
+
+    /** 仅用于核对同一个组件翻页时保留的总计，不缓存明细，不授予读取权限。 */
+    public static String tableSummaryTag(Object... inputs) {
+        var scope = CURRENT.get();
+        if (scope == null || !Objects.equals(scope.identity(), EnterpriseIdentityContext.verifiedActor())) return null;
+        try {
+            var bytes = PAGE_JSON.writeValueAsBytes(List.of(scope, inputs));
+            if (bytes.length > MAX_RESULT_BYTES) return null;
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception unsupported) {
+            return null;
+        }
+    }
+
     public Map<String,Object> fetch(DatasourceRequest request, Supplier<Map<String,Object>> load) {
         ScopeKey scope = CURRENT.get();
         if (!enabled || scope == null || V3UserUtil.getLink() != null || V3UserUtil.getProxy().isProxy()

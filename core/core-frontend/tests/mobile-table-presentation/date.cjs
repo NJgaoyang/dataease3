@@ -102,3 +102,59 @@ test('没有主画布日期时读当前 Tab 日期，切换后不沿用上一页
   assert.equal(mobileReportDate([tabs], true, now), '2026-12-05')
   assert.equal(mobileReportDate([tabs, query(date)], true, now), '2026-12-01')
 })
+
+test('只有回退日期标为参考值，选中昨日仍是实际筛选日期', () => {
+  const { reportDateDisplay } = module.require(outfile)
+  assert.deepEqual(reportDateDisplay([], false, now), { text: '2026-12-14', reference: true })
+  assert.deepEqual(reportDateDisplay([query({ ...date, selectValue: '2026-12-14' })], true, now), {
+    text: '2026-12-14',
+    reference: false
+  })
+})
+
+test('筛选按已应用值、报表版本和登录会话隔离，重置保留发布时的动态默认值', () => {
+  const file = path.join(dir, 'selections.cjs')
+  buildSync({
+    entryPoints: ['src/utils/mobileFilterMemory.ts'],
+    outfile: file,
+    alias: { '@': path.resolve('src') },
+    bundle: true,
+    platform: 'node'
+  })
+  const {
+    rememberMobileSelections,
+    restoreMobileSelections,
+    publishedConditions,
+    clearMobileSelections
+  } = module.require(file)
+  const source = () => ({
+    ...query({ ...date, id: 'date', timeType: 'dynamic', selectValue: '2026-12-08' }),
+    id: 'filter'
+  })
+  const report = { id: 'A', contentId: 'version1' }
+  const f = source()
+  let valid = true
+  rememberMobileSelections(report, [f], () => valid)
+  f.propValue[0].selectValue = '2026-12-10'
+  const restored = source()
+  restoreMobileSelections(report, [restored])
+  assert.equal(restored.propValue[0].defaultValue, '2026-12-08')
+  assert.equal(restored.propValue[0].timeType, 'fixed')
+  assert.equal(publishedConditions(restored)[0].timeType, 'dynamic')
+  for (const different of [
+    { ...report, id: 'B' },
+    { ...report, contentId: 'version2' }
+  ]) {
+    const other = source()
+    restoreMobileSelections(different, [other])
+    assert.equal(other.propValue[0].timeType, 'dynamic')
+  }
+  valid = false
+  const fresh = source()
+  restoreMobileSelections(report, [fresh])
+  assert.equal(fresh.propValue[0].timeType, 'dynamic')
+  rememberMobileSelections(report, [f], () => true)
+  clearMobileSelections()
+  restoreMobileSelections(report, [fresh])
+  assert.equal(fresh.propValue[0].timeType, 'dynamic')
+})

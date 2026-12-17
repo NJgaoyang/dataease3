@@ -31,7 +31,7 @@ POST /de2api/tpa/wechat-mini-app/url with Content-Type: application/json and onl
 
 Generate the timestamp at request time. The exact UTF-8 signature input is mobile + LF + timestamp, with no final newline. Compute lowercase hex HMAC-SHA256 using the configured SSO secret as UTF-8 text (do not hex-decode it). No app ID header, nonce or redirectUrl is sent. This mode is accepted only by /url, never /token; it always redirects to /index?miniProgram=1. Partial/mixed full-protocol parameters are not a fallback to the simple mode. The timestamp must be within 60 seconds of server time in either direction. The verified signature is reserved atomically and persistently in a separate replay namespace, irrespective of hex case, before account lookup. Reservation lasts until the signed timestamp plus 60 seconds (inclusive), so even a future-dated accepted request cannot replay after cleanup. Each new request must have a new timestamp for the same account; after a failed or expired request generate a fresh timestamp and signature.
 
-Use the same response envelope and one-time ticket as the full protocol below. Example from the trusted backend:
+Both signing modes use the same `/url` response. A trusted backend can call the helper with the authenticated account.
 
 ```bash
 export DATAEASE_BASE_URL=https://bi.example.com
@@ -41,7 +41,25 @@ bash scripts/external-login-url.sh 13800138001
 
 The script prints only the returned URL on success. Never expose the signing secret to the mini program. The trusted caller must authenticate its user and enforce account access before signing. A single shared key grants the ability to request SSO for any eligible account; restrict the endpoint to trusted servers, rate-limit it and rotate the default secret before external use.
 
-## API — full signed protocol (unchanged)
+## Response from POST /de2api/tpa/wechat-mini-app/url
+
+Both the simple and full signed requests now return exactly three fields. Callers must check HTTP status and the boolean `success`, then use the string in `data` directly. Migrate callers that read `code`, `data.url` or `data.expiresIn` before deploying. The ticket still expires according to the server configuration.
+
+HTTP 200
+
+```json
+{"success":true,"data":"https://bi.example.com/#/authorization?ticket=ONE_TIME_TICKET","message":""}
+```
+
+HTTP 401 or 403 with the default Simplified Chinese message
+
+```json
+{"success":false,"data":null,"message":"获取报表数据失败, 权限不足"}
+```
+
+Errors retain their HTTP status. A missing default organization can return 404 under error contract 2 with the same denial message. A malformed JSON request returns 400 and an unexpected server failure returns 500. Both return `success: false`, `data: null` and a localized message. A successful URL response confirms ticket issuance only. The report list still applies the user's access permissions after sign-in.
+
+## API — full signed protocol
 
 All requests POST JSON under /de2api/tpa/wechat-mini-app. The full token and URL calls require X-DE-SSO-App-Id and a signed body:
 - mobile: login account
@@ -75,18 +93,23 @@ def login(account, action="token", redirect=""):
     )
     response.raise_for_status()
     result = response.json()
+    if action == "url":
+        url = result.get("data")
+        if result.get("success") is not True or not isinstance(url, str) or not url:
+            raise RuntimeError("DataEase sign-in URL unavailable")
+        return url
     if result["code"] != 0:
         raise RuntimeError("DataEase sign-in failed")
     return result["data"]
 
 # account must come from the external application's authenticated user.
 # login(account) -> token, exp (epoch milliseconds), expiresIn (seconds)
-# login(account, "url", "/preview?dvId=123") -> url, expiresIn
+# login(account, "url", "/preview?dvId=123") -> one-time URL string
 ```
 
 Token response: {"code":0,"msg":"success","data":{"token":"JWT","exp":1796630400000,"expiresIn":3600}} (example values only; actual TTL uses server settings). Use the raw token in the existing DataEase authentication header (X-DE-TOKEN). Do not append the JWT to a URL.
 
-URL response: {"code":0,"msg":"success","data":{"url":"https://bi.example.com/#/authorization?ticket=ONE_TIME_TICKET","expiresIn":60}}. Open this link in the user's browser/WebView. The SPA removes the ticket from the address bar and POSTs {"ticket":"..."} to /exchange. The server consumes it atomically, revalidates the user and organization, and returns the normal session token and a local redirectUrl. Desktop/mobile routes share the same exchange flow. If the requested route is not supported on mobile, the mobile home page is used. A ticket may be redeemed only once, and its lifetime starts when issued. Request a new signed URL if it expires. A signed request with a rejected account still consumes its nonce or simple signature reservation.
+Open the URL from `data` in the user's browser or WebView. The SPA removes the ticket from the address bar and POSTs {"ticket":"..."} to /exchange. The server consumes it atomically, revalidates the user and organization, and returns the normal session token and a local redirectUrl. Desktop/mobile routes share the same exchange flow. If the requested route is not supported on mobile, the mobile home page is used. A ticket may be redeemed only once, and its lifetime starts when issued. Request a new signed URL if it expires. A signed request with a rejected account still consumes its nonce or simple signature reservation. Both `/token` and `/exchange` keep the standard `code/msg/data` response.
 
 The browser exchanges only a one-time ticket; the direct token endpoint is for API use. No visual changes to the original login page. This is compatible with the Datart-style workflow, but not its legacy unkeyed signature.
 

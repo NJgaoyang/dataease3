@@ -8,6 +8,7 @@ import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.api.chart.request.ChartExcelRequestInner;
 import io.dataease.auth.DeLinkPermit;
 import io.dataease.chart.constant.ChartConstants;
+import io.dataease.chart.charts.impl.table.TableRatioSummary;
 import io.dataease.chart.manage.ChartDataManage;
 import io.dataease.constant.*;
 import io.dataease.dataset.manage.PermissionManage;
@@ -143,17 +144,61 @@ public class ExcelExportContentService {
     }
 
     public void setExcelData(Sheet detailsSheet, CellStyle cellStyle, Object[] header, List<Object[]> details, ViewDetailField[] detailFields, Integer[] excelTypes, Comment comment, ChartViewDTO viewInfo, Workbook wb, boolean hasSummaryRow) {
-        List<CellStyle> styles = new ArrayList<>();
-        Map<String, CellStyle> autoFormatterStyles = new HashMap<>();
-        Map<String, CellStyle> numericStyles = new HashMap<>();
+        writePage(detailsSheet, cellStyle, header, details, detailFields, excelTypes, viewInfo, wb,
+                hasSummaryRow, new TablePageState(), true);
+    }
+
+    /** 工作表按批追加。只保留列样式与尚未结束的合并区间。 */
+    public static final class TablePageState {
+        private final List<CellStyle> styles = new ArrayList<>();
+        private final Map<String, CellStyle> auto = new HashMap<>();
+        private final Map<String, CellStyle> numeric = new HashMap<>();
+        private int offset;
+        private String[] previous;
+        private int[] starts;
+
+        void merge(Sheet sheet, List<Object[]> data, int columns, int first, boolean finish) {
+            if (previous == null) {
+                previous = new String[columns];
+                starts = new int[columns];
+                Arrays.fill(starts, first);
+            }
+            int index = first;
+            for (var row : data) {
+                boolean changed = false;
+                for (int i = 0; i < columns; i++) {
+                    String current = Objects.toString(row[i], "");
+                    changed |= !current.equals(previous[i]);
+                    if (changed) closeRange(sheet, i, index);
+                    previous[i] = current;
+                }
+                index++;
+            }
+            if (finish) for (int i = 0; i < columns; i++) closeRange(sheet, i, index);
+        }
+
+        private void closeRange(Sheet sheet, int column, int end) {
+            if (end - starts[column] > 1) {
+                sheet.addMergedRegionUnsafe(new CellRangeAddress(starts[column], end - 1, column, column));
+            }
+            starts[column] = end;
+        }
+    }
+
+    public void writePage(Sheet detailsSheet, CellStyle cellStyle, Object[] header, List<Object[]> details,
+                          ViewDetailField[] detailFields, Integer[] excelTypes, ChartViewDTO viewInfo, Workbook wb,
+                          boolean hasSummaryRow, TablePageState state, boolean finish) {
+        List<CellStyle> styles = state.styles;
+        Map<String, CellStyle> autoFormatterStyles = state.auto;
+        Map<String, CellStyle> numericStyles = state.numeric;
+        boolean first = state.offset == 0;
         List<ChartViewFieldDTO> exportFields = resolveExportFields(viewInfo, header);
         Workbook styleWorkbook = wb != null ? wb : detailsSheet.getWorkbook();
         TableHeader tableHeader = null;
         Integer totalDepth = 0;
-        List<CellRangeAddress> mergeConfig = new ArrayList<>();
         if (StringUtils.equalsAnyIgnoreCase(viewInfo.getType(), "table-normal", "table-info")) {
             exportFields = exportFields.stream().filter(tmpAxis -> !tmpAxis.isHide()).toList();
-            for (ChartViewFieldDTO tmpAxis : exportFields) {
+            if (first) for (ChartViewFieldDTO tmpAxis : exportFields) {
                 if (tmpAxis.getDeType().equals(DeTypeConstants.DE_INT) || tmpAxis.getDeType().equals(DeTypeConstants.DE_FLOAT)) {
                     FormatterCfgDTO formatterCfg = tmpAxis.getFormatterCfg();
                     CellStyle formatterCellStyle = formatterCfg != null && "auto".equalsIgnoreCase(formatterCfg.getType()) ? null : createCellStyle(styleWorkbook, formatterCfg, null);
@@ -198,15 +243,16 @@ public class ExcelExportContentService {
                     }
                     // 仅最后一张工作表包含总计，不能仅凭开关扣除最后一行。
                     int dataEnd = details.size() - (hasSummaryRow ? 1 : 0);
-                    if (mergeIndex >= 1 && dataEnd > 1) {
-                        mergeConfig = getMergeConfig(details.subList(1, dataEnd), mergeIndex - 1, totalDepth == 0 ? 1 : totalDepth);
+                    if (mergeIndex >= 1 && dataEnd >= 1) {
+                        state.merge(detailsSheet, details.subList(1, dataEnd), mergeIndex,
+                                state.offset + Math.max(1, totalDepth), finish);
                     }
                 }
             }
         }
 
         boolean mergeHead = false;
-        if (ArrayUtils.isNotEmpty(detailFields)) {
+        if (first && ArrayUtils.isNotEmpty(detailFields)) {
             cellStyle.setBorderTop(BorderStyle.THIN);
             cellStyle.setBorderRight(BorderStyle.THIN);
             cellStyle.setBorderBottom(BorderStyle.THIN);
@@ -250,7 +296,7 @@ public class ExcelExportContentService {
         }
         if (CollectionUtils.isNotEmpty(details) && (!mergeHead || details.size() > 2)) {
             int realDetailRowIndex = tableHeader == null ? 2 : totalDepth;
-            if (tableHeader != null) {
+            if (tableHeader != null && first) {
                 cellStyle.setBorderTop(BorderStyle.THIN);
                 cellStyle.setBorderRight(BorderStyle.THIN);
                 cellStyle.setBorderBottom(BorderStyle.THIN);
@@ -266,14 +312,17 @@ public class ExcelExportContentService {
                     width = width + column.getWidth();
                 }
             }
-            for (int i = (mergeHead ? 2 : 0); i < details.size(); i++) {
+            for (int i = (mergeHead ? 2 : first && tableHeader == null ? 0 : 1); i < details.size(); i++) {
+                if ((i & 255) == 0 && Thread.currentThread().isInterrupted()) {
+                    throw new java.util.concurrent.CancellationException();
+                }
                 int rowIndex = i;
                 if (tableHeader != null) {
                     rowIndex = realDetailRowIndex - 1 + i;
                 } else {
                     rowIndex = realDetailRowIndex > 2 ? realDetailRowIndex : i;
                 }
-                Row row = detailsSheet.createRow(rowIndex);
+                Row row = detailsSheet.createRow(rowIndex + state.offset);
                 Object[] rowData = details.get(i);
                 if (rowData != null) {
                     for (int j = 0; j < rowData.length; j++) {
@@ -316,8 +365,9 @@ public class ExcelExportContentService {
                                         && j < exportFields.size()
                                         && Arrays.asList(DeTypeConstants.DE_INT, DeTypeConstants.DE_FLOAT).contains(exportFields.get(j).getDeType())) {
                                     try {
-                                        FormatterCfgDTO formatterCfgDTO = exportFields.get(j).getFormatterCfg() == null ? new FormatterCfgDTO().setUnitLanguage(Lang.isChinese() ? "ch" : "en") : exportFields.get(j).getFormatterCfg();
-                                        String exportNumericValue = cellValue(formatterCfgDTO, new BigDecimal(cellValObj.toString()));
+                                        FormatterCfgDTO formatterCfgDTO = exportFields.get(j).getFormatterCfg() == null ? new FormatterCfgDTO() : exportFields.get(j).getFormatterCfg();
+                                        String exportNumericValue = cellValue(formatterCfgDTO, new BigDecimal(cellValObj.toString()),
+                                                hasSummaryRow && i == details.size() - 1);
                                         BigDecimal numericValue = new BigDecimal(exportNumericValue);
                                         CellStyle currentStyle = styles.get(j);
                                         if (formatterCfgDTO != null && "auto".equalsIgnoreCase(formatterCfgDTO.getType())) {
@@ -349,7 +399,7 @@ public class ExcelExportContentService {
                                 LogUtil.warn("export excel data transform error");
                             }
                         } else {
-                            if (!viewInfo.getType().equalsIgnoreCase("circle-packing")) {
+                            if (!(hasSummaryRow && i == details.size() - 1) && !viewInfo.getType().equalsIgnoreCase("circle-packing")) {
                                 Map<String, Object> senior = Optional.ofNullable(viewInfo.getSenior()).orElse(Collections.emptyMap());
                                 ChartSeniorFunctionCfgDTO functionCfgDTO = senior.get("functionCfg") == null ? null
                                         : JsonUtil.parseObject((String) JsonUtil.toJSONString(senior.get("functionCfg")), ChartSeniorFunctionCfgDTO.class);
@@ -367,9 +417,7 @@ public class ExcelExportContentService {
                     }
                 }
             }
-            if (CollectionUtils.isNotEmpty(mergeConfig)) {
-                mergeConfig.forEach(detailsSheet::addMergedRegionUnsafe);
-            }
+            state.offset += details.size() - 1;
         }
     }
 
@@ -450,51 +498,6 @@ public class ExcelExportContentService {
 
     private String getExportFieldName(ChartViewFieldDTO field) {
         return StringUtils.isNotBlank(field.getChartShowName()) ? field.getChartShowName() : field.getName();
-    }
-
-    private List<CellRangeAddress> getMergeConfig(List<Object[]> data, int colIndex, int offsetHeight) {
-        var result = new ArrayList<CellRangeAddress>();
-        var preRange = new ArrayList<Integer[]>();
-        var initRange = new Integer[]{0, data.size() - 1};
-        preRange.add(initRange);
-        for (int curColIndex = 0; curColIndex <= colIndex; curColIndex++) {
-            var curRange = new ArrayList<Integer[]>();
-            for (int preRangeIndex = 0; preRangeIndex < preRange.size(); preRangeIndex++) {
-                var preRowRange = preRange.get(preRangeIndex);
-                var start = preRowRange[0];
-                var end = preRowRange[1];
-                var lastColValue = data.get(start)[curColIndex];
-                if (lastColValue != null) {
-                    lastColValue = lastColValue.toString();
-                } else {
-                    lastColValue = "";
-                }
-                var lastRowIndex = start;
-                for (Integer curRowIndex = start + 1; curRowIndex <= end; curRowIndex++) {
-                    var curRow = data.get(curRowIndex);
-                    var curColValue = curRow[curColIndex];
-                    if (curColValue != null) {
-                        curColValue = curColValue.toString();
-                    } else {
-                        curColValue = "";
-                    }
-                    if (!StringUtils.equals(lastColValue.toString(), curColValue.toString()) && (curRowIndex - lastRowIndex > 1)) {
-                        curRange.add(new Integer[]{lastRowIndex, curRowIndex - 1});
-                        result.add(new CellRangeAddress(lastRowIndex + offsetHeight, curRowIndex + offsetHeight - 1, curColIndex, curColIndex));
-                    }
-                    if (curRowIndex.equals(end) && curColValue.equals(lastColValue) && curRowIndex - lastRowIndex > 0) {
-                        curRange.add(new Integer[]{lastRowIndex, curRowIndex});
-                        result.add(new CellRangeAddress(lastRowIndex + offsetHeight, curRowIndex + offsetHeight, curColIndex, curColIndex));
-                    }
-                    if (!StringUtils.equals(lastColValue.toString(), curColValue.toString())) {
-                        lastColValue = curColValue;
-                        lastRowIndex = curRowIndex;
-                    }
-                }
-            }
-            preRange = curRange;
-        }
-        return result;
     }
 
     private boolean validateHeaderGroup(TableHeader header, List<ChartViewFieldDTO> fields) {
@@ -658,8 +661,15 @@ public class ExcelExportContentService {
         }
     }
 
-    private String cellValue(FormatterCfgDTO formatterCfgDTO, BigDecimal value) {
-        if (formatterCfgDTO.getType().equalsIgnoreCase("percent")) {
+    private String cellValue(FormatterCfgDTO formatterCfgDTO, BigDecimal value, boolean total) {
+        boolean percent = "percent".equalsIgnoreCase(formatterCfgDTO.getType());
+        // 循环小数若写成文本，Excel 不会应用百分比格式。只对比例总计使用 Excel 的有效位数。
+        String suffix = formatterCfgDTO.getSuffix();
+        if (total && (percent || StringUtils.containsAny(suffix, '%', '％'))
+                && (long) value.precision() - value.scale() <= 15 && value.precision() > 15) {
+            value = value.round(new java.math.MathContext(15, java.math.RoundingMode.HALF_UP));
+        }
+        if (percent) {
             return value.stripTrailingZeros().toPlainString();
         } else {
             return value.divide(BigDecimal.valueOf(formatterCfgDTO.getUnit())).stripTrailingZeros().toPlainString();
@@ -800,9 +810,11 @@ public class ExcelExportContentService {
                 ? basicStyle.get("summaryLabel").toString()
                 : (Lang.isChinese() ? "总计" : "Total");
 
-        List<Map<String, Object>> seriesSummary = basicStyle.get("seriesSummary") != null
-                ? (List<Map<String, Object>>) basicStyle.get("seriesSummary") : null;
-
+        if (viewInfo.getSenior() != null && viewInfo.getSenior().get("functionCfg") instanceof Map<?, ?> settings
+                && settings.get("emptyDataFieldCtrl") instanceof List<?> fields) {
+            config.emptyFields = fields;
+            config.emptyStrategy = Objects.toString(settings.get("emptyDataStrategy"), "");
+        }
         List<ChartViewFieldDTO> summaryFields;
         if (viewInfo.getType().equalsIgnoreCase("table-info")) {
             summaryFields = viewInfo.getXAxis().stream()
@@ -814,19 +826,9 @@ public class ExcelExportContentService {
 
         for (ChartViewFieldDTO field : summaryFields) {
             String fName = field.getDataeaseName();
-            String sType = "sum";
-            boolean sShow = true;
-            if (seriesSummary != null) {
-                for (Map<String, Object> s : seriesSummary) {
-                    if (fName.equals(s.get("field"))) {
-                        sType = s.get("summary") == null ? "sum" : s.get("summary").toString();
-                        sShow = s.get("show") == null || (Boolean) s.get("show");
-                        break;
-                    }
-                }
-            }
-            config.summaryTypeMap.put(fName, sType);
-            config.summaryShowMap.put(fName, sShow);
+            String method = TableRatioSummary.method(basicStyle, field);
+            config.summaryTypeMap.put(fName, List.of("ratio", "recompute", "closing").contains(method) ? "custom" : method);
+            config.summaryShowMap.put(fName, !"hidden".equals(method));
         }
         return config;
     }
@@ -843,7 +845,11 @@ public class ExcelExportContentService {
                 String sType = config.summaryTypeMap.get(fName);
                 if (sType == null || "custom".equals(sType)) continue;
                 Object valObj = row[j];
-                if (valObj == null || StringUtils.isBlank(valObj.toString())) continue;
+                if (valObj == null || StringUtils.isBlank(valObj.toString())) {
+                    if (!"avgZero".equals(sType) && !("setZero".equals(config.emptyStrategy)
+                            && config.emptyFields.contains(fName))) continue;
+                    valObj = 0;
+                }
                 try {
                     BigDecimal val = new BigDecimal(valObj.toString());
                     switch (sType) {
@@ -889,11 +895,12 @@ public class ExcelExportContentService {
                     case "min":
                         totalRow[j] = acc.minMap.get(fName) != null ? acc.minMap.get(fName).toPlainString() : null;
                         break;
+                    case "avgZero":
                     case "avg":
                         BigDecimal sum = acc.sumMap.get(fName);
                         Long cnt = acc.countMap.get(fName);
                         if (sum != null && cnt != null && cnt > 0) {
-                            totalRow[j] = sum.divide(BigDecimal.valueOf(cnt), 8, java.math.RoundingMode.HALF_UP).toPlainString();
+                            totalRow[j] = sum.divide(BigDecimal.valueOf(cnt), java.math.MathContext.DECIMAL128).stripTrailingZeros().toPlainString();
                         }
                         break;
                     case "sum":
@@ -961,17 +968,19 @@ public class ExcelExportContentService {
 
     public List<ChartViewFieldDTO> getAllExportColumns(ChartViewDTO viewInfo) {
         List<ChartViewFieldDTO> allColumns = new ArrayList<>();
-        allColumns.addAll(viewInfo.getXAxis());
-        allColumns.addAll(viewInfo.getYAxis());
-        allColumns.addAll(viewInfo.getXAxisExt());
-        allColumns.addAll(viewInfo.getYAxisExt());
-        allColumns.addAll(viewInfo.getExtStack());
+        appendFields(allColumns, viewInfo.getXAxis());
+        appendFields(allColumns, viewInfo.getYAxis());
+        appendFields(allColumns, viewInfo.getXAxisExt());
+        appendFields(allColumns, viewInfo.getYAxisExt());
+        appendFields(allColumns, viewInfo.getExtStack());
         return allColumns;
     }
 
     public static class SummaryConfig {
         public boolean tableInfo;
         public String summaryLabel;
+        public List<?> emptyFields = List.of();
+        public String emptyStrategy = "";
         public Map<String, String> summaryTypeMap = new HashMap<>();
         public Map<String, Boolean> summaryShowMap = new HashMap<>();
     }

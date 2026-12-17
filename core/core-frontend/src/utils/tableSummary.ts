@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js'
+import { tableSummaryMethod } from './mobileTablePresentation'
 
 type Row = Record<string, unknown>
 type Field = Pick<Axis, 'dataeaseName' | 'hide'>
@@ -13,7 +14,8 @@ function tableAccumulator(axis: Field[], config: SummaryConfig, custom: Row) {
       const option = config?.find(item => item.field === key)
       return {
         key,
-        method: option?.show === false ? 'hidden' : option?.summary ?? 'sum',
+        method: tableSummaryMethod(field, option),
+        valid: 0,
         sum: new Decimal(0),
         mean: new Decimal(0),
         deviation: new Decimal(0),
@@ -26,8 +28,11 @@ function tableAccumulator(axis: Field[], config: SummaryConfig, custom: Row) {
       if (row.SUMMARY === true) continue
       count++
       for (const col of columns) {
-        if (col.method === 'hidden' || col.method === 'custom') continue
-        const value = Number.parseFloat(String(row[col.key]))
+        if (['hidden', 'custom', 'ratio', 'recompute', 'closing'].includes(col.method)) continue
+        const raw = row[col.key]
+        const text = raw == null ? '' : String(raw).trim()
+        const value = text ? Number(text) : NaN
+        if (Number.isFinite(value)) col.valid++
         if (col.method === 'max' || col.method === 'min') {
           if (Number.isFinite(value)) {
             const compare = col.method === 'max' ? Math.max : Math.min
@@ -35,8 +40,7 @@ function tableAccumulator(axis: Field[], config: SummaryConfig, custom: Row) {
           }
           continue
         }
-        // 与原表一致，求和和平均时空值按零处理，极值忽略空值。
-        const n = Number.isFinite(value) ? value : 0
+        const n = Number.isFinite(value) ? new Decimal(text) : new Decimal(0)
         if (col.method === 'var_pop' || col.method === 'stddev_pop') {
           const delta = new Decimal(n).minus(col.mean)
           col.mean = col.mean.plus(delta.div(count))
@@ -49,9 +53,20 @@ function tableAccumulator(axis: Field[], config: SummaryConfig, custom: Row) {
   }
   const result = () => {
     const total: Row = { SUMMARY: true }
-    for (const { key, method, sum, extreme, deviation } of columns) {
-      if (method === 'sum') total[key] = sum.toNumber()
-      if (method === 'avg' && count) total[key] = sum.div(count).toNumber()
+    for (const { key, method, sum, valid, extreme, deviation } of columns) {
+      if (method === 'hidden') continue
+      if (
+        method === 'ratio' ||
+        method === 'recompute' ||
+        method === 'closing' ||
+        Object.prototype.hasOwnProperty.call(custom, key)
+      ) {
+        total[key] = custom?.[key] ?? '—'
+        continue
+      }
+      if (method === 'sum' && valid) total[key] = sum.toNumber()
+      if (method === 'avg' && valid) total[key] = sum.div(valid).toNumber()
+      if (method === 'avgZero' && count) total[key] = sum.div(count).toNumber()
       if (method === 'max' || method === 'min') total[key] = extreme
       if (method === 'custom') total[key] = custom?.[key]
       if ((method === 'var_pop' || method === 'stddev_pop') && count > 1) {
@@ -61,7 +76,13 @@ function tableAccumulator(axis: Field[], config: SummaryConfig, custom: Row) {
     }
     return total
   }
-  return { add, result, needsRows: columns.some(col => !['hidden', 'custom'].includes(col.method)) }
+  return {
+    add,
+    result,
+    needsRows: columns.some(
+      col => !['hidden', 'custom', 'ratio', 'recompute', 'closing'].includes(col.method)
+    )
+  }
 }
 
 export function getSummaryRow(

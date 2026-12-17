@@ -21,12 +21,12 @@ const emit = defineEmits<{
   (event: 'select', mouse: MouseEvent, row: Row, field: MobileField): void
 }>()
 const { t } = useI18n()
-const details = ref(false)
+const details = ref(!!props.table.grouping?.details)
 const showTotal = computed(() => !!props.summary && !details.value)
 watch(
   () => props.summary,
   () => {
-    details.value = false
+    details.value = !!props.table.grouping?.details
   }
 )
 const visibleRows = computed(() => (showTotal.value ? [props.summary.row] : props.rows))
@@ -117,9 +117,19 @@ const icons = [
 </script>
 
 <template>
+  <div v-if="table.updatedAt" class="metric-updated">
+    {{ t('visualization.mobile_update_time') }} {{ table.updatedAt }}
+  </div>
   <div v-if="summary" class="city-summary-bar">
     <b>{{ details ? t('common.detail') : t('chart.total_show') }}</b>
-    <span>{{ t('visualization.mobile_city_count', { count: summary.count }) }}</span>
+    <span>{{
+      table.dimensionLabel
+        ? t('visualization.mobile_group_count', {
+            count: summary.count,
+            field: table.dimensionLabel
+          })
+        : t('visualization.mobile_city_count', { count: summary.count })
+    }}</span>
     <button type="button" :aria-expanded="details" @click.stop="details = !details">
       {{ details ? t('visualization.mobile_back_to_total') : t('common.detail') }}
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -208,6 +218,11 @@ const icons = [
   <slot v-if="!showTotal" />
 </template>
 <style scoped lang="less">
+.metric-updated {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: #66788f;
+}
 .city-summary-bar {
   position: sticky;
   top: 0;

@@ -157,4 +157,25 @@ class QueryResultReuseTest {
             }
         } finally { EnterpriseIdentityContext.clear(); }
     }
+    @Test void pageTagIsOnlyValidForTheSameIdentityRevisionAndInputs() {
+        assertNull(QueryResultReuse.tableSummaryTag("a"));
+        EnterpriseIdentityContext.set(owner);
+        try {
+            String tag;
+            try (var scope = QueryResultReuse.open(new QueryPolicyGuard.Snapshot(1,owner,null),20L,30L,40L)) {
+                tag = QueryResultReuse.tableSummaryTag("filtered", 10L);
+                assertNotNull(tag);
+                assertEquals(tag, QueryResultReuse.tableSummaryTag("filtered", 10L));
+                assertNotEquals(tag, QueryResultReuse.tableSummaryTag("filtered", 12L));
+                EnterpriseIdentityContext.clear();
+                assertNull(QueryResultReuse.tableSummaryTag("filtered", 10L));
+                EnterpriseIdentityContext.set(owner);
+            }
+            try (var scope = QueryResultReuse.open(new QueryPolicyGuard.Snapshot(2,owner,null),20L,30L,40L)) {
+                assertNotEquals(tag, QueryResultReuse.tableSummaryTag("filtered", 10L));
+            }
+        } finally {
+            EnterpriseIdentityContext.clear();
+        }
+    }
 }
