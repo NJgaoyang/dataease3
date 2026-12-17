@@ -12,7 +12,7 @@ import hashlib, hmac, json, os, re, sys, time
 mobile = sys.argv[1]
 if not re.fullmatch(r"\+?[0-9]{7,20}", mobile):
     sys.exit("Invalid mobile account")
-timestamp = str(time.time_ns() // 1_000_000)
+timestamp = str(int(time.time() * 1000))
 secret = os.environ["DATAEASE_SSO_SECRET"].encode("utf-8")
 if len(secret) < 32:
     sys.exit("SSO secret must contain at least 32 UTF-8 bytes")
@@ -24,7 +24,7 @@ RESPONSE=$(curl --silent --show-error --fail --connect-timeout 5 --max-time 15 \
     -X POST "${BASE_URL%/}/de2api/tpa/wechat-mini-app/url" \
     -H "Content-Type: application/json" -H "X-DE-Error-Contract: 2" \
     --data-binary "$BODY")
-if ! URL=$(jq -er 'select(.code == 0 or .code == "0") | .data.url | strings | select(length > 0)' <<< "$RESPONSE"); then
+if ! URL=$(jq -er 'select(.success == true) | .data | strings | select(length > 0)' <<< "$RESPONSE"); then
     echo "Failed to obtain SSO URL" >&2
     exit 1
 fi

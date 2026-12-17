@@ -48,7 +48,9 @@ DataEase 已实现 wx.miniProgram.navigateTo 适配，优先使用宿主已有�
 <web-view wx:if="{{url}}" src="{{url}}" />
 ```
 
-示例预览页 JS（宿主需将请求方法替换为自己的已认证业务后端；接口返回结构示例为 {url: ...}）：
+三参数和完整签名的 `/url` 请求都返回 `success`、`data`、`message`。成功时 `data` 是可直接打开的一次性地址，失败时为 `null`。业务后端应保留 HTTP 状态和这三个字段。接入方需将原先读取 `data.url` 的代码改为读取 `data`，详见[免登录接口说明](external-api-login.md)。
+
+下面的示例中，`requestBiUrl` 调用宿主已认证的业务后端，返回解析后的 JSON 响应体。
 
 ```js
 Page({
@@ -63,7 +65,11 @@ Page({
       // requestBiUrl is the host app's authenticated business API wrapper.
       // The backend derives the account from its authenticated user.
       const result = await requestBiUrl({ dvId })
-      this.setData({ url: result.url })
+      if (result.success !== true || typeof result.data !== 'string' || !result.data) {
+        wx.showToast({ title: result.message || '报表加载失败', icon: 'none' })
+        return
+      }
+      this.setData({ url: result.data })
     } catch {
       wx.showToast({ title: '报表加载失败', icon: 'none' })
     }
