@@ -40,8 +40,15 @@ class AiReportFormulaTest extends MessageSourceTestSupport {
                 new AiReportPlan.Metric(null,"formula",new AiReportPlan.Calculation("利润率",expression))))));
     }
     private static AiReportDraftService.Create input(){
+        var attr=new LinkedHashMap<String,Object>();
+        for(String group:List.of("basicStyle","misc","label","centerContent","tooltip","tableTotal","tableHeader","tableCell","indicator","indicatorName","map"))attr.put(group,Map.of());
+        var style=new LinkedHashMap<String,Object>();
+        for(String group:List.of("text","legend","xAxis","yAxis","yAxisExt","misc"))style.put(group,Map.of());
+        var senior=new LinkedHashMap<String,Object>();
+        for(String group:List.of("functionCfg","assistLineCfg","threshold","scrollCfg","areaMapping","bubbleCfg"))senior.put(group,Map.of());
+        senior.put("useGlobalAreaMapping",false);
         return new AiReportDraftService.Create("s","e","c","d","0","{\"dvType\":\"dashboard\"}",
-                List.of(new AiReportDraftService.Appearance(Map.of(),Map.of(),Map.of())));
+                List.of(new AiReportDraftService.Appearance(attr,style,senior,"indicator","custom")));
     }
     private static DatasetTableFieldDTO field(long id,boolean masked){
         var f=new DatasetTableFieldDTO();f.setId(id);f.setDatasetGroupId(19L);f.setName("metric"+id);
@@ -59,6 +66,31 @@ class AiReportFormulaTest extends MessageSourceTestSupport {
                 "SUM([101])+1 2","SUM([101])+A BS(1)","'secret'+SUM([101])","SUM([101]) + COUNT([999])")){
             assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(plan(bad),FIELDS),bad);
         }
+    }
+    @Test void derivesBusinessMetricsFromAuthorizedFieldsAndCountsTextIdentifiers(){
+        for(String valid:List.of("SUM([102])-SUM([101])", "SUM([102])/NULLIF(COUNT([103]),0)",
+                "ROUND((SUM([102])-SUM([101]))/NULLIF(SUM([102]),0)*100,2)",
+                "COUNT([103])+COUNT([101])", "SUM([102])/100", "SUM([102])/NULLIF(ROUND(SUM([101]),2),0.00)")){
+            assertEquals(valid,AiReportValidator.validate(plan(valid),FIELDS).charts().getFirst().metrics().getFirst().calculation().expression());
+        }
+        for(String invalid:List.of("COUNT([999])","COUNT([104])","AVG([103])","COUNT(DISTINCT [103])",
+                "COUNT(*)", "SUM([102])/COUNT([103])", "SUM([102])/0", "SUM([102])/0.00",
+                "SUM([102])/NULLIF(COUNT([103]),1)", "SUM([102])/NULLIF(SUM([101]),0)+SUM([102])/SUM([101])",
+                "SUM([102])/ROUND(NULLIF(SUM([101]),0),1)", "123")){
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(plan(invalid),FIELDS),invalid);
+        }
+    }
+    @Test void assemblyUsesRealTextCountFieldAndNativeChartLocalExpression(){
+        var text=field(103,false);text.setDeType(0);text.setDeExtractType(0);text.setType("VARCHAR");text.setGroupType("d");
+        var expr="SUM([102])/NULLIF(COUNT([103]),0)";
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(),plan(expr),19L,0L,List.of(field(102,false),text),seq::incrementAndGet);
+        var generated=AiReportDraftService.generatedFields(request).getFirst();
+        assertEquals(expr,generated.getOriginName());assertEquals(1001L,generated.getChartId());
+        assertEquals("",generated.getSummary());assertTrue(generated.isAgg());
+        text.setDesensitized(true);
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(),plan(expr),19L,0L,
+                List.of(field(102,false),text),seq::incrementAndGet));
     }
     @Test void assemblyUsesFreshChartLocalIdentityAndNoOuterSum(){
         var seq=new AtomicLong(1000);

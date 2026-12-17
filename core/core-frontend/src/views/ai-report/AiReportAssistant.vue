@@ -1775,10 +1775,9 @@ const apply = async () => {
                   }}（缺失基准期显示空值）
                 </div>
                 <div v-if="metric.calculation" class="muted">
-                  新计算指标：{{ metric.calculation.name }}
+                  由现有授权字段生成的原生计算指标：{{ metric.calculation.name }}
                   <code class="formula">{{ metric.calculation.expression }}</code>
-                  仅原生 SQL
-                  校验；保存为未发布草稿后可查询实际数据，不会修改共享数据集。编辑器内新公式随原生保存事务提交。
+                  请核对计算口径。原生 SQL 校验不代表已查询真实数值；保存草稿后由 DataEase 实时计算，可在原生编辑器修改公式，不会修改共享数据集。
                 </div>
               </div>
               <p v-if="validatedCalculations.includes(index)" class="muted">

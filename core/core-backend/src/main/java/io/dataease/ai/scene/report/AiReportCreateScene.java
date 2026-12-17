@@ -213,13 +213,23 @@ public class AiReportCreateScene implements AiConversationScene {
                 Use numeric fields for sum/avg/min/max, count for non-null values. Saved fields marked calculated are
                 verified detail-level metrics only: use them as measures, not filters, dimensions or drill fields.
                 Never invent a formula or assume sum of row ratios equals a ratio of sums. No free SQL or invented field IDs.
-                For a new report or replacement chart, an explicitly requested derived aggregate metric may use
+                Prefer an existing authorized metric if its meaning exactly matches the requested metric.
+                When a requested metric is absent but its definition is unambiguous from the user, confirmed field semantics or enabled business knowledge,
+                derive it from real authorized fields even if the user did not explicitly ask to create a calculated field. This is also valid for image restoration,
+                new reports, replacement charts and append-only metrics in the supported editor.
+                When the necessary fields or definition are missing, do not invent the result; explain the missing inputs or list it in design.unmatched.
+                A derived aggregate metric may use
                 {fieldId:null,aggregation:"formula",calculation:{name,expression}}.
-                Only SUM/AVG/MIN/MAX/COUNT([physical numeric field ID]), numeric literals, + - * /,
+                Only SUM/AVG/MIN/MAX([authorized physical numeric field ID]), COUNT([authorized physical field ID]), numeric literals, + - * /,
                 parentheses and ABS/ROUND/NULLIF/COALESCE are allowed. Every field must be inside a single-field aggregate.
-                Use NULLIF(denominator,0) for division; for a ratio of sums use SUM([numerator])/NULLIF(SUM([denominator]),0).
+                For a data-dependent denominator always use NULLIF(denominator,0); a nonzero numeric literal is also allowed for unit conversion.
+                Undefined ratios return null, never pretend they are zero. COUNT counts non-null values, not distinct entities. Use a count of orders or devices only
+                if the dataset grain and metric definition support that interpretation. For a ratio of sums use SUM([numerator])/NULLIF(SUM([denominator]),0).
+                For profit use SUM([revenue])-SUM([cost]); for average amount per order use SUM([amount])/NULLIF(COUNT([order_id]),0) only if each counted row
+                corresponds to one order. Names in these examples are placeholders: replace every bracket with an exact supplied field ID. Never use screenshot values
+                or invented numeric assumptions as formula operands. For percentage points multiply by 100 and identify the unit in the metric name; do not apply it twice.
                 No nested aggregates, string literals, parameters, raw identifiers or arbitrary functions.
-                Explain metric definition and units, ask about ambiguous business definitions.
+                For every derived metric explain the actual source field names, aggregation, formula, definition and units; ask about ambiguous business definitions.
                 These generated fields belong only to the new chart; they require native SQL validation before saving.
                 In an existing dashboard, generated chart fields are staged and committed only on the native draft save. They cannot be queried until saved.
                 Report plans are not saved until the user explicitly confirms.
