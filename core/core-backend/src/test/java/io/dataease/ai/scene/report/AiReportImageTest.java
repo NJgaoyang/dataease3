@@ -23,6 +23,12 @@ class AiReportImageTest extends MessageSourceTestSupport {
         var parts=AiToolProtocol.payload(input).path("messages").get(0).path("content");
         assertEquals("restore chart",parts.get(0).path("text").asText());
         assertEquals(image,parts.get(1).path("image_url").path("url").asText());
+        var wire=AiToolProtocol.payload(input).toString();
+        var audit=AiToolProtocol.redactImagePayload(wire);
+        assertTrue(audit.contains("[REPORT_IMAGE_REDACTED]"));
+        assertFalse(audit.contains(image));
+        assertTrue(audit.contains("restore chart"));
+        assertEquals(wire,AiToolProtocol.payload(input).toString());
         assertNull(input.withoutImages().messages().getFirst().image());
         assertEquals("restore chart",AiToolProtocol.payload(input.withoutImages()).path("messages").get(0).path("content").asText());
         assertThrows(RuntimeException.class,()->new AiToolProtocol.Input(List.of(message,message),List.of()));

@@ -9,6 +9,7 @@ import {
   getAiModel,
   saveAiModel,
   testAiCandidate,
+  testAiVisionCandidate,
   type AiCandidate,
   type AiModel
 } from '@/api/aiService'
@@ -24,6 +25,8 @@ const loading = ref(false)
 const saving = ref(false)
 const discovering = ref(false)
 const testing = ref(false)
+const testingVision = ref(false)
+const visionResult = ref('')
 const showKey = ref(false)
 const manual = ref(false)
 const choices = ref<string[]>([])
@@ -86,6 +89,7 @@ const cancelWork = () => {
   controller = undefined
   discovering.value = false
   testing.value = false
+  testingVision.value = false
 }
 const invalidate = (clearIdentifier: boolean, address = false) => {
   cancelWork()
@@ -94,6 +98,7 @@ const invalidate = (clearIdentifier: boolean, address = false) => {
   proofExpires = 0
   qualifiedBaseline.value = false
   testState.value = ''
+  visionResult.value = ''
   testError.value = ''
   basic.value = false
   structured.value = false
@@ -109,7 +114,7 @@ const invalidate = (clearIdentifier: boolean, address = false) => {
   }
 }
 const discover = async () => {
-  if (!canConnect.value || discovering.value || testing.value) return
+  if (!canConnect.value || discovering.value || testing.value || testingVision.value) return
   cancelWork()
   const current = generation
   controller = new AbortController()
@@ -168,6 +173,26 @@ const test = async () => {
     }
   } finally {
     if (current === generation) testing.value = false
+  }
+}
+const testVision = async () => {
+  if (!canConnect.value || !candidate.modelIdentifier.trim() || testing.value ||
+      testingVision.value || discovering.value || saving.value) return
+  cancelWork()
+  const current = generation
+  controller = new AbortController()
+  testingVision.value = true
+  visionResult.value = ''
+  try {
+    const result = await testAiVisionCandidate({ ...candidate }, controller.signal)
+    if (current !== generation) return
+    visionResult.value = result.basic && result.structured
+      ? '图像与工具调用探测通过；请继续实际报表还原验收。'
+      : '视觉能力探测未通过：' + tr(aiFailureKey(result.errorCode))
+  } catch {
+    if (current === generation) visionResult.value = '视觉能力测试失败。'
+  } finally {
+    if (current === generation) testingVision.value = false
   }
 }
 const clear = () => {
@@ -377,6 +402,13 @@ onBeforeUnmount(clear)
           :maxlength="512"
           :placeholder="tr('note_placeholder')"
       /></el-form-item>
+      <el-form-item label="图片还原能力">
+        <el-button :loading="testingVision"
+          :disabled="!canConnect || !candidate.modelIdentifier || testing || discovering || saving"
+          @click="testVision">测试视觉与工具调用</el-button>
+        <p class="ai-form-hint">使用随机纯色合成图探测，不发送业务数据，不影响普通文本模型的保存状态。</p>
+        <p v-if="visionResult" class="ai-form-hint" role="status">{{ visionResult }}</p>
+      </el-form-item>
       <el-alert
         v-if="testState === 'FAILED'"
         type="error"
@@ -394,7 +426,7 @@ onBeforeUnmount(clear)
         <div class="ai-test-feedback">
           <el-button
             :loading="testing"
-            :disabled="!canConnect || !candidate.modelIdentifier || discovering || saving"
+            :disabled="!canConnect || !candidate.modelIdentifier || discovering || saving || testingVision"
             @click="test"
             >{{ tr(testing ? 'testing' : testState === 'FAILED' ? 'retest' : 'test') }}</el-button
           ><span
@@ -410,7 +442,7 @@ onBeforeUnmount(clear)
           ><el-button
             type="primary"
             :loading="saving"
-            :disabled="!canSave || testing || discovering"
+            :disabled="!canSave || testing || discovering || testingVision"
             @click="save"
             >{{ tr('save') }}</el-button
           >

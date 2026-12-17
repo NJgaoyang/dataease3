@@ -108,6 +108,10 @@ export const testAiCandidate = (candidate: AiCandidate, signal: AbortSignal) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null; testProof: string | null }>(
     request.post({ url: '/ai/models/test', data: candidate, signal })
   )
+export const testAiVisionCandidate = (candidate: AiCandidate, signal: AbortSignal) =>
+  data<{ basic: boolean; structured: boolean; errorCode: string | null }>(
+    request.post({ url: '/ai/models/test', data: { ...candidate, visionOnly: true }, signal })
+  )
 export const testSavedAiModel = (id: string) =>
   data<{ basic: boolean; structured: boolean; errorCode: string | null }>(
     request.post({ url: `/ai/models/${id}/test` })

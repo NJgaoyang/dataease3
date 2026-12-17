@@ -112,7 +112,10 @@ public class AiAuditManage {
         private boolean truncated, redacted, ended;
         private Exchange(Session session, CoreAiAuditEntry entry, String secret) { this.session = session; this.entry = entry; this.secret = secret; }
         private String clean(String text) {
-            if (text == null || secret == null || secret.isEmpty()) return text;
+            if (text == null) return null;
+            String mediaSafe = io.dataease.ai.engine.runtime.AiToolProtocol.redactImagePayload(text);
+            if (!Objects.equals(mediaSafe, text)) { text = mediaSafe; redacted = true; }
+            if (secret == null || secret.isEmpty()) return text;
             if (text.contains(secret)) { text = text.replace(secret, "[SYSTEM_SECRET_REDACTED]"); redacted = true; }
             var nodes = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
             var originals = new ArrayList<String>();

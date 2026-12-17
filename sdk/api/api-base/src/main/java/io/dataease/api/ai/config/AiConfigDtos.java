@@ -27,6 +27,8 @@ public final class AiConfigDtos {
         private String processingLocation = "UNKNOWN";
         @Size(max = 512) private String processingNote;
         private String testProof;
+        /** Optional maintenance-only synthetic vision/tool probe; never saved as a model property. */
+        private Boolean visionOnly;
     }
     public record Draft(@JsonSerialize(using = ToStringSerializer.class) Long id, String draftHandle) { }
     public record Model(@JsonSerialize(using = ToStringSerializer.class) Long id, String name,

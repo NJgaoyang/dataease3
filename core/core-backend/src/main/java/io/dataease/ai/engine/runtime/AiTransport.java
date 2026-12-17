@@ -83,6 +83,28 @@ public class AiTransport {
             return response;
         }, audit, acceptedConversation);
     }
+    /** Synthetic administrator-only probe, using the ordinary outbound policy, limits and admission. */
+    public AiToolProtocol.Call probeVisionTool(Connection connection, CoreAiSetting settings,
+                                               com.fasterxml.jackson.databind.node.ObjectNode payload,
+                                               long deadline, Runnable recheck) {
+        return execute(connection, settings, false, deadline, recheck, builder -> {
+            String result = builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key())
+                    .build().post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON)
+                    .body(payload).retrieve().body(String.class);
+            try {
+                var response = json.readTree(result);
+                var calls = response.path("choices").path(0).path("message").path("tool_calls");
+                if (!calls.isArray() || calls.size() != 1) throw AiErrors.error("response_invalid");
+                var call = calls.get(0);
+                var function = call.path("function");
+                if (!"function".equals(call.path("type").asText()) || !call.path("id").isTextual()
+                        || !function.path("name").isTextual() || !function.path("arguments").isTextual())
+                    throw AiErrors.error("response_invalid");
+                return new AiToolProtocol.Call(call.path("id").asText(), function.path("name").asText(),
+                        function.path("arguments").asText());
+            } catch (IOException invalid) { throw AiErrors.error("response_invalid"); }
+        });
+    }
     public List<String> discover(Connection connection, CoreAiSetting settings, long deadline, Runnable recheck) {
         return execute(connection, settings, false, deadline, recheck, builder -> {
             String result = builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()

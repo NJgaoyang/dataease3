@@ -12,12 +12,12 @@ const code = ts.transpileModule(source, {
 
 const load = () => {
   const seen = []
-  const defaults = { customAttr: { base: true }, customStyle: {}, senior: {} }
+  const defaults = { customAttr: { base: true, basicStyle: { colors: ['#000000'] }, misc: { pieInnerRadius: 0 } }, customStyle: { text: { show: false } }, senior: {} }
   const canvas = { dashboard: { gap: 'yes' }, component: {} }
   const exports = {}
   const imports = {
     '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults },
-    '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas, DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK: {themeId:'10002', dataVActualSizeVersion:1, width:1920,height:1080} },
+    '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas, DEFAULT_CANVAS_STYLE_DATA_DARK: {themeId:'10002'}, DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK: {themeId:'10002', dataVActualSizeVersion:1, width:1920,height:1080} },
     '@/views/chart/components/js/panel': {
       getChartView(render, type) {
         if (type === 'bad') return undefined
@@ -417,4 +417,51 @@ test('AI report assistant uses a centered responsive dialog and keeps the action
       scoped: style.scoped, preprocessLang: style.lang })
     assert.deepEqual(result.errors, [])
   }
+})
+
+test('applies finite AI appearance intent to native chart defaults without mutating shared settings', () => {
+  const { appearance, defaults, seen } = load()
+  const design = {
+    theme: 'dark',
+    palette: ['#112233', '#445566'],
+    positions: [
+      { x: 0, y: 0, width: 36, height: 48, donut: true },
+      { x: 36, y: 0, width: 36, height: 48 }
+    ]
+  }
+  const result = appearance({
+    name: 'restore',
+    charts: [{type:'pie',title:'share'}, {type:'bar-horizontal',title:'ranking'}],
+    design
+  })
+  assert.deepEqual(seen, [['antv','pie'],['antv','bar-horizontal']])
+  assert.equal(JSON.parse(result.canvasStyleData).themeId, '10002')
+  assert.equal(result.appearances[0].customAttr.misc.pieInnerRadius, 60)
+  assert.equal(result.appearances[0].customAttr.basicStyle.colors.join(','), '#112233,#445566')
+  assert.equal(result.appearances[0].customStyle.text.color, '#ffffff')
+  assert.equal(defaults.customAttr.misc.pieInnerRadius,0)
+  assert.equal(defaults.customAttr.basicStyle.colors.join(','),'#000000')
+})
+
+test('reference raster conversion rejects unsupported input and closes decoded bitmaps', async () => {
+  const exports = {}
+  const imageSource = fs.readFileSync(path.resolve(__dirname, '../../src/views/ai-report/reportImage.ts'), 'utf8')
+  let closed = 0
+  let draws = 0
+  const canvas = { getContext: () => ({ fillRect() {}, drawImage() { draws++ } }),
+    toDataURL: () => 'data:image/jpeg;base64,abc' }
+  vm.runInNewContext(ts.transpileModule(imageSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText, {
+    exports,
+    createImageBitmap: async () => ({ width: 3840, height: 2160, close() { closed++ } }),
+    document: { createElement: () => canvas }
+  })
+  await assert.rejects(exports.prepareReportImage({type:'image/svg+xml',size:10}), /unsupported/)
+  await assert.rejects(exports.prepareReportImage({type:'image/png',size:11 * 1024 * 1024}), /unsupported/)
+  assert.equal(await exports.prepareReportImage({type:'image/png',size:1024}), 'data:image/jpeg;base64,abc')
+  assert.equal(canvas.width, 1920)
+  assert.equal(canvas.height, 1080)
+  assert.equal(closed,1)
+  assert.equal(draws,1)
 })

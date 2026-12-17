@@ -25,7 +25,9 @@ public class AiConfigurationServer implements AiConfigurationApi {
     @ConfigurationSecurity(encryptedRequest = true)
     public List<String> discover(Candidate c) { return tests.discover(c); }
     @ConfigurationSecurity(encryptedRequest = true)
-    public TestResult test(Candidate c) { return tests.test(c, false); }
+    public TestResult test(Candidate c) {
+        return Boolean.TRUE.equals(c.getVisionOnly()) ? tests.testVision(c) : tests.test(c, false);
+    }
     public TestResult testSaved(Long id) {
         Model m = manage.detail(id); Candidate c = new Candidate();
         c.setId(id); c.setExpectedVersion(m.rowVersion()); c.setExpectedConfigRevision(m.configRevision());

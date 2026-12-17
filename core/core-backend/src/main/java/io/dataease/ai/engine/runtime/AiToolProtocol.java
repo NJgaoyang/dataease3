@@ -56,6 +56,12 @@ public final class AiToolProtocol {
         }
     }
     public record Step(String text, List<Call> calls) { public Step { calls = List.copyOf(calls); } }
+    private static final java.util.regex.Pattern IMAGE_DATA =
+            java.util.regex.Pattern.compile("data:image/jpeg;base64,[A-Za-z0-9+/=]+");
+    /** Never retain submitted raster bytes in the audit evidence. */
+    public static String redactImagePayload(String text) {
+        return text == null ? null : IMAGE_DATA.matcher(text).replaceAll("[REPORT_IMAGE_REDACTED]");
+    }
     public static ObjectNode payload(Input input) {
         var root = JSON.createObjectNode(); var messages = root.putArray("messages");
         for (var message : input.messages()) {

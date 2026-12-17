@@ -283,7 +283,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             String serialized = payload.toString();
             // Conservative complete JSON count includes definitions, roles, ids, history, arguments, results and escaping.
             String textOnly = input.messages().stream().anyMatch(message -> message.image() != null)
-                    ? AiToolProtocol.payload(input.withoutImages()).toString() : serialized;
+                    ? AiToolProtocol.redactImagePayload(serialized) : serialized;
             // Image bytes have their own bounded upload budget; they are not text characters.
             if (settings.getMaxInputChars() > 0 && textOnly.codePointCount(0, textOnly.length()) > settings.getMaxInputChars()
                     || serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4 * 1024 * 1024) throw AiErrors.error("input_limit");
