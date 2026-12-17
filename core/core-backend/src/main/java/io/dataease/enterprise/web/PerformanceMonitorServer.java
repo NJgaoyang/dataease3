@@ -47,6 +47,13 @@ public class PerformanceMonitorServer {
         for(Long id:reports)guard.canvas(id,AuthEnum.READ);
         events.forEach(monitor::client);
     }
+    @GetMapping("/runtime")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public PerformanceMonitor.RuntimeInfo runtime(jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return monitor.runtimeInfo();
+    }
+
     @PostMapping("/search")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public PerformanceMonitor.Result search(@RequestBody PerformanceMonitor.Search request) {

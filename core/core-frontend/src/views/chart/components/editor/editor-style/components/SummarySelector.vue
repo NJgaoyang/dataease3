@@ -5,6 +5,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import { computed, inject, nextTick, onMounted, PropType, reactive, ref, watch } from 'vue'
 import { DEFAULT_BASIC_STYLE } from '@/views/chart/components/editor/util/chart'
 import { cloneDeep, defaultsDeep, filter, find } from 'lodash-es'
+import { tableSummaryMethod } from '@/utils/mobileTablePresentation'
 import CustomAggrEdit from './table/CustomAggrEdit.vue'
 
 const dvMainStore = dvMainStoreWithOut()
@@ -29,12 +30,7 @@ const showProperty = prop => props.propertyInner?.includes(prop)
 const state = reactive({
   basicStyleForm: JSON.parse(JSON.stringify(DEFAULT_BASIC_STYLE)) as ChartBasicStyle,
   currentAxis: undefined as string,
-  currentAxisSummary: undefined as {
-    show: boolean
-    field: string
-    summary: string
-    originName?: string
-  }
+  currentAxisSummary: undefined as ChartBasicStyle['seriesSummary'][number]
 })
 
 const emit = defineEmits(['onBasicStyleChange'])
@@ -44,10 +40,18 @@ const changeBasicStyle = (prop?: string, requestData = false) => {
 
 // 自定义类型保存公式后再触发取数
 const changeSummaryType = () => {
+  state.currentAxisSummary.manual = true
+  if (
+    state.currentAxisSummary.summary === 'closing' &&
+    !state.currentAxisSummary.periodId &&
+    dates.value.length === 1
+  ) {
+    state.currentAxisSummary.periodId = String(dates.value[0].id)
+  }
   if (state.currentAxisSummary.summary === 'custom' && !state.currentAxisSummary.originName) {
     return
   }
-  changeBasicStyle('seriesSummary')
+  changeBasicStyle('seriesSummary', true)
 }
 
 watch(
@@ -75,11 +79,26 @@ const computedAxis = computed(() => {
 })
 const summaryTypes = [
   { key: 'sum', name: t('chart.sum') },
-  { key: 'avg', name: t('chart.avg') },
+  { key: 'ratio', name: t('chart.summary_ratio') },
+  { key: 'avg', name: t('chart.summary_avg_valid') },
+  { key: 'avgZero', name: t('chart.summary_avg_zero') },
   { key: 'max', name: t('chart.max') },
   { key: 'min', name: t('chart.min') },
   { key: 'custom', name: t('commons.custom') }
 ]
+
+const dates = computed(() =>
+  (props.chart.xAxis || []).filter(axis => axis.deType === 1 && !axis.hide)
+)
+const availableTypes = computed(() => {
+  const axis = computedAxis.value.find(field => field.dataeaseName === state.currentAxis)
+  if (dates.value.length && axis && tableSummaryMethod(axis) === 'sum') {
+    return [...summaryTypes, { key: 'closing', name: t('chart.summary_closing') }]
+  }
+  return axis && tableSummaryMethod(axis) === 'recompute'
+    ? [{ key: 'recompute', name: t('chart.summary_recompute') }, ...summaryTypes]
+    : summaryTypes
+})
 
 function onSelectAxis(value) {
   state.currentAxisSummary = find(state.basicStyleForm.seriesSummary, s => s.field === value)
@@ -87,8 +106,25 @@ function onSelectAxis(value) {
 
 const calcEdit = ref()
 const editCalcField = ref(false)
-const dimension = inject('dimension', () => [])
-const quota = inject('quota', () => [])
+type Operand = Axis & { agg?: boolean; desensitized?: boolean }
+const dimension = inject<() => Operand[]>('dimension', () => [])
+const quota = inject<() => Operand[]>('quota', () => [])
+const ratioOptions = computed(() =>
+  [...quota(), ...dimension()].filter(
+    field =>
+      field.id != null &&
+      String(field.id) !== '-1' &&
+      !field.hide &&
+      !field.agg &&
+      !field.desensitized &&
+      [2, 3].includes(field.deType) &&
+      field.dataeaseName !== state.currentAxis
+  )
+)
+const ratioInputs = [
+  { key: 'numeratorId', label: t('chart.summary_numerator') },
+  { key: 'denominatorId', label: t('chart.summary_denominator') }
+] as const
 const editField = () => {
   editCalcField.value = true
   nextTick(() => {
@@ -122,8 +158,8 @@ const init = () => {
     const axis = axisList[i]
     let savedAxis = find(state.basicStyleForm.seriesSummary, s => s.field === axis.dataeaseName)
     if (savedAxis) {
-      if (savedAxis.summary == undefined) {
-        savedAxis.summary = 'sum'
+      if (!savedAxis.manual && (!savedAxis.summary || savedAxis.summary === 'sum')) {
+        savedAxis.summary = tableSummaryMethod(axis)
       }
       if (savedAxis.show == undefined) {
         savedAxis.show = true
@@ -131,7 +167,7 @@ const init = () => {
     } else {
       savedAxis = {
         field: axis.dataeaseName,
-        summary: 'sum',
+        summary: tableSummaryMethod(axis),
         show: true
       }
     }
@@ -227,7 +263,12 @@ onMounted(() => {
                 :disabled="!state.currentAxisSummary.show"
                 @change="changeSummaryType"
               >
-                <el-option v-for="c in summaryTypes" :key="c.key" :value="c.key" :label="c.name" />
+                <el-option
+                  v-for="c in availableTypes"
+                  :key="c.key"
+                  :value="c.key"
+                  :label="c.name"
+                />
               </el-select>
             </el-col>
             <el-col v-if="state.currentAxisSummary.summary === 'custom'" :span="2" :offset="1">
@@ -237,6 +278,51 @@ onMounted(() => {
             </el-col>
           </el-form-item>
         </div>
+        <el-form-item
+          v-if="state.currentAxisSummary.summary === 'closing'"
+          :label="t('chart.summary_period')"
+          class="form-item"
+        >
+          <el-select
+            v-model="state.currentAxisSummary.periodId"
+            :effect="themes"
+            :disabled="!state.currentAxisSummary.show"
+            @change="changeSummaryType"
+          >
+            <el-option
+              v-for="field in dates"
+              :key="field.id"
+              :value="String(field.id)"
+              :label="field.chartShowName || field.name"
+            />
+          </el-select>
+        </el-form-item>
+        <template v-if="state.currentAxisSummary.summary === 'ratio'">
+          <el-form-item
+            v-for="input in ratioInputs"
+            :key="input.key"
+            :label="input.label"
+            class="form-item"
+          >
+            <el-select
+              v-model="state.currentAxisSummary[input.key]"
+              :effect="themes"
+              :disabled="!state.currentAxisSummary.show"
+              :aria-label="input.label"
+              filterable
+              clearable
+              @change="changeSummaryType"
+            >
+              <el-option
+                v-for="field in ratioOptions"
+                :key="field.id"
+                :value="String(field.id)"
+                :label="field.name"
+              />
+            </el-select>
+          </el-form-item>
+          <div class="ratio-hint">{{ t('chart.summary_ratio_hint') }}</div>
+        </template>
       </template>
     </el-form>
   </div>
@@ -262,6 +348,11 @@ onMounted(() => {
 </template>
 
 <style scoped lang="less">
+.ratio-hint {
+  font-size: 12px;
+  line-height: 18px;
+  opacity: 0.75;
+}
 .indented-container {
   margin-top: 8px;
   width: 100%;

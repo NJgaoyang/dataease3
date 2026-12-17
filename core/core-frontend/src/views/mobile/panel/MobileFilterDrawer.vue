@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { cloneDeep } from 'lodash-es'
 import VQuery from '@/custom-component/v-query/Component.vue'
+import { publishedConditions } from '@/utils/mobileFilterMemory'
 import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 
@@ -77,7 +78,10 @@ const apply = () => {
   emit('applied')
   close()
 }
-const reset = () => active.value.forEach(({ source }) => queries.get(source.id)?.resetData())
+const reset = () =>
+  active.value.forEach(({ source }) =>
+    queries.get(source.id)?.resetPublished(publishedConditions(source))
+  )
 
 // 只记录相对位置，不保存筛选内容。不同用户、组织及报表各自独立。
 const positionKey = [

@@ -103,3 +103,107 @@ for (const type of ['table-normal', 'table-info']) {
     }
   )
 }
+
+test('PC 比例总计可选择表外的分子分母，切换指标和重开后保持独立', async ({ page }) => {
+  const { parse, compileScript } = module.require('@vue/compiler-sfc')
+  const filename = path.resolve(panel, '../../editor/editor-style/components/SummarySelector.vue')
+  const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename })
+  const script = compile(
+    compileScript(descriptor, { id: 'summary-selector', inlineTemplate: true }).content
+  )
+  const presentation = compile(
+    readFileSync(path.resolve(panel, '../../../../../utils/mobileTablePresentation.ts'), 'utf8')
+  )
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  await page.setContent('<div id="app" style="width:320px"></div>')
+  await page.addStyleTag({ path: require.resolve('element-plus-secondary/dist/index.css') })
+  for (const file of [
+    'vue/dist/vue.runtime.global.prod.js',
+    'element-plus-secondary/dist/index.full.min.js',
+    'lodash/lodash.min.js'
+  ]) {
+    await page.addScriptTag({ path: require.resolve(file) })
+  }
+  await page.evaluate(
+    ({ script, presentation }) => {
+      const { ref, h } = Vue
+      const field = (id, name) => ({ id, name, dataeaseName: id, deType: 3 })
+      const metrics = [field('1', '已算指标'), field('2', '实际金额')]
+      const chart = ref({
+        type: 'table-normal',
+        yAxis: metrics,
+        customAttr: { basicStyle: { showSummary: true, seriesSummary: [] } }
+      })
+      const revision = ref(0)
+      const helpers = {}
+      new Function('exports', presentation)(helpers)
+      const deps = {
+        ...helpers,
+        dvMainStoreWithOut: () => ({ batchOptStatus: ref(false) }),
+        storeToRefs: s => s,
+        DEFAULT_BASIC_STYLE: {},
+        useI18n: () => ({ t: key => key }),
+        default: { render: () => null }
+      }
+      const component = {}
+      new Function('exports', 'require', script)(component, name =>
+        name === 'vue' ? Vue : name === 'lodash-es' ? _ : deps
+      )
+      const app = Vue.createApp({
+        render: () =>
+          h(component.default, {
+            chart: chart.value,
+            key: revision.value,
+            themes: 'light',
+            onOnBasicStyleChange: ({ data, requestData }) => {
+              window.sent = JSON.parse(JSON.stringify(data.seriesSummary))
+              window.requery = requestData
+            }
+          })
+      })
+      app.provide('quota', () => [
+        ...metrics,
+        field('9007199254740993', '成交数'),
+        field('12', '访问数'),
+        { ...field('13', '脱敏列'), desensitized: true },
+        { ...field('14', '聚合列'), agg: true }
+      ])
+      app.use(ElementPlusSecondary, { namespace: 'ed' }).mount('#app')
+      window.reopen = () => {
+        chart.value.customAttr.basicStyle.seriesSummary = window.sent
+        revision.value++
+      }
+    },
+    { script, presentation }
+  )
+  const selects = page.locator('#app .ed-select')
+  const choose = async (index, text) => {
+    await selects.nth(index).click()
+    const list = await selects.nth(index).getByRole('combobox').getAttribute('aria-controls')
+    await page
+      .locator('#' + list)
+      .getByRole('option', { name: text, exact: true })
+      .click()
+  }
+  await choose(1, 'chart.summary_ratio')
+  await expect(selects).toHaveCount(4)
+  await choose(2, '成交数')
+  await expect(
+    page.locator('.ed-select-dropdown__item').filter({ hasText: /脱敏列|聚合列/ })
+  ).toHaveCount(0)
+  await choose(3, '访问数')
+  expect(await page.evaluate(() => window.sent[0])).toMatchObject({
+    field: '1',
+    summary: 'ratio',
+    numeratorId: '9007199254740993',
+    denominatorId: '12'
+  })
+  expect(await page.evaluate(() => window.requery)).toBe(true)
+  await choose(0, '实际金额')
+  await expect(selects).toHaveCount(2)
+  await page.evaluate(() => window.reopen())
+  await expect(selects.nth(2)).toContainText('成交数')
+  await expect(selects.nth(3)).toContainText('访问数')
+  expect(errors).toEqual([])
+})

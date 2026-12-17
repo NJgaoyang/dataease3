@@ -2,6 +2,7 @@
  * 图表对象
  */
 declare interface Chart {
+  monitorQueryId?: string
   id: string
   render: string
   name: string
@@ -34,6 +35,7 @@ declare interface Chart {
     }
     customCalc: any
     customSumResult?: Record<string, any>
+    mobileUpdatedAt?: string
     mobileCitySummary?: {
       cityKey: string
       count: number
@@ -42,6 +44,8 @@ declare interface Chart {
     }
     /** 仅用于本次分页表格渲染，不写入图表配置 */
     fullSummary?: Record<string, unknown>
+    summaryTag?: string
+    summaryUnchanged?: boolean
   }
   xAxis?: Axis[]
   xAxisExt?: Axis[]
@@ -199,6 +203,8 @@ declare interface Axis extends ChartViewField {
   hide: boolean
 }
 declare interface ChartViewField {
+  agg?: boolean
+  desensitized?: boolean
   sort?: 'asc' | 'desc' | 'none' | 'custom_sort'
   chartId?: string
   dateStyle?: string

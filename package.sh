@@ -202,6 +202,8 @@ cp "$ROOT/distribution/RELEASE-ACCEPTANCE.md" "$DIST_ROOT/RELEASE-ACCEPTANCE.md"
 cp "$ROOT/distribution/SOURCE-CLOSEOUT.md" "$DIST_ROOT/SOURCE-CLOSEOUT.md"
 {
   printf 'commit=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
+  printf 'built=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf 'backend=%s\n' "$(sha256sum "$DIST_ROOT/lib/dataease-server.jar" | cut -d ' ' -f1)"
   if [[ -z "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; then
     printf 'worktree=clean\n'
   else

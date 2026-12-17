@@ -120,7 +120,37 @@ public class PerformanceMonitor implements ApplicationRunner {
                 null,false,event.elapsedMs(),null,null,null,null,event.success(),event.queryId(),timingJson(event.stages())));
     }
 
+    @org.springframework.beans.factory.annotation.Value("${dataease.version:unknown}")
+    private String backendVersion;
+    private final Properties release = new Properties();
+
+    public record RuntimeInfo(String backend, String commit, String built, String worktree,
+                              String artifact, String migration, long uptime) {}
+
+    public RuntimeInfo runtimeInfo() {
+        access.requireSystemAdmin();
+        var migration = jdbc.query("SELECT version, success FROM de_standalone_version ORDER BY installed_rank DESC LIMIT 1",
+                (rs, i) -> rs.getString(1) + (rs.getBoolean(2) ? "" : " (failed)"));
+        return new RuntimeInfo(backendVersion, release.getProperty("commit"), release.getProperty("built"),
+                release.getProperty("worktree"), release.getProperty("backend"),
+                migration.isEmpty() ? null : migration.getFirst(), java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime());
+    }
+
+    private void readRelease() {
+        String home = System.getProperty("dataease.home");
+        if (home == null || home.isBlank()) return;
+        var file = java.nio.file.Path.of(home, "SOURCE-REVISION");
+        if (!java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        try (var stream = java.nio.file.Files.newInputStream(file)) {
+            release.load(stream);
+        } catch (java.io.IOException | IllegalArgumentException failure) {
+            release.clear();
+            LOG.warn("Could not read SOURCE-REVISION");
+        }
+    }
+
     @Override public void run(ApplicationArguments args) {
+        readRelease();
         ready = false;
         try {
             jdbc.execute("""
@@ -346,9 +376,14 @@ public class PerformanceMonitor implements ApplicationRunner {
         if (q.keyword()!=null && !q.keyword().isBlank()) {
             String keyword=q.keyword().strip();
             if (keyword.length()>128) throw invalid();
-            String like="%"+keyword.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
-            where.append(" AND (r.name LIKE ? ESCAPE '!' OR d.name LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!' OR e.sql_text LIKE ? ESCAPE '!' OR CAST(e.report_id AS CHAR) LIKE ? ESCAPE '!')");
-            args.addAll(Collections.nCopies(5,like));
+            if (validTrace(keyword)) {
+                where.append(" AND e.query_id=?");
+                args.add(keyword);
+            } else {
+                String like="%"+keyword.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+                where.append(" AND (r.name LIKE ? ESCAPE '!' OR d.name LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!' OR e.sql_text LIKE ? ESCAPE '!' OR CAST(e.report_id AS CHAR) LIKE ? ESCAPE '!')");
+                args.addAll(Collections.nCopies(5,like));
+            }
         }
         if(q.queryPhase()!=null&&!q.queryPhase().isBlank()){
             if(!"CHART_SERVER".equals(q.kind())||!Set.of("early","normal").contains(q.queryPhase()))throw invalid();

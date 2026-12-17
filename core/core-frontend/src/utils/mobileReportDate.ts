@@ -17,6 +17,7 @@ type DateCondition = Partial<DynamicDefaultConfig> & {
 }
 
 export type ReportComponent = {
+  id?: string | number
   component: string
   isShow?: boolean
   category?: string
@@ -62,7 +63,7 @@ const conditionDate = (item: DateCondition, applied: boolean, now: Date) => {
 }
 
 // 顶栏优先读主画布，再读当前 Tab 的第一个有效日期。昨日仅为显示值。
-export function mobileReportDate(
+export function reportDateDisplay(
   components: ReportComponent[],
   applied: boolean,
   now = new Date()
@@ -71,11 +72,19 @@ export function mobileReportDate(
     for (const item of component.propValue) {
       try {
         const label = conditionDate(item, applied, now)
-        if (label) return label
+        if (label) return { text: label, reference: false }
       } catch (error) {
         if (!(error instanceof DynamicTimeError || error instanceof FixedTimeError)) throw error
       }
     }
   }
-  return dayjs(now).subtract(1, 'day').format('YYYY-MM-DD')
+  return { text: dayjs(now).subtract(1, 'day').format('YYYY-MM-DD'), reference: true }
+}
+
+export function mobileReportDate(
+  components: ReportComponent[],
+  applied: boolean,
+  now = new Date()
+) {
+  return reportDateDisplay(components, applied, now).text
 }

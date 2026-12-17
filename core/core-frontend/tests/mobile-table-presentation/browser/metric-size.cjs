@@ -34,7 +34,7 @@ test.beforeEach(async ({ page }) => {
     content: `
     const utils={},moduleComponent={}
     ;((exports)=>{${helper}})(utils)
-    const i18n={useI18n:()=>({t:(k,v)=>({'common.detail':'详情','chart.total_show':'总计','visualization.mobile_back_to_total':'返回总计','visualization.mobile_city_count':v?.count+' 个城市'}[k])})}
+    const i18n={useI18n:()=>({t:(k,v)=>({'common.detail':'详情','chart.total_show':'总计','visualization.mobile_update_time':'数据更新','visualization.mobile_back_to_total':'返回总计','visualization.mobile_city_count':v?.count+' 个城市'}[k])})}
     ;((exports,require)=>{${component}})(moduleComponent, name=>name==='vue'?Vue:name==='@/hooks/web/useI18n'?i18n:utils)
     moduleComponent.default.__scopeId='${id}'
     const measures=['收入','利润率','用户数'].map((label,i)=>({label,key:String(i),id:String(i)}))
@@ -528,4 +528,149 @@ test('同一 Tab 内空卡片、普通表格和图表随数据伸缩，分页和
     await page.locator('#pane').evaluate(el => el.scrollHeight - el.clientHeight)
   ).toBeLessThanOrEqual(1)
   expect(errors).toEqual([])
+})
+
+test('柜效总计显示 9.95，切换明细显示每城原值，返回后保留总计', async ({ page }) => {
+  const paging = compile(readFileSync(path.join(src, 'hooks/web/useMobileCardPages.ts'), 'utf8'))
+  await page.addScriptTag({ path: require.resolve('decimal.js') })
+  await page.addScriptTag({
+    content: `
+    const paging = {}
+    ;((exports,require)=>{${paging}})(paging,k=>k==='vue'?Vue:{default:Decimal})
+    const city={id:'1',dataeaseName:'city',name:'标准城市',deType:0}
+    const metrics=['在租用户数','纳入运营统计的电柜数','柜效'].map((name,i)=>({
+      id:String(i+2),name,dataeaseName:'m'+i,deType:3,agg:i===2
+    }))
+    const pc={basicStyle:{showSummary:true,seriesSummary:[{field:'m2',summary:'custom',show:true,originName:'round(sum([2])/sum([3]),2)'}]}}
+    const old={basicStyle:{showSummary:false,seriesSummary:[{field:'m2',summary:'sum'}]}}
+    const report={type:'table-normal',xAxis:[city],yAxis:metrics,customAttr:utils.mobileTableAttributes(pc,old),
+      data:{fields:[city,...metrics],tableRow:[{city:'深圳市',m0:4896,m1:567,m2:8.63},{city:'西安市',m0:2346,m1:281,m2:8.35}],
+      customSumResult:{m2:9.95},mobileCitySummary:{cityKey:'city',total:20,count:20,row:{m0:'50516',m1:'5079',m2:'187.25'}}}}
+    const model=Vue.shallowRef(utils.resolveMobileTable(report,20,true))
+    const pages=paging.useMobileCardPages(model)
+    pages.reset({pageSize:2,total:20,current:()=>true})
+    state.table=model.value
+    state.rows=pages.rows.value
+    state.summary=pages.summary.value
+    `
+  })
+  const bar = page.locator('.city-summary-bar')
+  await expect(bar).toContainText('20 个城市')
+  await expect(page.locator('strong')).toHaveText(['50516', '5079', '9.95'])
+  await bar.getByRole('button', { name: '详情' }).click()
+  await expect(page.locator('strong')).toHaveText(['4896', '567', '8.63', '2346', '281', '8.35'])
+  await bar.getByRole('button', { name: '返回总计' }).click()
+  await expect(page.locator('strong').last()).toHaveText('9.95')
+})
+
+test('无分组的指标卡跨页展示全量更新时间，切换筛选和横竖屏不保留旧值', async ({ page }) => {
+  await page.evaluate(() => {
+    const stamp = { id: '9007199254740993', name: '更新时间', dataeaseName: 'stamp', deType: 1 }
+    const amount = { id: '2', name: '新增人数', dataeaseName: 'amount', deType: 2 }
+    window.applyRange = (total, mobileUpdatedAt) => {
+      const report = {
+        type: 'table-normal',
+        xAxis: [stamp],
+        yAxis: [amount],
+        customAttr: { basicStyle: { tablePageMode: 'page', tablePageSize: 1 } },
+        data: {
+          fields: [stamp, amount],
+          tableRow: [{ stamp: '2026-12-10 10:00:00', amount: 21 }],
+          mobileUpdatedAt
+        }
+      }
+      state.table = utils.resolveMobileTable(report, total, true, { updatedField: stamp.id })
+      state.rows = state.table.rows
+    }
+    window.applyRange(22, '2026-12-16 22:15:01')
+  })
+  const date = page.locator('.metric-updated')
+  for (const width of [320, 390, 430, 740, 375]) {
+    await page.setViewportSize({ width, height: width > 700 ? 390 : 760 })
+    await expect(date).toHaveText('数据更新 2026-12-16 22:15:01')
+    await expect(page.locator('.city-summary-bar')).toHaveCount(0)
+    await expect(page.locator('strong')).toHaveText('21')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    )
+  }
+  await page.evaluate(() => window.applyRange(1))
+  await expect(date).toHaveText('数据更新 2026-12-10 10:00:00')
+  await page.evaluate(() => window.applyRange(22))
+  await expect(date).toHaveCount(0)
+})
+
+test('模拟小程序跳转只传报表 ID，同一 WebView 恢复已应用日期，权限变化立即清除', async ({
+  page
+}) => {
+  const { buildSync } = module.require('esbuild')
+  const bundle = buildSync({
+    stdin: {
+      contents: `export * from './utils/miniProgramNavigation'
+        export * from './utils/mobileFilterMemory'
+        export * from './utils/mobileReportDate'`,
+      resolveDir: src
+    },
+    alias: { '@': src },
+    write: false,
+    bundle: true,
+    format: 'iife',
+    globalName: 'bridge'
+  }).outputFiles[0].text
+  const url = 'http://127.0.0.1/mobile.html'
+  await page.route(url, route =>
+    route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main></main>' })
+  )
+  await page.goto(url)
+  await page.addScriptTag({ content: bundle })
+  const result = await page.evaluate(async () => {
+    const urls = []
+    window.__wxjs_environment = 'miniprogram'
+    window.wx = {
+      miniProgram: {
+        getEnv: done => done({ miniprogram: true }),
+        navigateTo: ({ url, success }) => {
+          urls.push(url)
+          success()
+        }
+      }
+    }
+    const report = { id: '9007199254740993', contentId: 'v1' }
+    bridge.configureMiniProgramView(
+      '/index?miniProgram=1&miniProgramPreviewPath=%2Fpages%2Freports%2Fview'
+    )
+    await bridge.openMiniProgramDashboard(report.id)
+    const filters = () => [
+      {
+        component: 'VQuery',
+        id: 'q1',
+        propValue: [
+          {
+            id: 'd',
+            visible: true,
+            displayType: 1,
+            timeType: 'fixed',
+            timeGranularity: 'day',
+            defaultValueCheck: true,
+            defaultValue: '2026-12-10',
+            selectValue: '2026-12-16'
+          }
+        ]
+      }
+    ]
+    bridge.rememberMobileSelections(report, filters(), () => true)
+    const open = () => {
+      const items = filters()
+      bridge.restoreMobileSelections(report, items)
+      return bridge.mobileReportDate(items, false)
+    }
+    const restored = open()
+    window.dispatchEvent(new Event('de-permission-invalidated'))
+    return { urls, restored, fresh: open() }
+  })
+  expect(result).toEqual({
+    urls: ['/pages/reports/view?dvId=9007199254740993'],
+    restored: '2026-12-16',
+    fresh: '2026-12-10'
+  })
 })

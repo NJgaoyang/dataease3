@@ -1,17 +1,13 @@
 package io.dataease.chart.charts.impl.table;
 import io.dataease.utils.LogUtil;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import io.dataease.api.chart.dto.PageInfo;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.chart.charts.impl.DefaultChartHandler;
-import io.dataease.constant.DeTypeConstants;
-import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.sql.SQLProvider;
 import io.dataease.engine.trans.Dimension2SQLObj;
 import io.dataease.engine.trans.Quota2SQLObj;
 import io.dataease.engine.utils.Utils;
-import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.model.SQLMeta;
@@ -20,17 +16,14 @@ import io.dataease.extensions.view.dto.*;
 import io.dataease.extensions.view.util.ChartDataUtil;
 import io.dataease.extensions.view.util.FieldUtil;
 import io.dataease.utils.BeanUtils;
-import io.dataease.utils.IDUtils;
-import io.dataease.utils.JsonUtil;
 import lombok.Getter;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.util.*;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 @Component
@@ -89,13 +82,7 @@ public class TableInfoHandler extends DefaultChartHandler {
         fillDatasourceRequest(datasourceRequest, crossDs, dsMap, sqlMap);
         var xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
         var allFields = (List<ChartViewFieldDTO>) filterResult.getContext().get("allFields");
-        PageInfo pageInfo = new PageInfo();
-        pageInfo.setGoPage(chartExtRequest.getGoPage());
-        if (StringUtils.equalsIgnoreCase(view.getResultMode(), "custom")) {
-            pageInfo.setPageSize(Math.min(view.getResultCount() - (chartExtRequest.getGoPage() - 1) * chartExtRequest.getPageSize(), chartExtRequest.getPageSize()));
-        } else {
-            pageInfo.setPageSize(chartExtRequest.getPageSize());
-        }
+        PageInfo pageInfo = TableTotals.page(view);
         Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
         if (view.getIsExcelExport()) {
             for (int i = 0; i < xAxis.size(); i++) {
@@ -127,7 +114,7 @@ public class TableInfoHandler extends DefaultChartHandler {
             if (StringUtils.equalsIgnoreCase(view.getResultMode(), "custom")) {
                 totalItems = totalItems <= view.getResultCount() ? totalItems : view.getResultCount();
             }
-            var totalPage = (totalItems / pageInfo.getPageSize()) + (totalItems % pageInfo.getPageSize() > 0 ? 1 : 0);
+            var totalPage = TableTotals.pages(totalItems, chartExtRequest.getPageSize());
             view.setTotalItems(totalItems);
             view.setTotalPage(totalPage);
         }
@@ -140,12 +127,13 @@ public class TableInfoHandler extends DefaultChartHandler {
         data = ChartDataUtil.resultCustomSort(xAxis, Collections.emptyList(), view.getSortPriority(), data);
         //数据重组逻辑可重载
         var result = this.buildResult(view, formatResult, filterResult, data);
-        MobileCitySummary.append(view, formatResult, originSql, datasourceRequest, result, sql -> {
+        BiFunction<String, SQLMeta, List<String[]>> fetchSummary = (sql, metadata) -> {
             var summaryRequest = new DatasourceRequest();
             fillDatasourceRequest(summaryRequest, crossDs, dsMap, sqlMap);
-            summaryRequest.setQuery(provider.rebuildSQL(sql, sqlMeta, crossDs, dsMap));
+            summaryRequest.setQuery(provider.rebuildSQL(sql, metadata, crossDs, dsMap));
             return (List<String[]>) provider.fetchResultField(summaryRequest).get("data");
-        });
+        };
+        TableTotals.append(view, formatResult, originSql, sqlMeta, datasourceRequest, result, pluginManage, fetchSummary);
         T calcResult = (T) new ChartCalcDataResult();
         calcResult.setData(result);
         calcResult.setContext(filterResult.getContext());
@@ -192,62 +180,6 @@ public class TableInfoHandler extends DefaultChartHandler {
             }
         } catch (Exception e) {
             LogUtil.error(e);
-        }
-        // 自定义汇总公式需要脱离明细维度单独聚合
-        var basicStyle = (Map<String, Object>) view.getCustomAttr().get("basicStyle");
-        var showSummary = BooleanUtils.isTrue((Boolean) basicStyle.get("showSummary"));
-        if (showSummary) {
-            var fieldList = (List) basicStyle.get("seriesSummary");
-            if (CollectionUtils.isNotEmpty(fieldList)) {
-                var customCalcFields = new ArrayList<ChartViewFieldDTO>();
-                var seriesList = JsonUtil.parseList(JsonUtil.toJSONString(fieldList).toString(), new TypeReference<List<ChartViewFieldDTO>>() {
-                });
-                var quotaIds = allFields.stream().map(DatasetTableFieldDTO::getDataeaseName).collect(Collectors.toSet());
-                seriesList.forEach(field -> {
-                    if (!BooleanUtils.isTrue(field.getShow()) || !"custom".equalsIgnoreCase(field.getSummary())) {
-                        return;
-                    }
-                    if (StringUtils.isBlank(field.getOriginName()) || !quotaIds.contains(field.getField())) {
-                        return;
-                    }
-                    field.setSummary("");
-                    field.setDeType(DeTypeConstants.DE_FLOAT);
-                    field.setId(IDUtils.snowID());
-                    field.setExtField(ExtFieldConstant.EXT_CALC);
-                    customCalcFields.add(field);
-                });
-                if (CollectionUtils.isNotEmpty(customCalcFields)) {
-                    var xFields = sqlMeta.getXFields();
-                    var xOrders = sqlMeta.getXOrders();
-                    sqlMeta.setXFields(Collections.emptyList());
-                    sqlMeta.setXOrders(Collections.emptyList());
-                    List<DatasetTableFieldDTO> tmpList = FieldUtil.transFields(allFields);
-                    tmpList.addAll(customCalcFields);
-                    Quota2SQLObj.quota2sqlObj(sqlMeta, customCalcFields, tmpList, crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
-                    String customSumSql = SQLProvider.createQuerySQL(sqlMeta, false, !StringUtils.equalsIgnoreCase(dsMap.values().iterator().next().getType(), "es"), view);
-                    customSumSql = provider.rebuildSQL(customSumSql, sqlMeta, crossDs, dsMap);
-                    var customSumReq = new DatasourceRequest();
-                    fillDatasourceRequest(customSumReq, crossDs, dsMap, sqlMap);
-                    customSumReq.setQuery(customSumSql);
-                    var customSumData = (List<String[]>) provider.fetchResultField(customSumReq).get("data");
-                    if (CollectionUtils.isNotEmpty(customSumData)) {
-                        var customSumResult = new HashMap<String, BigDecimal>();
-                        var customSumArr = customSumData.getFirst();
-                        for (int i = 0; i < customSumArr.length; i++) {
-                            if (customCalcFields.get(i) != null && customSumArr[i] != null) {
-                                try {
-                                    customSumResult.put(customCalcFields.get(i).getField(), new BigDecimal(customSumArr[i]));
-                                } catch (Exception e) {
-                                    customSumResult.put(customCalcFields.get(i).getField(), BigDecimal.ZERO);
-                                }
-                            }
-                        }
-                        result.put("customSumResult", customSumResult);
-                    }
-                    sqlMeta.setXFields(xFields);
-                    sqlMeta.setXOrders(xOrders);
-                }
-            }
         }
         return calcResult;
     }

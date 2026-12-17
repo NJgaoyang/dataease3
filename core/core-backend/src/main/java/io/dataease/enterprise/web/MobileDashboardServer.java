@@ -21,6 +21,14 @@ public class MobileDashboardServer {
         return dashboards.list();
     }
 
+    @GetMapping("/catalog")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public MobileDashboardService.Catalog catalog(@RequestParam(value = "revision", required = false) String revision,
+                                                   HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return dashboards.catalog(revision);
+    }
+
     @GetMapping("/{id}")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public MobileDashboardService.Dashboard preview(@PathVariable("id") Long id, HttpServletResponse response) {

@@ -228,4 +228,111 @@ class ExportDatasetProjectionTest extends MessageSourceTestSupport {
             assertNull(session.find(CoreExportDownloadTask.class, "expired"));
         }
     }
+
+    @Test
+    void tableWritesEachPageOnceAndMergesWithoutIncludingTheTotal() throws Exception {
+        var view = new ChartViewDTO();
+        view.setType("table-normal");
+        var group = field(1, "城市");
+        group.setGroupType("d");
+        var value = field(2, "金额");
+        value.setGroupType("q");
+        value.setDeType(3);
+        view.setXAxis(List.of(group));
+        view.setYAxis(List.of(value));
+        view.setCustomAttr(Map.of("basicStyle", Map.of("showSummary", true, "summaryLabel", "总计",
+                "seriesSummary", List.of(Map.of("field", "f2", "summary", "avg"))),
+                "tableCell", Map.of("mergeCells", true)));
+        var request = new ChartExcelRequest();
+        request.setViewInfo(view);
+        var calls = new ArrayList<Long>();
+        var service = new ExportContentService() {
+            @Override public ChartViewDTO findExcelData(ChartExcelRequest r) {
+                long page = view.getChartExtRequest().getGoPage();
+                calls.add(page);
+                view.setData(Map.of("fields", List.of(group, value)));
+                view.setTotalPage(2L);
+                view.setTotalItems(3L);
+                r.setDetails(page == 1 ? List.of(new Object[]{"A", "10"}, new Object[]{"A", null})
+                        : java.util.Collections.singletonList(new Object[]{"A", "30"}));
+                return view;
+            }
+        };
+        try (var wb = new SXSSFWorkbook(1); var out = new java.io.ByteArrayOutputStream()) {
+            service.writeTable(request, wb, wb.createCellStyle(), 2, new ExcelExportContentService(), () -> {}, ignored -> {});
+            assertEquals(List.of(1L, 2L), calls);
+            wb.write(out);
+            try (var result = new XSSFWorkbook(new java.io.ByteArrayInputStream(out.toByteArray()))) {
+                var sheet = result.getSheetAt(0);
+                assertEquals(4, sheet.getLastRowNum());
+                assertEquals("A2:A4", sheet.getMergedRegion(0).formatAsString());
+                assertEquals("总计", sheet.getRow(4).getCell(0).getStringCellValue());
+                assertEquals(20, sheet.getRow(4).getCell(1).getNumericCellValue());
+            }
+        }
+        calls.clear();
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        try (var wb = new SXSSFWorkbook(1)) {
+            assertThrows(java.util.concurrent.CancellationException.class, () ->
+                    service.writeTable(request, wb, wb.createCellStyle(), 2, new ExcelExportContentService(), () -> {
+                        if (cancelled.get()) throw new java.util.concurrent.CancellationException();
+                    }, progress -> cancelled.set(true)));
+            assertEquals(List.of(1L), calls);
+        }
+        view.setResultMode("custom");
+        view.setResultCount(10);
+        assertEquals(10, ExportContentService.exportLimit(view, 100000));
+        view.setDownloadType("dataset");
+        assertEquals(100000, ExportContentService.exportLimit(view, 100000));
+    }
+
+    @Test
+    void percentageTotalRetainsExcelFormattingAndNullStrategyAlsoAppliesWithoutTotals() throws Exception {
+        var view = new ChartViewDTO();
+        view.setType("table-normal");
+        var group = field(1, "城市");
+        group.setGroupType("d");
+        var rate = field(2, "转化率");
+        rate.setGroupType("q");
+        rate.setDeType(3);
+        rate.setFormatterCfg(new io.dataease.extensions.view.dto.FormatterCfgDTO().setType("percent").setDecimalCount(2));
+        view.setXAxis(List.of(group));
+        view.setYAxis(List.of(rate));
+        var request = new ChartExcelRequest();
+        request.setViewInfo(view);
+        var service = new ExportContentService() {
+            @Override public ChartViewDTO findExcelData(ChartExcelRequest r) {
+                assertEquals("page", ((Map<?, ?>) view.getCustomAttr().get("basicStyle")).get("tablePageMode"));
+                view.setData(Map.of("fields", List.of(group, rate), "customSumResult", Map.of("f2",
+                        new java.math.BigDecimal("0.3333333333333333333333333333333333"))));
+                view.setTotalPage(1);
+                view.setTotalItems(2);
+                r.setDetails(List.<Object[]>of(new String[]{"A", "0.3333"}, new String[]{"B", null}));
+                return view;
+            }
+        };
+        for (String strategy : List.of("ignoreData", "setZero", "noSummary")) {
+            boolean show = !"noSummary".equals(strategy);
+            boolean fill = "setZero".equals(strategy);
+            view.setCustomAttr(Map.of("basicStyle", Map.of("tablePageMode", "scroll", "showSummary", show,
+                    "summaryLabel", "总计", "seriesSummary", List.of(Map.of("field", "f2", "summary", "ratio")))));
+            view.setSenior(Map.of("functionCfg", Map.of("emptyDataStrategy", fill ? "setZero" : "ignoreData",
+                    "emptyDataFieldCtrl", List.of("f2"))));
+            try (var wb = new SXSSFWorkbook(1); var out = new java.io.ByteArrayOutputStream()) {
+                service.writeTable(request, wb, wb.createCellStyle(), 2, new ExcelExportContentService(), () -> {}, ignored -> {});
+                wb.write(out);
+                try (var result = new XSSFWorkbook(new java.io.ByteArrayInputStream(out.toByteArray()))) {
+                    var sheet = result.getSheetAt(0);
+                    assertEquals((show ? 2 : 1) + (fill ? 1 : 0), sheet.getLastRowNum());
+                    if (fill) assertEquals(0, sheet.getRow(2).getCell(1).getNumericCellValue());
+                    assertEquals(0.3333, sheet.getRow(1).getCell(1).getNumericCellValue());
+                    if (show) {
+                        var total = sheet.getRow(sheet.getLastRowNum()).getCell(1);
+                        assertEquals(1.0 / 3, total.getNumericCellValue(), 1e-15);
+                        assertEquals("33.33%", new org.apache.poi.ss.usermodel.DataFormatter(java.util.Locale.ROOT).formatCellValue(total));
+                    }
+                }
+            }
+        }
+    }
 }

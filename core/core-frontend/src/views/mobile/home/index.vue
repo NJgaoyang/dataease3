@@ -5,7 +5,7 @@ import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useCache } from '@/hooks/web/useCache'
 import { captureAuthScope } from '@/utils/authSessionScope'
-import { listMobileDashboards, type MobileDashboard } from '@/api/mobile/report'
+import { mobileCatalog, type MobileDashboard } from '@/api/mobile/report'
 import { openMiniProgramDashboard, showMiniProgramExpired } from '@/utils/miniProgramNavigation'
 import ReportCard from '../components/ReportCard.vue'
 
@@ -23,6 +23,8 @@ const error = ref('')
 const opening = ref(false)
 const scrollArea = ref<HTMLElement>()
 const positionKey = () => 'de-mobile-report-scroll:' + user.getUid + ':' + wsCache.get('user.oid')
+let revision = ''
+let refreshing = false
 let generation = 0
 let lastScope: (() => boolean) | undefined
 
@@ -38,20 +40,25 @@ const load = async (background = false) => {
     : Number(sessionStorage.getItem(positionKey()) || 0)
   if (!background) reports.value = []
   error.value = ''
-  loading.value = true
+  loading.value = !background
+  refreshing = true
   if (!wsCache.get('user.token')) {
     loading.value = false
+    refreshing = false
     if (!showMiniProgramExpired()) await router.replace('/login')
     return
   }
   const scope = captureAuthScope()
   lastScope = scope
   try {
-    const result = await listMobileDashboards()
+    const result = await mobileCatalog(background ? revision : undefined)
     if (current !== generation || !scope()) return
+    const { items, revision: next } = result.data
+    if (background && next && next === revision && items == null) return
     if (
-      !Array.isArray(result.data) ||
-      result.data.some(
+      !next ||
+      !Array.isArray(items) ||
+      items.some(
         report =>
           typeof report?.id !== 'string' ||
           !/^[1-9][0-9]{0,18}$/.test(report.id) ||
@@ -59,22 +66,28 @@ const load = async (background = false) => {
       )
     )
       throw new Error('Invalid dashboard list')
-    reports.value = result.data
+    revision = next
+    reports.value = items
     await nextTick()
     if (current === generation && scope() && scrollArea.value)
       scrollArea.value.scrollTop = Math.max(0, position)
   } catch {
     if (current === generation && scope()) {
+      revision = ''
       reports.value = []
       error.value = '加载失败，点击重试'
     }
   } finally {
-    if (current === generation) loading.value = false
+    if (current === generation) {
+      refreshing = false
+      loading.value = false
+    }
   }
 }
 
 const open = async (report: MobileDashboard) => {
   if (opening.value || loading.value || !lastScope?.()) return
+  if (!reports.value.some(item => item.id === report.id)) return
   opening.value = true
   error.value = ''
   sessionStorage.setItem(positionKey(), String(scrollArea.value?.scrollTop || 0))
@@ -112,6 +125,8 @@ const revalidate = () => {
   void load()
 }
 const invalidate = () => {
+  revision = ''
+  refreshing = false
   reports.value = []
   generation++
   loading.value = false
@@ -138,7 +153,7 @@ let timer: ReturnType<typeof setInterval>
 onMounted(() => {
   void load()
   timer = setInterval(() => {
-    if (!document.hidden && !loading.value && !opening.value) void load(true)
+    if (!document.hidden && !refreshing && !loading.value && !opening.value) void load(true)
   }, 15000)
   document.addEventListener('visibilitychange', revalidate)
   window.addEventListener('pageshow', onPageShow)
@@ -181,69 +196,76 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .mobile-report-page {
+  display: flex;
+  width: 100%;
   height: 100vh;
   height: 100dvh;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  background: #f3f4f6;
   overflow: hidden;
+  background: #f3f4f6;
+  flex-direction: column;
 }
+
 .report-brand {
-  flex: 0 0 48px;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(110deg, #1677f5, #579af5);
-  color: #fff;
+  padding: 0 12px;
   font-size: 20px;
   font-weight: 600;
-  padding: 0 12px;
+  color: #fff;
+  background: linear-gradient(110deg, #1677f5, #579af5);
+  flex: 0 0 48px;
+  align-items: center;
+  justify-content: center;
   overflow-wrap: anywhere;
 }
+
 .report-scroll {
-  flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden auto;
+  flex: 1;
   overscroll-behavior: contain;
 }
+
 .report-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  max-width: 1200px;
   padding: 12px;
   padding-bottom: calc(12px + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  max-width: 1200px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin-inline: auto;
 }
+
 @media (min-width: 600px) {
   .report-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
 @media (min-width: 768px) {
   .report-grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
+
 @media (min-width: 1024px) {
   .report-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
+
 .report-state {
-  color: #646a73;
-  font-size: 14px;
   padding: 40px 12px;
+  font-size: 14px;
+  color: #646a73;
   text-align: center;
 }
+
 .report-retry {
-  border: 0;
-  background: transparent;
-  color: #1677ff;
-  font: inherit;
   padding: 12px;
+  font: inherit;
+  color: #1677ff;
+  background: transparent;
+  border: 0;
 }
 </style>

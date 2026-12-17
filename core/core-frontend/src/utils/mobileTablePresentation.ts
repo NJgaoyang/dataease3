@@ -18,6 +18,9 @@ export interface MobileTableModel {
   measures: MobileField[]
   rank?: MobileField
   cityKey?: string
+  grouping?: CardGrouping
+  dimensionLabel?: string
+  updatedAt?: string
   citySummary?: Chart['data']['mobileCitySummary']
   customTotals?: Record<string, unknown>
   rows: Row[]
@@ -33,10 +36,57 @@ export interface MetricCardSettings {
   metricCards?: boolean
   metricCardStyle?: MetricCardStyle
   primaryMetrics?: Record<string, string>
+  groupTotals?: Record<string, CardGrouping>
 }
 
 const isRank = (label: string) => /rank|ranking|排名|名次/i.test(label)
 const numericField = (axis: Axis) => [2, 3, 4].includes(axis.deType)
+
+// PC 和手机采用相同口径。数据集已经算好的比例无法从各行比例推算出整体比例。
+export function tableSummaryMethod(
+  axis: Partial<Axis>,
+  option?: Partial<ChartBasicStyle['seriesSummary'][number]>
+) {
+  if (option?.show === false) return 'hidden'
+  if (option?.summary && (option.summary !== 'sum' || option.manual)) return option.summary
+  const aggregation = axis.summary?.toLowerCase()
+  if (axis.agg || aggregation === 'count_distinct' || aggregation === 'avg') return 'recompute'
+  const formatter = axis.formatterCfg
+  const ratio =
+    formatter?.type === 'percent' ||
+    /[%％]/.test(formatter?.suffix || '') ||
+    axis.compareCalc?.type === 'percent' ||
+    [axis.chartShowName, axis.name].some(name =>
+      /(?:率|比例|占比|佔比|比重|百分比|[%％]|(?:^|[ _-])(?:ratio|rate|percent|pct))\s*$/i.test(
+        name || ''
+      )
+    )
+  if (ratio) return 'ratio'
+  return aggregation === 'min' || aggregation === 'max' ? aggregation : 'sum'
+}
+
+// PC 定义统计口径，移动布局只覆盖展示样式。兼容已保存的旧移动布局。
+export function mobileTableAttributes(pc: ChartAttr, mobile?: ChartAttr) {
+  if (!mobile || !pc?.basicStyle) return mobile || pc
+  const original = pc.basicStyle.seriesSummary || []
+  const saved = mobile.basicStyle?.seriesSummary || []
+  const active = new Set(original.map(item => item.field))
+  return {
+    ...mobile,
+    basicStyle: {
+      ...mobile.basicStyle,
+      showSummary: pc.basicStyle.showSummary ?? mobile.basicStyle?.showSummary,
+      seriesSummary: [
+        ...saved.filter(
+          item =>
+            !active.has(item.field) &&
+            !['ratio', 'custom', 'recompute', 'closing'].includes(item.summary)
+        ),
+        ...original.map(item => ({ ...item }))
+      ]
+    }
+  }
+}
 
 // 设计器没有结果行。仅列出可用轴字段，实际突出项仍由查看者拿到的可见指标决定。
 export const primaryMetricOptions = (chart: Chart) => {
@@ -58,8 +108,31 @@ export const primaryMetricOptions = (chart: Chart) => {
 
 const cityLabel = (name?: string) => /城市|\bcity\b/i.test(name || '')
 
+export interface CardGrouping {
+  fieldId?: string
+  updatedField?: string
+  threshold?: number
+  details?: boolean
+}
+
+function groupDimension(axes: Axis[], grouping?: CardGrouping) {
+  return axes?.find(
+    field =>
+      !field.hide &&
+      !field.desensitized &&
+      field.deType === 0 &&
+      (grouping?.fieldId
+        ? String(field.id) === grouping.fieldId
+        : [field.chartShowName, field.name].some(cityLabel))
+  )
+}
+
 // 只调整本次手机请求，保留 PC 的页码、分页模式和设计稿。
-export function mobileCardRequest(chart: Chart, attr: DeepPartial<ChartAttr>): Chart {
+export function mobileCardRequest(
+  chart: Chart,
+  attr: DeepPartial<ChartAttr>,
+  grouping?: CardGrouping
+): Chart {
   if (chart.dataFrom === 'template' || !primaryMetricOptions({ ...chart, customAttr: attr }).length)
     return chart
   const basic = attr.basicStyle
@@ -68,14 +141,25 @@ export function mobileCardRequest(chart: Chart, attr: DeepPartial<ChartAttr>): C
     basic.tablePageMode === 'page' && Number.isSafeInteger(configured) && configured > 0
       ? Math.min(configured, 10)
       : 10
-  const city = chart.xAxis?.find(
-    field => !field.hide && [field.chartShowName, field.name].some(cityLabel)
+  const city = groupDimension(chart.xAxis, grouping)
+  const updated = chart.xAxis?.find(
+    field =>
+      field.id != null &&
+      String(field.id) === grouping?.updatedField &&
+      field.deType === 1 &&
+      !field.hide &&
+      !field.desensitized
   )
   return {
     ...chart,
     customAttr: {
       ...attr,
-      basicStyle: { ...basic, tablePageMode: 'page', tablePageSize: pageSize }
+      basicStyle: {
+        ...basic,
+        tablePageMode: 'page',
+        tablePageSize: pageSize,
+        mobileUpdatedField: updated ? String(updated.id) : undefined
+      }
     },
     chartExtRequest: {
       ...chart.chartExtRequest,
@@ -102,7 +186,8 @@ export const metricCardLayout = (
 export const resolveMobileTable = (
   chart: ChartObj,
   total?: number,
-  metricCards?: boolean
+  metricCards?: boolean,
+  grouping?: CardGrouping
 ): MobileTableModel => {
   if (metricCards === false) return table()
   if (!['table-info', 'table-normal'].includes(chart.type) || chart.drill) return table()
@@ -148,23 +233,25 @@ export const resolveMobileTable = (
       ((!metricCards || chart.type === 'table-info') &&
         numericField(axis) &&
         rows.every(row => row[key] == null || numeric(row[key])))
-    const totalConfig = withSummary
-      ? attr.basicStyle.seriesSummary?.find(item => item.field === key)
-      : undefined
+    const option = attr?.basicStyle?.seriesSummary?.find(item => item.field === key)
+    // PC 的开关控制表尾是否可见，卡片总计仍需沿用各指标的统计口径。
+    const totalConfig = metricCards ? option : undefined
     visible.push({
       id: String(field.id),
       key,
       label,
       measure: measure && !rank,
-      date: axis.deType === 1,
+      date: axis.deType === 1 && !axis.desensitized && !field.desensitized,
       rank,
-      city: [label, axis.name, field.name].some(cityLabel),
-      summary: totalConfig?.show === false ? 'hidden' : totalConfig?.summary,
+      city:
+        !axis.desensitized && !field.desensitized && [label, axis.name, field.name].some(cityLabel),
+      summary: tableSummaryMethod({ ...axis, agg: axis.agg || field.agg }, totalConfig),
       additive:
-        (!axis.summary || ['sum', 'count'].includes(axis.summary.toLowerCase())) &&
-        (!axis.compareCalc?.type || axis.compareCalc.type === 'none') &&
-        axis.formatterCfg?.type !== 'percent' &&
-        !/[%％]/.test(axis.formatterCfg?.suffix || ''),
+        (totalConfig?.manual && totalConfig.summary === 'sum') ||
+        ((!axis.summary || ['sum', 'count'].includes(axis.summary.toLowerCase())) &&
+          (!axis.compareCalc?.type || axis.compareCalc.type === 'none') &&
+          axis.formatterCfg?.type !== 'percent' &&
+          !/[%％]/.test(axis.formatterCfg?.suffix || '')),
       formatter: axis.formatterCfg
     })
   }
@@ -172,11 +259,27 @@ export const resolveMobileTable = (
     const measures = visible.filter(field => field.measure)
     if (!measures.length) return table()
     const dimensions = visible.filter(field => !field.measure)
-    const cityKey = dimensions.find(field => field.city)?.key
+    const grouped = grouping?.fieldId
+      ? dimensions.find(field => field.id === grouping.fieldId)
+      : dimensions.find(field => field.city)
+    const cityKey = grouped?.key
+    const time = dimensions.find(field => field.date && field.id === grouping?.updatedField)
+    const updatedAt =
+      time &&
+      (Number(total) > rows.length
+        ? chart.data?.mobileUpdatedAt
+        : rows
+            .map(row => String(row[time.key] ?? ''))
+            .filter(value => /^\d{4}[-/]\d{2}[-/]\d{2}/.test(value))
+            .sort()
+            .pop())
     return {
       cityKey,
+      updatedAt,
+      grouping,
+      dimensionLabel: grouping?.fieldId ? grouped?.label : undefined,
       citySummary: chart.data?.mobileCitySummary,
-      customTotals: withSummary ? chart.data?.customSumResult : undefined,
+      customTotals: chart.data?.customSumResult,
       mode: rows.length === 1 ? 'kpi-grid' : 'card-list',
       dimensions,
       measures,

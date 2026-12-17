@@ -302,6 +302,7 @@ const filedList = computed(() => {
 
 provide('filedList', () => filedList.value)
 provide('quota', () => state.quota)
+provide('dimension', () => state.dimension)
 const quotaFieldsReady = ref(false)
 let fieldsRequestId = 0
 watch(

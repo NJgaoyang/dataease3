@@ -26,7 +26,9 @@ function load(file) {
   return exports
 }
 const { createQueryScope } = load('config/axios/queryScope')
-const { resolveMobileTable, mobileCardRequest } = load('utils/mobileTablePresentation')
+const { resolveMobileTable, mobileCardRequest, mobileTableAttributes } = load(
+  'utils/mobileTablePresentation'
+)
 const { useMobileCardPages } = load('hooks/web/useMobileCardPages')
 const sfc = parse(
   readFileSync('src/views/chart/components/views/components/ChartComponentS2.vue', 'utf8')
@@ -263,6 +265,85 @@ test('手机列表单批最多十条，不改写 PC、筛选、较小的分页�
   assert.equal(mobileCardRequest(pivot, chart.customAttr), pivot)
 })
 
+test('无城市维度也能随首批请求全量更新时间，不能把首页时间当作全量时间', () => {
+  const date = { id: '9007199254740993', name: '更新时间', dataeaseName: 'stamp', deType: 1 }
+  const grouping = { updatedField: date.id }
+  const source = { ...chart, xAxis: [date], chartExtRequest: { filter: ['A'] } }
+  const query = mobileCardRequest(source, chart.customAttr, grouping)
+  assert.equal(query.chartExtRequest.mobileCityKey, undefined)
+  assert.equal(query.customAttr.basicStyle.mobileUpdatedField, date.id)
+  assert.equal(source.customAttr.basicStyle.mobileUpdatedField, undefined)
+  const tableRow = [
+    { stamp: '2026-12-10', count: 11 },
+    { stamp: '2026-12-08', count: 22 }
+  ]
+  const render = (field, total, mobileUpdatedAt) =>
+    resolveMobileTable(
+      {
+        ...query,
+        xAxis: [field],
+        data: { fields: [field, count], tableRow, mobileUpdatedAt }
+      },
+      total,
+      true,
+      grouping
+    )
+  assert.equal(render(date, 20, '2026-12-16').updatedAt, '2026-12-16')
+  assert.equal(render(date, 20).updatedAt, undefined)
+  assert.equal(render(date, 2).updatedAt, '2026-12-10')
+  for (const patch of [{ hide: true }, { desensitized: true }, { id: 'other' }, { deType: 0 }]) {
+    const field = { ...date, ...patch }
+    const next = mobileCardRequest({ ...source, xAxis: [field] }, chart.customAttr, grouping)
+    assert.equal(next.customAttr.basicStyle.mobileUpdatedField, undefined)
+    assert.equal(render(field, 20, '2026-12-16').updatedAt, undefined)
+  }
+})
+
+test('无分组续页不再请求更新时间，总数变化拒绝拼接不同范围的明细', async () => {
+  const { calls, pages, table, context } = harness(2, 4)
+  const updatedAt = '2026-12-16'
+  const stamp = { id: '9', name: '更新时间', dataeaseName: 'stamp', deType: 1 }
+  const grouping = { updatedField: stamp.id }
+  context.canvasStyleData.value.mobileSetting.groupTotals = { table: grouping }
+  const source = {
+    ...chart,
+    xAxis: [stamp],
+    customAttr: { basicStyle: { tablePageMode: 'page', tablePageSize: 2 } },
+    data: {
+      fields: [stamp, count],
+      tableRow: [
+        { stamp: '2026-12-10', count: 1 },
+        { stamp: '2026-12-11', count: 2 }
+      ],
+      mobileUpdatedAt: updatedAt
+    }
+  }
+  context.actualChart = source
+  table.value = resolveMobileTable(source, 4, true, grouping)
+  const request = createQueryScope().createQuery('chart-data').start()
+  context.bind(mobileCardRequest(source, source.customAttr, grouping), request)
+  request.finish()
+  assert.equal(pages.summary.value, undefined)
+  const data = {
+    fields: [stamp, count],
+    tableRow: [
+      { stamp: '2026-12-15', count: 3 },
+      { stamp: updatedAt, count: 4 }
+    ]
+  }
+  const pending = pages.load()
+  assert.equal(calls[0].payload.customAttr.basicStyle.mobileUpdatedField, undefined)
+  calls[0].resolve({ totalItems: 5, data })
+  await pending
+  assert.equal(pages.failed.value, true)
+  assert.equal(pages.rows.value.length, 2)
+  const retry = pages.load()
+  calls[1].resolve({ totalItems: 4, data })
+  await retry
+  assert.equal(pages.rows.value.length, 4)
+  assert.equal(table.value.updatedAt, updatedAt)
+})
+
 test('首批含全量统计，不预取城市明细，拒绝残页且重试和追加不重置详情', async () => {
   const { pages, table, calls, start } = harness(20, 42)
   table.value = {
@@ -417,4 +498,102 @@ test('手机普通表格只在整表无数据时收起，零值、空页、计�
   context.actualChart.type = 'table-normal'
   context.inMobile.value = false
   assert.equal(mode(), undefined)
+})
+
+test('城市总计单页和跨页使用指定分子分母的总计，拒绝累加旧跨页返回的比率', () => {
+  const rate = { ...count, id: '3', name: '成交率', dataeaseName: 'rate', summary: 'sum' }
+  const other = { ...count, id: '4', name: '比例', dataeaseName: 'precomputed' }
+  const records = [
+    { city: 'A', count: 1, rate: 0.5, precomputed: 0.2 },
+    { city: 'B', count: 9, rate: 9 / 98, precomputed: 0.3 }
+  ]
+  for (const paged of [true, false]) {
+    const model = resolveMobileTable(
+      {
+        ...chart,
+        yAxis: [count, rate, other],
+        customAttr: {
+          basicStyle: {
+            showSummary: true,
+            seriesSummary: [
+              { field: 'rate', summary: 'ratio', numeratorId: '11', denominatorId: '12' }
+            ]
+          }
+        },
+        data: {
+          fields: [city, count, rate, other],
+          tableRow: paged ? records.slice(0, 1) : records,
+          customSumResult: { rate: 0.1 },
+          mobileCitySummary: {
+            cityKey: 'city',
+            total: 2,
+            count: 2,
+            row: { rate: '0.59', precomputed: '0.5', count: '10' }
+          }
+        }
+      },
+      2,
+      true
+    )
+    const pages = useMobileCardPages(vue.shallowRef(model))
+    if (paged) pages.reset({ pageSize: 1, total: 2, current: () => true, fetch: assert.fail })
+    assert.deepEqual({ ...pages.summary.value.row }, { count: '10', rate: 0.1 })
+    assert.equal(pages.rows.value[0].rate, 0.5)
+  }
+})
+
+test('柜效原公式和 PC 自定义总计覆盖旧手机求和，明细保留原精度，分组阈值可单独指定', () => {
+  const branch = { ...city, id: '200', name: '门店', dataeaseName: 'store' }
+  const eff = { ...count, id: '3', name: '柜效', dataeaseName: 'eff', summary: '' }
+  const list = [
+    { store: '甲', eff: 8.63 },
+    { store: '乙', eff: 178.62 }
+  ]
+  const old = {
+    basicStyle: { showSummary: false, seriesSummary: [{ field: 'eff', summary: 'sum' }] }
+  }
+  for (const agg of [false, true]) {
+    const field = { ...eff, agg }
+    const pc = {
+      basicStyle: {
+        showSummary: true,
+        seriesSummary: agg
+          ? []
+          : [
+              {
+                field: 'eff',
+                show: true,
+                summary: 'custom',
+                originName: 'round(sum([1])/sum([2]),2)'
+              }
+            ]
+      }
+    }
+    const source = {
+      ...chart,
+      xAxis: [branch],
+      yAxis: [field],
+      customAttr: mobileTableAttributes(pc, old),
+      data: { fields: [branch, field], tableRow: list, customSumResult: { eff: 9.95 } }
+    }
+    const group = { fieldId: '200', threshold: 1 }
+    assert.equal(
+      mobileCardRequest(source, source.customAttr, group).chartExtRequest.mobileCityKey,
+      'store'
+    )
+    const table = vue.shallowRef(resolveMobileTable(source, 2, true, group))
+    const pages = useMobileCardPages(table)
+    assert.equal(pages.summary.value.row.eff, 9.95)
+    assert.equal(pages.rows.value[0].eff, 8.63)
+    assert.equal(table.value.dimensionLabel, '门店')
+    table.value = resolveMobileTable(source, 2, true, { ...group, threshold: 2 })
+    assert.equal(pages.summary.value, undefined)
+    table.value = resolveMobileTable(
+      { ...source, data: { ...source.data, customSumResult: {} } },
+      2,
+      true,
+      group
+    )
+    assert.equal(pages.summary.value.row.eff, undefined)
+  }
 })

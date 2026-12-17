@@ -1,46 +1,35 @@
 package io.dataease.chart.server;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import io.dataease.api.chart.ChartDataApi;
 import io.dataease.api.chart.dto.ViewDetailField;
 import io.dataease.api.chart.request.ChartCalcFieldValidateRequest;
 import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.api.chart.request.ChartExcelRequestInner;
 import io.dataease.auth.DeLinkPermit;
-import io.dataease.chart.constant.ChartConstants;
 import io.dataease.chart.manage.ChartDataManage;
 import io.dataease.chart.manage.ExcelExportContentService;
 import io.dataease.constant.*;
 import io.dataease.dataset.manage.PermissionManage;
-import io.dataease.dataset.server.DatasetFieldServer;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.exception.DEException;
 import io.dataease.enterprise.security.JdbcQueryCancellation;
-import io.dataease.exportCenter.manage.ExportCenterDownLoadManage;
 import io.dataease.exportCenter.manage.ExportCenterManage;
 import io.dataease.exportCenter.manage.ExportContentService;
 import io.dataease.exportCenter.util.ExportCenterUtils;
-import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.*;
-import io.dataease.i18n.Lang;
 import io.dataease.i18n.Translator;
 import io.dataease.license.manage.F2CLicLimitedManage;
 import io.dataease.log.DeLog;
 import io.dataease.result.ResultCode;
 import io.dataease.utils.CommonBeanFactory;
-import io.dataease.utils.JsonUtil;
 import io.dataease.utils.LogUtil;
 import io.dataease.visualization.manage.VisualizationTemplateExtendDataManage;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.ss.util.CellRangeAddress;
-import org.apache.poi.ss.util.RegionUtil;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -49,14 +38,10 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.io.OutputStream;
-import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.text.DecimalFormat;
 import java.util.*;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * @Author Junjun
@@ -95,7 +80,6 @@ public class ChartDataServer implements ChartDataApi {
     private Integer extractPageSize;
     @Value("${dataease.query.reuse.enabled:false}")
     private boolean queryReuseEnabled;
-    private final Long sheetLimit = 1000000L;
 
 
     @DeLinkPermit("#p0.sceneId")
@@ -173,7 +157,9 @@ public class ChartDataServer implements ChartDataApi {
                 }
             }  catch (Exception e) {
                 if(e instanceof DEException failure)throw failure;
-                LogUtil.error("Chart data query failed",e);
+                String id = chartViewDTO.getMonitorQueryId();
+                LogUtil.error("Chart data query failed, queryId=" +
+                        (io.dataease.enterprise.service.PerformanceMonitor.validTrace(id) ? id : "-"), e);
                 DEException.throwException(ResultCode.DATA_IS_WRONG.code(), Translator.get("i18n_data_error"));
             }
             return null;
@@ -297,55 +283,8 @@ public class ChartDataServer implements ChartDataApi {
                 cellStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
 
                 if ("dataset".equals(request.getDownloadType()) || request.getViewInfo().getType().equalsIgnoreCase("table-info") || request.getViewInfo().getType().equalsIgnoreCase("table-normal")) {
-                    List<Object[]> details = new ArrayList<>();
-                    Sheet detailsSheet;
-                    Integer sheetIndex = 1;
-
-                    boolean summaryEnabled = !"dataset".equals(request.getDownloadType()) && excelExportContentService.isSummaryEnabled(request.getViewInfo());
-                    ExcelExportContentService.SummaryConfig summaryConfig = null;
-                    ExcelExportContentService.SummaryAccumulator summaryAcc = null;
-                    List<ChartViewFieldDTO> allExportColumns = null;
-                    Map<String, BigDecimal> customSumResult = null;
-                    if (summaryEnabled) {
-                        summaryConfig = excelExportContentService.parseSummaryConfig(request.getViewInfo());
-                        summaryAcc = new ExcelExportContentService.SummaryAccumulator();
-                        allExportColumns = excelExportContentService.getAllExportColumns(request.getViewInfo());
-                    }
-
-                    request.getViewInfo().getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
-                    ChartViewDTO chartViewDTO = findExcelData(request);
-                    for (long i = 1; i < chartViewDTO.getTotalPage() + 1; i++) {
-                        queryPolicy.requireCurrent(securitySnapshot);
-                        request.getViewInfo().getChartExtRequest().setGoPage(i);
-                        ChartViewDTO pageDto = findExcelData(request);
-                        details.addAll(request.getDetails());
-
-                        if (summaryEnabled) {
-                            excelExportContentService.accumulatePageStats(summaryAcc, request.getDetails(), allExportColumns, summaryConfig);
-                            if (i == chartViewDTO.getTotalPage() && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
-                                customSumResult = (Map<String, BigDecimal>) pageDto.getData().get("customSumResult");
-                            }
-                        }
-
-                        if ((details.size() + extractPageSize) > sheetLimit || i == chartViewDTO.getTotalPage()) {
-                            boolean hasSummaryRow = i == chartViewDTO.getTotalPage() && summaryEnabled && summaryAcc.totalCount > 0;
-                            if (hasSummaryRow) {
-                                Object[] totalRow = excelExportContentService.buildSummaryRow(allExportColumns, summaryConfig, summaryAcc, customSumResult);
-                                details.add(totalRow);
-                            }
-
-                            detailsSheet = wb.createSheet("数据" + sheetIndex);
-                            Integer[] excelTypes = request.getExcelTypes();
-                            Object[] header = excelExportContentService.filterExportHeader(request.getHeader(), request.getViewInfo());
-                            details.add(0, header);
-                            List<Integer> columnIndexs = excelExportContentService.getHiddenExportColumnIndexes(header, request.getViewInfo());
-                            ExportCenterDownLoadManage.removeColumn(details, columnIndexs);
-                            ViewDetailField[] detailFields = request.getDetailFields();
-                            excelExportContentService.setExcelData(detailsSheet, cellStyle, header, details, detailFields, excelTypes, null, request.getViewInfo(), wb, hasSummaryRow);
-                            sheetIndex++;
-                            details.clear();
-                        }
-                    }
+                    exportContentService.writeTable(request, wb, cellStyle, extractPageSize, excelExportContentService,
+                            () -> queryPolicy.requireCurrent(securitySnapshot), ignored -> {});
                 } else {
                     findExcelData(request);
                     if (CollectionUtils.isEmpty(request.getMultiInfo())) {

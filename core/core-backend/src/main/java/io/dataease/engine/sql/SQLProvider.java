@@ -160,6 +160,17 @@ public class SQLProvider {
                 orders.add(result);
             }
         }
+        // LIMIT/OFFSET 跨页时，相同日期或相同指标值仍需确定的组内顺序。
+        // 只用当前授权投影，保持用户指定的排序优先级。
+        if (needOrder && ("table-normal".equals(view.getType()) || "table-info".equals(view.getType()))
+                && xFields != null) {
+            for (var field : xFields) {
+                String alias = field.getFieldAlias();
+                if (alias != null && orders.stream().noneMatch(order -> alias.equals(order.getOrderAlias()))) {
+                    orders.add(SQLObj.builder().orderField(alias).orderAlias(alias).orderDirection("ASC").build());
+                }
+            }
+        }
         if (ObjectUtils.isNotEmpty(orders)) st.add("orders", orders);
         if(windowCount) st.add("windowCount",true);
 

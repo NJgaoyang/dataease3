@@ -19,7 +19,16 @@ const script = ts.transpileModule(
   { compilerOptions: { target: ts.ScriptTarget.ES2020 } }
 ).outputText
 
+const tablePresentation = ts.transpileModule(
+  fs.readFileSync(path.resolve(__dirname, '../../src/utils/mobileTablePresentation.ts'), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }
+).outputText
+
 const fixtureScript = (baseUrl = '') => `
+const {mobileTableAttributes}=((exports)=>{
+${tablePresentation}
+return exports
+})({});
 const fixtureMounted=[],fixtureUnmounted=[],fixtureEvents=[];
 const ref=value=>({value}),unref=value=>value?.value??value;
 const computed=get=>({get value(){return get()}});

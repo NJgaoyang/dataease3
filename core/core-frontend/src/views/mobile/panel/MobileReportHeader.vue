@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { mobileReportDate, type ReportComponent } from '@/utils/mobileReportDate'
+import { useI18n } from '@/hooks/web/useI18n'
+import { reportDateDisplay, type ReportComponent } from '@/utils/mobileReportDate'
 
 const props = defineProps<{
   name: string
   components: ReportComponent[]
   applied: boolean
 }>()
-const date = computed(() => mobileReportDate(props.components, props.applied))
+const { t } = useI18n()
+const date = computed(() => {
+  const value = reportDateDisplay(props.components, props.applied)
+  return value.reference ? t('visualization.report_reference') + ' ' + value.text : value.text
+})
 </script>
 
 <template>

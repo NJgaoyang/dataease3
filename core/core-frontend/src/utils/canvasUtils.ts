@@ -1,4 +1,5 @@
 import { hasErrorContract } from '@/config/axios/error'
+import { mobileTableAttributes } from '@/utils/mobileTablePresentation'
 import { withMobileReportFilters } from '@/utils/mobileReportLayout'
 import { beginReportPerformance } from '@/utils/reportPerformance'
 import { checkCanvasRevision } from '@/api/visualization/canvasRevision'
@@ -868,7 +869,7 @@ export function initCanvasDataMobile(dvId, params, callBack) {
         Object.keys(canvasViewInfoPreview).forEach(key => {
           const viewInfo = canvasViewInfoPreview[key]
           const { customAttrMobile, customStyleMobile } = viewInfo
-          viewInfo['customAttr'] = customAttrMobile || viewInfo['customAttr']
+          viewInfo['customAttr'] = mobileTableAttributes(viewInfo['customAttr'], customAttrMobile)
           viewInfo['customStyle'] = customStyleMobile || viewInfo['customStyle']
         })
       }

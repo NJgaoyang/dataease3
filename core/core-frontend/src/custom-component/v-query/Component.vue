@@ -950,7 +950,11 @@ const queryData = () => {
   const targets = queryTargets()
   if (targets) submitQuery(targets)
 }
-defineExpose({ resetData, queryTargets, submitQuery })
+const resetPublished = (conditions?: object[]) => {
+  if (props.drawer && conditions) oldList = cloneDeep(conditions)
+  resetData()
+}
+defineExpose({ resetData, resetPublished, queryTargets, submitQuery })
 
 const titleStyle = computed(() => {
   return {

@@ -7,13 +7,13 @@ const child = `<script>window.received=[];addEventListener('message',event=>rece
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 test.beforeAll(async () => {
   foreign = http.createServer((_, response) => {
-    response.setHeader('Content-Type', 'text/html')
+    response.setHeader('Content-Type', 'text/html; charset=utf-8')
     response.end(child)
   })
   await listen(foreign)
   foreignOrigin = 'http://127.0.0.1:' + foreign.address().port
   main = http.createServer((request, response) => {
-    response.setHeader('Content-Type', 'text/html')
+    response.setHeader('Content-Type', 'text/html; charset=utf-8')
     if (request.url.startsWith('/mobile.html') || request.url.startsWith('/child')) {
       response.end(child)
       return
