@@ -11,7 +11,7 @@ const indicator = computed(() =>
 )
 const points = computed(() => {
   const p = props.preview
-  if (!['bar', 'bar-horizontal', 'line', 'area', 'pie'].includes(p.type) || p.columns.length !== 2 || metricIndex.value < 0)
+  if (!['bar', 'bar-horizontal', 'line', 'area', 'pie', 'pie-donut'].includes(p.type) || p.columns.length !== 2 || metricIndex.value < 0)
     return []
   const rows = p.rows
   if (
@@ -44,6 +44,7 @@ const scale = computed(() => {
     }))
   }
 })
+const isDonut = computed(() => props.preview.type === 'pie-donut' || props.donut === true)
 const pie = computed(() => {
   if (props.preview.limitReached || points.value.some(point => point.value < 0)) return []
   const max = Math.max(0, ...points.value.map(point => point.value))
@@ -141,7 +142,7 @@ const horizontal = computed(() => {
     ><title>{{ points[i].label }}：{{ points[i].exact }}</title></rect>
   </svg>
   <svg
-    v-else-if="preview.type === 'pie' && pie.length"
+    v-else-if="['pie', 'pie-donut'].includes(preview.type) && pie.length"
     viewBox="0 0 160 160"
     class="chart-preview"
     role="img"
@@ -152,11 +153,11 @@ const horizontal = computed(() => {
       :key="i"
       cx="80"
       cy="80"
-      :r="donut === false ? 35 : 49"
+      :r="isDonut ? 49 : 35"
       pathLength="100"
       fill="none"
       :stroke="palette[i % palette.length]"
-      :stroke-width="donut === false ? 70 : 40"
+      :stroke-width="isDonut ? 40 : 70"
       :stroke-dasharray="slice.percentage + ' ' + (100 - slice.percentage)"
       :stroke-dashoffset="-slice.offset"
       transform="rotate(-90 80 80)"

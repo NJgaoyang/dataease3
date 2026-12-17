@@ -117,7 +117,7 @@ public final class AiReportValidator {
                 || plan.charts().isEmpty() || plan.charts().size() > 12) throw invalid();
         var charts = new ArrayList<AiReportPlan.Chart>();
         for (var chart : plan.charts()) {
-            if (chart == null || chart.datasetId()!=null || chart.type() == null || !label(chart.title(), 80)
+            if (chart == null || chart.datasetId()!=null || chart.type() == null || !AiReportNativeComponents.PLAN_TYPES.contains(chart.type()) || !label(chart.title(), 80)
                     || chart.dimensions() == null || chart.metrics() == null) throw invalid();
             var dims = chart.dimensions();
             var metrics = chart.metrics();

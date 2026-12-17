@@ -10,19 +10,19 @@ const code = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
 }).outputText
 
-const load = () => {
+const load = (options = {}) => {
   const seen = []
-  const defaults = { customAttr: { base: true, basicStyle: { colors: ['#000000'] }, misc: { pieInnerRadius: 0 } }, customStyle: { text: { show: false } }, senior: {} }
+  const defaults = { customAttr: { base: true, basicStyle: { colors: ['#000000'], innerRadius: 10 }, misc: { pieInnerRadius: 0 }, indicator: {}, indicatorName: {} }, customStyle: { text: { show: false } }, senior: {} }
   const canvas = { dashboard: { gap: 'yes' }, component: {} }
   const exports = {}
   const imports = {
-    '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults },
+    '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults, getViewConfig: type => type === options.menuMissing ? null : {value:type,render:type==='indicator'?'custom':'antv'} },
     '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas, DEFAULT_CANVAS_STYLE_DATA_DARK: {themeId:'10002'}, DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK: {themeId:'10002', dataVActualSizeVersion:1, width:1920,height:1080} },
     '@/views/chart/components/js/panel': {
       getChartView(render, type) {
-        if (type === 'bad') return undefined
+        if (type === 'bad' || type === options.rendererMissing) return undefined
         seen.push([render, type])
-        return { setupDefaultOptions: view => {
+        return { name: type, render, axis: type === 'indicator' ? ['yAxis'] : type === 'table-info' ? ['xAxis'] : ['xAxis','yAxis'], axisConfig: {yAxis: {limit: options.metricLimit}}, setupDefaultOptions: view => {
           view.customAttr.chart = type
           return view
         }}
@@ -31,7 +31,7 @@ const load = () => {
     'lodash-es': { cloneDeep: structuredClone }
   }
   vm.runInNewContext(code, { exports, require: name => imports[name] })
-  return { appearance: exports.reportAppearance, defaults, seen }
+  return { appearance: exports.reportAppearance, requirePlan: exports.requireNativeReportPlan, defaults, seen }
 }
 
 test('only native appearance defaults are sent, not model resource IDs, filters or axes', () => {
@@ -48,7 +48,7 @@ test('only native appearance defaults are sent, not model resource IDs, filters 
   assert.equal(result.appearances[0].customAttr.chart, 'indicator')
   assert.equal(result.appearances[1].customAttr.chart, 'bar')
   assert.equal(JSON.parse(result.canvasStyleData).dvType, 'dashboard')
-  assert.deepEqual(Object.keys(result.appearances[0]), ['customAttr','customStyle','senior'])
+  assert.deepEqual(Object.keys(result.appearances[0]), ['customAttr','customStyle','senior','nativeType','nativeRender'])
   assert.ok(!JSON.stringify(result).includes('1328420982603517952'))
   assert.equal(defaults.customAttr.chart, undefined)
 })
@@ -58,6 +58,15 @@ test('rejects empty, oversized and unregistered chart plans', () => {
   assert.throws(() => appearance({ charts: [] }), /invalid plan/)
   assert.throws(() => appearance({ charts: Array(13).fill({type:'bar'}) }), /invalid plan/)
   assert.throws(() => appearance({ charts: [{type:'bad'}] }), /chart unavailable/)
+})
+
+test('rejects a missing native editor entry, missing renderer or incompatible native axis before saving', () => {
+  const plan = {charts: [{type: 'bar', title: '销售', dimensions: ['1'], metrics: [{fieldId:'2'}, {fieldId:'3'}]}]}
+  assert.throws(() => load({menuMissing:'bar'}).requirePlan(plan), /chart unavailable/)
+  assert.throws(() => load({rendererMissing:'bar'}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({metricLimit:1}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load().appearance({...plan,design:{theme:'light',positions:[{donut:true}]}}), /chart unavailable/)
+  assert.throws(() => load().appearance({charts:[{type:'indicator',dimensions:['1'],metrics:[{fieldId:'2'}]}]}), /chart unavailable/)
 })
 
 const append = () => {
@@ -434,12 +443,15 @@ test('applies finite AI appearance intent to native chart defaults without mutat
     charts: [{type:'pie',title:'share'}, {type:'bar-horizontal',title:'ranking'}],
     design
   })
-  assert.deepEqual(seen, [['antv','pie'],['antv','bar-horizontal']])
+  assert.deepEqual(seen, [['antv','pie-donut'],['antv','bar-horizontal']])
   assert.equal(JSON.parse(result.canvasStyleData).themeId, '10002')
-  assert.equal(result.appearances[0].customAttr.misc.pieInnerRadius, 60)
+  assert.equal(result.appearances[0].nativeType, 'pie-donut')
+  assert.equal(result.appearances[0].customAttr.basicStyle.innerRadius, 60)
+  assert.equal(result.appearances[0].customAttr.misc.pieInnerRadius, 0)
   assert.equal(result.appearances[0].customAttr.basicStyle.colors.join(','), '#112233,#445566')
   assert.equal(result.appearances[0].customStyle.text.color, '#ffffff')
   assert.equal(defaults.customAttr.misc.pieInnerRadius,0)
+  assert.equal(defaults.customAttr.basicStyle.innerRadius,10)
   assert.equal(defaults.customAttr.basicStyle.colors.join(','),'#000000')
 })
 

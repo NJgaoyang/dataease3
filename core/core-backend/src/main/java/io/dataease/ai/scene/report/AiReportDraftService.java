@@ -54,7 +54,13 @@ public class AiReportDraftService {
     private static final ObjectMapper JSON = new ObjectMapper();
     public record Appearance(@NotNull Map<String,Object> customAttr,
                              @NotNull Map<String,Object> customStyle,
-                             @NotNull Map<String,Object> senior) {}
+                             @NotNull Map<String,Object> senior,
+                             @Size(max=32) String nativeType,
+                             @Size(max=16) String nativeRender) {
+        public Appearance(Map<String,Object> customAttr,Map<String,Object> customStyle,Map<String,Object> senior){
+            this(customAttr,customStyle,senior,null,null);
+        }
+    }
     public record Create(@NotBlank @Size(max=100) String sessionId,
                          @NotBlank @Size(max=100) String executionId,
                          @NotBlank @Size(max=100) String contextVersion,
@@ -62,7 +68,11 @@ public class AiReportDraftService {
                          @NotBlank @Pattern(regexp="0|[1-9][0-9]{0,18}") String pid,
                          @NotBlank @Size(max=100000) String canvasStyleData,
                          @NotNull @Size(min=1,max=12) List<@Valid Appearance> appearances,
-                         @Pattern(regexp="dashboard|dataV") String canvasType, Boolean confirmMappings) {
+                         @Pattern(regexp="dashboard|dataV") String canvasType, Boolean confirmMappings, Boolean confirmUnmatched) {
+        public Create(String sessionId,String executionId,String contextVersion,String draftVersion,String pid,
+                      String canvasStyleData,List<Appearance> appearances,String canvasType,Boolean confirmMappings){
+            this(sessionId,executionId,contextVersion,draftVersion,pid,canvasStyleData,appearances,canvasType,confirmMappings,null);
+        }
         public Create(String sessionId,String executionId,String contextVersion,String draftVersion,String pid,
                       String canvasStyleData,List<Appearance> appearances,String canvasType){
             this(sessionId,executionId,contextVersion,draftVersion,pid,canvasStyleData,appearances,canvasType,null);
@@ -103,6 +113,7 @@ public class AiReportDraftService {
     public String create(Create input) throws Exception {
         authorization.lockBusinessMutation();
         var result=verify(input);
+        requireUnmatchedConfirmation(input,result.reportPlan());
         if(scopedMappings(result.reportPlan())&&!Boolean.TRUE.equals(input.confirmMappings()))
             throw AiErrors.error("invalid");
         conversations.requireReportEditorBinding(input.sessionId(),null);
@@ -131,6 +142,11 @@ public class AiReportDraftService {
             content=next;
         }
         return saved;
+    }
+
+    static void requireUnmatchedConfirmation(Create input,AiReportPlan plan){
+        if(plan.design()!=null && plan.design().unmatched()!=null && !plan.design().unmatched().isEmpty()
+                && !Boolean.TRUE.equals(input.confirmUnmatched())) throw AiErrors.error("invalid");
     }
 
     static boolean scopedMappings(AiReportPlan plan){
@@ -195,6 +211,7 @@ public class AiReportDraftService {
         requireEditorCanvas(target);
         if(!"dashboard".equals(input.type()))throw AiErrors.error("invalid");
         var result=verify(input);
+        requireUnmatchedConfirmation(input,result.reportPlan());
         conversations.requireReportEditorBinding(input.sessionId(),replaceId);
         // Native relation writes are revisioned separately. Only a new report can be
         // created atomically with generated linkages; do not silently discard them.
@@ -237,6 +254,7 @@ public class AiReportDraftService {
         Long target=parseId(targetId,false),chart=parseId(chartId,false);
         checkEditorChart(targetId,chartId);
         var result=verify(input);
+        requireUnmatchedConfirmation(input,result.reportPlan());
         conversations.requireReportEditorBinding(input.sessionId(),chartId);
         var plan=result.reportPlan();
         if(plan.charts().size()!=1||plan.selectors()!=null&&!plan.selectors().isEmpty()||
@@ -344,6 +362,7 @@ public class AiReportDraftService {
             fresh.put(selected,fields.listFieldsWithPermissions(selected));
         }
         if (checkDestination) destinations.check(pid,"dataV".equals(input.type())?BusiResourceEnum.SCREEN:BusiResourceEnum.PANEL);
+        AiReportNativeComponents.requireAppearance(result.reportPlan(),input.appearances());
         var request=assembleScoped(input,result.reportPlan(),dataset,pid,fresh,IDUtils::snowID);
         conversations.checkApplication(input.sessionId(),input.executionId(),
                 new Application(input.contextVersion(),input.draftVersion()));
@@ -419,11 +438,12 @@ public class AiReportDraftService {
                     throw new IllegalArgumentException("invalid appearance");
                 Long id=ids.get();
                 if (id==null || id<=0 || !allocated.add(id)) throw new IllegalStateException("chart id unavailable");
-                String render="indicator".equals(spec.type())?"custom":"antv";
+                String nativeType=AiReportNativeComponents.type(plan,i);
+                String render=AiReportNativeComponents.render(nativeType);
                 var view=new ChartViewDTO();
                 view.setId(id);
                 view.setTableId(dataset);
-                view.setType(spec.type());
+                view.setType(nativeType);
                 view.setTitle(spec.title());
                 view.setRender(render);
                 view.setDataFrom("dataset");
@@ -519,11 +539,11 @@ public class AiReportDraftService {
                 var component=new LinkedHashMap<String,Object>();
                 component.put("id",id.toString());
                 component.put("component","UserView");
-                component.put("innerType",spec.type());
+                component.put("innerType",nativeType);
                 component.put("render",render);
                 component.put("name",spec.title());
                 component.put("label",spec.title());
-                component.put("icon",spec.type());
+                component.put("icon",nativeType);
                 component.put("x",1+i%columns*width);
                 component.put("y",1+header+i/columns*14);
                 component.put("sizeX",width);
@@ -587,6 +607,7 @@ public class AiReportDraftService {
                 views.put(queryId,query.view());
             }
             if(!screen)AiReportLayout.mobile(components,views);
+            AiReportNativeComponents.requireInventory(plan,components,views);
             var request=new DataVisualizationBaseRequest();
             request.setName(plan.name());
             request.setPid(pid);

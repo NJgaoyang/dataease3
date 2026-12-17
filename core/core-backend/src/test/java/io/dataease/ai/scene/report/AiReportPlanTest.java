@@ -63,6 +63,45 @@ class AiReportPlanTest extends MessageSourceTestSupport {
                 new AiReportPlan.Design("dark",null,null,null));
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(unsupported,FIELDS));
     }
+    @Test void usesNativeDonutComponentAndRejectsFabricatedTypesOrAppearances() throws Exception {
+        var pie=new AiReportPlan.Chart("pie","占比",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
+        var design=new AiReportPlan.Design("light",List.of("#4488FF"),List.of(new AiReportPlan.Position(0,0,72,48,true)),List.of());
+        var plan=new AiReportPlan("占比",List.of(pie),2,null,null,design);
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),seq::incrementAndGet);
+        var component=new ObjectMapper().readTree(request.getComponentData()).get(0);
+        var view=request.getCanvasViewInfo().get(1001L);
+        assertEquals("UserView",component.path("component").asText());
+        assertEquals("pie-donut",component.path("innerType").asText());
+        assertEquals("pie-donut",component.path("icon").asText());
+        assertEquals("pie-donut",view.getType());assertEquals("antv",view.getRender());
+        assertFalse(component.path("isLock").asBoolean());assertFalse(view.getIsPlugin());
+        var invented=new AiReportPlan.Chart("fake-gauge","错误",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
+        assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("错误",List.of(invented)),FIELDS));
+        assertThrows(IllegalArgumentException.class,()->AiReportNativeComponents.requireAppearance(plan,input(1).appearances()));
+        var attr=new LinkedHashMap<String,Object>();
+        for(String group:List.of("basicStyle","misc","label","centerContent","tooltip","tableTotal","tableHeader","tableCell","indicator","indicatorName","map"))attr.put(group,Map.of());
+        attr.put("basicStyle",Map.of("innerRadius",60,"colors",design.palette()));
+        var style=new LinkedHashMap<String,Object>();
+        for(String group:List.of("text","legend","xAxis","yAxis","yAxisExt","misc"))style.put(group,Map.of());
+        var senior=new LinkedHashMap<String,Object>();
+        for(String group:List.of("functionCfg","assistLineCfg","threshold","scrollCfg","areaMapping","bubbleCfg"))senior.put(group,Map.of());
+        senior.put("useGlobalAreaMapping",false);
+        AiReportNativeComponents.requireAppearance(plan,List.of(new AiReportDraftService.Appearance(attr,style,senior,"pie-donut","antv")));
+        assertThrows(IllegalArgumentException.class,()->AiReportNativeComponents.requireAppearance(plan,List.of(new AiReportDraftService.Appearance(attr,style,senior,"pie","antv"))));
+        attr.put("inventedConfig",Map.of());
+        assertThrows(IllegalArgumentException.class,()->AiReportNativeComponents.requireAppearance(plan,List.of(new AiReportDraftService.Appearance(attr,style,senior,"pie-donut","antv"))));
+    }
+    @Test void unmatchedReferenceRequiresConfirmationBeforeAnyWrite() {
+        var design=new AiReportPlan.Design("light",null,null,List.of("无法映射的地图"));
+        var candidate=new AiReportPlan("销售",plan().charts(),2,null,null,design);
+        assertThrows(AiErrors.Failure.class,()->AiReportDraftService.requireUnmatchedConfirmation(input(3),candidate));
+        var base=input(3);
+        var confirmed=new AiReportDraftService.Create(base.sessionId(),base.executionId(),base.contextVersion(),base.draftVersion(),
+                base.pid(),base.canvasStyleData(),base.appearances(),base.canvasType(),null,true);
+        assertDoesNotThrow(()->AiReportDraftService.requireUnmatchedConfirmation(confirmed,candidate));
+    }
     @Test void rejectsUnknownPropertiesSqlAndForeignField() throws Exception {
         var json=new ObjectMapper().writeValueAsString(plan());
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.parse(json.replaceFirst("\\{","{\"sql\":\"SELECT 1\","),FIELDS));

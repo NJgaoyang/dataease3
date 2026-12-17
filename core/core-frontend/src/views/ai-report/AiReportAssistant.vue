@@ -44,7 +44,7 @@ import { captureAuthScope } from '@/utils/authSessionScope'
 import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { queryTreeApi } from '@/api/visualization/dataVisualization'
-import { reportAppearance } from './reportDraft'
+import { reportAppearance, requireNativeReportPlan } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 import AiReportLayoutPreview from './AiReportLayoutPreview.vue'
 import AiKnowledgePanel from './AiKnowledgePanel.vue'
@@ -711,8 +711,15 @@ const resumeRun = async () => {
         if (page.status === 'COMPLETED') {
           if (page.metering) answer.metering = page.metering
           if (page.result?.text) answer.text = page.result.text
-          if (page.result?.type === 'REPORT_SUGGESTION' && page.result.reportPlan)
-            suggestion.value = page.result
+          if (page.result?.type === 'REPORT_SUGGESTION' && page.result.reportPlan) {
+            try {
+              requireNativeReportPlan(page.result.reportPlan)
+              suggestion.value = page.result
+            } catch {
+              suggestion.value = undefined
+              error.value = '方案包含当前编辑器不支持的图表或轴配置，未创建任何组件。请重新生成。'
+            }
+          }
           completedStatus = true
           pendingRun.value = undefined
           retryableRun.value = undefined
@@ -1276,6 +1283,20 @@ const apply = async () => {
     const result = suggestion.value
     if (!result?.reportPlan || result.resourceId !== dataset.value) throw new Error('scope changed')
     const request = draftRequest()
+    if (result.reportPlan.design?.unmatched?.length) {
+      try {
+        await ElMessageBox.confirm(
+          '部分参考内容无法映射到授权字段或原生图表。确认仅创建已匹配的内容？',
+          '确认未还原内容',
+          { type: 'warning' }
+        )
+      } catch {
+        return
+      }
+      if (!current(epoch) || session !== owned || execution !== id || suggestion.value !== result)
+        return
+      request.confirmUnmatched = true
+    }
     if (props.targetId) {
       if (result.reportPlan.linkages?.length) {
         error.value = '自动联动目前仅支持新建仪表板，请重新生成不包含联动的追加方案。'
@@ -1332,19 +1353,6 @@ const apply = async () => {
       if (!current(epoch) || session !== owned || execution !== id || suggestion.value !== result)
         return
       request.confirmMappings = true
-    }
-    if (result.reportPlan.design?.unmatched?.length) {
-      try {
-        await ElMessageBox.confirm(
-          '部分参考内容无法映射到授权字段或原生图表。确认仅创建已匹配的内容？',
-          '确认未还原内容',
-          { type: 'warning' }
-        )
-      } catch {
-        return
-      }
-      if (!current(epoch) || session !== owned || execution !== id || suggestion.value !== result)
-        return
     }
     const created = await createAiReportDraft(request)
     if (!current(epoch)) return

@@ -252,7 +252,14 @@ export interface AiReportDraftRequest {
   canvasStyleData: string
   canvasType?: 'dashboard' | 'dataV'
   confirmMappings?: boolean
-  appearances: { customAttr: unknown; customStyle: unknown; senior: unknown }[]
+  confirmUnmatched?: boolean
+  appearances: {
+    customAttr: unknown
+    customStyle: unknown
+    senior: unknown
+    nativeType?: string
+    nativeRender?: string
+  }[]
 }
 export const createAiReportDraft = (value: AiReportDraftRequest) =>
   data<string>(request.post({ url: '/ai/report/drafts', data: value, handleErrorLocally: true }))
