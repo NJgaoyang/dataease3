@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useI18n as useLocalI18n } from 'vue-i18n'
 import {
   aiFailureKey,
   createAiDraft,
@@ -17,6 +18,33 @@ import {
 const props = defineProps<{ model?: AiModel }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { t } = useI18n()
+const { t: visionText } = useLocalI18n({
+  useScope: 'local',
+  fallbackLocale: 'en',
+  messages: {
+    'zh-CN': {
+      name: '图片还原能力',
+      test: '测试视觉与流式工具调用',
+      hint: '向当前模型发送随机色块，验证能否从流式响应中读取正确的工具参数。测试不会上传业务数据或修改模型状态。',
+      passed: '视觉与流式工具调用通过。图片还原效果仍需使用实际报表验证。',
+      failed: '视觉与流式工具调用测试失败。'
+    },
+    tw: {
+      name: '圖片還原能力',
+      test: '測試視覺與串流工具呼叫',
+      hint: '向目前模型送出隨機色塊，檢查串流回應中的工具參數。測試不會上傳業務資料或修改模型狀態。',
+      passed: '視覺與串流工具呼叫通過。圖片還原效果仍需使用實際報表驗證。',
+      failed: '視覺與串流工具呼叫測試失敗。'
+    },
+    en: {
+      name: 'Image support',
+      test: 'Test vision and streaming tool calls',
+      hint: 'Send a random color swatch to this model and verify the streamed tool arguments. No business data is sent or model settings changed.',
+      passed: 'Vision and streaming tool calls passed. Verify layout accuracy with a real report.',
+      failed: 'Vision and streaming tool call test failed.'
+    }
+  }
+})
 const tr = (key: string, args: Record<string, unknown> = {}) => t(`ai_service.${key}`, args)
 const visible = ref(true)
 const ready = ref(false)
@@ -176,8 +204,15 @@ const test = async () => {
   }
 }
 const testVision = async () => {
-  if (!canConnect.value || !candidate.modelIdentifier.trim() || testing.value ||
-      testingVision.value || discovering.value || saving.value) return
+  if (
+    !canConnect.value ||
+    !candidate.modelIdentifier.trim() ||
+    testing.value ||
+    testingVision.value ||
+    discovering.value ||
+    saving.value
+  )
+    return
   cancelWork()
   const current = generation
   controller = new AbortController()
@@ -186,11 +221,12 @@ const testVision = async () => {
   try {
     const result = await testAiVisionCandidate({ ...candidate }, controller.signal)
     if (current !== generation) return
-    visionResult.value = result.basic && result.structured
-      ? '图像与工具调用探测通过；请继续实际报表还原验收。'
-      : '视觉能力探测未通过：' + tr(aiFailureKey(result.errorCode))
+    visionResult.value =
+      result.basic && result.structured
+        ? visionText('passed')
+        : visionText('failed') + ' ' + tr(aiFailureKey(result.errorCode))
   } catch {
-    if (current === generation) visionResult.value = '视觉能力测试失败。'
+    if (current === generation) visionResult.value = visionText('failed')
   } finally {
     if (current === generation) testingVision.value = false
   }
@@ -402,11 +438,15 @@ onBeforeUnmount(clear)
           :maxlength="512"
           :placeholder="tr('note_placeholder')"
       /></el-form-item>
-      <el-form-item label="图片还原能力">
-        <el-button :loading="testingVision"
-          :disabled="!canConnect || !candidate.modelIdentifier || testing || discovering || saving"
-          @click="testVision">测试视觉与工具调用</el-button>
-        <p class="ai-form-hint">使用随机纯色合成图探测，不发送业务数据，不影响普通文本模型的保存状态。</p>
+      <el-form-item :label="visionText('name')">
+        <el-button
+          :loading="testingVision"
+          :disabled="!canConnect || !candidate.modelIdentifier.trim() || testing || discovering || saving"
+          @click="testVision"
+        >
+          {{ visionText('test') }}
+        </el-button>
+        <p class="ai-form-hint">{{ visionText('hint') }}</p>
         <p v-if="visionResult" class="ai-form-hint" role="status">{{ visionResult }}</p>
       </el-form-item>
       <el-alert

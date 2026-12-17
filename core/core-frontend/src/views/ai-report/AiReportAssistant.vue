@@ -9,25 +9,23 @@ import {
   saveAiReportHistory,
   listAiReportHistory,
   readAiReportHistory,
+  resumeAiReportHistory,
   deleteAiReportHistory,
   type AiReportHistorySummary,
   type AiReportArchive,
-  previewAiReport,
-  validateAiReportCalculation,
   prepareAiReportEditorPatch,
   prepareAiReportMetricExtension,
   type AiReportMetricPatch,
   checkAiReportEditorChart,
   checkAiReportEditorLayout,
-  type AiReportPreview,
   type AiReportDraftRequest,
   type AiReportEditorPatch,
   type AiAnswerMetering,
   closeConversation,
   getAiReportDatasets,
-  getAiReportComparisonFields,
+  readAiReportLabels,
   type AiReportPlan,
-  recommendAiReportDatasets,
+  recommendAiReportPage,
   type AiReportDatasetMatch,
   openConversation,
   startConversationExecution,
@@ -49,7 +47,10 @@ import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 import AiReportLayoutPreview from './AiReportLayoutPreview.vue'
 import AiKnowledgePanel from './AiKnowledgePanel.vue'
 import type { AiKnowledgeProposal } from '@/api/aiKnowledge'
-import { prepareReportImage } from './reportImage'
+import AiReportImagePicker from './AiReportImagePicker.vue'
+import AiReportPreviewProgress from './AiReportPreviewProgress.vue'
+import { rankAuthorizedDatasets } from './reportDiscovery'
+import { useReportPreviewWorkflow } from './useReportPreviewWorkflow'
 import AiReportComparison from './AiReportComparison.vue'
 import AiReportDetailJoin from './AiReportDetailJoin.vue'
 import { aiEditorHref } from './workbenchHandoff'
@@ -121,18 +122,15 @@ const setKnowledgeSkill = (value: string) => {
 const imageData = ref('')
 const referencePreview = ref('')
 const imageLoading = ref(false)
-let imageSequence = 0
+const imageSequence = ref(0)
 const clearImage = () => {
-  imageSequence++
+  imageSequence.value++
   imageLoading.value = false
   imageData.value = ''
   referencePreview.value = ''
 }
 const busy = ref(false)
 const saving = ref(false)
-const previewing = ref(false)
-const validatedCalculations = ref<number[]>([])
-const previews = ref<Record<number, AiReportPreview>>({})
 const askMode = ref(false)
 const comparing = ref(false)
 const joining = ref(false)
@@ -143,9 +141,9 @@ const historyVisible = ref(false)
 const historyLoading = ref(false)
 const historyRecords = ref<AiReportHistorySummary[]>([])
 const archive = ref<AiReportArchive>()
+const archiveId = ref('')
 let analysisReader: AbortController | undefined
 let analysisSession: AiConversationSession | undefined
-let previewReader: AbortController | undefined
 const error = ref('')
 const recovering = ref(false)
 const messages = ref<{ role: 'user' | 'assistant'; text: string; metering?: AiAnswerMetering }[]>(
@@ -207,6 +205,54 @@ const memoryProposal = computed<AiKnowledgeProposal | undefined>(() =>
     ? { sessionId: session.sessionId, executionId: execution, contextVersion: session.contextVersion, draftVersion: session.draftVersion }
     : undefined
 )
+const fieldNames = shallowRef<Record<string, Record<string, string>>>({})
+const fieldName = (datasetId: string | null | undefined, id: string) =>
+  fieldNames.value[datasetId ?? dataset.value]?.[id] || id
+const expressionLabel = (datasetId: string | null | undefined, expression: string) =>
+  expression.replace(/\[(\d+)\]/g, (_, id) => '[' + fieldName(datasetId, id) + ']')
+const chartNames: Record<AiReportPlan['charts'][number]['type'], string> = {
+  indicator: '指标卡',
+  bar: '柱状图',
+  'bar-horizontal': '条形图',
+  'bar-stack': '堆叠柱状图',
+  'bar-stack-horizontal': '堆叠条形图',
+  line: '折线图',
+  area: '面积图',
+  'area-stack': '堆叠面积图',
+  pie: '饼图',
+  'pie-rose': '玫瑰图',
+  'pie-donut-rose': '环形玫瑰图',
+  funnel: '漏斗图',
+  waterfall: '瀑布图',
+  scatter: '散点图',
+  'circle-packing': '圆形填充图',
+  'table-info': '明细表',
+  'table-normal': '汇总表'
+}
+const {
+  previewing,
+  previews,
+  steps: previewSteps,
+  previewChart,
+  previewAll,
+  retryFailed,
+  stopPreview,
+  clearPreview
+} = useReportPreviewWorkflow({
+  plan: () => suggestion.value?.reportPlan ?? undefined,
+  request: () => draftRequest(),
+  active: () => authCurrent() && visible.value && !policyRuntimeBlocked(),
+  disabled: () => busy.value || saving.value || analyzing.value || historyLoading.value,
+  prepare: () => {
+    releasePolicy ??= retainPolicyRuntime(reset)
+    analysisText.value = ''
+    analysisIndex.value = -1
+    error.value = ''
+  },
+  onError: message => {
+    error.value = message
+  }
+})
 const reset = () => {
   clearImage()
   knowledgeEnabled.value = false
@@ -234,11 +280,8 @@ const reset = () => {
   reader = undefined
   pendingRun.value = undefined
   retryableRun.value = undefined
-  previewReader?.abort()
-  previewReader = undefined
-  previews.value = {}
-  validatedCalculations.value = []
-  previewing.value = false
+  clearPreview()
+  fieldNames.value = {}
   analysisReader?.abort()
   analysisReader = undefined
   if (analysisSession) void closeConversation(analysisSession.sessionId).catch(() => undefined)
@@ -272,26 +315,6 @@ const resetForDataset = () => {
   reset()
   imageData.value = image
   knowledgeEnabled.value = memory
-}
-const chooseImage = async (event: Event) => {
-  const element = event.target as HTMLInputElement
-  const file = element.files?.[0]
-  element.value = ''
-  if (!file || !authCurrent() || policyRuntimeBlocked() || busy.value || pendingRun.value) return
-  clearImage()
-  const sequence = imageSequence
-  const epoch = generation
-  imageLoading.value = true
-  error.value = ''
-  try {
-    const data = await prepareReportImage(file)
-    if (current(epoch) && sequence === imageSequence) imageData.value = data
-  } catch {
-    if (current(epoch) && sequence === imageSequence)
-      error.value = '图片无法处理。请选择不超过10MB的 JPEG 或 PNG 截图。'
-  } finally {
-    if (sequence === imageSequence) imageLoading.value = false
-  }
 }
 const loadFolders = async () => {
   const sequence = ++folderSequence
@@ -417,7 +440,11 @@ const recommend = async () => {
   recommendReader = new AbortController()
   const signal = recommendReader.signal
   try {
-    const matches = await recommendAiReportDatasets(question, signal)
+    const matches = await rankAuthorizedDatasets(
+      datasets.value.map(item => item.id),
+      (ids, revision) => recommendAiReportPage(question, ids, revision, signal),
+      () => current(epoch) && !signal.aborted && input.value.trim() === question && !policyRuntimeBlocked()
+    )
     if (!current(epoch) || signal.aborted || input.value.trim() !== question) return
     recommendations.value = matches.filter(match =>
       datasets.value.some(item => item.id === match.id)
@@ -548,8 +575,8 @@ const send = async () => {
   }
   error.value = ''
   suggestion.value = undefined
-  previews.value = {}
-  validatedCalculations.value = []
+  clearPreview()
+  fieldNames.value = {}
   analysisText.value = ''
   analysisIndex.value = -1
   saved.value = ''
@@ -584,7 +611,7 @@ const send = async () => {
       : props.targetId
       ? '向现有仪表板追加图表，不生成新图表联动配置。需求：' + question
       : canvasType.value === 'dataV'
-      ? '生成1920×1080数据大屏方案，最多12张图表，可生成顶部筛选组件：' + question
+      ? '生成1920×1080数据大屏方案，最多24张图表，可生成顶部筛选组件：' + question
       : question,
     image: image || undefined,
     imageTask: !!image,
@@ -752,6 +779,19 @@ const resumeRun = async () => {
       !signal.aborted &&
       suggestion.value?.reportPlan
     ) {
+      const plan = suggestion.value.reportPlan
+      releasePolicy ??= retainPolicyRuntime(reset)
+      try {
+        const labels = await readAiReportLabels(draftRequest(), signal)
+        if (!current(epoch) || signal.aborted || suggestion.value?.reportPlan !== plan) return
+        fieldNames.value = labels
+      } catch {
+        if (current(epoch) && !signal.aborted) {
+          suggestion.value = undefined
+          error.value = '无法重新核对方案字段，请检查数据集权限并重新生成。'
+        }
+        return
+      }
       busy.value = false
       if (task.ask) await previewChart(0)
       else if (!props.targetId) await previewAll()
@@ -842,84 +882,6 @@ const draftRequest = (): AiReportDraftRequest => {
     canvasType: canvasType.value,
     ...reportAppearance(suggestion.value.reportPlan, canvasType.value)
   }
-}
-const previewChart = async (index: number) => {
-  if (!authCurrent() || policyRuntimeBlocked()) return
-  releasePolicy ??= retainPolicyRuntime(reset)
-  if (policyRuntimeBlocked()) return
-  if (busy.value || saving.value || previewing.value || analyzing.value) return
-  const epoch = generation
-  previewReader = new AbortController()
-  const signal = previewReader.signal
-  previewing.value = true
-  error.value = ''
-  // Never display a previous result after a failed or stale refresh.
-  previews.value = {}
-  validatedCalculations.value = []
-  analysisText.value = ''
-  analysisIndex.value = -1
-  try {
-    if (suggestion.value?.reportPlan?.charts[index]?.metrics.some(metric => metric.calculation)) {
-      const result = await validateAiReportCalculation(draftRequest(), index, signal)
-      if (current(epoch) && !signal.aborted && result.status === 'SQL_VALIDATED')
-        validatedCalculations.value = [index]
-    } else {
-      const result = await previewAiReport(draftRequest(), index, signal)
-      if (current(epoch) && !signal.aborted) previews.value = { [index]: result }
-    }
-  } catch {
-    if (current(epoch) && !signal.aborted)
-      error.value = '查询失败或权限已变化，请重新生成方案后重试。'
-  } finally {
-    if (current(epoch)) previewing.value = false
-  }
-}
-const previewAll = async () => {
-  if (!authCurrent() || policyRuntimeBlocked() || busy.value || saving.value ||
-      previewing.value || analyzing.value) return
-  const plan = suggestion.value?.reportPlan
-  if (!plan) return
-  releasePolicy ??= retainPolicyRuntime(reset)
-  if (policyRuntimeBlocked()) return
-  const epoch = generation
-  previewReader = new AbortController()
-  const signal = previewReader.signal
-  previewing.value = true
-  previews.value = {}
-  validatedCalculations.value = []
-  analysisText.value = ''
-  analysisIndex.value = -1
-  error.value = ''
-  try {
-    const request = draftRequest()
-    // One authorized query at a time; do not increase the database's concurrency.
-    for (const [index, chart] of plan.charts.entries()) {
-      if (!current(epoch) || signal.aborted) return
-      if (chart.metrics.some(metric => metric.calculation)) {
-        const result = await validateAiReportCalculation(request, index, signal)
-        if (current(epoch) && !signal.aborted && result.status === 'SQL_VALIDATED')
-          validatedCalculations.value = [...validatedCalculations.value, index]
-      } else {
-        const result = await previewAiReport(request, index, signal)
-        if (current(epoch) && !signal.aborted)
-          previews.value = { ...previews.value, [index]: result }
-      }
-    }
-  } catch {
-    if (current(epoch) && !signal.aborted) {
-      previews.value = {}
-      validatedCalculations.value = []
-      error.value = '部分图表查询失败或权限发生变化，请检查字段并重新预览。'
-    }
-  } finally {
-    if (current(epoch)) previewing.value = false
-  }
-}
-const stopPreview = () => {
-  previewReader?.abort()
-  previews.value = {}
-  validatedCalculations.value = []
-  error.value = '已取消预览；数据库取消为尽力执行，迟到结果不会显示。'
 }
 const analyze = async (index: number) => {
   if (busy.value || saving.value || previewing.value || analyzing.value) return
@@ -1070,9 +1032,12 @@ const archiveConversation = async () => {
     return
   const epoch = generation
   const owned = session
+  const includePlan = !!suggestion.value?.reportPlan && !props.targetId && !carriedSession.value
   try {
     await ElMessageBox.confirm(
-      '保存本次已完成的报表规划对话，保留30天。不会保存查询预览的数据行或解读会话。',
+      includePlan
+        ? '保存对话和最近一次已校验的方案（含字段、公式和筛选值），保留30天。不会保存图片或查询结果。'
+        : '保存本次已完成的报表规划对话，保留30天。不会保存查询预览的数据行或解读会话。',
       '保存对话',
       { type: 'info' }
     )
@@ -1082,7 +1047,7 @@ const archiveConversation = async () => {
   if (!current(epoch) || session !== owned) return
   historyLoading.value = true
   try {
-    await saveAiReportHistory(owned.sessionId)
+    await saveAiReportHistory(owned.sessionId, includePlan)
   } catch {
     if (current(epoch)) error.value = '保存历史失败或权限已变化。'
     return
@@ -1098,7 +1063,10 @@ const openArchive = async (id: string) => {
   archive.value = undefined
   try {
     const result = await readAiReportHistory(id)
-    if (current(epoch)) archive.value = result
+    if (current(epoch)) {
+      archive.value = result
+      archiveId.value = id
+    }
   } catch {
     if (current(epoch)) error.value = '历史记录已过期或资源权限/版本已变化，不能读取旧内容。'
   } finally {
@@ -1144,6 +1112,44 @@ const reask = () => {
   additionalDatasets.value = scope.filter(id => id !== record.datasetId)
   reset()
   input.value = question
+}
+const resumeArchive = async () => {
+  const record = archive.value
+  const selected = archiveId.value
+  if (!record?.checkpoint || !selected || props.targetId || historyLoading.value) return
+  const scope = record.datasetIds ?? []
+  if (!scope.includes(record.datasetId) || scope.some(id => !datasets.value.some(d => d.id === id))) {
+    error.value = '原方案的数据集已不可用。'
+    return
+  }
+  const epoch = generation
+  const nextEditor = editorId()
+  historyLoading.value = true
+  try {
+    requireNativeReportPlan(record.checkpoint)
+    const opened = await resumeAiReportHistory(selected, nextEditor)
+    if (!current(epoch) || policyRuntimeBlocked() || archive.value !== record ||
+        opened.resourceId !== record.datasetId || opened.resourceVersion !== record.revision) {
+      void closeConversation(opened.sessionId).catch(() => undefined)
+      return
+    }
+    dataset.value = record.datasetId
+    additionalDatasets.value = scope.filter(id => id !== record.datasetId)
+    reset()
+    editor = nextEditor
+    session = opened
+    askMode.value = false
+    input.value = ''
+    messages.value = [{
+      role: 'assistant',
+      text: '已恢复“' + record.checkpoint.name + '”的 ' + record.checkpoint.charts.length +
+        ' 张图表配置。请描述修改需求或输入“保留原方案重新校验”。发送后将重新生成和查询。'
+    }]
+  } catch {
+    if (current(epoch)) error.value = '无法恢复此方案，请核对数据集、图表类型及权限。'
+  } finally {
+    if (current(epoch)) historyLoading.value = false
+  }
 }
 const removeSelected = async () => {
   const target = replaceTarget.value
@@ -1218,19 +1224,16 @@ const relayout = async () => {
   }
 }
 const confirmReportMappings = async (plan: AiReportPlan, epoch: number) => {
-  const ids = [...new Set(plan.charts.map(chart => chart.datasetId ?? dataset.value))]
-  const fields = new Map(
-    await Promise.all(ids.map(async id => [id, await getAiReportComparisonFields(id)] as const))
-  )
+  const labels = await readAiReportLabels(draftRequest())
   if (!current(epoch)) return false
   const name = (index: number, fieldId: string) => {
     const chart = plan.charts[index]
     if (!chart) throw new Error('invalid chart')
     const id = chart.datasetId ?? dataset.value
-    const field = fields.get(id)?.find(item => item.id === fieldId)
+    const field = labels[id]?.[fieldId]
     const source = datasets.value.find(item => item.id === id)
     if (!field || !source) throw new Error('scope changed')
-    return source.name + ' / ' + field.name + '（' + chart.title + '）'
+    return source.name + ' / ' + field + '（' + chart.title + '）'
   }
   const mappings: string[] = []
   for (const selector of plan.selectors ?? []) {
@@ -1283,6 +1286,26 @@ const apply = async () => {
     const result = suggestion.value
     if (!result?.reportPlan || result.resourceId !== dataset.value) throw new Error('scope changed')
     const request = draftRequest()
+    const derived = result.reportPlan.charts.flatMap((chart, index) =>
+      chart.metrics.some(metric => metric.calculation) ? [index] : []
+    )
+    if (derived.length) {
+      if (derived.some(index => !previews.value[index])) {
+        error.value = '请先查询每张包含派生指标的图表，核对结果后再应用方案。'
+        return
+      }
+      try {
+        await ElMessageBox.confirm(
+          '已查询含派生指标的图表。请确认计算公式、统计粒度和单位符合业务定义，空值或无数据不能当作零。',
+          '确认计算口径',
+          { type: 'warning' }
+        )
+      } catch {
+        return
+      }
+      if (!current(epoch) || session !== owned || execution !== id || suggestion.value !== result)
+        return
+    }
     if (result.reportPlan.design?.unmatched?.length) {
       try {
         await ElMessageBox.confirm(
@@ -1545,6 +1568,7 @@ const apply = async () => {
             :selected-skill-id="knowledgeSkillId"
             :disabled="busy || !!pendingRun || saving || previewing || analyzing || historyLoading || recommending"
             :proposal="memoryProposal"
+            :correction="input"
             @update:enabled="setKnowledgeEnabled"
             @update:selected-skill-id="setKnowledgeSkill"
             @changed="markKnowledgeChanged"
@@ -1675,7 +1699,12 @@ const apply = async () => {
               <div><strong>你：</strong>{{ turn.question }}</div>
               <div><strong>AI：</strong>{{ turn.answer }}</div>
             </div>
-            <el-button @click="reask">使用最后一个问题重新提问</el-button>
+            <el-button
+              v-if="archive.checkpoint && !targetId"
+              :disabled="historyLoading"
+              @click="resumeArchive"
+            >恢复方案并继续修改</el-button>
+            <el-button :disabled="historyLoading" @click="reask">使用最后一个问题重新提问</el-button>
           </div>
         </div>
         <div
@@ -1715,6 +1744,8 @@ const apply = async () => {
               :plan="suggestion.reportPlan"
               :previews="previews"
               :reference-image="referencePreview"
+              :refine-disabled="!!input.trim() || busy || saving || previewing || analyzing || !!pendingRun"
+              @refine="input = $event"
             />
             <el-button
               v-if="!targetId"
@@ -1722,6 +1753,34 @@ const apply = async () => {
               :disabled="busy || saving || previewing || analyzing || historyLoading"
               @click="previewAll"
             >查询全部图表</el-button>
+            <el-button v-if="previewing" size="small" text @click="stopPreview">
+              取消查询预览
+            </el-button>
+            <AiReportPreviewProgress
+              :steps="previewSteps"
+              :disabled="busy || saving || analyzing || historyLoading"
+              @retry="retryFailed"
+            />
+            <div
+              v-for="selector in suggestion.reportPlan.selectors"
+              :key="(selector.sourceChart ?? 0) + '-' + selector.fieldId"
+              class="selector-plan muted"
+            >
+              {{ fieldName(suggestion.reportPlan.charts[selector.sourceChart ?? 0]?.datasetId, selector.fieldId) }}
+              <template v-if="selector.kind === 'select'">
+                · {{ selector.multiple ? '多选' : '单选' }}
+                <span v-if="selector.sort"> · {{ selector.sort === 'desc' ? '降序' : '升序' }}</span>
+                <span v-if="selector.defaultFirst"> · 默认选中首项</span>
+              </template>
+              <template v-else> · 日期范围</template>
+            </div>
+            <div v-if="suggestion.reportPlan.selectors?.length" class="muted">
+              筛选按钮 · {{
+                (suggestion.reportPlan.selectorButtons ?? ['sure', 'clear'])
+                  .map(button => button === 'sure' ? '查询' : button === 'reset' ? '重置' : '清除')
+                  .join('、')
+              }}
+            </div>
             <p class="muted">
               {{ suggestion.reportPlan.design ? '自定义网格布局' : '自动布局：' + (suggestion.reportPlan.columns ?? 2) + ' 列' }}；交互筛选：{{
                 suggestion.reportPlan.selectors?.length ?? 0
@@ -1738,13 +1797,18 @@ const apply = async () => {
             >
               <div class="chart-plan-title">
                 <span>{{ index + 1 }}. {{ chart.title }}</span
-                ><span class="chart-type">{{ chart.type }}</span>
+                ><span class="chart-type">{{
+                  suggestion.reportPlan.design?.positions?.[index]?.donut ? '环形图' : chartNames[chart.type]
+                }}</span>
               </div>
               <p v-if="chart.datasetId" class="muted">
                 数据集：{{
                   datasets.find(item => item.id === chart.datasetId)?.name ?? chart.datasetId
                 }}
               </p>
+              <div v-if="chart.dimensions.length" class="muted">
+                维度 · {{ chart.dimensions.map(id => fieldName(chart.datasetId, id)).join('、') }}
+              </div>
               <div v-if="chart.dateGranularity || chart.sort" class="muted">
                 {{ chart.dateGranularity ? '日期粒度：' + chart.dateGranularity : '' }}
                 {{ chart.sort ? '排序：' + chart.sort : '' }}
@@ -1753,16 +1817,15 @@ const apply = async () => {
                 下钻层级：{{ chart.drillFields.length }}
               </div>
               <div v-for="(filter, fi) in chart.filters" :key="fi" class="muted">
-                筛选：{{ filter.fieldId }} {{ filter.operator }} {{ filter.value }}
+                筛选：{{ fieldName(chart.datasetId, filter.fieldId) }} {{ filter.operator }} {{ filter.value }}
               </div>
               <p v-if="chart.metrics.length > 1" class="muted">
                 {{ chart.metrics.length }}
-                个指标共用原生图表；请确认单位与统计口径。预览展示完整返回表格，单指标才支持 AI
-                事实解读。
+                个指标共用原生图表，请核对单位与统计口径。
               </p>
               <div v-for="(metric, mi) in chart.metrics" :key="'metric-' + mi">
                 <div v-if="metric.fieldId" class="muted">
-                  指标字段：{{ metric.fieldId }} · {{ metric.aggregation }}
+                  指标字段：{{ fieldName(chart.datasetId, metric.fieldId) }} · {{ metric.aggregation }}
                 </div>
                 <div v-if="metric.comparison" class="muted">
                   期间比较：{{ metric.comparison.type }} ·
@@ -1776,24 +1839,20 @@ const apply = async () => {
                 </div>
                 <div v-if="metric.calculation" class="muted">
                   由现有授权字段生成的原生计算指标：{{ metric.calculation.name }}
-                  <code class="formula">{{ metric.calculation.expression }}</code>
-                  请核对计算口径。原生 SQL 校验不代表已查询真实数值；保存草稿后由 DataEase 实时计算，可在原生编辑器修改公式，不会修改共享数据集。
+                  <code class="formula" :title="metric.calculation.expression">{{
+                    expressionLabel(chart.datasetId, metric.calculation.expression)
+                  }}</code>
+                  请核对统计粒度、单位和分母。公式可在原生编辑器修改，预览不会写入共享数据集。
                 </div>
               </div>
-              <p v-if="validatedCalculations.includes(index)" class="muted">
-                原生 SQL 校验通过（未查询实际业务数值）。
-              </p>
               <el-button
                 size="small"
                 text
                 :disabled="busy || saving || previewing || analyzing || historyLoading"
                 @click="previewChart(index)"
                 >{{
-                  chart.metrics.some(metric => metric.calculation) ? '校验计算指标' : '查询预览'
+                  previewSteps[index]?.status === 'failed' ? '重试此图' : '查询预览'
                 }}</el-button
-              >
-              <el-button v-if="previewing" size="small" text @click="stopPreview"
-                >取消查询预览</el-button
               >
               <el-button
                 v-if="previews[index] && chart.metrics.length"
@@ -1891,13 +1950,12 @@ const apply = async () => {
         <p v-if="error" role="alert" class="error conversation-error">{{ error }}</p>
         <div v-if="!historyVisible" class="assistant-composer">
           <div v-if="!targetId && !askMode && !carried" class="report-image-controls">
-            <label class="report-image-label">
-              参考图片（JPEG / PNG）
-              <input type="file" accept="image/jpeg,image/png"
-                :disabled="busy || !!pendingRun || saving || previewing || imageLoading"
-                @change="chooseImage" />
-            </label>
-            <span v-if="imageLoading" class="muted">正在处理图片…</span>
+            <AiReportImagePicker
+              :key="imageSequence"
+              :disabled="busy || !!pendingRun || saving || previewing || analyzing || recommending || historyLoading"
+              @loading="imageLoading = $event"
+              @prepared="imageData = $event"
+            />
             <div v-if="imageData" class="report-image-selected">
               <img :src="imageData" alt="待发送参考图片" />
               <el-button text size="small" @click="clearImage">移除</el-button>

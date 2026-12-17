@@ -1,22 +1,31 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useKnowledgeI18n } from './AiKnowledgeI18n'
 import { ElMessageBox } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import {
   clearAiKnowledge,
   getAiKnowledge,
+  getAiMetricDictionary,
   getAiSkillCatalogue,
+  publishAiMetric,
   rememberAiReport,
   removeAiKnowledge,
   restoreAiSkill,
   saveAiKnowledge,
+  subscribeAiMetricDictionary,
+  unpublishAiMetric,
   type AiKnowledgeEntry,
   type AiKnowledgeKind,
   type AiKnowledgeProfile,
   type AiKnowledgeProposal,
+  type AiMetricDictionary,
   type AiReportSkillCatalogue
 } from '@/api/aiKnowledge'
+import AiKnowledgeForget from './AiKnowledgeForget.vue'
+
+const { t: tr } = useKnowledgeI18n()
 
 const props = defineProps<{
   datasetId: string
@@ -24,6 +33,7 @@ const props = defineProps<{
   selectedSkillId: string
   disabled: boolean
   proposal?: AiKnowledgeProposal
+  correction?: string
 }>()
 const emit = defineEmits<{
   (e: 'update:enabled', value: boolean): void
@@ -34,6 +44,10 @@ const emit = defineEmits<{
 const opened = ref(false)
 const loading = ref(false)
 const profile = ref<AiKnowledgeProfile>()
+const dictionary = ref<AiMetricDictionary>()
+const shared = ref(false)
+const grain = ref('')
+const unit = ref('')
 const catalogue = ref<AiReportSkillCatalogue>()
 const failure = ref('')
 const editing = ref<AiKnowledgeEntry>()
@@ -54,6 +68,9 @@ const availableRecipes = computed(() =>
 const allowed = (value: number) => value === epoch && auth() && !policyRuntimeBlocked()
 const resetForm = () => {
   editing.value = undefined
+  shared.value = false
+  grain.value = ''
+  unit.value = ''
   title.value = ''
   content.value = ''
   kind.value = 'BUSINESS_RULE'
@@ -68,6 +85,7 @@ const retire = () => {
   reader?.abort()
   reader = undefined
   profile.value = undefined
+  dictionary.value = undefined
   catalogue.value = undefined
   loading.value = false
   emit('working', false)
@@ -84,17 +102,19 @@ const load = async () => {
   loading.value = true
   emit('working', true)
   try {
-    const [result, skills] = await Promise.all([
+    const [result, skills, glossary] = await Promise.all([
       getAiKnowledge(id, signal),
-      getAiSkillCatalogue(signal)
+      getAiSkillCatalogue(signal),
+      id ? getAiMetricDictionary(id, signal).catch(() => undefined) : undefined
     ])
     if (!allowed(current) || signal.aborted || id !== props.datasetId) return
     profile.value = result
+    dictionary.value = glossary
     catalogue.value = skills
     if (props.selectedSkillId && !availableRecipes.value.some(skill => skill.id === props.selectedSkillId))
       emit('update:selectedSkillId', '')
   } catch {
-    if (allowed(current) && !signal.aborted) failure.value = '无法读取业务记忆，请检查权限并重试。'
+    if (allowed(current) && !signal.aborted) failure.value = tr('readError')
   } finally {
     if (allowed(current)) {
       loading.value = false
@@ -110,9 +130,12 @@ const toggle = () => {
   if (opened.value) void load()
   else retire()
 }
-const begin = (entry?: AiKnowledgeEntry) => {
+const begin = (entry?: AiKnowledgeEntry, organization = false) => {
   if (!profile.value || props.disabled || loading.value) return
+  if (organization && !dictionary.value?.canManage) return
   resetForm()
+  shared.value = organization
+  if (organization) kind.value = 'METRIC'
   editing.value = entry
   if (entry) {
     title.value = entry.title
@@ -122,11 +145,25 @@ const begin = (entry?: AiKnowledgeEntry) => {
     scoped.value = !!entry.datasetId
     formEnabled.value = entry.enabled
     stages.value = [...entry.stages]
+    grain.value = entry.metric?.grain ?? ''
+    unit.value = entry.metric?.unit ?? ''
   }
   formVisible.value = true
 }
-const mutate = async (operation: (revision: number, signal: AbortSignal) => Promise<AiKnowledgeProfile>) => {
+const beginCorrection = (entry?: AiKnowledgeEntry) => {
+  const draft = props.correction?.trim()
+  if (!draft || draft.length > 1000 || !props.datasetId || props.disabled || loading.value) return
+  begin(entry)
+  kind.value = 'METRIC'
+  content.value = draft
+}
+const mutate = async (
+  operation: (revision: number, signal: AbortSignal) => Promise<AiKnowledgeProfile | AiMetricDictionary>,
+  organization = false
+) => {
   if (!profile.value || props.disabled || loading.value || !auth() || policyRuntimeBlocked()) return
+  const source = organization ? dictionary.value : profile.value
+  if (!source || (organization && !dictionary.value?.canManage)) return
   const current = epoch
   const id = props.datasetId
   reader?.abort()
@@ -136,16 +173,17 @@ const mutate = async (operation: (revision: number, signal: AbortSignal) => Prom
   emit('working', true)
   failure.value = ''
   try {
-    const result = await operation(profile.value.revision, signal)
+    const result = await operation(source.revision, signal)
     if (!allowed(current) || signal.aborted || id !== props.datasetId) return
-    profile.value = result
+    if ('canManage' in result) dictionary.value = result
+    else profile.value = result
     if (props.selectedSkillId && !availableRecipes.value.some(skill => skill.id === props.selectedSkillId))
       emit('update:selectedSkillId', '')
     resetForm()
     emit('changed')
   } catch {
     if (allowed(current) && !signal.aborted)
-      failure.value = '保存未确认或版本已变化，请重新读取后再操作。'
+      failure.value = tr('writeError')
   } finally {
     if (allowed(current)) {
       loading.value = false
@@ -153,11 +191,16 @@ const mutate = async (operation: (revision: number, signal: AbortSignal) => Prom
     }
   }
 }
-const save = () => {
+const save = async () => {
   if (!title.value.trim() || !content.value.trim() || (scoped.value && !props.datasetId)) return
+  const isMetric = kind.value === 'METRIC'
+  if (isMetric && (!grain.value.trim() || !unit.value.trim() || !props.datasetId)) {
+    failure.value = tr('requiredMetric')
+    return
+  }
   const keywords = [...new Set(keywordText.value.split(/[,，、]/).map(item => item.trim()).filter(Boolean))]
   if (keywords.length > 8 || keywords.some(item => item.length < 2 || item.length > 32)) {
-    failure.value = '关键词最多8个，每个2至32字。'
+    failure.value = tr('keywordError')
     return
   }
   const id = props.datasetId
@@ -166,17 +209,57 @@ const save = () => {
     kind: kind.value,
     title: title.value.trim(),
     content: content.value.trim(),
-    datasetId: scoped.value ? id : null,
+    datasetId: isMetric || scoped.value ? id : null,
+    metric: isMetric ? { grain: grain.value.trim(), unit: unit.value.trim() } : undefined,
     keywords,
     stages: kind.value === 'RECIPE' ? [...stages.value] : [],
     enabled: formEnabled.value
   }
-  void mutate((expectedRevision, signal) => saveAiKnowledge(id, { ...value, expectedRevision }, signal))
+  if (shared.value) {
+    const current = epoch
+    if (!isMetric || !dictionary.value?.canManage) return
+    try {
+      await ElMessageBox.confirm(
+        tr('publishWarning'),
+        tr('publish'),
+        { type: 'warning' }
+      )
+    } catch {
+      return
+    }
+    if (!allowed(current) || id !== props.datasetId) return
+    await mutate(
+      (expectedRevision, signal) => publishAiMetric(id, { ...value, expectedRevision }, signal),
+      true
+    )
+  } else {
+    await mutate((expectedRevision, signal) =>
+      saveAiKnowledge(id, { ...value, expectedRevision }, signal)
+    )
+  }
+}
+const subscribe = (checked: boolean) => {
+  const id = props.datasetId
+  if (!id || !dictionary.value) return
+  void mutate((revision, signal) => subscribeAiMetricDictionary(id, checked, revision, signal))
+}
+const removeShared = async (entry: AiKnowledgeEntry) => {
+  const current = epoch
+  const id = props.datasetId
+  try {
+    await ElMessageBox.confirm(tr('unpublishWarning'), tr('unpublish'), {
+      type: 'warning'
+    })
+  } catch {
+    return
+  }
+  if (!allowed(current) || id !== props.datasetId) return
+  await mutate((revision, signal) => unpublishAiMetric(id, entry.id, revision, signal), true)
 }
 const forget = async (entry: AiKnowledgeEntry) => {
   const current = epoch
   try {
-    await ElMessageBox.confirm('删除该记忆或自定义 Skill？以后不会再用于新对话。', '确认删除', { type: 'warning' })
+    await ElMessageBox.confirm(tr('forgetBody'), tr('forgetTitle'), { type: 'warning' })
   } catch { return }
   if (!allowed(current)) return
   const id = props.datasetId
@@ -185,7 +268,7 @@ const forget = async (entry: AiKnowledgeEntry) => {
 const restore = async (entry: AiKnowledgeEntry) => {
   const current = epoch
   try {
-    await ElMessageBox.confirm('将该历史版本恢复为一个新的 Skill 版本？', '恢复 Skill', { type: 'warning' })
+    await ElMessageBox.confirm(tr('restoreWarning'), tr('restore'), { type: 'warning' })
   } catch { return }
   if (!allowed(current)) return
   const id = props.datasetId
@@ -194,7 +277,7 @@ const restore = async (entry: AiKnowledgeEntry) => {
 const forgetAll = async () => {
   const current = epoch
   try {
-    await ElMessageBox.confirm('清除当前账号在本组织的全部长期业务记忆和自定义 Skills？包括其他数据集的私有条目。已保存报表及审计不受影响。', '确认清除全部', { type: 'warning' })
+    await ElMessageBox.confirm(tr('clearWarning'), tr('clearConfirm'), { type: 'warning' })
   } catch { return }
   if (!allowed(current)) return
   await mutate(clearAiKnowledge)
@@ -204,35 +287,36 @@ const remember = async () => {
   const current = epoch
   if (!proposal) return
   try {
-    await ElMessageBox.confirm('将当前已验证方案的图表类型、布局和配色保存为当前数据集的报表偏好？不保存字段ID、公式、筛选值或查询结果。若当前会话已使用长期记忆，请先保存所需草稿，因为修改记忆会使旧会话失效。', '记住报表偏好', { type: 'info' })
+    await ElMessageBox.confirm(tr('layoutBody'), tr('layoutTitle'), { type: 'info' })
   } catch { return }
   if (!allowed(current) || props.proposal !== proposal) return
-  await mutate((revision, signal) => rememberAiReport(proposal, revision, '常用报表布局', signal))
+  await mutate((revision, signal) => rememberAiReport(proposal, revision, tr('layoutName'), signal))
 }
 </script>
 
 <template>
   <section class="knowledge-panel">
     <div class="knowledge-heading">
-      <strong>Skills 与业务记忆</strong>
+      <strong>{{ tr('skills') }}</strong>
       <el-button text size="small" :disabled="disabled || loading" @click="toggle">
-        {{ opened ? '收起' : '管理' }}
+        {{ opened ? tr('hide') : tr('manage') }}
       </el-button>
     </div>
     <el-checkbox
       :model-value="props.enabled"
       :disabled="disabled || loading"
       @change="value => emit('update:enabled', !!value)"
-    >本轮使用长期业务记忆</el-checkbox>
-    <p class="knowledge-hint">启用后，匹配的业务知识会发送给当前配置的 AI 模型。不要保存密码、客户明细等敏感数据；删除记忆不会删除已经发送给模型或记录在审计中的内容。</p>
+    >{{ tr('useMemory') }}</el-checkbox>
+    <p class="knowledge-hint">{{ tr('consent') }}</p>
     <div v-if="opened" class="knowledge-body">
-      <p v-if="loading" class="knowledge-hint">正在读取或保存…</p>
+      <p v-if="loading" class="knowledge-hint">{{ tr('loading') }}</p>
       <p v-if="failure" role="alert" class="knowledge-error">{{ failure }}</p>
-      <el-button size="small" :disabled="disabled || loading" @click="load">重新读取</el-button>
+      <AiKnowledgeForget v-if="failure && !profile && !loading" @cleared="emit('changed')" />
+      <el-button size="small" :disabled="disabled || loading" @click="load">{{ tr('reload') }}</el-button>
       <template v-if="profile">
         <el-select
           :model-value="selectedSkillId"
-          placeholder="自动匹配 Skill（需启用记忆）"
+          :placeholder="tr('resolve')"
           clearable
           filterable
           :disabled="disabled || loading || !datasetId"
@@ -245,58 +329,110 @@ const remember = async () => {
             :value="recipe.id"
           />
         </el-select>
-        <p class="knowledge-hint">显式选择 Skill 也会发送该 Skill 的业务描述，不会扩大权限。</p>
+        <p class="knowledge-hint">{{ tr('explicit') }}</p>
+        <details v-if="dictionary">
+          <summary>{{ tr('dictionary') }}（{{ dictionary.entries.length }}）</summary>
+          <el-checkbox
+            :model-value="profile.subscribed"
+            :disabled="disabled || loading || formVisible"
+            @change="value => subscribe(!!value)"
+          >{{ tr('subscribe') }}</el-checkbox>
+          <p class="knowledge-hint">{{ tr('subscriptions') }}</p>
+          <el-button
+            v-if="dictionary.canManage"
+            size="small"
+            :disabled="disabled || loading"
+            @click="begin(undefined, true)"
+          >{{ tr('newShared') }}</el-button>
+          <div v-for="entry in dictionary.entries" :key="entry.id" class="knowledge-entry">
+            <strong>{{ entry.title }} · v{{ entry.version }} {{ entry.enabled ? '' : tr('disabled') }}</strong>
+            <span class="knowledge-hint">{{ entry.metric?.grain }} · {{ entry.metric?.unit }}</span>
+            <span v-if="entry.keywords.length" class="knowledge-hint">{{ tr('aliases') }} {{ entry.keywords.join('、') }}</span>
+            <span class="knowledge-content">{{ entry.content }}</span>
+            <div v-if="dictionary.canManage">
+              <el-button text size="small" :disabled="disabled || loading" @click="begin(entry, true)">{{ tr('revise') }}</el-button>
+              <el-button text size="small" :disabled="disabled || loading" @click="removeShared(entry)">{{ tr('remove') }}</el-button>
+            </div>
+          </div>
+        </details>
+        <p v-else-if="datasetId" class="knowledge-hint">{{ tr('unavailable') }}</p>
+        <strong>{{ tr('personal') }}</strong>
         <div class="knowledge-actions">
-          <el-button size="small" :disabled="disabled || loading" @click="begin()">新增</el-button>
-          <el-button v-if="proposal" size="small" :disabled="disabled || loading" @click="remember">记住当前报表布局</el-button>
-          <el-button size="small" text :disabled="disabled || loading" @click="forgetAll">清除全部</el-button>
+          <el-button size="small" :disabled="disabled || loading" @click="begin()">{{ tr('new') }}</el-button>
+          <el-button
+            v-if="datasetId && correction?.trim()"
+            size="small"
+            :disabled="disabled || loading || (correction?.trim().length ?? 0) > 1000"
+            @click="beginCorrection()"
+          >{{ tr('newCorrection') }}</el-button>
+          <el-button v-if="proposal" size="small" :disabled="disabled || loading" @click="remember">{{ tr('remember') }}</el-button>
+          <el-button size="small" text :disabled="disabled || loading" @click="forgetAll">{{ tr('clear') }}</el-button>
         </div>
         <div v-for="entry in profile.entries" :key="entry.id" class="knowledge-entry">
           <strong>{{ entry.title }}</strong>
-          <span class="knowledge-hint">{{ entry.kind === 'RECIPE' ? 'Skill' : entry.kind === 'PREFERENCE' ? '报表偏好' : '业务规则' }} · {{ entry.datasetId ? '当前数据集' : '通用' }} · v{{ entry.version }} · {{ entry.enabled ? '已启用' : '已停用' }}</span>
+          <span class="knowledge-hint">{{ entry.kind === 'RECIPE' ? 'Skill' : entry.kind === 'PREFERENCE' ? tr('preference') : entry.kind === 'METRIC' ? tr('metric') : tr('personalRule') }} · {{ entry.datasetId ? tr('selected') : tr('global') }} · v{{ entry.version }} · {{ entry.enabled ? tr('enabled') : tr('disabled') }}</span>
+          <span v-if="entry.metric" class="knowledge-hint">{{ entry.metric.grain }} · {{ entry.metric.unit }} {{ entry.keywords.join('、') }}</span>
           <span class="knowledge-content">{{ entry.content }}</span>
           <div>
-            <el-button text size="small" :disabled="disabled || loading" @click="begin(entry)">编辑</el-button>
-            <el-button text size="small" :disabled="disabled || loading" @click="forget(entry)">删除</el-button>
+            <el-button text size="small" :disabled="disabled || loading" @click="begin(entry)">{{ entry.kind === 'METRIC' ? tr('correct') : tr('edit') }}</el-button>
+            <el-button
+              v-if="entry.kind === 'METRIC' && correction?.trim()"
+              text
+              size="small"
+              :disabled="disabled || loading || (correction?.trim().length ?? 0) > 1000"
+              @click="beginCorrection(entry)"
+            >{{ tr('correctWithInput') }}</el-button>
+            <el-button text size="small" :disabled="disabled || loading" @click="forget(entry)">{{ tr('remove') }}</el-button>
           </div>
         </div>
         <details v-if="profile.versions.length">
-          <summary>Skills 历史版本（最多保留24个）</summary>
+          <summary>{{ tr('history') }}</summary>
           <div v-for="version in profile.versions" :key="version.id + ':' + version.version" class="knowledge-entry">
             <strong>{{ version.title }} · v{{ version.version }}</strong>
+            <span v-if="version.metric" class="knowledge-hint">{{ version.metric.grain }} · {{ version.metric.unit }}</span>
             <span class="knowledge-content">{{ version.content }}</span>
-            <el-button size="small" text :disabled="disabled || loading" @click="restore(version)">恢复为新版本</el-button>
+            <el-button size="small" text :disabled="disabled || loading" @click="restore(version)">{{ tr('restoreAsNew') }}</el-button>
           </div>
         </details>
-        <p v-if="!profile.entries.length" class="knowledge-hint">暂无当前数据集可用的记忆，可添加业务口径或报表偏好。</p>
+        <p v-if="!profile.entries.length" class="knowledge-hint">{{ tr('empty') }}</p>
         <div v-if="formVisible" class="knowledge-form">
-          <el-select v-model="kind" :disabled="!!editing || disabled || loading">
-            <el-option label="业务规则" value="BUSINESS_RULE" />
-            <el-option label="报表偏好" value="PREFERENCE" />
-            <el-option label="自定义 Skill" value="RECIPE" />
+          <strong>{{ shared ? tr('editShared') : tr('editPersonal') }}</strong>
+          <p v-if="kind === 'METRIC' && !shared" class="knowledge-hint">
+            {{ tr('keepRules') }}
+          </p>
+          <el-select v-model="kind" :disabled="shared || !!editing || disabled || loading">
+            <el-option :label="tr('metric')" value="METRIC" :disabled="!datasetId" />
+            <el-option :label="tr('personalRule')" value="BUSINESS_RULE" />
+            <el-option :label="tr('preference')" value="PREFERENCE" />
+            <el-option :label="tr('skill')" value="RECIPE" />
           </el-select>
-          <el-input v-model="title" maxlength="80" placeholder="名称，如：设备出租率口径" :disabled="disabled || loading" />
-          <el-input v-model="content" type="textarea" :rows="4" maxlength="1000" placeholder="描述业务规则、统计口径、偏好或 Skill 的处理要求" :disabled="disabled || loading" />
-          <el-input v-model="keywordText" maxlength="260" placeholder="匹配关键词（逗号分隔，可选）" :disabled="disabled || loading" />
-          <el-checkbox v-model="scoped" :disabled="!!editing || !datasetId || disabled || loading">仅限当前数据集</el-checkbox>
-          <el-checkbox v-model="formEnabled" :disabled="disabled || loading">启用</el-checkbox>
+          <el-input v-model="title" maxlength="80" :placeholder="tr('name')" :disabled="disabled || loading" />
+          <template v-if="kind === 'METRIC'">
+            <el-input v-model="grain" maxlength="80" :placeholder="tr('grain')" :disabled="disabled || loading" />
+            <el-input v-model="unit" maxlength="24" :placeholder="tr('unit')" :disabled="disabled || loading" />
+            <p class="knowledge-hint">{{ tr('calculation') }}</p>
+          </template>
+          <el-input v-model="content" type="textarea" :rows="4" maxlength="1000" :placeholder="tr('body')" :disabled="disabled || loading" />
+          <el-input v-model="keywordText" maxlength="260" :placeholder="kind === 'METRIC' ? tr('metricAliases') : tr('keywords')" :disabled="disabled || loading" />
+          <el-checkbox v-if="kind !== 'METRIC'" v-model="scoped" :disabled="!!editing || !datasetId || disabled || loading">{{ tr('scope') }}</el-checkbox>
+          <el-checkbox v-model="formEnabled" :disabled="disabled || loading">{{ tr('enable') }}</el-checkbox>
           <template v-if="kind === 'RECIPE'">
-            <el-select v-model="stages" multiple placeholder="选择工作流阶段" :disabled="disabled || loading">
+            <el-select v-model="stages" multiple :placeholder="tr('stages')" :disabled="disabled || loading">
               <el-option v-for="stage in catalogue?.stages" :key="stage.id" :label="stage.title" :value="stage.id" />
             </el-select>
-            <p class="knowledge-hint">字段映射、方案校验、授权预览和显式草稿创建始终保留。</p>
+            <p class="knowledge-hint">{{ tr('mandatory') }}</p>
           </template>
           <div class="knowledge-actions">
-            <el-button size="small" type="primary" :disabled="disabled || loading || !title.trim() || !content.trim() || (kind === 'RECIPE' && !stages.length)" @click="save">保存</el-button>
-            <el-button size="small" :disabled="loading" @click="resetForm">取消</el-button>
+            <el-button size="small" type="primary" :disabled="disabled || loading || !title.trim() || !content.trim() || (kind === 'RECIPE' && !stages.length)" @click="save">{{ shared ? tr('saveShared') : tr('savePersonal') }}</el-button>
+            <el-button size="small" :disabled="loading" @click="resetForm">{{ tr('cancel') }}</el-button>
           </div>
         </div>
       </template>
       <details v-if="catalogue">
-        <summary>内置原生 Skills</summary>
+        <summary>{{ tr('builtin') }}</summary>
         <div v-for="skill in catalogue.nativeSkills" :key="skill.id" class="knowledge-entry">
           <strong>{{ skill.name }}</strong>
-          <span class="knowledge-hint">版本 {{ skill.version }} · {{ skill.retrySafety }}</span>
+          <span class="knowledge-hint">{{ tr('version') }} {{ skill.version }} · {{ skill.retrySafety }}</span>
         </div>
         <div v-for="stage in catalogue.stages" :key="stage.id" class="knowledge-hint">{{ stage.title }} · {{ stage.execution }}</div>
       </details>

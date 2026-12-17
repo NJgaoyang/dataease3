@@ -17,6 +17,12 @@ public final class AiSkillRegistry {
     public record Stage(String id, String title, String execution, String description) {}
     public record Workflow(String id, String version, List<Stage> stages) {
         public Workflow { stages = List.copyOf(stages); }
+        public boolean includes(String stage) {
+            return stages.stream().anyMatch(item -> item.id().equals(stage));
+        }
+        public String versionFor(NativeSkill skill) {
+            return skill.version() + "/" + version;
+        }
     }
 
     // Java owns the finite executable stages; Markdown supplies descriptions, never code or permissions.
@@ -47,7 +53,8 @@ public final class AiSkillRegistry {
         if("image".equals(mode))required.add("visual-reference");
         else required.remove("visual-reference");
         var ordered=REPORT.stream().filter(stage->required.contains(stage.id())).toList();
-        return new Workflow("report-"+mode,"1-"+hash(mode+"|"+ordered).substring(0,12),ordered);
+        // Version 2 also enforces the optional interactive-filter and layout stages at validation.
+        return new Workflow("report-"+mode,"2-"+hash(mode+"|"+ordered).substring(0,12),ordered);
     }
 
     /** A recipe may choose optional stages, but cannot remove validation, add tools or bypass confirmation. */

@@ -14,7 +14,7 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 import java.util.*;
 
-/** Authenticated author's private knowledge. There is no public or share-link route. */
+/** Private knowledge and separately managed dataset dictionaries. Session access only. */
 @RestController
 @RequestMapping("/ai/report/knowledge")
 @EnterpriseEndpointAccess
@@ -58,6 +58,41 @@ public class AiKnowledgeServer {
         var result=knowledge.list(owner,scope);
         dataset(scope);owner();
         return result;
+    }
+    @GetMapping("/privacy")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public Privacy privacy() {
+        // No titles, datasets or counts, even if the AI switch or a dataset has been disabled.
+        return knowledge.privacy(access.capture());
+    }
+    private String requiredDataset(String value) {
+        String scope=dataset(value);
+        if (scope==null) throw AiErrors.error("invalid");
+        return scope;
+    }
+    @GetMapping("/dictionary")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public DictionaryView dictionary(@RequestParam String datasetId) {
+        var owner=owner();
+        var result=knowledge.dictionary(owner,requiredDataset(datasetId));
+        requiredDataset(datasetId);
+        if (!owner.equals(owner())) throw AiErrors.error("scope_changed");
+        return result;
+    }
+    @PostMapping("/dictionary")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public DictionaryView publish(@Valid @RequestBody Mutation input,@RequestParam String datasetId) {
+        return knowledge.publish(owner(),input,requiredDataset(datasetId));
+    }
+    @PostMapping("/dictionary/remove")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public DictionaryView unpublish(@Valid @RequestBody Remove input,@RequestParam String datasetId) {
+        return knowledge.unpublish(owner(),input,requiredDataset(datasetId));
+    }
+    @PostMapping("/dictionary/subscription")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public Profile subscribe(@Valid @RequestBody Subscription input,@RequestParam String datasetId) {
+        return knowledge.subscribe(owner(),input,requiredDataset(datasetId));
     }
     @PostMapping
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)

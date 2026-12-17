@@ -1,0 +1,107 @@
+import { useI18n } from 'vue-i18n'
+
+const messages = {
+  'zh-CN': {
+    pick: '选择参考图片',
+    hints: 'JPEG / PNG，可多选，最多 4 张',
+    edit: '编辑参考图片',
+    guide: '拖动选择要发送的区域，或输入位置和大小。可调整顺序后合成一张图。',
+    error: '请检查图片格式和裁剪区域。每张最多 10 MB、2400 万像素，合计最多 24 MB。',
+    earlier: '前移',
+    later: '后移',
+    remove: '移除',
+    columns: '每行图片数',
+    reset: '使用整张图',
+    preview: '预览发送内容',
+    processing: '正在处理图片…',
+    confirm: '使用此图',
+    review: '请核对裁剪内容并去除敏感信息。仅在发送问题后，合成图才会传给模型。',
+    back: '继续编辑',
+    close: '取消',
+    x: '左边距',
+    y: '上边距',
+    width: '宽度',
+    height: '高度',
+    reference: '参考图片',
+    compare: '对照图表位置',
+    align: '吸附附近边缘',
+    stable: '未找到可调整的清晰边缘。可手动框选位置。',
+    adjust: '选择图表，在参考图上拖动框选建议位置。比例按 72 × 48 的图表区计算。',
+    change: '将调整写入追问',
+    bounds: '请在图内选择至少 8 格宽、4 格高的区域。',
+    correction:
+      '请将第 {index} 张图表在 72×48 网格中的位置调整为 x={x}、y={y}、宽={width}、高={height}。处理重叠时只移动必要的组件，保留原有业务字段、指标和筛选。'
+  },
+  tw: {
+    pick: '選擇參考圖片',
+    hints: 'JPEG / PNG，可多選，最多 4 張',
+    edit: '編輯參考圖片',
+    guide: '拖曳選擇要傳送的區域，或輸入位置和大小。可調整順序後合成一張圖。',
+    error: '請檢查圖片格式和裁切區域。每張最多 10 MB、2400 萬像素，合計最多 24 MB。',
+    earlier: '前移',
+    later: '後移',
+    remove: '移除',
+    columns: '每列圖片數',
+    reset: '使用整張圖',
+    preview: '預覽傳送內容',
+    processing: '正在處理圖片…',
+    confirm: '使用此圖',
+    review: '請核對裁切內容並移除敏感資訊。僅在傳送問題後，合成圖才會傳給模型。',
+    back: '繼續編輯',
+    close: '取消',
+    x: '左邊距',
+    y: '上邊距',
+    width: '寬度',
+    height: '高度',
+    reference: '參考圖片',
+    compare: '對照圖表位置',
+    align: '吸附附近邊緣',
+    stable: '未找到可調整的清晰邊緣。可手動框選位置。',
+    adjust: '選擇圖表，在參考圖上拖曳框選建議位置。比例按 72 × 48 的圖表區計算。',
+    change: '將調整寫入追問',
+    bounds: '請在圖內選擇至少 8 格寬、4 格高的區域。',
+    correction:
+      '請將第 {index} 張圖表在 72×48 網格中的位置調整為 x={x}、y={y}、寬={width}、高={height}。處理重疊時只移動必要的元件，保留原有業務欄位、指標和篩選。'
+  },
+  en: {
+    pick: 'Choose references',
+    hints: 'JPEG / PNG, up to 4 images',
+    edit: 'Edit reference images',
+    guide: 'Drag or enter coordinates to crop. Reorder the panels to combine them into one image.',
+    error: 'Check the crops and files. Limits per image are 10 MB and 24 MP, with 24 MB in total.',
+    earlier: 'Move earlier',
+    later: 'Move later',
+    remove: 'Remove',
+    columns: 'Images per row',
+    reset: 'Use full image',
+    preview: 'Preview selection',
+    processing: 'Processing images…',
+    confirm: 'Use this image',
+    review: 'Check for sensitive content. The combined image goes to the model when you send.',
+    back: 'Edit',
+    close: 'Cancel',
+    x: 'Left',
+    y: 'Top',
+    width: 'Width',
+    height: 'Height',
+    reference: 'Reference image',
+    compare: 'Compare chart positions',
+    align: 'Snap to nearby edges',
+    stable: 'No clear adjustment found. Drag to select a region manually.',
+    adjust: 'Select a chart and drag its new bounds on the reference. The chart grid is 72 × 48.',
+    change: 'Insert into follow-up',
+    bounds: 'Select a region at least 8 units wide and 4 units tall within the image.',
+    correction:
+      'Move chart {index} on the 72 × 48 grid to x={x}, y={y}, width={width}, height={height}. Resolve overlaps with minimum movement and preserve the business fields, measures and filters.'
+  }
+}
+
+export function useReportImageI18n() {
+  return useI18n({
+    useScope: 'local',
+    fallbackLocale: 'en',
+    missingWarn: false,
+    fallbackWarn: false,
+    messages
+  })
+}

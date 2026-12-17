@@ -11,21 +11,30 @@ final class AiReportQueryComponent {
     record Built(Map<String,Object> component,ChartViewDTO view){}
     static Built build(Long id,Long dataset,List<AiReportPlan.Selector> selectors,
                        Map<String,DatasetTableFieldDTO> fields,Set<Long> chartIds) {
+        return build(id, dataset, selectors, fields, chartIds, null);
+    }
+    private static Built build(Long id, Long dataset, List<AiReportPlan.Selector> selectors,
+                               Map<String, DatasetTableFieldDTO> fields, Set<Long> chartIds, List<String> buttons) {
         var bindings=new ArrayList<Resolved>();
         for(var selector:selectors){
             var checked=new LinkedHashMap<String,String>();
             chartIds.forEach(chart->checked.put(chart.toString(),selector.fieldId()));
             bindings.add(new Resolved(selector,dataset,Objects.requireNonNull(fields.get(selector.fieldId())),checked));
         }
-        return buildResolved(id,bindings);
+        return buildResolved(id,bindings,buttons);
     }
     private record Resolved(AiReportPlan.Selector selector,Long dataset,DatasetTableFieldDTO field,
                             Map<String,String> checked){}
     static Built buildScoped(Long id,Long primary,List<AiReportPlan.Selector> selectors,
                             Map<String,Map<String,DatasetTableFieldDTO>> scopes,Map<Long,ChartViewDTO> views){
+        return buildScoped(id, primary, selectors, scopes, views, null);
+    }
+    static Built buildScoped(Long id, Long primary, List<AiReportPlan.Selector> selectors,
+                             Map<String, Map<String, DatasetTableFieldDTO>> scopes,
+                             Map<Long, ChartViewDTO> views, List<String> buttons) {
         var charts=new ArrayList<>(views.values());
         if(selectors.stream().allMatch(s->s.sourceChart()==null))
-            return build(id,primary,selectors,scopes.get(primary.toString()),views.keySet());
+            return build(id,primary,selectors,scopes.get(primary.toString()),views.keySet(),buttons);
         var resolved=new ArrayList<Resolved>();
         for(var selector:selectors){
             var source=charts.get(selector.sourceChart());
@@ -39,9 +48,9 @@ final class AiReportQueryComponent {
             }
             resolved.add(new Resolved(selector,source.getTableId(),field,checked));
         }
-        return buildResolved(id,resolved);
+        return buildResolved(id,resolved,buttons);
     }
-    private static Built buildResolved(Long id,List<Resolved> bindings){
+    private static Built buildResolved(Long id,List<Resolved> bindings,List<String> buttons){
         var conditions=new ArrayList<Map<String,Object>>();
         for(var binding:bindings){
             var selector=binding.selector();
@@ -57,8 +66,8 @@ final class AiReportQueryComponent {
                     "deType",field.getDeType(),"type",Objects.toString(field.getType(),"")));
             condition.put("dataset",Map.of("id",dataset.toString(),"name","","fields",List.of()));
             condition.put("displayId",selector.fieldId());
-            condition.put("sortId","");
-            condition.put("sort","asc");
+            condition.put("sortId",selector.sort()==null?"":selector.fieldId());
+            condition.put("sort",Objects.requireNonNullElse(selector.sort(),"asc"));
             condition.put("displayType","date".equals(selector.kind())?"7":String.valueOf(field.getDeType()==3?2:field.getDeType()));
             condition.put("timeGranularity","date");
             condition.put("timeGranularityMultiple","daterange");
@@ -70,10 +79,11 @@ final class AiReportQueryComponent {
             condition.put("required",false);
             condition.put("visible",true);
             condition.put("auto",false);
-            condition.put("multiple",false);
+            condition.put("multiple",Boolean.TRUE.equals(selector.multiple()));
             condition.put("optionValueSource",1);
-            condition.put("defaultValueCheck",false);
-            condition.put("defaultValueFirstItem",false);
+            boolean first = Boolean.TRUE.equals(selector.defaultFirst());
+            condition.put("defaultValueCheck",first);
+            condition.put("defaultValueFirstItem",first);
             condition.put("defaultMapValue",List.of());
             condition.put("mapValue",List.of());
             condition.put("valueSource",List.of());
@@ -114,7 +124,8 @@ final class AiReportQueryComponent {
         var style=new LinkedHashMap<String,Object>();
         style.put("show",true);style.put("titleShow",false);style.put("title","");style.put("titleLayout","left");
         style.put("labelShow",true);style.put("labelColor","#1f2329");style.put("layout","horizontal");
-        style.put("btnList",List.of("sure","clear"));style.put("fontSize","14");style.put("fontSizeBtn","14");
+        style.put("btnList",buttons==null?List.of("sure","clear"):List.copyOf(buttons));
+        style.put("fontSize","14");style.put("fontSizeBtn","14");
         style.put("queryConditionWidth",227);style.put("queryConditionHeight",32);style.put("queryConditionSpacing",16);
         style.put("placeholderShow",true);style.put("placeholderSize",14);style.put("nameboxSpacing",8);
         style.put("btnColor","#3370ff");style.put("labelColorBtn","#ffffff");

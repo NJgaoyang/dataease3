@@ -70,10 +70,15 @@ class AiReportFormulaTest extends MessageSourceTestSupport {
     @Test void derivesBusinessMetricsFromAuthorizedFieldsAndCountsTextIdentifiers(){
         for(String valid:List.of("SUM([102])-SUM([101])", "SUM([102])/NULLIF(COUNT([103]),0)",
                 "ROUND((SUM([102])-SUM([101]))/NULLIF(SUM([102]),0)*100,2)",
-                "COUNT([103])+COUNT([101])", "SUM([102])/100", "SUM([102])/NULLIF(ROUND(SUM([101]),2),0.00)")){
+                "COUNT([103])+COUNT([101])", "COUNT(DISTINCT [103])",
+                "SUM([102])/NULLIF(COUNT(DISTINCT [103]),0)", "SUM(CASE WHEN [101] >= 10 THEN [102] ELSE 0 END)",
+                "SUM(CASE WHEN [101] > 0 THEN 1 ELSE 0 END)", "FLOOR(AVG([102]))", "SUM([102])/100", "SUM([102])/NULLIF(ROUND(SUM([101]),2),0.00)")){
             assertEquals(valid,AiReportValidator.validate(plan(valid),FIELDS).charts().getFirst().metrics().getFirst().calculation().expression());
         }
-        for(String invalid:List.of("COUNT([999])","COUNT([104])","AVG([103])","COUNT(DISTINCT [103])",
+        for(String invalid:List.of("COUNT([999])","COUNT([104])","AVG([103])","COUNT(DISTINCT [104])",
+                "SUM(DISTINCT [102])","SUM(CASE WHEN [999] > 0 THEN [101] ELSE 0 END)",
+                "SUM(CASE WHEN [101] > 0 THEN [999] ELSE 0 END)", "SUM(CASE WHEN [103] = 1 THEN 1 ELSE 0 END)",
+                "COUNT(DISTINCT [101]+[102])", "SUM(CASE WHEN [101] > 0 THEN 88 ELSE 0 END)",
                 "COUNT(*)", "SUM([102])/COUNT([103])", "SUM([102])/0", "SUM([102])/0.00",
                 "SUM([102])/NULLIF(COUNT([103]),1)", "SUM([102])/NULLIF(SUM([101]),0)+SUM([102])/SUM([101])",
                 "SUM([102])/ROUND(NULLIF(SUM([101]),0),1)", "123")){

@@ -4,6 +4,7 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.ai.scene.report.AiReportPreviewFields;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.constant.AuthConstant;
 import io.dataease.dao.auto.entity.CoreChartView;
@@ -162,10 +163,18 @@ public class ChartViewQueryManage {
             dto.setGroupList(JsonUtil.parseList(ele.getGroupList(), groupTokenType));
             collect.add(dto);
         });
+        // This list is request-local. Never place preview formulas in the shared dataset metadata.
+        var previewFields = AiReportPreviewFields.resolve(chartViewDTO, id, chartId, collect);
+        if (!previewFields.isEmpty()) collect.addAll(previewFields);
         // 原字段和当前数据集副本一起过滤，副本才能继承来源字段的权限与脱敏。
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
         List<DatasetTableFieldDTO> datasetTableFieldDTOS = permissionManage.filterColumnPermissions(collect, desensitizationList, id, null);
         datasetTableFieldDTOS.forEach(ele -> ele.setDesensitized(desensitizationList.containsKey(ele.getDataeaseName())));
+        for (var field : previewFields) {
+            if (Boolean.TRUE.equals(field.getDesensitized()) || !datasetTableFieldDTOS.contains(field)) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_no_column_permission");
+            }
+        }
         int countFieldIndex = (int) datasetTableFieldDTOS.stream().filter(ele -> ele.getChartId() == null).count();
         datasetTableFieldDTOS.add(countFieldIndex, createCountField(id));
         List<ChartViewFieldDTO> list = transFieldDTO(datasetTableFieldDTOS);

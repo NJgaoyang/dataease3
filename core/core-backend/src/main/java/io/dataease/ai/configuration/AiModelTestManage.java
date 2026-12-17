@@ -54,7 +54,9 @@ public class AiModelTestManage {
                             "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray()))),
                     List.of(definition));
             var payload = AiToolProtocol.payload(input);
-            payload.put("model", connection.identifier()).put("stream", false).put("n", 1);
+            // Mirror the foreground report request, including usage frames where supported.
+            payload.putObject("stream_options").put("include_usage", true);
+            payload.put("model", connection.identifier()).put("stream", true).put("n", 1);
             int probeTokens = settings.getMaxOutputTokens() > 0 ? Math.min(4096, settings.getMaxOutputTokens()) : 4096;
             payload.put("max_tokens", probeTokens);
             AiToolProtocol.Call call;

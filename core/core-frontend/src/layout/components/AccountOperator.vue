@@ -17,6 +17,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { usePermissionStore } from '@/store/modules/permission'
 import { useRouter } from 'vue-router_2'
+import AiKnowledgeForget from '@/views/ai-report/AiKnowledgeForget.vue'
 const UcenterHandler = defineAsyncComponent(
   () => import('@/views/component/menu-handler/UcenterHandler.vue')
 )
@@ -169,6 +170,12 @@ if (showSystem.value) {
           <span>{{ link.label }}</span>
         </div>
 
+        <div
+          v-if="uid && !inPlatformClient && !userStore.proxyInfo?.proxyOid"
+          class="uinfo-main-item de-container"
+        >
+          <AiKnowledgeForget />
+        </div>
         <div class="uinfo-main-item de-container">
           <div class="about-parent" ref="divLanguageRef" v-click-outside="openLanguage">
             <span>{{ $t('commons.language') }}</span>

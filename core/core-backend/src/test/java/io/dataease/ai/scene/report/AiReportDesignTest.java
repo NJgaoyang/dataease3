@@ -11,7 +11,7 @@ class AiReportDesignTest {
         return new AiReportPlan.Chart(type, "chart", List.of(), List.of());
     }
     @Test void autoPlacesEverySupportedCountWithoutOverlap() {
-        for (int count=1;count<=12;count++) {
+        for (int count=1;count<=24;count++) {
             for (String type:List.of("indicator","bar","table-info","pie","area")) {
                 var charts=Collections.nCopies(count,chart(type));
                 var design=AiReportDesign.validate(new AiReportPlan.Design("dark",List.of("#ABCDEF"),null,null),charts);

@@ -19,7 +19,7 @@ import java.util.*;
 @Service
 public class AiReportPreviewService {
     static final int LIMIT=50;
-    public record Request(@Valid @NotNull AiReportDraftService.Create proposal, @Min(0) @Max(11) int chartIndex) {}
+    public record Request(@Valid @NotNull AiReportDraftService.Create proposal, @Min(0) @Max(23) int chartIndex) {}
     public record Column(String id,String name,String aggregation,boolean metric) {}
     public record Preview(String title,String type,List<Column> columns,List<List<String>> rows,boolean limitReached) {
         @com.fasterxml.jackson.annotation.JsonProperty("facts")
@@ -42,8 +42,16 @@ public class AiReportPreviewService {
             var views=prepared.getCanvasViewInfo().values().stream().filter(v->!"VQuery".equals(v.getType())).toList();
             if(request.chartIndex()<0||request.chartIndex()>=views.size())throw AiErrors.error("invalid");
             var view=views.get(request.chartIndex());
-            if(AiReportDraftService.generatedFields(prepared).stream().anyMatch(f->Objects.equals(f.getChartId(),view.getId())))
-                throw AiErrors.error("unsupported");
+            Long chartId=view.getId();
+            var generated=AiReportDraftService.generatedFields(prepared).stream()
+                    .filter(f->Objects.equals(f.getChartId(),chartId)).toList();
+            if(!generated.isEmpty()){
+                if(snapshot.link()!=null)throw AiErrors.error("forbidden");
+                for(var field:generated)drafts.validateNativeFormula(field);
+                drafts.verify(request.proposal());
+                policy.requireCurrent(snapshot,view.getTableId());
+                view=AiReportPreviewFields.bind(view,generated);
+            }
             var projected=query(view);
             policy.requireCurrent(snapshot,view.getTableId());
             drafts.verify(request.proposal());
@@ -53,7 +61,7 @@ public class AiReportPreviewService {
         }
     }
     Preview query(ChartViewDTO view) throws Exception {
-        // Exactly one bounded query per action; no Excel export flag, raw SQL or client chart metadata.
+        // One bounded result query after any formula checks; no export flag or client-supplied SQL.
         view.setResultCount(LIMIT);
         view.setResultMode("custom");
         var ext=new ChartExtRequest();

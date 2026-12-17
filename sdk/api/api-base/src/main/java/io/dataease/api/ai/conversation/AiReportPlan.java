@@ -3,7 +3,11 @@ package io.dataease.api.ai.conversation;
 import java.util.List;
 
 /** A report suggestion contains only dataset field IDs and bounded chart intent, never executable SQL. */
-public record AiReportPlan(String name, List<Chart> charts, Integer columns, List<Selector> selectors, List<Linkage> linkages, Design design) {
+public record AiReportPlan(String name, List<Chart> charts, Integer columns, List<Selector> selectors,
+                           List<Linkage> linkages, Design design, List<String> selectorButtons) {
+    public AiReportPlan(String name, List<Chart> charts, Integer columns, List<Selector> selectors, List<Linkage> linkages, Design design) {
+        this(name, charts, columns, selectors, linkages, design, null);
+    }
     public AiReportPlan(String name, List<Chart> charts, Integer columns, List<Selector> selectors, List<Linkage> linkages) {
         this(name, charts, columns, selectors, linkages, null);
     }
@@ -31,7 +35,12 @@ public record AiReportPlan(String name, List<Chart> charts, Integer columns, Lis
     }
     public record Filter(String fieldId, String operator, String value) {}
     public record SelectorBinding(Integer chart, String fieldId) {}
-    public record Selector(String fieldId, String kind, Integer sourceChart, List<SelectorBinding> bindings) {
+    /** Dropdown options are loaded by native VQuery. No model-provided candidate values are accepted. */
+    public record Selector(String fieldId, String kind, Integer sourceChart, List<SelectorBinding> bindings,
+                           String sort, Boolean multiple, Boolean defaultFirst) {
+        public Selector(String fieldId, String kind, Integer sourceChart, List<SelectorBinding> bindings) {
+            this(fieldId, kind, sourceChart, bindings, null, null, null);
+        }
         public Selector(String fieldId,String kind){this(fieldId,kind,null,null);}
     }
     public record Chart(String type, String title, List<String> dimensions, List<Metric> metrics,

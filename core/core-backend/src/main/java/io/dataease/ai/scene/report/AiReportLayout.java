@@ -13,8 +13,8 @@ final class AiReportLayout {
         return Map.of("adaptation","adaptation","left",16,"top",16,"width",1888,"height",112,"rotate",0,"opacity",1);
     }
     static Map<String,Object> screenRect(int index,int count,int columns,int header){
-        if((header!=0&&header!=144)||count<1||count>12||index<0||index>=count||columns<1||columns>3)throw new IllegalArgumentException("invalid layout");
-        int cols=Math.min(columns,count), rows=(count+cols-1)/cols, gap=16;
+        if((header!=0&&header!=144)||count<1||count>24||index<0||index>=count||columns<1||columns>3)throw new IllegalArgumentException("invalid layout");
+        int cols=Math.min(Math.max(columns,(count+7)/8),count), rows=(count+cols-1)/cols, gap=16;
         int w=(1920-gap*(cols+1))/cols,h=(1080-header-gap*(rows+1))/rows;
         return Map.of("adaptation","adaptation","left",gap+(index%cols)*(w+gap),
                 "top",header+gap+(index/cols)*(h+gap),"width",w,"height",h,"rotate",0,"opacity",1);

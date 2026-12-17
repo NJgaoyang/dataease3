@@ -1,19 +1,120 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import AiReportRegion from './AiReportRegion.vue'
+import { useReportImageI18n } from './reportImageI18n'
+import { fits, suggestReferenceBounds } from './reportImage'
+import type { ReportRegion } from './reportImage'
 import type { AiReportPlan, AiReportPreview } from '@/api/aiConversation'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 
-defineProps<{
+const props = defineProps<{
   plan: AiReportPlan
   previews: Record<number, AiReportPreview>
   referenceImage?: string
+  refineDisabled?: boolean
 }>()
+const { t } = useReportImageI18n()
+const emit = defineEmits<{ (event: 'refine', value: string): void }>()
+const compare = ref(false)
+const sourceImage = ref<HTMLImageElement>()
+const stable = ref(false)
+const index = ref(0)
+const region = ref<ReportRegion>({ x: 0, y: 0, width: 0, height: 0 })
+const positions = computed(() => props.plan.design?.positions ?? [])
+const valid = computed(
+  () => fits(region.value, 72, 48) && region.value.width >= 8 && region.value.height >= 4
+)
+const changed = computed(() => {
+  const old = positions.value[index.value]
+  const { x, y, width, height } = region.value
+  return old && (old.x !== x || old.y !== y || old.width !== width || old.height !== height)
+})
+
+watch([() => props.plan, () => props.referenceImage], () => {
+  compare.value = false
+  index.value = 0
+})
+watch([compare, index], () => {
+  const source = positions.value[index.value]
+  if (compare.value && source) region.value = { ...source }
+})
+
+watch(region, () => {
+  stable.value = false
+})
+
+function align() {
+  const source = sourceImage.value
+  stable.value = true
+  if (!source || !source.complete || !source.naturalWidth || !valid.value) return
+  const canvas = document.createElement('canvas')
+  canvas.width = source.naturalWidth
+  canvas.height = source.naturalHeight
+  const context = canvas.getContext('2d')
+  if (!context) return
+  context.drawImage(source, 0, 0)
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height)
+  const next = suggestReferenceBounds(pixels, region.value)
+  const { x, y, width, height } = region.value
+  if (next.x !== x || next.y !== y || next.width !== width || next.height !== height) {
+    region.value = next
+  }
+}
+
+function refine() {
+  if (!changed.value || !valid.value || props.refineDisabled) return
+  const { x, y, width, height } = region.value
+  emit('refine', t('correction', { index: index.value + 1, x, y, width, height }))
+  compare.value = false
+}
 </script>
 
 <template>
   <section v-if="plan.design" class="ai-layout-comparison">
     <div v-if="referenceImage" class="ai-layout-reference">
-      <strong>参考图片</strong>
-      <img :src="referenceImage" alt="原始参考图片" />
+      <strong>{{ t('reference') }}</strong>
+      <img ref="sourceImage" :src="referenceImage" :alt="t('reference')" />
+      <el-button v-if="positions.length" size="small" @click="compare = true">
+        {{ t('compare') }}
+      </el-button>
+      <el-dialog
+        v-model="compare"
+        append-to-body
+        align-center
+        width="min(840px, 94vw)"
+        :title="t('compare')"
+      >
+        <div v-if="compare" class="compare-positions">
+          <p>{{ t('adjust') }}</p>
+          <select v-model.number="index" :aria-label="t('compare')">
+            <option v-for="(chart, i) in plan.charts" :key="i" :value="i">
+              {{ i + 1 }} · {{ chart.title }}
+            </option>
+          </select>
+          <AiReportRegion
+            :key="index"
+            v-model="region"
+            :image="referenceImage"
+            :width="72"
+            :height="48"
+            :overlays="positions"
+            :active="index"
+          />
+          <p v-if="!valid" role="alert">{{ t('bounds') }}</p>
+          <el-button v-else size="small" @click="align">{{ t('align') }}</el-button>
+          <p v-if="stable" role="status">{{ t('stable') }}</p>
+        </div>
+        <template #footer>
+          <el-button @click="compare = false">{{ t('close') }}</el-button>
+          <el-button
+            type="primary"
+            :disabled="refineDisabled || !valid || !changed"
+            @click="refine"
+          >
+            {{ t('change') }}
+          </el-button>
+        </template>
+      </el-dialog>
     </div>
     <div class="ai-layout-result">
       <strong>生成布局预览</strong>
@@ -50,6 +151,18 @@ defineProps<{
   </section>
 </template>
 <style scoped>
+.compare-positions {
+  max-height: 64vh;
+  overflow: auto;
+}
+.compare-positions select {
+  width: 100%;
+  padding: 6px;
+  margin-bottom: 10px;
+}
+.compare-positions [role='alert'] {
+  color: #bf3030;
+}
 .ai-layout-comparison { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
 .ai-layout-reference, .ai-layout-result { flex: 1 1 260px; min-width: 0; }
 .ai-layout-reference img { display: block; width: 100%; max-height: 420px; object-fit: contain; }

@@ -67,7 +67,7 @@ public class AiReportDraftService {
                          @NotBlank @Size(max=100) String draftVersion,
                          @NotBlank @Pattern(regexp="0|[1-9][0-9]{0,18}") String pid,
                          @NotBlank @Size(max=100000) String canvasStyleData,
-                         @NotNull @Size(min=1,max=12) List<@Valid Appearance> appearances,
+                         @NotNull @Size(min=1,max=24) List<@Valid Appearance> appearances,
                          @Pattern(regexp="dashboard|dataV") String canvasType, Boolean confirmMappings, Boolean confirmUnmatched) {
         public Create(String sessionId,String executionId,String contextVersion,String draftVersion,String pid,
                       String canvasStyleData,List<Appearance> appearances,String canvasType,Boolean confirmMappings){
@@ -158,7 +158,7 @@ public class AiReportDraftService {
                 .flatMap(v->v.getYAxis().stream().filter(f->Objects.equals(f.getChartId(),v.getId())&&Objects.equals(f.getExtField(),2)))
                 .toList();
     }
-    private void validateNativeFormula(ChartViewFieldDTO field) throws Exception {
+    void validateNativeFormula(ChartViewFieldDTO field) throws Exception {
         var request=new ChartCalcFieldValidateRequest();
         request.setDatasetId(field.getDatasetGroupId());request.setChartId(field.getChartId());
         request.setOriginName(DatasetUtils.getEncode(field.getOriginName()));
@@ -349,6 +349,57 @@ public class AiReportDraftService {
         return result;
     }
 
+    /** Only names referenced by the owned validated plan. Includes fields discovered by a late search. */
+    public Map<String,Map<String,String>> fieldLabels(Create input) {
+        var result = verify(input);
+        var plan = result.reportPlan();
+        var wanted = new LinkedHashMap<String,Set<String>>();
+        var dataset = (java.util.function.IntFunction<String>) index ->
+                Objects.requireNonNullElse(plan.charts().get(index).datasetId(),result.resourceId());
+        for (int index=0; index<plan.charts().size(); index++) {
+            var chart = plan.charts().get(index);
+            var ids = wanted.computeIfAbsent(dataset.apply(index), ignored -> new LinkedHashSet<>());
+            ids.addAll(chart.dimensions());
+            if (chart.drillFields()!=null) ids.addAll(chart.drillFields());
+            if (chart.filters()!=null) chart.filters().forEach(filter -> ids.add(filter.fieldId()));
+            for (var metric : chart.metrics()) {
+                if (metric.fieldId()!=null) ids.add(metric.fieldId());
+                if (metric.comparison()!=null && metric.comparison().dateFieldId()!=null)
+                    ids.add(metric.comparison().dateFieldId());
+                if (metric.calculation()!=null) {
+                    var expression = io.dataease.engine.utils.VerifiedFieldExpression.parse(metric.calculation().expression())
+                            .orElseThrow(() -> AiErrors.error("invalid"));
+                    expression.fieldIds().forEach(id -> ids.add(id.toString()));
+                }
+            }
+        }
+        if (plan.selectors()!=null) for (var selector : plan.selectors()) {
+            wanted.get(dataset.apply(Objects.requireNonNullElse(selector.sourceChart(),0))).add(selector.fieldId());
+            if (selector.bindings()!=null) for (var binding : selector.bindings())
+                wanted.get(dataset.apply(binding.chart())).add(binding.fieldId());
+        }
+        if (plan.linkages()!=null) for (var link : plan.linkages()) {
+            wanted.get(dataset.apply(link.sourceChart())).add(link.fieldId());
+            if (link.targetFieldId()!=null) wanted.get(dataset.apply(link.targetChart())).add(link.targetFieldId());
+        }
+        var labels = new LinkedHashMap<String,Map<String,String>>();
+        wanted.forEach((key, ids) -> {
+            Long id = parseId(key,false);
+            guard.dataset(id,AuthEnum.READ);
+            guard.dataset(id,AuthEnum.USER);
+            var allowed = AiReportFields.allowed(id,fields.listFieldsWithPermissions(id));
+            var names = new LinkedHashMap<String,String>();
+            for (String fieldId : ids) {
+                var field = allowed.get(fieldId);
+                if (field==null) throw AiErrors.error("scope_changed");
+                names.put(fieldId,AiReportFields.describe(field,"").name());
+            }
+            labels.put(key,Map.copyOf(names));
+        });
+        verify(input);
+        return Map.copyOf(labels);
+    }
+
     public DataVisualizationBaseRequest prepare(Create input, boolean checkDestination) {
         var result=verify(input);
         Long dataset=parseId(result.resourceId(),false);
@@ -382,7 +433,7 @@ public class AiReportDraftService {
     }
     static List<Long> planDatasets(Long primary,AiReportPlan plan){
         var ids=new LinkedHashSet<Long>();ids.add(primary);
-        if(plan==null||plan.charts()==null||plan.charts().size()>12)throw AiErrors.error("invalid");
+        if(plan==null||plan.charts()==null||plan.charts().size()>24)throw AiErrors.error("invalid");
         for(var chart:plan.charts()){
             if(chart==null)throw AiErrors.error("invalid");
             if(chart.datasetId()!=null)ids.add(parseId(chart.datasetId(),false));
@@ -409,7 +460,7 @@ public class AiReportDraftService {
             if (canvas==null || !canvas.isObject() || !Set.of("dashboard","dataV").contains(input.type()) || !input.type().equals(canvas.path("dvType").asText()))
                 throw new IllegalArgumentException("invalid canvas style");
             // Validate bounded JSON before copying native UI appearance defaults.
-            if (JSON.writeValueAsString(input.appearances()).length()>600000)
+            if (JSON.writeValueAsString(input.appearances()).length()>1200000)
                 throw new IllegalArgumentException("appearance too large");
             var components=new ArrayList<Map<String,Object>>();
             var views=new LinkedHashMap<Long,ChartViewDTO>();
@@ -586,7 +637,7 @@ public class AiReportDraftService {
             if(selectors) {
                 Long queryId=ids.get();
                 if(queryId==null||queryId<=0||!allocated.add(queryId))throw new IllegalStateException("query id unavailable");
-                var query=AiReportQueryComponent.buildScoped(queryId,primary,plan.selectors(),canonicalScopes,views);
+                var query=AiReportQueryComponent.buildScoped(queryId,primary,plan.selectors(),canonicalScopes,views,plan.selectorButtons());
                 if(screen){
                     query.component().put("style",AiReportLayout.screenSelectorRect());
                 }

@@ -114,7 +114,7 @@ class AiReportPlanTest extends MessageSourceTestSupport {
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(
                 new AiReportPlan("bad",List.of(new AiReportPlan.Chart("pie","pie",List.of(),List.of(new AiReportPlan.Metric(SALES,"sum"))))),FIELDS));
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(
-                new AiReportPlan("bad",Collections.nCopies(13,plan().charts().getFirst())),FIELDS));
+                new AiReportPlan("bad",Collections.nCopies(25,plan().charts().getFirst())),FIELDS));
     }
     @Test void serverAssemblesFreshNativeUnpublishedResource() throws Exception {
         var sequence=new AtomicLong(1328420982603518000L);
@@ -353,7 +353,7 @@ class AiReportPlanTest extends MessageSourceTestSupport {
             assertEquals(REGION,query.path("propValue").get(0).path("checkedFieldsMap").path(nodes.get(i).path("id").asText()).asText());
         }
         assertFalse(query.has("inMobile"));
-        for(int count=1;count<=12;count++)for(int columns=1;columns<=3;columns++)for(int index=0;index<count;index++){
+        for(int count=1;count<=24;count++)for(int columns=1;columns<=3;columns++)for(int index=0;index<count;index++){
             var rect=AiReportLayout.screenRect(index,count,columns,144);
             assertTrue((Integer)rect.get("top")>end);
             assertTrue((Integer)rect.get("top")+(Integer)rect.get("height")<=1080);

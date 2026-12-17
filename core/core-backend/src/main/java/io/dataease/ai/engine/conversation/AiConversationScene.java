@@ -6,6 +6,7 @@ import io.dataease.ai.support.AiErrors;
 import java.util.List;
 import java.util.Map;
 import io.dataease.api.ai.conversation.AiConversationDtos;
+import io.dataease.api.ai.conversation.AiReportPlan;
 
 /** 业务上下文与权限边界。共享引擎不解析或执行 SQL，不持有数据源凭据。 */
 public interface AiConversationScene {
@@ -92,6 +93,15 @@ public interface AiConversationScene {
     /** A trusted report workflow can be frozen at acceptance; other scenes keep their native dispatcher. */
     default ToolExecution beginTurn(Context context,io.dataease.ai.engine.skill.AiSkillRegistry.Workflow workflow) {
         return beginTurn(context);
+    }
+    /** Raw author input and previous verified result, frozen at acceptance for retries. */
+    default ToolExecution beginTurn(Context context, io.dataease.ai.engine.skill.AiSkillRegistry.Workflow workflow,
+                                    String authorText, AiConversationDtos.Result previous) {
+        return beginTurn(context, workflow);
+    }
+    /** Rebind only an owned history checkpoint to freshly authorized data. */
+    default AiReportPlan restoreReport(Context context, AiReportPlan plan) {
+        throw AiErrors.error("unsupported");
     }
     String code();
     List<Resource> resources();

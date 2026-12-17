@@ -16,16 +16,25 @@ const load = (options = {}) => {
   const canvas = { dashboard: { gap: 'yes' }, component: {} }
   const exports = {}
   const imports = {
-    '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults, getViewConfig: type => type === options.menuMissing ? null : {value:type,render:type==='indicator'?'custom':'antv'} },
+    '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults, getViewConfig: type => type === options.menuMissing ? null : {value:type,icon:type,render:type==='indicator'?'custom':'antv'} },
     '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas, DEFAULT_CANVAS_STYLE_DATA_DARK: {themeId:'10002'}, DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK: {themeId:'10002', dataVActualSizeVersion:1, width:1920,height:1080} },
     '@/views/chart/components/js/panel': {
       getChartView(render, type) {
         if (type === 'bad' || type === options.rendererMissing) return undefined
         seen.push([render, type])
-        return { name: type, render, axis: type === 'indicator' ? ['yAxis'] : type === 'table-info' ? ['xAxis'] : ['xAxis','yAxis'], axisConfig: {yAxis: {limit: options.metricLimit}}, setupDefaultOptions: view => {
-          view.customAttr.chart = type
-          return view
-        }}
+        return {
+          name: type,
+          render,
+          properties: options.editable === false ? [] : ['title-selector'],
+          axis: type === 'indicator' ? ['yAxis'] : type === 'table-info' ? ['xAxis'] : ['xAxis','yAxis'],
+          axisConfig: { xAxis: { type: 'd' }, yAxis: { type: options.metricRole || 'q', limit: options.metricLimit } },
+          drawChart: options.drawable === false ? undefined : () => {},
+          setupDefaultOptions: view => {
+            view.customAttr.chart = type
+            if (options.missingStyle) delete view.customAttr.basicStyle.colors
+            return view
+          }
+        }
       }
     },
     'lodash-es': { cloneDeep: structuredClone }
@@ -56,7 +65,9 @@ test('only native appearance defaults are sent, not model resource IDs, filters 
 test('rejects empty, oversized and unregistered chart plans', () => {
   const { appearance } = load()
   assert.throws(() => appearance({ charts: [] }), /invalid plan/)
-  assert.throws(() => appearance({ charts: Array(13).fill({type:'bar'}) }), /invalid plan/)
+  const bar = {type:'bar',title:'sales',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]}
+  assert.equal(appearance({ charts: Array(24).fill(bar) }).appearances.length, 24)
+  assert.throws(() => appearance({ charts: Array(25).fill(bar) }), /invalid plan/)
   assert.throws(() => appearance({ charts: [{type:'bad'}] }), /chart unavailable/)
 })
 
@@ -65,8 +76,33 @@ test('rejects a missing native editor entry, missing renderer or incompatible na
   assert.throws(() => load({menuMissing:'bar'}).requirePlan(plan), /chart unavailable/)
   assert.throws(() => load({rendererMissing:'bar'}).appearance(plan), /chart unavailable/)
   assert.throws(() => load({metricLimit:1}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({metricRole:'d'}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({editable:false}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({drawable:false}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({missingStyle:true}).appearance(plan), /chart unavailable/)
   assert.throws(() => load().appearance({...plan,design:{theme:'light',positions:[{donut:true}]}}), /chart unavailable/)
   assert.throws(() => load().appearance({charts:[{type:'indicator',dimensions:['1'],metrics:[{fieldId:'2'}]}]}), /chart unavailable/)
+})
+
+test('admits only the native shapes supported by simple and stacked series', () => {
+  const { appearance } = load()
+  const single = [{ fieldId: '2', aggregation: 'sum' }]
+  const pair = [...single, { fieldId: '3', aggregation: 'sum' }]
+  const prepare = (type, metrics, dimensions = ['1']) =>
+    appearance({ charts: [{ type, title: '销售', metrics, dimensions }] }).appearances[0]
+  for (const type of ['bar-stack', 'bar-stack-horizontal', 'area-stack']) {
+    assert.equal(prepare(type, pair).nativeType, type)
+    assert.throws(() => prepare(type, single), /chart unavailable/)
+  }
+  for (const type of ['pie-rose', 'pie-donut-rose', 'waterfall', 'circle-packing', 'funnel']) {
+    assert.equal(prepare(type, single).nativeType, type)
+    assert.throws(() => prepare(type, pair), /chart unavailable/)
+    assert.throws(() => prepare(type, single, []), /chart unavailable/)
+  }
+  assert.equal(prepare('scatter', pair).nativeType, 'scatter')
+  assert.throws(() => prepare('__proto__', single), /chart unavailable/)
+  assert.throws(() => prepare('constructor', single), /chart unavailable/)
+  assert.throws(() => prepare('pie-donut', single), /chart unavailable/)
 })
 
 const append = () => {
@@ -125,7 +161,7 @@ test('native filter patch binds only freshly generated charts of the same datase
 
 test('screen appearance uses native dark actual-size canvas without mutating dashboard defaults', () => {
   const { appearance } = load()
-  const plan = {charts:[{type:'bar',title:'Screen'}]}
+  const plan = {charts:[{type:'bar',title:'Screen',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]}]}
   const screen = JSON.parse(appearance(plan,'dataV').canvasStyleData)
   const board = JSON.parse(appearance(plan).canvasStyleData)
   assert.equal(screen.dvType,'dataV')
@@ -440,7 +476,10 @@ test('applies finite AI appearance intent to native chart defaults without mutat
   }
   const result = appearance({
     name: 'restore',
-    charts: [{type:'pie',title:'share'}, {type:'bar-horizontal',title:'ranking'}],
+    charts: [
+      {type:'pie',title:'share',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]},
+      {type:'bar-horizontal',title:'ranking',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]}
+    ],
     design
   })
   assert.deepEqual(seen, [['antv','pie-donut'],['antv','bar-horizontal']])

@@ -1,6 +1,10 @@
 import request from '@/config/axios'
 
-export type AiKnowledgeKind = 'BUSINESS_RULE' | 'PREFERENCE' | 'RECIPE'
+export type AiKnowledgeKind = 'BUSINESS_RULE' | 'PREFERENCE' | 'RECIPE' | 'METRIC'
+export interface AiKnowledgeMetric {
+  grain: string
+  unit: string
+}
 export interface AiKnowledgeEntry {
   id: string
   kind: AiKnowledgeKind
@@ -13,11 +17,18 @@ export interface AiKnowledgeEntry {
   version: number
   createdAt: number
   updatedAt: number
+  metric?: AiKnowledgeMetric | null
 }
 export interface AiKnowledgeProfile {
   revision: number
   entries: AiKnowledgeEntry[]
   versions: AiKnowledgeEntry[]
+  subscribed: boolean
+}
+export interface AiMetricDictionary {
+  revision: number
+  canManage: boolean
+  entries: AiKnowledgeEntry[]
 }
 export interface AiKnowledgeMutation {
   expectedRevision: number
@@ -29,6 +40,7 @@ export interface AiKnowledgeMutation {
   keywords: string[]
   stages: string[]
   enabled: boolean
+  metric?: AiKnowledgeMetric
 }
 export interface AiReportSkillStage {
   id: string
@@ -64,6 +76,63 @@ export const getAiKnowledge = (datasetId: string, signal?: AbortSignal) =>
 export const getAiSkillCatalogue = (signal?: AbortSignal) =>
   data<AiReportSkillCatalogue>(
     request.get({ url: base + '/skills', signal, handleErrorLocally: true })
+  )
+export const getAiKnowledgePrivacy = (signal?: AbortSignal) =>
+  data<{ revision: number }>(
+    request.get({ url: base + '/privacy', signal, handleErrorLocally: true })
+  )
+export const getAiMetricDictionary = (datasetId: string, signal?: AbortSignal) =>
+  data<AiMetricDictionary>(
+    request.get({
+      url: base + '/dictionary',
+      params: { datasetId },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+export const subscribeAiMetricDictionary = (
+  datasetId: string,
+  subscribed: boolean,
+  expectedRevision: number,
+  signal?: AbortSignal
+) =>
+  data<AiKnowledgeProfile>(
+    request.post({
+      url: base + '/dictionary/subscription',
+      params: { datasetId },
+      data: { subscribed, expectedRevision },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+export const publishAiMetric = (
+  datasetId: string,
+  value: AiKnowledgeMutation,
+  signal?: AbortSignal
+) =>
+  data<AiMetricDictionary>(
+    request.post({
+      url: base + '/dictionary',
+      params: { datasetId },
+      data: value,
+      signal,
+      handleErrorLocally: true
+    })
+  )
+export const unpublishAiMetric = (
+  datasetId: string,
+  id: string,
+  expectedRevision: number,
+  signal?: AbortSignal
+) =>
+  data<AiMetricDictionary>(
+    request.post({
+      url: base + '/dictionary/remove',
+      params: { datasetId },
+      data: { id, expectedRevision },
+      signal,
+      handleErrorLocally: true
+    })
   )
 export const saveAiKnowledge = (
   datasetId: string,

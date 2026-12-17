@@ -83,27 +83,39 @@ public class AiTransport {
             return response;
         }, audit, acceptedConversation);
     }
-    /** Synthetic administrator-only probe, using the ordinary outbound policy, limits and admission. */
+    /** Called synchronously from the administrator HTTP endpoint only. One synthetic upstream
+     * step through the report tool transport, with no tool execution, delivery or provider retry. */
     public AiToolProtocol.Call probeVisionTool(Connection connection, CoreAiSetting settings,
                                                com.fasterxml.jackson.databind.node.ObjectNode payload,
                                                long deadline, Runnable recheck) {
-        return execute(connection, settings, false, deadline, recheck, builder -> {
-            String result = builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key())
-                    .build().post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON)
-                    .body(payload).retrieve().body(String.class);
-            try {
-                var response = json.readTree(result);
-                var calls = response.path("choices").path(0).path("message").path("tool_calls");
-                if (!calls.isArray() || calls.size() != 1) throw AiErrors.error("response_invalid");
-                var call = calls.get(0);
-                var function = call.path("function");
-                if (!"function".equals(call.path("type").asText()) || !call.path("id").isTextual()
-                        || !function.path("name").isTextual() || !function.path("arguments").isTextual())
-                    throw AiErrors.error("response_invalid");
-                return new AiToolProtocol.Call(call.path("id").asText(), function.path("name").asText(),
-                        function.path("arguments").asText());
-            } catch (IOException invalid) { throw AiErrors.error("response_invalid"); }
-        });
+        if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+        int maxTokens = payload.path(payload.has("max_completion_tokens") ? "max_completion_tokens" : "max_tokens").asInt();
+        if (maxTokens <= 0 || maxTokens > 4096 || !payload.path("stream").asBoolean()
+                || !payload.path("stream_options").path("include_usage").asBoolean())
+            throw AiErrors.error("invalid");
+        String text = AiToolProtocol.redactImagePayload(payload.toString());
+        if (settings.getMaxInputChars() > 0 && text.codePointCount(0, text.length()) > settings.getMaxInputChars())
+            throw AiErrors.error("input_limit");
+        var budget = new AiToolProtocol.Budget(maxTokens);
+        var recovery = new AiRecovery(settings);
+        recovery.freeze(new io.dataease.api.ai.config.AiConfigDtos.Recovery(0, 0, 100));
+        var response = new CompletableFuture<AiToolProtocol.Step>();
+        try (var step = toolStream(false, false)) {
+            // Use maintenance authorization and admission, never an accepted conversation grant.
+            step.start(connection, settings, payload, deadline, budget.allocate(), budget, recheck,
+                    () -> {}, ignored -> {}, response::complete, response::completeExceptionally, recovery);
+            var result = response.get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+            if (result.calls().size() != 1) throw AiErrors.error("response_invalid");
+            return result.calls().getFirst();
+        } catch (TimeoutException timeout) {
+            throw AiErrors.error("timeout");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw AiErrors.error("cancelled");
+        } catch (ExecutionException failure) {
+            throw safeFailure(failure.getCause(), deadline);
+        }
     }
     public List<String> discover(Connection connection, CoreAiSetting settings, long deadline, Runnable recheck) {
         return execute(connection, settings, false, deadline, recheck, builder -> {

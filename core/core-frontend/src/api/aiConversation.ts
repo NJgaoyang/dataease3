@@ -195,10 +195,31 @@ export interface AiReportPlan {
     kind: 'select' | 'date'
     sourceChart?: number | null
     bindings?: { chart: number; fieldId: string }[] | null
+    sort?: 'asc' | 'desc' | null
+    multiple?: boolean | null
+    defaultFirst?: boolean | null
   }[]
+  selectorButtons?: ('sure' | 'clear' | 'reset')[] | null
   charts: {
     datasetId?: string | null
-    type: 'indicator' | 'bar' | 'bar-horizontal' | 'line' | 'area' | 'pie' | 'table-info' | 'table-normal'
+    type:
+      | 'indicator'
+      | 'bar'
+      | 'bar-horizontal'
+      | 'bar-stack'
+      | 'bar-stack-horizontal'
+      | 'line'
+      | 'area'
+      | 'area-stack'
+      | 'pie'
+      | 'pie-rose'
+      | 'pie-donut-rose'
+      | 'funnel'
+      | 'waterfall'
+      | 'scatter'
+      | 'circle-packing'
+      | 'table-info'
+      | 'table-normal'
     title: string
     dimensions: string[]
     metrics: {
@@ -233,6 +254,21 @@ export interface AiReportDatasetMatch {
   score: number
   matched: string[]
 }
+export const recommendAiReportPage = (
+  question: string,
+  datasetIds: string[],
+  revision?: string,
+  signal?: AbortSignal
+) =>
+  data<{ matches: AiReportDatasetMatch[]; revision: string }>(
+    request.post({
+      url: '/ai/report/datasets/recommend-page',
+      data: { question, datasetIds, revision },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+
 export const recommendAiReportDatasets = (question: string, signal?: AbortSignal) =>
   data<AiReportDatasetMatch[]>(
     request.post({
@@ -261,6 +297,11 @@ export interface AiReportDraftRequest {
     nativeRender?: string
   }[]
 }
+export const readAiReportLabels = (proposal: AiReportDraftRequest, signal?: AbortSignal) =>
+  data<Record<string, Record<string, string>>>(
+    request.post({ url: '/ai/report/field-labels', data: proposal, signal, handleErrorLocally: true })
+  )
+
 export const createAiReportDraft = (value: AiReportDraftRequest) =>
   data<string>(request.post({ url: '/ai/report/drafts', data: value, handleErrorLocally: true }))
 
@@ -662,15 +703,24 @@ export interface AiReportHistorySummary {
   expiresAt: number
 }
 export interface AiReportArchive {
+  checkpoint?: AiReportPlan | null
   datasetIds?: string[] | null
   datasetId: string
   datasetName: string
   revision: string
   turns: { question: string; answer: string; metering?: AiAnswerMetering }[]
 }
-export const saveAiReportHistory = (sessionId: string) =>
+export const resumeAiReportHistory = (id: string, editorId: string) =>
+  data<AiConversationSession>(
+    request.post({
+      url: '/ai/report/history/' + encodeURIComponent(id) + '/resume',
+      data: { editorId },
+      handleErrorLocally: true
+    })
+  )
+export const saveAiReportHistory = (sessionId: string, includePlan = false) =>
   data<string>(
-    request.post({ url: '/ai/report/history', data: { sessionId }, handleErrorLocally: true })
+    request.post({ url: '/ai/report/history', data: { sessionId, includePlan }, handleErrorLocally: true })
   )
 export const listAiReportHistory = () =>
   data<AiReportHistorySummary[]>(

@@ -195,6 +195,14 @@ class AiReportConversationIntegrationTest extends MessageSourceTestSupport {
             var secondRun=second.path("executionId").asText();
             assertEquals("COMPLETED",poll(mvc,start+"/"+secondRun+"/events?after=0").path("status").asText());
             assertEquals(4,sent.get());
+            assertNull(conversations.reportArchive(id).checkpoint());
+            var archived = conversations.reportArchive(id,true);
+            assertNotNull(archived.checkpoint());
+            var resumed = conversations.resumeReport(archived,"resume-editor");
+            assertNotEquals(id,resumed.sessionId());
+            assertEquals("19",resumed.resourceId());
+            assertEquals(4,sent.get()); // No model call or query on restore.
+            conversations.close(resumed.sessionId());
             var nextPrompt=requests.get(2).path("messages");
             assertTrue(nextPrompt.get(nextPrompt.size()-1).path("content").asText().contains("previousValidatedProposal"));
             var ticket=postJson(mvc,"/ai/conversation-handoff",Map.of("sessionId",id,"executionId",secondRun,"consent",true));

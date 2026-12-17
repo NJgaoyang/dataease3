@@ -3,6 +3,9 @@ package io.dataease.ai.scene.report;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.type.LogicalType;
 import io.dataease.api.ai.conversation.AiReportPlan;
 import java.util.*;
 
@@ -12,8 +15,14 @@ public final class AiReportValidator {
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     static {
+        JSON.coercionConfigFor(LogicalType.Boolean)
+                .setCoercion(CoercionInputShape.String, CoercionAction.Fail)
+                .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail)
+                .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
+                .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
         JSON.getFactory().setStreamReadConstraints(com.fasterxml.jackson.core.StreamReadConstraints.builder()
                 .maxNestingDepth(8).maxStringLength(8192).maxNumberLength(20).build());
     }
@@ -37,7 +46,7 @@ public final class AiReportValidator {
                 plan.charts().stream().noneMatch(c->c!=null&&c.datasetId()!=null))
             return validate(plan,Objects.requireNonNull(scopes.get(primary)));
         if(plan==null||!label(plan.name(),64)||plan.charts()==null||plan.charts().isEmpty()||
-                plan.charts().size()>12||scopes.size()>4||!scopes.containsKey(primary)||
+                plan.charts().size()>24||scopes.size()>4||!scopes.containsKey(primary)||
                 plan.columns()!=null&&(plan.columns()<1||plan.columns()>3))throw invalid();
         var charts=new ArrayList<AiReportPlan.Chart>();
         for(var chart:plan.charts()){
@@ -57,9 +66,7 @@ public final class AiReportValidator {
                         selector.bindings().isEmpty()||selector.bindings().size()>charts.size())throw invalid();
                 int source=selector.sourceChart();
                 var sourceFields=chartScope(charts,scopes,source);
-                validate(new AiReportPlan("筛选",List.of(unscoped(charts.get(source))),null,
-                        List.of(new AiReportPlan.Selector(selector.fieldId(),selector.kind()))),sourceFields);
-                var field=sourceFields.get(selector.fieldId());
+                var field=selectorField(selector,sourceFields);
                 if(!seen.add(charts.get(source).datasetId()+":"+field.id()))throw invalid();
                 var bound=new HashSet<Integer>();
                 boolean sourceBound=false;
@@ -99,11 +106,32 @@ public final class AiReportValidator {
         }
         requireFormulaBudget(charts);
         return new AiReportPlan(plan.name().strip(),List.copyOf(charts),plan.columns(),selectors,linkages,
-                AiReportDesign.validate(plan.design(), charts));
+                AiReportDesign.validate(plan.design(), charts), selectorButtons(plan));
     }
 
-    private static AiReportPlan.Chart unscoped(AiReportPlan.Chart c){
-        return new AiReportPlan.Chart(c.type(),c.title(),c.dimensions(),c.metrics(),c.dateGranularity(),c.sort(),c.filters(),c.drillFields());
+    private static Field selectorField(AiReportPlan.Selector selector, Map<String, Field> fields) {
+        if (selector.fieldId() == null) throw invalid();
+        var field = fields.get(selector.fieldId());
+        if (field == null || field.calculated() || field.deType() == null) throw invalid();
+        if ("date".equals(selector.kind())) {
+            if (field.deType() != 1 || selector.sort() != null || selector.multiple() != null
+                    || selector.defaultFirst() != null) throw invalid();
+        } else if (!"select".equals(selector.kind()) || !Set.of(0, 2, 3, 5).contains(field.deType())
+                || selector.sort() != null && !Set.of("asc", "desc").contains(selector.sort())
+                || Boolean.TRUE.equals(selector.defaultFirst()) && field.deType() != 0) {
+            // The native editor exposes first-option defaults only for dataset-backed text dropdowns.
+            throw invalid();
+        }
+        return field;
+    }
+    private static List<String> selectorButtons(AiReportPlan plan) {
+        var buttons = plan.selectorButtons();
+        if (buttons == null) return null;
+        if (plan.selectors() == null || plan.selectors().isEmpty() || buttons.size() > 3
+                || !buttons.contains("sure") || new HashSet<>(buttons).size() != buttons.size()
+                || buttons.stream().anyMatch(b -> b == null || !Set.of("sure", "clear", "reset").contains(b)))
+            throw invalid();
+        return List.copyOf(buttons);
     }
     private static Map<String,Field> chartScope(List<AiReportPlan.Chart> charts,Map<String,Map<String,Field>> scopes,int index){
         if(index<0||index>=charts.size())throw invalid();
@@ -114,21 +142,14 @@ public final class AiReportValidator {
     }
     static AiReportPlan validate(AiReportPlan plan, Map<String, Field> fields) {
         if (plan == null || !label(plan.name(), 64) || plan.charts() == null
-                || plan.charts().isEmpty() || plan.charts().size() > 12) throw invalid();
+                || plan.charts().isEmpty() || plan.charts().size() > 24) throw invalid();
         var charts = new ArrayList<AiReportPlan.Chart>();
         for (var chart : plan.charts()) {
             if (chart == null || chart.datasetId()!=null || chart.type() == null || !AiReportNativeComponents.PLAN_TYPES.contains(chart.type()) || !label(chart.title(), 80)
                     || chart.dimensions() == null || chart.metrics() == null) throw invalid();
             var dims = chart.dimensions();
             var metrics = chart.metrics();
-            boolean shape = switch (chart.type()) {
-                case "indicator" -> dims.isEmpty() && metrics.size() == 1;
-                case "bar", "line", "bar-horizontal", "area" -> dims.size() == 1 && metrics.size() >= 1 && metrics.size() <= 4;
-                case "table-normal" -> !dims.isEmpty() && dims.size() <= 8 && !metrics.isEmpty() && metrics.size() <= 4;
-                case "pie" -> dims.size() == 1 && metrics.size() == 1;
-                case "table-info" -> !dims.isEmpty() && dims.size() <= 12 && metrics.isEmpty();
-                default -> false;
-            };
+            boolean shape = AiReportNativeComponents.acceptsAxes(chart.type(), dims.size(), metrics.size());
             if (!shape || new HashSet<>(dims).size() != dims.size()) throw invalid();
             for (String id : dims) {
                 if (id == null) throw invalid();
@@ -157,7 +178,8 @@ public final class AiReportValidator {
             boolean indicator="indicator".equals(chart.type());
             boolean indicatorCompare=indicator&&validatedMetrics.getFirst().comparison()!=null;
             if(grain!=null&&!Set.of("year","month","day").contains(grain))throw invalid();
-            if(grain!=null&&!indicatorCompare&&(dims.size()!=1||!Set.of("line","bar","pie","bar-horizontal","area").contains(chart.type())
+            if(grain!=null&&!indicatorCompare&&(dims.size()!=1||!Set.of("line","bar","pie","bar-horizontal","area",
+                    "bar-stack","area-stack","bar-stack-horizontal","scatter","waterfall").contains(chart.type())
                     ||!Objects.equals(fields.get(dims.getFirst()).deType(),1)))throw invalid();
             for(var metric:validatedMetrics){
                 var comparison=metric.comparison();
@@ -220,10 +242,7 @@ public final class AiReportValidator {
             var seen=new HashSet<String>();
             for(var selector:selectors) {
                 if(selector==null||selector.fieldId()==null||selector.kind()==null||selector.sourceChart()!=null||selector.bindings()!=null||!seen.add(selector.fieldId()))throw invalid();
-                var field=fields.get(selector.fieldId());
-                if(field==null||field.calculated()||field.deType()==null)throw invalid();
-                if(!("select".equals(selector.kind())&&Set.of(0,2,3,5).contains(field.deType())
-                        ||"date".equals(selector.kind())&&field.deType()==1))throw invalid();
+                selectorField(selector, fields);
             }
             selectors=List.copyOf(selectors);
         }
@@ -250,7 +269,7 @@ public final class AiReportValidator {
         }
         requireFormulaBudget(charts);
         return new AiReportPlan(plan.name().strip(), List.copyOf(charts),columns,selectors,linkages,
-                AiReportDesign.validate(plan.design(), charts));
+                AiReportDesign.validate(plan.design(), charts), selectorButtons(plan));
     }
     private static void checkAcyclic(int chart,List<Set<Integer>> edges,Set<Integer> visiting,Set<Integer> visited){
         if(visited.contains(chart))return;

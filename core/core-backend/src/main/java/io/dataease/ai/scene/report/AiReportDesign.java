@@ -45,7 +45,7 @@ final class AiReportDesign {
 
     /** Deterministic fallback, compact KPI rows followed by full-width tables or paired charts. */
     static List<AiReportPlan.Position> auto(List<AiReportPlan.Chart> charts) {
-        if (charts.isEmpty() || charts.size() > 12) throw invalid();
+        if (charts.isEmpty() || charts.size() > 24) throw invalid();
         var rows = new ArrayList<List<Integer>>();
         for (int index = 0; index < charts.size();) {
             String kind = charts.get(index).type();
@@ -58,6 +58,13 @@ final class AiReportDesign {
                 row.add(index++);
             }
             rows.add(row);
+        }
+        // Preserve the minimum tile height even for long mixed plans and tables.
+        if (rows.size() > HEIGHT / 4) {
+            rows.clear();
+            for (int i = 0; i < charts.size(); i += 2) {
+                rows.add(i + 1 < charts.size() ? List.of(i, i + 1) : List.of(i));
+            }
         }
         int sum = rows.stream().mapToInt(row -> "indicator".equals(charts.get(row.getFirst()).type()) ? 1 : 2).sum();
         int y = 0;

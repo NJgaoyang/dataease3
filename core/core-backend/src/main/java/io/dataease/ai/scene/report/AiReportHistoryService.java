@@ -36,8 +36,12 @@ public class AiReportHistoryService {
     }
     @Transactional
     public String save(String sessionId) {
+        return save(sessionId, false);
+    }
+    @Transactional
+    public String save(String sessionId, boolean includePlan) {
         var owner=owner();
-        var archive=conversations.reportArchive(sessionId);
+        var archive=includePlan ? conversations.reportArchive(sessionId, true) : conversations.reportArchive(sessionId);
         requireCurrent(archive);
         long now=System.currentTimeMillis();
         String id=UUID.randomUUID().toString();
@@ -66,10 +70,15 @@ public class AiReportHistoryService {
         if(found.size()!=1)throw AiErrors.error("forbidden");
         try {
             var archive=JSON.readValue(found.getFirst(),AiConversationManage.ReportArchive.class);
+            if (archive.checkpoint()!=null && owner.proxy()!=null) throw AiErrors.error("forbidden");
             requireCurrent(archive);
-            owner();
+            if (!owner.equals(owner())) throw AiErrors.error("scope_changed");
             return archive;
         } catch(java.io.IOException malformed){throw AiErrors.error("response_invalid");}
+    }
+    public io.dataease.api.ai.conversation.AiConversationDtos.Session resume(String id,String editorId) {
+        var archive = read(id);
+        return conversations.resumeReport(archive,editorId);
     }
     @Transactional
     public void delete(String id) {

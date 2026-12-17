@@ -25,6 +25,11 @@ class AiSkillRegistryTest extends MessageSourceTestSupport {
         assertEquals(List.of("field-map","visual-reference","chart-plan","layout","validate","preview","draft"),ids);
         assertFalse(text.stages().stream().anyMatch(s->s.id().equals("visual-reference")));
         assertNotEquals(image.version(),text.version());
+        assertTrue(image.includes("visual-reference"));
+        assertFalse(image.includes("filters"));
+        var skill=AiSkillRegistry.describe("report-create",tool);
+        assertNotEquals(image.versionFor(skill),text.versionFor(skill));
+        assertTrue(image.versionFor(skill).startsWith(skill.version()));
         assertThrows(AiErrors.Failure.class,()->AiSkillRegistry.recipeStages(List.of("arbitrary_sql")));
         assertThrows(AiErrors.Failure.class,()->AiSkillRegistry.workflow("other"));
     }
