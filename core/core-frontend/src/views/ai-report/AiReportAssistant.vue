@@ -33,6 +33,7 @@ import {
   startConversationExecution,
   retryConversationExecution,
   type AiConversationExecution,
+  type AiConversationTool,
   stopConversationExecution,
   type AiAssistanceResult,
   type AiConversationResource,
@@ -46,6 +47,8 @@ import { queryTreeApi } from '@/api/visualization/dataVisualization'
 import { reportAppearance } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
 import AiReportLayoutPreview from './AiReportLayoutPreview.vue'
+import AiKnowledgePanel from './AiKnowledgePanel.vue'
+import type { AiKnowledgeProposal } from '@/api/aiKnowledge'
 import { prepareReportImage } from './reportImage'
 import AiReportComparison from './AiReportComparison.vue'
 import AiReportDetailJoin from './AiReportDetailJoin.vue'
@@ -95,6 +98,26 @@ const datasets = ref<AiConversationResource[]>([])
 const folders = ref<{ id: string; name: string }[]>([])
 const destination = ref('0')
 const input = ref('')
+const knowledgeEnabled = ref(false)
+const knowledgeSkillId = ref('')
+const knowledgeWorking = ref(false)
+const knowledgeEpoch = ref(0)
+const knowledgeChanged = ref(false)
+const memorySession = ref(false)
+const skillTrace = ref<{ callId: string; name: string; status: AiConversationTool['status'] }[]>([])
+const markKnowledgeChanged = () => { knowledgeChanged.value = true }
+const setKnowledgeEnabled = (value: boolean) => {
+  if (knowledgeEnabled.value !== value) {
+    knowledgeEnabled.value = value
+    markKnowledgeChanged()
+  }
+}
+const setKnowledgeSkill = (value: string) => {
+  if (knowledgeSkillId.value !== value) {
+    knowledgeSkillId.value = value
+    markKnowledgeChanged()
+  }
+}
 const imageData = ref('')
 const referencePreview = ref('')
 const imageLoading = ref(false)
@@ -133,6 +156,8 @@ type ReportRun = {
   question: string
   image?: string
   imageTask?: boolean
+  knowledgeEnabled?: boolean
+  knowledgeSkillId?: string
   submitKey: string
   answerIndex: number
   cursor: number
@@ -177,8 +202,20 @@ const editorId = () =>
     ''
   )
 let editor = editorId()
+const memoryProposal = computed<AiKnowledgeProposal | undefined>(() =>
+  suggestion.value?.reportPlan && session && execution
+    ? { sessionId: session.sessionId, executionId: execution, contextVersion: session.contextVersion, draftVersion: session.draftVersion }
+    : undefined
+)
 const reset = () => {
   clearImage()
+  knowledgeEnabled.value = false
+  knowledgeSkillId.value = ''
+  knowledgeWorking.value = false
+  knowledgeChanged.value = false
+  memorySession.value = false
+  knowledgeEpoch.value++
+  skillTrace.value = []
   carried.value = undefined
   carriedSession.value = false
   if (!visible.value) {
@@ -229,9 +266,12 @@ const reset = () => {
 // Changing a data source clears the old execution, but preserves a newly selected
 // screenshot within the same visible, authorized dialog.
 const resetForDataset = () => {
-  const image = authCurrent() && visible.value && !policyRuntimeBlocked() ? imageData.value : ''
+  const valid = authCurrent() && visible.value && !policyRuntimeBlocked()
+  const image = valid ? imageData.value : ''
+  const memory = valid && knowledgeEnabled.value
   reset()
   imageData.value = image
+  knowledgeEnabled.value = memory
 }
 const chooseImage = async (event: Event) => {
   const element = event.target as HTMLInputElement
@@ -297,6 +337,7 @@ const prepareHandoff = async () => {
     !owned ||
     !id ||
     !suggestion.value?.reportPlan ||
+    memorySession.value ||
     busy.value ||
     saving.value ||
     previewing.value ||
@@ -457,6 +498,7 @@ const send = async () => {
     historyLoading.value ||
     recommending.value ||
     imageLoading.value ||
+    knowledgeWorking.value ||
     (!input.value.trim() && !imageData.value)
   )
     return
@@ -480,7 +522,18 @@ const send = async () => {
       return
     }
   }
-  if (!authCurrent() || policyRuntimeBlocked() || !visible.value || busy.value) return
+  if (!authCurrent() || policyRuntimeBlocked() || !visible.value || busy.value || knowledgeWorking.value) return
+  if (session && knowledgeChanged.value) {
+    const image = imageData.value
+    const memory = knowledgeEnabled.value
+    const skill = knowledgeSkillId.value
+    reset()
+    imageData.value = image
+    knowledgeEnabled.value = memory
+    knowledgeSkillId.value = skill
+  }
+  knowledgeChanged.value = false
+  skillTrace.value = []
   const image = !props.targetId && !askMode.value && !carried.value ? imageData.value : ''
   const question = input.value.trim() || (!image ? '' : '根据参考图片生成可编辑的原生仪表板，尽量还原布局、图表类型和配色，并使用真实授权字段。')
   if (!question) return
@@ -535,6 +588,8 @@ const send = async () => {
       : question,
     image: image || undefined,
     imageTask: !!image,
+    knowledgeEnabled: knowledgeEnabled.value || undefined,
+    knowledgeSkillId: knowledgeSkillId.value || undefined,
     submitKey: editorId(),
     answerIndex: messages.value.length - 1,
     cursor: 0,
@@ -602,7 +657,9 @@ const resumeRun = async () => {
                 task.question,
                 task.submitKey,
                 undefined,
-                task.image
+                task.image,
+                task.knowledgeEnabled,
+                task.knowledgeSkillId
               ),
         active
       )
@@ -612,6 +669,7 @@ const resumeRun = async () => {
         return
       }
       task.run = run
+      if (task.knowledgeEnabled || task.knowledgeSkillId) memorySession.value = true
       task.image = undefined
     }
     const run = task.run
@@ -640,6 +698,13 @@ const resumeRun = async () => {
           if (event.sequence <= task.cursor) continue
           if (event.sequence !== task.cursor + 1) throw new Error('event gap')
           if (event.type === 'TEXT') answer.text += event.text ?? ''
+          if (event.type === 'TOOL' && event.tool) {
+            const tool = event.tool
+            const item = { callId: tool.callId, name: tool.name, status: tool.status }
+            const index = skillTrace.value.findIndex(value => value.callId === tool.callId)
+            if (index >= 0) skillTrace.value[index] = item
+            else skillTrace.value.push(item)
+          }
           task.cursor = event.sequence
         }
         if (page.cursor !== task.cursor) throw new Error('event gap')
@@ -987,6 +1052,7 @@ const reloadHistory = async () => {
 const archiveConversation = async () => {
   if (
     !session ||
+    memorySession.value ||
     pendingRun.value ||
     busy.value ||
     saving.value ||
@@ -1464,6 +1530,21 @@ const apply = async () => {
           </div>
         </section>
         <section class="assistant-card">
+          <AiKnowledgePanel
+            :key="knowledgeEpoch"
+            :dataset-id="dataset"
+            :enabled="knowledgeEnabled"
+            :selected-skill-id="knowledgeSkillId"
+            :disabled="busy || !!pendingRun || saving || previewing || analyzing || historyLoading || recommending"
+            :proposal="memoryProposal"
+            @update:enabled="setKnowledgeEnabled"
+            @update:selected-skill-id="setKnowledgeSkill"
+            @changed="markKnowledgeChanged"
+            @working="knowledgeWorking = $event"
+          />
+          <p v-if="knowledgeChanged && session" class="muted">业务知识设置已变化，旧记忆会话不可继续使用；下一次发送将创建新会话。</p>
+        </section>
+        <section class="assistant-card">
           <h3>能力入口</h3>
           <div class="capability-buttons">
             <el-button
@@ -1503,7 +1584,7 @@ const apply = async () => {
               >
               <el-button
                 size="small"
-                :disabled="!suggestion?.reportPlan || busy || saving || previewing || analyzing"
+                :disabled="memorySession || !suggestion?.reportPlan || busy || saving || previewing || analyzing"
                 @click="prepareHandoff"
                 >携带方案到其他助手</el-button
               >
@@ -1554,6 +1635,7 @@ const apply = async () => {
               :disabled="
                 !messages.length ||
                 carriedSession ||
+                memorySession ||
                 busy ||
                 saving ||
                 previewing ||
@@ -1608,6 +1690,12 @@ const apply = async () => {
               {{ message.metering.inputTokens ?? '未报告' }} / 输出
               {{ message.metering.outputTokens ?? '未报告' }} tokens
             </small>
+          </div>
+          <div v-if="skillTrace.length" class="skill-trace">
+            <strong>Skill 执行记录</strong>
+            <div v-for="step in skillTrace" :key="step.callId" class="muted">
+              {{ step.name }} · {{ { STARTED: '开始', RUNNING: '执行中', SUCCEEDED: '成功', FAILED: '失败', CANCELLED: '取消' }[step.status] || step.status }}
+            </div>
           </div>
           <div v-if="suggestion?.reportPlan" class="proposal">
             <div class="proposal-heading">
@@ -1834,7 +1922,7 @@ const apply = async () => {
               v-if="!busy && !pendingRun"
               type="primary"
               :disabled="
-                (!input.trim() && !imageData) || imageLoading || saving || previewing || analyzing || historyLoading || recommending
+                (!input.trim() && !imageData) || imageLoading || knowledgeWorking || saving || previewing || analyzing || historyLoading || recommending
               "
               @click="send"
               >{{ imageData ? '发送图片并生成' : '发送' }}</el-button
@@ -1847,6 +1935,7 @@ const apply = async () => {
 </template>
 
 <style lang="less">
+.skill-trace { padding: 8px 12px; border-radius: 6px; border: 1px solid #dee0e3; overflow-wrap: anywhere; }
 .report-image-controls {
   margin-bottom: 8px;
   .report-image-label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

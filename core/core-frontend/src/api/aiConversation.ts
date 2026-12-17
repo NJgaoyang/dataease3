@@ -733,12 +733,14 @@ export const startConversationExecution = (
   text: string,
   submissionKey?: string,
   generationBasis?: AiGenerationBasis,
-  reportImage?: string
+  reportImage?: string,
+  knowledgeEnabled?: boolean,
+  knowledgeSkillId?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis, reportImage },
+      data: { contextVersion, text, submissionKey, generationBasis, reportImage, knowledgeEnabled, knowledgeSkillId },
       handleErrorLocally: true
     })
   )

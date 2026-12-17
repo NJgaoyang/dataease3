@@ -89,6 +89,10 @@ public interface AiConversationScene {
     default ToolExecution beginTurn(Context context) {
         return (name, arguments, active, deadline) -> execute(context, name, arguments, active, deadline);
     }
+    /** A trusted report workflow can be frozen at acceptance; other scenes keep their native dispatcher. */
+    default ToolExecution beginTurn(Context context,io.dataease.ai.engine.skill.AiSkillRegistry.Workflow workflow) {
+        return beginTurn(context);
+    }
     String code();
     List<Resource> resources();
     Context resolve(String resourceId, String input);

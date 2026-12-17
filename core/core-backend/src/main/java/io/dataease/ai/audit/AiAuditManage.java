@@ -88,8 +88,16 @@ public class AiAuditManage {
             }
         }
         public <T> T tool(String callId, String name, Map<String, String> arguments, Supplier<T> work) {
+            return tool(callId,name,arguments,null,work);
+        }
+        public <T> T tool(String callId,String name,Map<String,String> arguments,String skillVersion,Supplier<T> work) {
             String payload;
-            try { payload = json.writeValueAsString(Map.of("callId", callId, "name", name, "arguments", arguments)); }
+            try {
+                var evidence=new LinkedHashMap<String,Object>();
+                evidence.put("callId",callId);evidence.put("name",name);evidence.put("arguments",arguments);
+                if(skillVersion!=null)evidence.put("skillVersion",skillVersion);
+                payload=json.writeValueAsString(evidence);
+            }
             catch (IOException invalid) { payload = "{\"capture\":\"unavailable\"}"; }
             var exchange = begin("TOOL", payload, null); boolean success = false; String code = null;
             try { T result = work.get(); exchange.output(String.valueOf(result)); success = true; return result; }

@@ -42,7 +42,11 @@ public final class AiRecovery {
     public synchronized void audit(io.dataease.ai.audit.AiAuditManage.Session audit) { this.audit = audit; }
     public synchronized io.dataease.ai.audit.AiAuditManage.Session audit() { return audit; }
     public <T> T tool(String callId, String name, java.util.Map<String, String> arguments, Supplier<T> work) {
-        var capture = audit(); return capture == null ? work.get() : capture.tool(callId, name, arguments, work);
+        return tool(callId,name,arguments,null,work);
+    }
+    public <T> T tool(String callId,String name,java.util.Map<String,String> arguments,
+                      String skillVersion,Supplier<T> work) {
+        var capture = audit(); return capture == null ? work.get() : capture.tool(callId,name,arguments,skillVersion,work);
     }
     public synchronized Progress progress() { return progress; }
     public synchronized void observe(java.util.function.Consumer<Progress> observer) { this.observer = this.observer.andThen(java.util.Objects.requireNonNull(observer)); }

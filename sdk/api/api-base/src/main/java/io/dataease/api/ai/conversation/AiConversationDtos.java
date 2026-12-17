@@ -61,7 +61,11 @@ public final class AiConversationDtos {
     public record GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft) { }
     public record Turn(@NotBlank @Size(max = 100) String contextVersion,
                        @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
-                       @Size(max = 1048600) String reportImage) {
+                       @Size(max = 1048600) String reportImage, Boolean knowledgeEnabled,
+                       @Size(max = 36) String knowledgeSkillId) {
+        public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis, String reportImage) {
+            this(contextVersion, text, submissionKey, generationBasis, reportImage, null, null);
+        }
         public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis) {
             this(contextVersion, text, submissionKey, generationBasis, null);
         }
