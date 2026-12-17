@@ -3,7 +3,14 @@ package io.dataease.api.ai.conversation;
 import java.util.List;
 
 /** A report suggestion contains only dataset field IDs and bounded chart intent, never executable SQL. */
-public record AiReportPlan(String name, List<Chart> charts, Integer columns, List<Selector> selectors, List<Linkage> linkages) {
+public record AiReportPlan(String name, List<Chart> charts, Integer columns, List<Selector> selectors, List<Linkage> linkages, Design design) {
+    public AiReportPlan(String name, List<Chart> charts, Integer columns, List<Selector> selectors, List<Linkage> linkages) {
+        this(name, charts, columns, selectors, linkages, null);
+    }
+    /** 72 columns by 48 rows, top-left origin, chart order. Pure geometry, never HTML or native JSON. */
+    public record Position(int x, int y, int width, int height, Boolean donut) {}
+    /** Unmatched items are display-only; they never bind fields or generate fake data. */
+    public record Design(String theme, List<String> palette, List<Position> positions, List<String> unmatched) {}
     public AiReportPlan(String name, List<Chart> charts) {
         this(name, charts, null, null, null);
     }

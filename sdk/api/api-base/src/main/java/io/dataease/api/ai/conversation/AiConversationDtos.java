@@ -60,7 +60,11 @@ public final class AiConversationDtos {
     /** Display provenance of the author's frozen Open.sql. Carries no additional editor content or authority. */
     public record GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft) { }
     public record Turn(@NotBlank @Size(max = 100) String contextVersion,
-                       @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis) {
+                       @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
+                       @Size(max = 1048600) String reportImage) {
+        public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis) {
+            this(contextVersion, text, submissionKey, generationBasis, null);
+        }
         public Turn(String contextVersion, String text, String submissionKey) { this(contextVersion, text, submissionKey, null); }
         public Turn(String contextVersion, String text) { this(contextVersion, text, null); }
     }

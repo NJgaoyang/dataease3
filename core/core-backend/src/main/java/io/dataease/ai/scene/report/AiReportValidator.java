@@ -98,7 +98,8 @@ public final class AiReportValidator {
             linkages=List.copyOf(linkages);
         }
         requireFormulaBudget(charts);
-        return new AiReportPlan(plan.name().strip(),List.copyOf(charts),plan.columns(),selectors,linkages);
+        return new AiReportPlan(plan.name().strip(),List.copyOf(charts),plan.columns(),selectors,linkages,
+                AiReportDesign.validate(plan.design(), charts));
     }
 
     private static AiReportPlan.Chart unscoped(AiReportPlan.Chart c){
@@ -122,7 +123,8 @@ public final class AiReportValidator {
             var metrics = chart.metrics();
             boolean shape = switch (chart.type()) {
                 case "indicator" -> dims.isEmpty() && metrics.size() == 1;
-                case "bar", "line" -> dims.size() == 1 && metrics.size() >= 1 && metrics.size() <= 4;
+                case "bar", "line", "bar-horizontal", "area" -> dims.size() == 1 && metrics.size() >= 1 && metrics.size() <= 4;
+                case "table-normal" -> !dims.isEmpty() && dims.size() <= 8 && !metrics.isEmpty() && metrics.size() <= 4;
                 case "pie" -> dims.size() == 1 && metrics.size() == 1;
                 case "table-info" -> !dims.isEmpty() && dims.size() <= 12 && metrics.isEmpty();
                 default -> false;
@@ -155,7 +157,7 @@ public final class AiReportValidator {
             boolean indicator="indicator".equals(chart.type());
             boolean indicatorCompare=indicator&&validatedMetrics.getFirst().comparison()!=null;
             if(grain!=null&&!Set.of("year","month","day").contains(grain))throw invalid();
-            if(grain!=null&&!indicatorCompare&&(dims.size()!=1||!Set.of("line","bar","pie").contains(chart.type())
+            if(grain!=null&&!indicatorCompare&&(dims.size()!=1||!Set.of("line","bar","pie","bar-horizontal","area").contains(chart.type())
                     ||!Objects.equals(fields.get(dims.getFirst()).deType(),1)))throw invalid();
             for(var metric:validatedMetrics){
                 var comparison=metric.comparison();
@@ -247,7 +249,8 @@ public final class AiReportValidator {
             linkages=List.copyOf(linkages);
         }
         requireFormulaBudget(charts);
-        return new AiReportPlan(plan.name().strip(), List.copyOf(charts),columns,selectors,linkages);
+        return new AiReportPlan(plan.name().strip(), List.copyOf(charts),columns,selectors,linkages,
+                AiReportDesign.validate(plan.design(), charts));
     }
     private static void checkAcyclic(int chart,List<Set<Integer>> edges,Set<Integer> visiting,Set<Integer> visited){
         if(visited.contains(chart))return;

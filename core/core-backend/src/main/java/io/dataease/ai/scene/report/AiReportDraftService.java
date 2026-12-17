@@ -399,6 +399,8 @@ public class AiReportDraftService {
             int width=72/columns;
             boolean selectors=plan.selectors()!=null&&!plan.selectors().isEmpty();
             int header=selectors?6:0;
+            var design=plan.design();
+            boolean dark=design==null?screen:"dark".equals(design.theme());
             if(screen){
                 // v3 native actual-pixel coordinates; never let client scale create off-canvas geometry.
                 var screenStyle=(com.fasterxml.jackson.databind.node.ObjectNode)canvas;
@@ -540,13 +542,24 @@ public class AiReportDraftService {
                 component.put("actionSelection",Map.of("linkageActive","custom"));
                 component.put("style",Map.of("adaptation","adaptation","width",1200/columns,"height",300,
                         "left",i%columns*(1200/columns),"top",header*22+i/columns*300,"rotate",0,"opacity",1));
+                if(design!=null) {
+                    var position=design.positions().get(i);
+                    component.put("x",1+position.x());
+                    component.put("y",1+header+position.y());
+                    component.put("sizeX",position.width());
+                    component.put("sizeY",position.height());
+                    component.put("style",AiReportLayout.designedRect(position,false,header));
+                }
                 component.put("propValue",Map.of("textValue","","urlList",List.of()));
                 if(screen){
-                    var rect=AiReportLayout.screenRect(i,plan.charts().size(),columns,selectors?144:0);
+                    var rect=design==null?AiReportLayout.screenRect(i,plan.charts().size(),columns,selectors?144:0):
+                            AiReportLayout.designedRect(design.positions().get(i),true,selectors?144:0);
                     component.put("style",rect);
-                    var dark=background();
-                    dark.put("backgroundColor","rgba(17,29,48,1)");
-                    component.put("commonBackground",dark);
+                }
+                if(dark){
+                    var panel=background();
+                    panel.put("backgroundColor","rgba(17,29,48,1)");
+                    component.put("commonBackground",panel);
                 }
                 components.add(component);
             }
@@ -556,12 +569,19 @@ public class AiReportDraftService {
                 var query=AiReportQueryComponent.buildScoped(queryId,primary,plan.selectors(),canonicalScopes,views);
                 if(screen){
                     query.component().put("style",AiReportLayout.screenSelectorRect());
-                    var dark=background();
-                    dark.put("backgroundColor","rgba(17,29,48,1)");
-                    query.component().put("commonBackground",dark);
-                    @SuppressWarnings("unchecked")
-                    var queryStyle=(Map<String,Object>)query.view().getCustomStyle().get("component");
-                    queryStyle.put("labelColor","#ffffff");
+                }
+                if(dark){
+                    var panel=background();
+                    panel.put("backgroundColor","rgba(17,29,48,1)");
+                    query.component().put("commonBackground",panel);
+                    var queryStyle=new LinkedHashMap<String,Object>(query.view().getCustomStyle());
+                    if(queryStyle.get("component") instanceof Map<?,?> original){
+                        var componentStyle=new LinkedHashMap<String,Object>();
+                        original.forEach((key,value)->componentStyle.put(String.valueOf(key),value));
+                        componentStyle.put("labelColor","#ffffff");
+                        queryStyle.put("component",componentStyle);
+                        query.view().setCustomStyle(queryStyle);
+                    }
                 }
                 components.addFirst(query.component());
                 views.put(queryId,query.view());

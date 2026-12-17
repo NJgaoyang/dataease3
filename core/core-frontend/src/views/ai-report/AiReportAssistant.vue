@@ -45,6 +45,8 @@ import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { queryTreeApi } from '@/api/visualization/dataVisualization'
 import { reportAppearance } from './reportDraft'
 import AiReportPreviewVisual from './AiReportPreviewVisual.vue'
+import AiReportLayoutPreview from './AiReportLayoutPreview.vue'
+import { prepareReportImage } from './reportImage'
 import AiReportComparison from './AiReportComparison.vue'
 import AiReportDetailJoin from './AiReportDetailJoin.vue'
 import { aiEditorHref } from './workbenchHandoff'
@@ -93,6 +95,16 @@ const datasets = ref<AiConversationResource[]>([])
 const folders = ref<{ id: string; name: string }[]>([])
 const destination = ref('0')
 const input = ref('')
+const imageData = ref('')
+const referencePreview = ref('')
+const imageLoading = ref(false)
+let imageSequence = 0
+const clearImage = () => {
+  imageSequence++
+  imageLoading.value = false
+  imageData.value = ''
+  referencePreview.value = ''
+}
 const busy = ref(false)
 const saving = ref(false)
 const previewing = ref(false)
@@ -119,6 +131,8 @@ const messages = ref<{ role: 'user' | 'assistant'; text: string; metering?: AiAn
 type ReportRun = {
   opening: Parameters<typeof openConversation>[0]
   question: string
+  image?: string
+  imageTask?: boolean
   submitKey: string
   answerIndex: number
   cursor: number
@@ -164,6 +178,7 @@ const editorId = () =>
   )
 let editor = editorId()
 const reset = () => {
+  clearImage()
   carried.value = undefined
   carriedSession.value = false
   if (!visible.value) {
@@ -210,6 +225,33 @@ const reset = () => {
   saved.value = ''
   messages.value = []
   error.value = ''
+}
+// Changing a data source clears the old execution, but preserves a newly selected
+// screenshot within the same visible, authorized dialog.
+const resetForDataset = () => {
+  const image = authCurrent() && visible.value && !policyRuntimeBlocked() ? imageData.value : ''
+  reset()
+  imageData.value = image
+}
+const chooseImage = async (event: Event) => {
+  const element = event.target as HTMLInputElement
+  const file = element.files?.[0]
+  element.value = ''
+  if (!file || !authCurrent() || policyRuntimeBlocked() || busy.value || pendingRun.value) return
+  clearImage()
+  const sequence = imageSequence
+  const epoch = generation
+  imageLoading.value = true
+  error.value = ''
+  try {
+    const data = await prepareReportImage(file)
+    if (current(epoch) && sequence === imageSequence) imageData.value = data
+  } catch {
+    if (current(epoch) && sequence === imageSequence)
+      error.value = '图片无法处理。请选择不超过10MB的 JPEG 或 PNG 截图。'
+  } finally {
+    if (sequence === imageSequence) imageLoading.value = false
+  }
 }
 const loadFolders = async () => {
   const sequence = ++folderSequence
@@ -343,12 +385,15 @@ const recommend = async () => {
       error.value = '未找到明确匹配的数据集，请手动选择。'
       return
     }
-    // Only an unambiguous dataset-name match may preselect a resource. Never start a query here.
+    // Only high-confidence, unambiguous metadata matches may preselect a resource.
     const named = recommendations.value.filter(match => match.matched.includes(match.name))
-    if (named.length === 1 && recommendations.value[0].id === named[0].id) {
-      const chosen = named[0]
-      dataset.value = chosen.id
-      datasetHint.value = '已推荐并选中：' + chosen.name + '。请确认数据集后发送。'
+    const first = recommendations.value[0]
+    const second = recommendations.value[1]
+    const strong = named.length === 0 && first.matched.length >= 2 &&
+      first.score >= 20 && first.score - (second?.score ?? 0) >= 15
+    if ((named.length === 1 && first.id === named[0].id) || strong) {
+      dataset.value = first.id
+      datasetHint.value = '已自动匹配：' + first.name + '。可手动调整。'
     }
   } catch {
     if (current(epoch) && !signal.aborted) error.value = '无法推荐数据集，请手动选择。'
@@ -371,12 +416,15 @@ watch(input, () => {
 watch(
   dataset,
   () => {
+    const image = imageData.value
     additionalDatasets.value = []
-    reset()
+    if (authCurrent() && visible.value && !policyRuntimeBlocked()) imageData.value = image
+    resetForDataset()
   },
   { flush: 'sync' }
 )
-watch(additionalDatasets, () => reset(), { flush: 'sync' })
+watch(additionalDatasets, resetForDataset, { flush: 'sync' })
+watch(askMode, () => clearImage(), { flush: 'sync' })
 watch(
   replaceId,
   () => {
@@ -408,7 +456,8 @@ const send = async () => {
     analyzing.value ||
     historyLoading.value ||
     recommending.value ||
-    !input.value.trim()
+    imageLoading.value ||
+    (!input.value.trim() && !imageData.value)
   )
     return
   if (
@@ -424,10 +473,17 @@ const send = async () => {
     return
   }
   if (!dataset.value) {
-    await recommend()
-    return
+    if (datasets.value.length === 1) dataset.value = datasets.value[0].id
+    else if (input.value.trim()) await recommend()
+    if (!dataset.value) {
+      error.value = '请选择要使用的授权数据集，或输入明确的业务主题。'
+      return
+    }
   }
-  const question = input.value.trim()
+  if (!authCurrent() || policyRuntimeBlocked() || !visible.value || busy.value) return
+  const image = !props.targetId && !askMode.value && !carried.value ? imageData.value : ''
+  const question = input.value.trim() || (!image ? '' : '根据参考图片生成可编辑的原生仪表板，尽量还原布局、图表类型和配色，并使用真实授权字段。')
+  if (!question) return
   if (question.length > 3500) {
     error.value = '请将问题限制在3500字以内。'
     return
@@ -446,6 +502,8 @@ const send = async () => {
   saved.value = ''
   busy.value = true
   input.value = ''
+  if (image) referencePreview.value = image
+  imageData.value = ''
   messages.value.push({ role: 'user', text: question }, { role: 'assistant', text: '' })
   const task: ReportRun = {
     opening: {
@@ -475,6 +533,8 @@ const send = async () => {
       : canvasType.value === 'dataV'
       ? '生成1920×1080数据大屏方案，最多12张图表，可生成顶部筛选组件：' + question
       : question,
+    image: image || undefined,
+    imageTask: !!image,
     submitKey: editorId(),
     answerIndex: messages.value.length - 1,
     cursor: 0,
@@ -540,7 +600,9 @@ const resumeRun = async () => {
                 owned.sessionId,
                 owned.contextVersion,
                 task.question,
-                task.submitKey
+                task.submitKey,
+                undefined,
+                task.image
               ),
         active
       )
@@ -550,6 +612,7 @@ const resumeRun = async () => {
         return
       }
       task.run = run
+      task.image = undefined
     }
     const run = task.run
     execution = run.executionId
@@ -592,9 +655,13 @@ const resumeRun = async () => {
           answer.text = ''
           suggestion.value = undefined
           error.value =
-            page.status === 'FAILED' ? '生成失败。可重试本次问题或开始新对话。' : '生成已停止。'
+            page.status === 'FAILED'
+              ? task.imageTask
+                ? '图片生成失败，请确认已配置支持图像输入的模型，并重新选择图片。'
+                : '生成失败。可重试本次问题或开始新对话。'
+              : '生成已停止。'
           pendingRun.value = undefined
-          if (page.retryEligible && page.attemptId) {
+          if (!task.imageTask && page.retryEligible && page.attemptId) {
             task.retry = {
               executionId: run.executionId,
               attemptId: page.attemptId,
@@ -611,11 +678,11 @@ const resumeRun = async () => {
       completedStatus &&
       current(epoch) &&
       !signal.aborted &&
-      task.ask &&
       suggestion.value?.reportPlan
     ) {
       busy.value = false
-      await previewChart(0)
+      if (task.ask) await previewChart(0)
+      else if (!props.targetId) await previewAll()
     }
   } catch (failure) {
     if (active()) {
@@ -626,7 +693,9 @@ const resumeRun = async () => {
         retryableRun.value = undefined
         suggestion.value = undefined
         answer.text = ''
-        error.value = 'AI 生成失败或资源权限已变化，请新建对话后重试。'
+        error.value = task.imageTask
+          ? '图片生成失败或权限变化，请确认视觉模型配置后重新选择图片。'
+          : 'AI 生成失败或资源权限已变化，请新建对话后重试。'
       }
     }
   } finally {
@@ -729,6 +798,47 @@ const previewChart = async (index: number) => {
   } catch {
     if (current(epoch) && !signal.aborted)
       error.value = '查询失败或权限已变化，请重新生成方案后重试。'
+  } finally {
+    if (current(epoch)) previewing.value = false
+  }
+}
+const previewAll = async () => {
+  if (!authCurrent() || policyRuntimeBlocked() || busy.value || saving.value ||
+      previewing.value || analyzing.value) return
+  const plan = suggestion.value?.reportPlan
+  if (!plan) return
+  releasePolicy ??= retainPolicyRuntime(reset)
+  if (policyRuntimeBlocked()) return
+  const epoch = generation
+  previewReader = new AbortController()
+  const signal = previewReader.signal
+  previewing.value = true
+  previews.value = {}
+  validatedCalculations.value = []
+  analysisText.value = ''
+  analysisIndex.value = -1
+  error.value = ''
+  try {
+    const request = draftRequest()
+    // One authorized query at a time; do not increase the database's concurrency.
+    for (const [index, chart] of plan.charts.entries()) {
+      if (!current(epoch) || signal.aborted) return
+      if (chart.metrics.some(metric => metric.calculation)) {
+        const result = await validateAiReportCalculation(request, index, signal)
+        if (current(epoch) && !signal.aborted && result.status === 'SQL_VALIDATED')
+          validatedCalculations.value = [...validatedCalculations.value, index]
+      } else {
+        const result = await previewAiReport(request, index, signal)
+        if (current(epoch) && !signal.aborted)
+          previews.value = { ...previews.value, [index]: result }
+      }
+    }
+  } catch {
+    if (current(epoch) && !signal.aborted) {
+      previews.value = {}
+      validatedCalculations.value = []
+      error.value = '部分图表查询失败或权限发生变化，请检查字段并重新预览。'
+    }
   } finally {
     if (current(epoch)) previewing.value = false
   }
@@ -1157,6 +1267,19 @@ const apply = async () => {
         return
       request.confirmMappings = true
     }
+    if (result.reportPlan.design?.unmatched?.length) {
+      try {
+        await ElMessageBox.confirm(
+          '部分参考内容无法映射到授权字段或原生图表。确认仅创建已匹配的内容？',
+          '确认未还原内容',
+          { type: 'warning' }
+        )
+      } catch {
+        return
+      }
+      if (!current(epoch) || session !== owned || execution !== id || suggestion.value !== result)
+        return
+    }
     const created = await createAiReportDraft(request)
     if (!current(epoch)) return
     const savedId = String(created)
@@ -1491,8 +1614,20 @@ const apply = async () => {
               <span class="section-kicker">生成方案</span
               ><strong>{{ suggestion.reportPlan.name }}</strong>
             </div>
+            <AiReportLayoutPreview
+              v-if="suggestion.reportPlan.design"
+              :plan="suggestion.reportPlan"
+              :previews="previews"
+              :reference-image="referencePreview"
+            />
+            <el-button
+              v-if="!targetId"
+              size="small"
+              :disabled="busy || saving || previewing || analyzing || historyLoading"
+              @click="previewAll"
+            >查询全部图表</el-button>
             <p class="muted">
-              自动布局：{{ suggestion.reportPlan.columns ?? 2 }} 列；交互筛选：{{
+              {{ suggestion.reportPlan.design ? '自定义网格布局' : '自动布局：' + (suggestion.reportPlan.columns ?? 2) + ' 列' }}；交互筛选：{{
                 suggestion.reportPlan.selectors?.length ?? 0
               }}
               项
@@ -1660,6 +1795,22 @@ const apply = async () => {
         </div>
         <p v-if="error" role="alert" class="error conversation-error">{{ error }}</p>
         <div v-if="!historyVisible" class="assistant-composer">
+          <div v-if="!targetId && !askMode && !carried" class="report-image-controls">
+            <label class="report-image-label">
+              参考图片（JPEG / PNG）
+              <input type="file" accept="image/jpeg,image/png"
+                :disabled="busy || !!pendingRun || saving || previewing || imageLoading"
+                @change="chooseImage" />
+            </label>
+            <span v-if="imageLoading" class="muted">正在处理图片…</span>
+            <div v-if="imageData" class="report-image-selected">
+              <img :src="imageData" alt="待发送参考图片" />
+              <el-button text size="small" @click="clearImage">移除</el-button>
+            </div>
+            <p v-if="imageData" class="muted">
+              发送即同意将参考图片传给已配置的视觉模型。请先去除敏感信息；模型服务可能保留输入。
+            </p>
+          </div>
           <el-input
             v-model="input"
             type="textarea"
@@ -1683,10 +1834,10 @@ const apply = async () => {
               v-if="!busy && !pendingRun"
               type="primary"
               :disabled="
-                !input.trim() || saving || previewing || analyzing || historyLoading || recommending
+                (!input.trim() && !imageData) || imageLoading || saving || previewing || analyzing || historyLoading || recommending
               "
               @click="send"
-              >发送</el-button
+              >{{ imageData ? '发送图片并生成' : '发送' }}</el-button
             >
           </div>
         </div>
@@ -1696,6 +1847,12 @@ const apply = async () => {
 </template>
 
 <style lang="less">
+.report-image-controls {
+  margin-bottom: 8px;
+  .report-image-label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .report-image-selected { display: flex; align-items: center; gap: 8px; }
+  img { max-width: 160px; max-height: 80px; object-fit: contain; }
+}
 .ai-report-assistant-dialog.ed-dialog {
   padding: 0;
   border-radius: 12px;

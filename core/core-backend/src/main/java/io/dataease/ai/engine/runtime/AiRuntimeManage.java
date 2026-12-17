@@ -282,7 +282,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             if (allocation > 0) payload.put("MAX_COMPLETION_TOKENS".equals(model.getOutputTokenParameter()) ? "max_completion_tokens" : "max_tokens", allocation);
             String serialized = payload.toString();
             // Conservative complete JSON count includes definitions, roles, ids, history, arguments, results and escaping.
-            if (settings.getMaxInputChars() > 0 && serialized.codePointCount(0, serialized.length()) > settings.getMaxInputChars()
+            String textOnly = input.messages().stream().anyMatch(message -> message.image() != null)
+                    ? AiToolProtocol.payload(input.withoutImages()).toString() : serialized;
+            // Image bytes have their own bounded upload budget; they are not text characters.
+            if (settings.getMaxInputChars() > 0 && textOnly.codePointCount(0, textOnly.length()) > settings.getMaxInputChars()
                     || serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4 * 1024 * 1024) throw AiErrors.error("input_limit");
             String fingerprint = AiToolProtocol.fingerprint(input);
             Runnable recheck = () -> {

@@ -19,6 +19,14 @@ final class AiReportLayout {
         return Map.of("adaptation","adaptation","left",gap+(index%cols)*(w+gap),
                 "top",header+gap+(index/cols)*(h+gap),"width",w,"height",h,"rotate",0,"opacity",1);
     }
+    static Map<String,Object> designedRect(io.dataease.api.ai.conversation.AiReportPlan.Position p,boolean screen,int header) {
+        int width=screen?1920:1200, height=screen?1080-header:48*22;
+        int top=screen?header:header*22;
+        int left=p.x()*width/72, right=(p.x()+p.width())*width/72;
+        int y=top+p.y()*height/48, bottom=top+(p.y()+p.height())*height/48;
+        return Map.of("adaptation","adaptation","left",left+4,"top",y+4,
+                "width",right-left-8,"height",bottom-y-8,"rotate",0,"opacity",1);
+    }
     static void mobile(List<Map<String,Object>> components,Map<Long,ChartViewDTO> views){
         int y=1,indicator=0;
         for(var component:components){

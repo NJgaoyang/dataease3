@@ -40,6 +40,29 @@ class AiReportPlanTest extends MessageSourceTestSupport {
         var candidate=plan();
         assertEquals(candidate,AiReportValidator.parse(new ObjectMapper().writeValueAsString(candidate),FIELDS));
     }
+    @Test void validatesDesignAndAssemblesEditableLayout() throws Exception {
+        var original=plan();
+        var design=new AiReportPlan.Design("dark",List.of("#4488FF"),
+                List.of(new AiReportPlan.Position(0,0,72,8,false),
+                        new AiReportPlan.Position(0,8,36,40,false),
+                        new AiReportPlan.Position(36,8,36,40,false)),
+                List.of("数据地图未匹配"));
+        var candidate=new AiReportPlan(original.name(),original.charts(),2,null,null,design);
+        var validated=AiReportValidator.parse(new ObjectMapper().writeValueAsString(candidate),FIELDS);
+        assertEquals(design,validated.design());
+        var sequence=new AtomicLong(1000);
+        var draft=AiReportDraftService.assemble(input(3),validated,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),sequence::incrementAndGet);
+        var charts=new ObjectMapper().readTree(draft.getComponentData());
+        assertEquals(72,charts.get(0).path("sizeX").asInt());
+        assertEquals(9,charts.get(1).path("y").asInt());
+        assertEquals(37,charts.get(2).path("x").asInt());
+        assertEquals("rgba(17,29,48,1)",charts.get(0).path("commonBackground").path("backgroundColor").asText());
+        var unsupported=new AiReportPlan("无授权字段",List.of(new AiReportPlan.Chart("area","图",List.of("9000"),
+                List.of(new AiReportPlan.Metric(SALES,"sum")))),2,null,null,
+                new AiReportPlan.Design("dark",null,null,null));
+        assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(unsupported,FIELDS));
+    }
     @Test void rejectsUnknownPropertiesSqlAndForeignField() throws Exception {
         var json=new ObjectMapper().writeValueAsString(plan());
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.parse(json.replaceFirst("\\{","{\"sql\":\"SELECT 1\","),FIELDS));

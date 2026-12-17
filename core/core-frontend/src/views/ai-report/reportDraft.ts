@@ -2,6 +2,7 @@ import type { AiReportPlan } from '@/api/aiConversation'
 import { BASE_VIEW_CONFIG } from '@/views/chart/components/editor/util/chart'
 import {
   DEFAULT_CANVAS_STYLE_DATA_LIGHT,
+  DEFAULT_CANVAS_STYLE_DATA_DARK,
   DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
 } from '@/views/chart/components/editor/util/dataVisualization'
 import chartViewManager from '@/views/chart/components/js/panel'
@@ -14,7 +15,8 @@ export function reportAppearance(
   canvasType: 'dashboard' | 'dataV' = 'dashboard'
 ) {
   if (!plan.charts.length || plan.charts.length > 12) throw new Error('invalid plan')
-  const appearances = plan.charts.map(chart => {
+  const dark = plan.design ? plan.design.theme === 'dark' : canvasType === 'dataV'
+  const appearances = plan.charts.map((chart, index) => {
     const render = chart.type === 'indicator' ? 'custom' : 'antv'
     const implementation = chartViewManager.getChartView(render, chart.type)
     if (!implementation) throw new Error('chart unavailable')
@@ -24,7 +26,16 @@ export function reportAppearance(
       render,
       title: chart.title
     } as unknown as ChartObj)
-    if (canvasType === 'dataV') {
+    if (plan.design) {
+      if (view.customStyle?.text) view.customStyle.text.show = true
+      if (plan.design.palette?.length && view.customAttr?.basicStyle) {
+        view.customAttr.basicStyle.colors = [...plan.design.palette]
+      }
+      if (chart.type === 'pie' && plan.design.positions[index]?.donut && view.customAttr?.misc) {
+        view.customAttr.misc.pieInnerRadius = 60
+      }
+    }
+    if (dark) {
       const style = view.customStyle
       if (style?.text) {
         style.text.show = true
@@ -54,8 +65,10 @@ export function reportAppearance(
   return {
     canvasStyleData: JSON.stringify({
       ...cloneDeep(
-        canvasType === 'dataV'
-          ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
+        dark
+          ? canvasType === 'dataV'
+            ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
+            : DEFAULT_CANVAS_STYLE_DATA_DARK
           : DEFAULT_CANVAS_STYLE_DATA_LIGHT
       ),
       dvType: canvasType

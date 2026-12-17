@@ -178,6 +178,12 @@ export interface AiSqlTableEvidence {
 export interface AiReportPlan {
   name: string
   columns?: 1 | 2 | 3
+  design?: {
+    theme: 'light' | 'dark'
+    palette?: string[]
+    positions: { x: number; y: number; width: number; height: number; donut?: boolean }[]
+    unmatched?: string[]
+  }
   linkages?: {
     sourceChart: number
     targetChart: number
@@ -192,7 +198,7 @@ export interface AiReportPlan {
   }[]
   charts: {
     datasetId?: string | null
-    type: 'indicator' | 'bar' | 'line' | 'pie' | 'table-info'
+    type: 'indicator' | 'bar' | 'bar-horizontal' | 'line' | 'area' | 'pie' | 'table-info' | 'table-normal'
     title: string
     dimensions: string[]
     metrics: {
@@ -726,12 +732,13 @@ export const startConversationExecution = (
   contextVersion: string,
   text: string,
   submissionKey?: string,
-  generationBasis?: AiGenerationBasis
+  generationBasis?: AiGenerationBasis,
+  reportImage?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis },
+      data: { contextVersion, text, submissionKey, generationBasis, reportImage },
       handleErrorLocally: true
     })
   )

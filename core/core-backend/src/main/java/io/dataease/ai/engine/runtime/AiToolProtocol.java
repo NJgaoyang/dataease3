@@ -30,20 +30,42 @@ public final class AiToolProtocol {
         public Definition { parameters = Map.copyOf(parameters); }
     }
     public record Call(String id, String name, String arguments) { }
-    public record Message(String role, String content, List<Call> calls, String callId) {
-        public Message { calls = calls == null ? List.of() : List.copyOf(calls); }
+    public record Message(String role, String content, List<Call> calls, String callId, String image) {
+        public Message(String role, String content, List<Call> calls, String callId) {
+            this(role, content, calls, callId, null);
+        }
+        public Message {
+            calls = calls == null ? List.of() : List.copyOf(calls);
+            if (image != null && (!"user".equals(role) || !calls.isEmpty() || callId != null
+                    || image.length() > 1048600 || !image.startsWith("data:image/jpeg;base64,")))
+                throw AiErrors.error("invalid");
+        }
+        public Message withoutImage() { return image == null ? this : new Message(role, content, calls, callId); }
         public static Message text(String role, String text) { return new Message(role, text, List.of(), null); }
         public static Message assistant(Step step) { return new Message("assistant", step.text(), step.calls(), null); }
         public static Message result(Call call, String result) { return new Message("tool", result, List.of(), call.id()); }
     }
     public record Input(List<Message> messages, List<Definition> tools) {
-        public Input { messages = List.copyOf(messages); tools = List.copyOf(tools); }
+        public Input {
+            messages = List.copyOf(messages); tools = List.copyOf(tools);
+            if (messages.stream().filter(message -> message.image() != null).count() > 1)
+                throw AiErrors.error("input_limit");
+        }
+        public Input withoutImages() {
+            return new Input(messages.stream().map(Message::withoutImage).toList(), tools);
+        }
     }
     public record Step(String text, List<Call> calls) { public Step { calls = List.copyOf(calls); } }
     public static ObjectNode payload(Input input) {
         var root = JSON.createObjectNode(); var messages = root.putArray("messages");
         for (var message : input.messages()) {
-            var node = messages.addObject(); node.put("role", message.role()); node.put("content", message.content());
+            var node = messages.addObject(); node.put("role", message.role());
+            if (message.image() == null) node.put("content", message.content());
+            else {
+                var parts = node.putArray("content");
+                parts.addObject().put("type", "text").put("text", message.content());
+                parts.addObject().put("type", "image_url").putObject("image_url").put("url", message.image());
+            }
             if (message.callId() != null) node.put("tool_call_id", message.callId());
             if (!message.calls().isEmpty()) {
                 var calls = node.putArray("tool_calls");

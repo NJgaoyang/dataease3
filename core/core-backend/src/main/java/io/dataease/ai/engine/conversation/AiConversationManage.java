@@ -85,7 +85,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         final State state;
         final Turn request;
         final Prompt prompt;
-        final AiToolProtocol.Input input;
+        AiToolProtocol.Input input;
+        final boolean imageTask;
         final boolean toolConversation;
         final boolean synchronousHistory;
         final int priorAnswers;
@@ -98,7 +99,11 @@ public class AiConversationManage implements AiToolConversationFeature {
             this.synchronousHistory = synchronousHistory;
             this.editorDialogue = editorDialogue;
             this.selectedSuggestion = selection(state, request);
-            this.state = state; this.request = request; this.prompt = prompt; this.input = input; this.historyVersion = historyVersion;
+            this.state = state;
+            this.imageTask = request.reportImage() != null;
+            // Do not keep original image bytes in the task history.
+            this.request = new Turn(request.contextVersion(), request.text(), request.submissionKey(), request.generationBasis());
+            this.prompt = prompt; this.input = input; this.historyVersion = historyVersion;
             priorAnswers = state.stepHistory.size();
             toolConversation = !input.tools().isEmpty() || !state.toolHistory.isEmpty();
         }
@@ -362,7 +367,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 && Set.of("INVALID", "PREVIEW_FAILED").contains(run.result.calcField().validation());
     }
     private boolean retryEligible(Run run) {
-        return !run.replayUnsafe && (Set.of("FAILED", "CANCELLED").contains(run.status) || rejectedFormula(run));
+        // A fresh explicit submission is required after an image terminal event; bytes are discarded.
+        return !run.task.imageTask && !run.replayUnsafe && (Set.of("FAILED", "CANCELLED").contains(run.status) || rejectedFormula(run));
     }
     private String retryQuestion(Task task) {
         Run source = task.latest;
@@ -432,7 +438,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     public Answer turn(String id, Turn request) {
         State state = owned(id);
-        if (state.single) throw AiErrors.error("unsupported");
+        if (state.single || request != null && request.reportImage() != null) throw AiErrors.error("unsupported");
         if (request == null || request.text() == null || request.text().isBlank() || request.text().length() > 30000
                 || !Objects.equals(request.contextVersion(), state.view.contextVersion())) throw AiErrors.error("scope_changed");
         Run lookup = null;
@@ -509,8 +515,17 @@ public class AiConversationManage implements AiToolConversationFeature {
         var messages = promptHistory(state, dialogue);
         String question = authorized(state, () -> currentQuestion(state, request, dialogue));
         messages.add(new UserMessage(question));
+        var toolInput = toolInput(state, messages.getFirst().getText(), question, definitions, dialogue);
+        if (request.reportImage() != null) {
+            if (!"report-create".equals(state.view.scene()) || state.single || definitions.isEmpty())
+                throw AiErrors.error("unsupported");
+            var media = io.dataease.ai.scene.report.AiReportImage.validate(request.reportImage());
+            var multimodal = new ArrayList<>(toolInput.messages());
+            multimodal.set(multimodal.size() - 1, new AiToolProtocol.Message("user", question, List.of(), null, media));
+            toolInput = new AiToolProtocol.Input(multimodal, toolInput.tools());
+        }
         return new Task(state, request, new Prompt(List.copyOf(messages)),
-                toolInput(state, messages.getFirst().getText(), question, definitions, dialogue), state.historyVersion, dialogue, synchronousHistory);
+                toolInput, state.historyVersion, dialogue, synchronousHistory);
     }
     public Execution start(String id, Turn request) {
         State state = owned(id);
@@ -523,6 +538,11 @@ public class AiConversationManage implements AiToolConversationFeature {
             String accepted = state.invocation == null ? fingerprint("chat", id, request.contextVersion(), request.text())
                     : invocation(new Invoke(state.invocation.scene(), state.invocation.resourceId(), state.invocation.editorId(), state.invocation.sql(), request.text(), request.submissionKey()));
             if (request.generationBasis() != null) accepted = fingerprint(accepted, request.generationBasis());
+            if (request.reportImage() != null) {
+                if (!"report-create".equals(state.view.scene()) || state.single || request.reportImage().length() > 1048600)
+                    throw AiErrors.error("invalid");
+                accepted = fingerprint(accepted, request.reportImage());
+            }
             var prior = operation(state.owner, "task", request.submissionKey(), accepted);
             if (prior != null) {
                 if (prior.state != state || prior.task == null) throw AiErrors.error("conflict");
@@ -924,7 +944,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                         var completed = new ArrayList<>(run.transcript);
                         completed.set(run.task.input.messages().size() - 1, AiToolProtocol.Message.text("user",
                                 "report-create".equals(target.scene())?run.task.request.text():run.question));
-                        run.state.toolHistory.addAll(completed.stream().filter(message -> !"system".equals(message.role())).toList());
+                        run.state.toolHistory.addAll(completed.stream().filter(message -> !"system".equals(message.role()))
+                                .map(AiToolProtocol.Message::withoutImage).toList());
                     } else {
                         var original = run.task.prompt.getInstructions();
                         if (run.task.editorDialogue == null) run.state.history.addAll(original.subList(1, original.size() - 1));
@@ -1109,6 +1130,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         authorize(context);
         State state = sessions.get(context.scope().reference());
         if (state == null) throw AiErrors.error("scope_changed");
+        if (input.messages().stream().anyMatch(message -> message.image() != null)
+                && (!"report-create".equals(state.view.scene()) || state.single)) throw AiErrors.error("unsupported");
         if (!state.single && scene(state.view.scene()).editorConversation() && input.tools().equals(List.of(EditorStepSearch.TOOL))) return;
         // An older task can be retried with the original tool set even after new answers were recorded.
         if (!scene(state.view.scene()).tools(state.context).equals(input.tools()) && !availableTools(state).equals(input.tools()))
@@ -1327,6 +1350,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (run.task.synchronousHistory) run.state.notifyAll();
         if (run.state.single) run.state.singleFinished = true;
         if (run.state.active == run) { run.state.active = null; run.state.executing.set(false); }
+        if (run.task.imageTask) run.task.input = run.task.input.withoutImages();
         run.resultTools.clear(); run.tools = null; run.question = null; run.transcript = new ArrayList<>(); run.toolIds.clear(); run.toolRequests.clear(); run.retainedFailures.clear();
         run.stream.finishAudit(status); run.stream.close();
     }
