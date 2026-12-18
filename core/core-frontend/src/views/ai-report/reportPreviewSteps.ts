@@ -131,7 +131,10 @@ export function createReportPreviewWorkflow(options: PreviewRunner) {
       if (request.appearances.length !== plan.charts.length || !plan.charts.length)
         throw new Error('invalid native preview')
       if (selection === 'failed' && !same) throw new Error('stale retry')
-      if (typeof selection === 'number' && (!Number.isInteger(selection) || !plan.charts[selection]))
+      if (
+        typeof selection === 'number' &&
+        (!Number.isInteger(selection) || !plan.charts[selection])
+      )
         throw new Error('invalid chart')
       if (
         Array.isArray(selection) &&

@@ -156,7 +156,12 @@ onMounted(() => {
   const navigation = globalThis.performance?.getEntriesByType?.('navigation')?.[0] as
     | PerformanceNavigationTiming
     | undefined
-  if (!desktop && reportMenuAvailable.value && navigation?.type === 'reload' && pendingReport.read())
+  if (
+    !desktop &&
+    reportMenuAvailable.value &&
+    navigation?.type === 'reload' &&
+    pendingReport.read()
+  )
     void openReportAi()
   initShowToolbox()
   initShowMsg()

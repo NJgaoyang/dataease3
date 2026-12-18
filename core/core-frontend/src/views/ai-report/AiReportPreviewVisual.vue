@@ -11,7 +11,11 @@ const indicator = computed(() =>
 )
 const points = computed(() => {
   const p = props.preview
-  if (!['bar', 'bar-horizontal', 'line', 'area', 'pie', 'pie-donut'].includes(p.type) || p.columns.length !== 2 || metricIndex.value < 0)
+  if (
+    !['bar', 'bar-horizontal', 'line', 'area', 'pie', 'pie-donut'].includes(p.type) ||
+    p.columns.length !== 2 ||
+    metricIndex.value < 0
+  )
     return []
   const rows = p.rows
   if (
@@ -60,14 +64,16 @@ const pie = computed(() => {
   })
 })
 const palette = computed(() =>
-  props.colors?.length ? props.colors : ['#1677ff', '#12a594', '#eba33c', '#8c6ee8', '#d86c8c', '#56a0bf']
+  props.colors?.length
+    ? props.colors
+    : ['#1677ff', '#12a594', '#eba33c', '#8c6ee8', '#d86c8c', '#56a0bf']
 )
 const horizontal = computed(() => {
   const values = points.value.map(point => point.value)
   const maximum = Math.max(1, ...values.map(Math.abs))
   const low = Math.min(0, ...values.map(value => value / maximum))
   const high = Math.max(0, ...values.map(value => value / maximum))
-  const x = (value: number) => 20 + (value - low) / (high - low || 1) * 280
+  const x = (value: number) => 20 + ((value - low) / (high - low || 1)) * 280
   return { zero: x(0), marks: values.map(value => x(value / maximum)) }
 })
 </script>
@@ -101,8 +107,15 @@ const horizontal = computed(() => {
     <template v-else>
       <polygon
         v-if="preview.type === 'area'"
-        :points="'20,' + scale.zero + ' ' + scale.marks.map(mark => mark.x + ',' + mark.y).join(' ') + ' 300,' + scale.zero"
-       :fill="palette[0]"
+        :points="
+          '20,' +
+          scale.zero +
+          ' ' +
+          scale.marks.map(mark => mark.x + ',' + mark.y).join(' ') +
+          ' 300,' +
+          scale.zero
+        "
+        :fill="palette[0]"
         opacity="0.25"
       />
       <polyline
@@ -135,11 +148,13 @@ const horizontal = computed(() => {
       v-for="(value, i) in horizontal.marks"
       :key="i"
       :x="Math.min(value, horizontal.zero)"
-      :y="8 + i * 144 / points.length"
+      :y="8 + (i * 144) / points.length"
       :width="Math.abs(value - horizontal.zero)"
       :height="100 / points.length"
       :fill="palette[0]"
-    ><title>{{ points[i].label }}：{{ points[i].exact }}</title></rect>
+    >
+      <title>{{ points[i].label }}：{{ points[i].exact }}</title>
+    </rect>
   </svg>
   <svg
     v-else-if="['pie', 'pie-donut'].includes(preview.type) && pie.length"

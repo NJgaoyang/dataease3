@@ -312,7 +312,12 @@ export interface AiReportDraftRequest {
 }
 export const readAiReportLabels = (proposal: AiReportDraftRequest, signal?: AbortSignal) =>
   data<Record<string, Record<string, string>>>(
-    request.post({ url: '/ai/report/field-labels', data: proposal, signal, handleErrorLocally: true })
+    request.post({
+      url: '/ai/report/field-labels',
+      data: proposal,
+      signal,
+      handleErrorLocally: true
+    })
   )
 
 export const createAiReportDraft = (value: AiReportDraftRequest) =>
@@ -822,7 +827,11 @@ export const resumeAiReportHistory = (id: string, editorId: string) =>
   )
 export const saveAiReportHistory = (sessionId: string, includePlan = false) =>
   data<string>(
-    request.post({ url: '/ai/report/history', data: { sessionId, includePlan }, handleErrorLocally: true })
+    request.post({
+      url: '/ai/report/history',
+      data: { sessionId, includePlan },
+      handleErrorLocally: true
+    })
   )
 export const listAiReportHistory = () =>
   data<AiReportHistorySummary[]>(
@@ -899,7 +908,15 @@ export const startConversationExecution = (
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis, reportImage, knowledgeEnabled, knowledgeSkillId },
+      data: {
+        contextVersion,
+        text,
+        submissionKey,
+        generationBasis,
+        reportImage,
+        knowledgeEnabled,
+        knowledgeSkillId
+      },
       handleErrorLocally: true
     })
   )

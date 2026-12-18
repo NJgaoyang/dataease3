@@ -39,7 +39,8 @@ const { t } = useI18n({
       back: '重新选择',
       error: '操作未完成。请核对图表、字段、权限和当前画布版本后重试。',
       undo: '暂时无法保留可撤销快照，请稍后重试或缩小修改范围。',
-      sample: '方案查询样本，最多展示 5 行。追加指标时会保留原图筛选和样式，最终数值以保存后查询为准。',
+      sample:
+        '方案查询样本，最多展示 5 行。追加指标时会保留原图筛选和样式，最终数值以保存后查询为准。',
       done: '已更新未保存的图表。可以整体撤销，计算字段保存后生效。'
     },
     tw: {
@@ -58,7 +59,8 @@ const { t } = useI18n({
       back: '重新選擇',
       error: '操作未完成。請核對圖表、欄位、權限和目前畫布版本後重試。',
       undo: '暫時無法保留復原快照，請稍後重試或縮小修改範圍。',
-      sample: '方案查詢樣本，最多顯示 5 列。追加指標會保留原圖篩選和樣式，最終數值以儲存後查詢為準。',
+      sample:
+        '方案查詢樣本，最多顯示 5 列。追加指標會保留原圖篩選和樣式，最終數值以儲存後查詢為準。',
       done: '已更新未儲存的圖表。可以整體復原，計算欄位儲存後生效。'
     },
     en: {
@@ -77,7 +79,8 @@ const { t } = useI18n({
       back: 'Change selection',
       error: 'Check the charts, fields, permissions and current canvas version, then retry.',
       undo: 'Cannot retain undo history. Retry later or reduce the scope.',
-      sample: 'Up to 5 proposed rows. Adding measures retains current filters and styles. Verify results after saving.',
+      sample:
+        'Up to 5 proposed rows. Adding measures retains current filters and styles. Verify results after saving.',
       done: 'Draft updated. You can undo this batch. Save to use new calculations.'
     }
   }

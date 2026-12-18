@@ -54,7 +54,8 @@ const messages = {
     target: 'Choose the same dataset or an existing joined dataset',
     warning:
       'Map each operand. Joins can duplicate or drop rows. Grouping and rounding may differ. Check both previews. The saved chart uses the target dataset and its permissions only.',
-    period: 'Different date windows cannot share a chart filter. Keep separate queries or align dates first.',
+    period:
+      'Different date windows cannot share a chart filter. Keep separate queries or align dates first.',
     group: 'Target group field',
     date: 'Target date field',
     map: 'Select the corresponding physical field',

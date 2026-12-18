@@ -128,11 +128,75 @@ class StandaloneSchemaLifecycleTest {
             order.verify(connection).prepareStatement("SELECT GET_LOCK(?,60)");
             order.verify(prepared).executeQuery();
             order.verify(stmt).executeUpdate(org.mockito.ArgumentMatchers.contains("CREATE TABLE IF NOT EXISTS core_ai_report_history"));
+            order.verify(stmt).executeUpdate(org.mockito.ArgumentMatchers.contains("CREATE TABLE IF NOT EXISTS core_ai_knowledge_profile"));
+            order.verify(stmt).executeUpdate(org.mockito.ArgumentMatchers.contains("CREATE TABLE IF NOT EXISTS core_ai_join_plan"));
         }finally{
             lifecycle.release();
             if(oldHome==null)System.clearProperty("dataease.home");else System.setProperty("dataease.home",oldHome);
         }
     }
+    @Test void aiUpgradeRetriesPartialSchemaAndPreservesExistingValues() throws Exception {
+        String database = "upgrade_" + java.util.UUID.randomUUID().toString().replace("-", "");
+        String url = "jdbc:h2:mem:" + database + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE";
+        try (var connection = java.sql.DriverManager.getConnection(url);
+             var statement = connection.createStatement()) {
+            // Match MySQL's DATABASE() = table_schema for the column existence checks.
+            statement.execute("CREATE SCHEMA " + database);
+            statement.execute("SET SCHEMA " + database);
+            statement.execute("CREATE TABLE core_ai_model (id BIGINT PRIMARY KEY)");
+            statement.execute("INSERT INTO core_ai_model VALUES (1)");
+            StandaloneSchemaLifecycle.ensureAiReportExtensions(connection);
+            try (var rows = statement.executeQuery("SELECT fallback_identifier,fallback_vision FROM core_ai_model WHERE id=1")) {
+                assertTrue(rows.next());
+                assertNull(rows.getString(1));
+                assertNull(rows.getObject(2));
+            }
+            statement.execute("INSERT INTO core_ai_join_plan VALUES ('p1',7,10,100,'example','saved-plan')");
+            statement.execute("INSERT INTO core_ai_knowledge_profile VALUES ('k1',1,100,'saved-profile')");
+            statement.execute("UPDATE core_ai_model SET fallback_identifier='saved-model' WHERE id=1");
+            statement.execute("ALTER TABLE core_ai_model DROP COLUMN fallback_vision");
+            StandaloneSchemaLifecycle.ensureAiReportExtensions(connection);
+            statement.execute("UPDATE core_ai_model SET fallback_vision=TRUE WHERE id=1");
+            StandaloneSchemaLifecycle.ensureAiReportExtensions(connection);
+            try (var rows = statement.executeQuery("""
+                    SELECT m.fallback_identifier,m.fallback_vision,j.payload,k.payload
+                    FROM core_ai_model m,core_ai_join_plan j,core_ai_knowledge_profile k
+                    WHERE m.id=1 AND j.id='p1' AND k.owner_key='k1'
+                    """)) {
+                assertTrue(rows.next());
+                assertEquals("saved-model", rows.getString(1));
+                assertTrue(rows.getBoolean(2));
+                assertEquals("saved-plan", rows.getString(3));
+                assertEquals("saved-profile", rows.getString(4));
+            }
+            try (var indexes = connection.getMetaData().getIndexInfo(null, database, "core_ai_join_plan", false, false)) {
+                var columns = new java.util.ArrayList<String>();
+                while (indexes.next()) {
+                    if ("idx_ai_join_owner".equalsIgnoreCase(indexes.getString("INDEX_NAME"))) {
+                        columns.add(indexes.getString("COLUMN_NAME"));
+                    }
+                }
+                assertEquals(List.of("owner_id", "org_id", "created_at"), columns);
+            }
+            var registry = new org.hibernate.boot.registry.StandardServiceRegistryBuilder()
+                    .applySetting("hibernate.connection.url", url + ";SCHEMA=" + database)
+                    .applySetting("hibernate.connection.driver_class", "org.h2.Driver")
+                    .applySetting("hibernate.dialect", "org.hibernate.dialect.MySQLDialect")
+                    .applySetting("hibernate.hbm2ddl.auto", "validate").build();
+            try {
+                var metadata = new org.hibernate.boot.MetadataSources(registry)
+                        .addAnnotatedClass(io.dataease.ai.dao.entity.CoreAiJoinPlan.class)
+                        .addAnnotatedClass(io.dataease.ai.dao.entity.CoreAiKnowledgeProfile.class)
+                        .buildMetadata();
+                try (var factory = metadata.buildSessionFactory()) {
+                    assertTrue(factory.isOpen());
+                }
+            } finally {
+                org.hibernate.boot.registry.StandardServiceRegistryBuilder.destroy(registry);
+            }
+        }
+    }
+
     @Test void historyMappingMatchesMySqlLongtextAndRoundTripsLargePayload() throws Exception {
         String url="jdbc:h2:mem:history_mapping_"+java.util.UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1";
         try(var connection=java.sql.DriverManager.getConnection(url)){

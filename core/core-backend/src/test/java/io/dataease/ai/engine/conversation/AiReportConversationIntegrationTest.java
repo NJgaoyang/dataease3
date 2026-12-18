@@ -31,8 +31,11 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -237,22 +240,31 @@ class AiReportConversationIntegrationTest extends MessageSourceTestSupport {
             assertEquals("Create a sales KPI", restored.at("/previous/0/question").asText());
             assertEquals(followUp, restored.path("question").asText());
             assertEquals(5,sent.get());
-            assertNull(conversations.reportArchive(id).checkpoint());
-            var archived = conversations.reportArchive(id,true);
-            assertNotNull(archived.checkpoint());
-            var resumed = conversations.resumeReport(archived,"resume-editor");
-            assertNotEquals(id,resumed.sessionId());
-            assertEquals("19",resumed.resourceId());
-            assertEquals(5,sent.get()); // No model call or query on restore.
-            conversations.close(resumed.sessionId());
-            var readOnly = conversations.restorePreview(archived);
-            var application = new io.dataease.api.ai.conversation.AiConversationDtos.Application(
-                    readOnly.session().contextVersion(), readOnly.session().draftVersion());
-            assertNotNull(conversations.checkRestoredPreview(readOnly.session().sessionId(),
-                    readOnly.previewId(), application).reportPlan());
-            assertThrows(io.dataease.ai.support.AiErrors.Failure.class, () ->
-                    conversations.checkApplication(readOnly.session().sessionId(), readOnly.previewId(), application));
-            conversations.close(readOnly.session().sessionId());
+            // MockMvc releases its request after perform(). History normally calls these methods inside a request.
+            var previous = RequestContextHolder.getRequestAttributes();
+            var request = new ServletRequestAttributes(new MockHttpServletRequest());
+            try {
+                RequestContextHolder.setRequestAttributes(request);
+                assertNull(conversations.reportArchive(id).checkpoint());
+                var archived = conversations.reportArchive(id,true);
+                assertNotNull(archived.checkpoint());
+                var resumed = conversations.resumeReport(archived,"resume-editor");
+                assertNotEquals(id,resumed.sessionId());
+                assertEquals("19",resumed.resourceId());
+                assertEquals(5,sent.get()); // No model call or query on restore.
+                conversations.close(resumed.sessionId());
+                var readOnly = conversations.restorePreview(archived);
+                var application = new io.dataease.api.ai.conversation.AiConversationDtos.Application(
+                        readOnly.session().contextVersion(), readOnly.session().draftVersion());
+                assertNotNull(conversations.checkRestoredPreview(readOnly.session().sessionId(),
+                        readOnly.previewId(), application).reportPlan());
+                assertThrows(io.dataease.ai.support.AiErrors.Failure.class, () ->
+                        conversations.checkApplication(readOnly.session().sessionId(), readOnly.previewId(), application));
+                conversations.close(readOnly.session().sessionId());
+            } finally {
+                RequestContextHolder.setRequestAttributes(previous);
+                request.requestCompleted();
+            }
             var nextPrompt=requests.get(2).path("messages");
             assertTrue(nextPrompt.get(nextPrompt.size()-1).path("content").asText().contains("previousValidatedProposal"));
             var ticket=postJson(mvc,"/ai/conversation-handoff",Map.of("sessionId",id,"executionId",secondRun,"consent",true));

@@ -62,8 +62,8 @@ const stages = ref<string[]>(['layout', 'filters'])
 const auth = captureAuthScope()
 let epoch = 0
 let reader: AbortController | undefined
-const availableRecipes = computed(() =>
-  profile.value?.entries.filter(entry => entry.kind === 'RECIPE' && entry.enabled) ?? []
+const availableRecipes = computed(
+  () => profile.value?.entries.filter(entry => entry.kind === 'RECIPE' && entry.enabled) ?? []
 )
 const allowed = (value: number) => value === epoch && auth() && !policyRuntimeBlocked()
 const resetForm = () => {
@@ -111,7 +111,10 @@ const load = async () => {
     profile.value = result
     dictionary.value = glossary
     catalogue.value = skills
-    if (props.selectedSkillId && !availableRecipes.value.some(skill => skill.id === props.selectedSkillId))
+    if (
+      props.selectedSkillId &&
+      !availableRecipes.value.some(skill => skill.id === props.selectedSkillId)
+    )
       emit('update:selectedSkillId', '')
   } catch {
     if (allowed(current) && !signal.aborted) failure.value = tr('readError')
@@ -122,7 +125,11 @@ const load = async () => {
     }
   }
 }
-watch(() => props.datasetId, () => void load(), { flush: 'sync' })
+watch(
+  () => props.datasetId,
+  () => void load(),
+  { flush: 'sync' }
+)
 onBeforeUnmount(retire)
 const toggle = () => {
   if (props.disabled || loading.value) return
@@ -158,7 +165,10 @@ const beginCorrection = (entry?: AiKnowledgeEntry) => {
   content.value = draft
 }
 const mutate = async (
-  operation: (revision: number, signal: AbortSignal) => Promise<AiKnowledgeProfile | AiMetricDictionary>,
+  operation: (
+    revision: number,
+    signal: AbortSignal
+  ) => Promise<AiKnowledgeProfile | AiMetricDictionary>,
   organization = false
 ) => {
   if (!profile.value || props.disabled || loading.value || !auth() || policyRuntimeBlocked()) return
@@ -177,13 +187,15 @@ const mutate = async (
     if (!allowed(current) || signal.aborted || id !== props.datasetId) return
     if ('canManage' in result) dictionary.value = result
     else profile.value = result
-    if (props.selectedSkillId && !availableRecipes.value.some(skill => skill.id === props.selectedSkillId))
+    if (
+      props.selectedSkillId &&
+      !availableRecipes.value.some(skill => skill.id === props.selectedSkillId)
+    )
       emit('update:selectedSkillId', '')
     resetForm()
     emit('changed')
   } catch {
-    if (allowed(current) && !signal.aborted)
-      failure.value = tr('writeError')
+    if (allowed(current) && !signal.aborted) failure.value = tr('writeError')
   } finally {
     if (allowed(current)) {
       loading.value = false
@@ -198,7 +210,14 @@ const save = async () => {
     failure.value = tr('requiredMetric')
     return
   }
-  const keywords = [...new Set(keywordText.value.split(/[,，、]/).map(item => item.trim()).filter(Boolean))]
+  const keywords = [
+    ...new Set(
+      keywordText.value
+        .split(/[,，、]/)
+        .map(item => item.trim())
+        .filter(Boolean)
+    )
+  ]
   if (keywords.length > 8 || keywords.some(item => item.length < 2 || item.length > 32)) {
     failure.value = tr('keywordError')
     return
@@ -219,11 +238,7 @@ const save = async () => {
     const current = epoch
     if (!isMetric || !dictionary.value?.canManage) return
     try {
-      await ElMessageBox.confirm(
-        tr('publishWarning'),
-        tr('publish'),
-        { type: 'warning' }
-      )
+      await ElMessageBox.confirm(tr('publishWarning'), tr('publish'), { type: 'warning' })
     } catch {
       return
     }
@@ -260,7 +275,9 @@ const forget = async (entry: AiKnowledgeEntry) => {
   const current = epoch
   try {
     await ElMessageBox.confirm(tr('forgetBody'), tr('forgetTitle'), { type: 'warning' })
-  } catch { return }
+  } catch {
+    return
+  }
   if (!allowed(current)) return
   const id = props.datasetId
   await mutate((revision, signal) => removeAiKnowledge(id, entry.id, revision, signal))
@@ -269,7 +286,9 @@ const restore = async (entry: AiKnowledgeEntry) => {
   const current = epoch
   try {
     await ElMessageBox.confirm(tr('restoreWarning'), tr('restore'), { type: 'warning' })
-  } catch { return }
+  } catch {
+    return
+  }
   if (!allowed(current)) return
   const id = props.datasetId
   await mutate((revision, signal) => restoreAiSkill(id, entry.id, entry.version, revision, signal))
@@ -278,7 +297,9 @@ const forgetAll = async () => {
   const current = epoch
   try {
     await ElMessageBox.confirm(tr('clearWarning'), tr('clearConfirm'), { type: 'warning' })
-  } catch { return }
+  } catch {
+    return
+  }
   if (!allowed(current)) return
   await mutate(clearAiKnowledge)
 }
@@ -288,7 +309,9 @@ const remember = async () => {
   if (!proposal) return
   try {
     await ElMessageBox.confirm(tr('layoutBody'), tr('layoutTitle'), { type: 'info' })
-  } catch { return }
+  } catch {
+    return
+  }
   if (!allowed(current) || props.proposal !== proposal) return
   await mutate((revision, signal) => rememberAiReport(proposal, revision, tr('layoutName'), signal))
 }
@@ -306,13 +329,16 @@ const remember = async () => {
       :model-value="props.enabled"
       :disabled="disabled || loading"
       @change="value => emit('update:enabled', !!value)"
-    >{{ tr('useMemory') }}</el-checkbox>
+      >{{ tr('useMemory') }}</el-checkbox
+    >
     <p class="knowledge-hint">{{ tr('consent') }}</p>
     <div v-if="opened" class="knowledge-body">
       <p v-if="loading" class="knowledge-hint">{{ tr('loading') }}</p>
       <p v-if="failure" role="alert" class="knowledge-error">{{ failure }}</p>
       <AiKnowledgeForget v-if="failure && !profile && !loading" @cleared="emit('changed')" />
-      <el-button size="small" :disabled="disabled || loading" @click="load">{{ tr('reload') }}</el-button>
+      <el-button size="small" :disabled="disabled || loading" @click="load">{{
+        tr('reload')
+      }}</el-button>
       <template v-if="profile">
         <el-select
           :model-value="selectedSkillId"
@@ -336,62 +362,124 @@ const remember = async () => {
             :model-value="profile.subscribed"
             :disabled="disabled || loading || formVisible"
             @change="value => subscribe(!!value)"
-          >{{ tr('subscribe') }}</el-checkbox>
+            >{{ tr('subscribe') }}</el-checkbox
+          >
           <p class="knowledge-hint">{{ tr('subscriptions') }}</p>
           <el-button
             v-if="dictionary.canManage"
             size="small"
             :disabled="disabled || loading"
             @click="begin(undefined, true)"
-          >{{ tr('newShared') }}</el-button>
+            >{{ tr('newShared') }}</el-button
+          >
           <div v-for="entry in dictionary.entries" :key="entry.id" class="knowledge-entry">
-            <strong>{{ entry.title }} · v{{ entry.version }} {{ entry.enabled ? '' : tr('disabled') }}</strong>
+            <strong
+              >{{ entry.title }} · v{{ entry.version }}
+              {{ entry.enabled ? '' : tr('disabled') }}</strong
+            >
             <span class="knowledge-hint">{{ entry.metric?.grain }} · {{ entry.metric?.unit }}</span>
-            <span v-if="entry.keywords.length" class="knowledge-hint">{{ tr('aliases') }} {{ entry.keywords.join('、') }}</span>
+            <span v-if="entry.keywords.length" class="knowledge-hint"
+              >{{ tr('aliases') }} {{ entry.keywords.join('、') }}</span
+            >
             <span class="knowledge-content">{{ entry.content }}</span>
             <div v-if="dictionary.canManage">
-              <el-button text size="small" :disabled="disabled || loading" @click="begin(entry, true)">{{ tr('revise') }}</el-button>
-              <el-button text size="small" :disabled="disabled || loading" @click="removeShared(entry)">{{ tr('remove') }}</el-button>
+              <el-button
+                text
+                size="small"
+                :disabled="disabled || loading"
+                @click="begin(entry, true)"
+                >{{ tr('revise') }}</el-button
+              >
+              <el-button
+                text
+                size="small"
+                :disabled="disabled || loading"
+                @click="removeShared(entry)"
+                >{{ tr('remove') }}</el-button
+              >
             </div>
           </div>
         </details>
         <p v-else-if="datasetId" class="knowledge-hint">{{ tr('unavailable') }}</p>
         <strong>{{ tr('personal') }}</strong>
         <div class="knowledge-actions">
-          <el-button size="small" :disabled="disabled || loading" @click="begin()">{{ tr('new') }}</el-button>
+          <el-button size="small" :disabled="disabled || loading" @click="begin()">{{
+            tr('new')
+          }}</el-button>
           <el-button
             v-if="datasetId && correction?.trim()"
             size="small"
             :disabled="disabled || loading || (correction?.trim().length ?? 0) > 1000"
             @click="beginCorrection()"
-          >{{ tr('newCorrection') }}</el-button>
-          <el-button v-if="proposal" size="small" :disabled="disabled || loading" @click="remember">{{ tr('remember') }}</el-button>
-          <el-button size="small" text :disabled="disabled || loading" @click="forgetAll">{{ tr('clear') }}</el-button>
+            >{{ tr('newCorrection') }}</el-button
+          >
+          <el-button
+            v-if="proposal"
+            size="small"
+            :disabled="disabled || loading"
+            @click="remember"
+            >{{ tr('remember') }}</el-button
+          >
+          <el-button size="small" text :disabled="disabled || loading" @click="forgetAll">{{
+            tr('clear')
+          }}</el-button>
         </div>
         <div v-for="entry in profile.entries" :key="entry.id" class="knowledge-entry">
           <strong>{{ entry.title }}</strong>
-          <span class="knowledge-hint">{{ entry.kind === 'RECIPE' ? 'Skill' : entry.kind === 'PREFERENCE' ? tr('preference') : entry.kind === 'METRIC' ? tr('metric') : tr('personalRule') }} · {{ entry.datasetId ? tr('selected') : tr('global') }} · v{{ entry.version }} · {{ entry.enabled ? tr('enabled') : tr('disabled') }}</span>
-          <span v-if="entry.metric" class="knowledge-hint">{{ entry.metric.grain }} · {{ entry.metric.unit }} {{ entry.keywords.join('、') }}</span>
+          <span class="knowledge-hint"
+            >{{
+              entry.kind === 'RECIPE'
+                ? 'Skill'
+                : entry.kind === 'PREFERENCE'
+                ? tr('preference')
+                : entry.kind === 'METRIC'
+                ? tr('metric')
+                : tr('personalRule')
+            }}
+            · {{ entry.datasetId ? tr('selected') : tr('global') }} · v{{ entry.version }} ·
+            {{ entry.enabled ? tr('enabled') : tr('disabled') }}</span
+          >
+          <span v-if="entry.metric" class="knowledge-hint"
+            >{{ entry.metric.grain }} · {{ entry.metric.unit }}
+            {{ entry.keywords.join('、') }}</span
+          >
           <span class="knowledge-content">{{ entry.content }}</span>
           <div>
-            <el-button text size="small" :disabled="disabled || loading" @click="begin(entry)">{{ entry.kind === 'METRIC' ? tr('correct') : tr('edit') }}</el-button>
+            <el-button text size="small" :disabled="disabled || loading" @click="begin(entry)">{{
+              entry.kind === 'METRIC' ? tr('correct') : tr('edit')
+            }}</el-button>
             <el-button
               v-if="entry.kind === 'METRIC' && correction?.trim()"
               text
               size="small"
               :disabled="disabled || loading || (correction?.trim().length ?? 0) > 1000"
               @click="beginCorrection(entry)"
-            >{{ tr('correctWithInput') }}</el-button>
-            <el-button text size="small" :disabled="disabled || loading" @click="forget(entry)">{{ tr('remove') }}</el-button>
+              >{{ tr('correctWithInput') }}</el-button
+            >
+            <el-button text size="small" :disabled="disabled || loading" @click="forget(entry)">{{
+              tr('remove')
+            }}</el-button>
           </div>
         </div>
         <details v-if="profile.versions.length">
           <summary>{{ tr('history') }}</summary>
-          <div v-for="version in profile.versions" :key="version.id + ':' + version.version" class="knowledge-entry">
+          <div
+            v-for="version in profile.versions"
+            :key="version.id + ':' + version.version"
+            class="knowledge-entry"
+          >
             <strong>{{ version.title }} · v{{ version.version }}</strong>
-            <span v-if="version.metric" class="knowledge-hint">{{ version.metric.grain }} · {{ version.metric.unit }}</span>
+            <span v-if="version.metric" class="knowledge-hint"
+              >{{ version.metric.grain }} · {{ version.metric.unit }}</span
+            >
             <span class="knowledge-content">{{ version.content }}</span>
-            <el-button size="small" text :disabled="disabled || loading" @click="restore(version)">{{ tr('restoreAsNew') }}</el-button>
+            <el-button
+              size="small"
+              text
+              :disabled="disabled || loading"
+              @click="restore(version)"
+              >{{ tr('restoreAsNew') }}</el-button
+            >
           </div>
         </details>
         <p v-if="!profile.entries.length" class="knowledge-hint">{{ tr('empty') }}</p>
@@ -406,25 +494,83 @@ const remember = async () => {
             <el-option :label="tr('preference')" value="PREFERENCE" />
             <el-option :label="tr('skill')" value="RECIPE" />
           </el-select>
-          <el-input v-model="title" maxlength="80" :placeholder="tr('name')" :disabled="disabled || loading" />
+          <el-input
+            v-model="title"
+            maxlength="80"
+            :placeholder="tr('name')"
+            :disabled="disabled || loading"
+          />
           <template v-if="kind === 'METRIC'">
-            <el-input v-model="grain" maxlength="80" :placeholder="tr('grain')" :disabled="disabled || loading" />
-            <el-input v-model="unit" maxlength="24" :placeholder="tr('unit')" :disabled="disabled || loading" />
+            <el-input
+              v-model="grain"
+              maxlength="80"
+              :placeholder="tr('grain')"
+              :disabled="disabled || loading"
+            />
+            <el-input
+              v-model="unit"
+              maxlength="24"
+              :placeholder="tr('unit')"
+              :disabled="disabled || loading"
+            />
             <p class="knowledge-hint">{{ tr('calculation') }}</p>
           </template>
-          <el-input v-model="content" type="textarea" :rows="4" maxlength="1000" :placeholder="tr('body')" :disabled="disabled || loading" />
-          <el-input v-model="keywordText" maxlength="260" :placeholder="kind === 'METRIC' ? tr('metricAliases') : tr('keywords')" :disabled="disabled || loading" />
-          <el-checkbox v-if="kind !== 'METRIC'" v-model="scoped" :disabled="!!editing || !datasetId || disabled || loading">{{ tr('scope') }}</el-checkbox>
-          <el-checkbox v-model="formEnabled" :disabled="disabled || loading">{{ tr('enable') }}</el-checkbox>
+          <el-input
+            v-model="content"
+            type="textarea"
+            :rows="4"
+            maxlength="1000"
+            :placeholder="tr('body')"
+            :disabled="disabled || loading"
+          />
+          <el-input
+            v-model="keywordText"
+            maxlength="260"
+            :placeholder="kind === 'METRIC' ? tr('metricAliases') : tr('keywords')"
+            :disabled="disabled || loading"
+          />
+          <el-checkbox
+            v-if="kind !== 'METRIC'"
+            v-model="scoped"
+            :disabled="!!editing || !datasetId || disabled || loading"
+            >{{ tr('scope') }}</el-checkbox
+          >
+          <el-checkbox v-model="formEnabled" :disabled="disabled || loading">{{
+            tr('enable')
+          }}</el-checkbox>
           <template v-if="kind === 'RECIPE'">
-            <el-select v-model="stages" multiple :placeholder="tr('stages')" :disabled="disabled || loading">
-              <el-option v-for="stage in catalogue?.stages" :key="stage.id" :label="stage.title" :value="stage.id" />
+            <el-select
+              v-model="stages"
+              multiple
+              :placeholder="tr('stages')"
+              :disabled="disabled || loading"
+            >
+              <el-option
+                v-for="stage in catalogue?.stages"
+                :key="stage.id"
+                :label="stage.title"
+                :value="stage.id"
+              />
             </el-select>
             <p class="knowledge-hint">{{ tr('mandatory') }}</p>
           </template>
           <div class="knowledge-actions">
-            <el-button size="small" type="primary" :disabled="disabled || loading || !title.trim() || !content.trim() || (kind === 'RECIPE' && !stages.length)" @click="save">{{ shared ? tr('saveShared') : tr('savePersonal') }}</el-button>
-            <el-button size="small" :disabled="loading" @click="resetForm">{{ tr('cancel') }}</el-button>
+            <el-button
+              size="small"
+              type="primary"
+              :disabled="
+                disabled ||
+                loading ||
+                !title.trim() ||
+                !content.trim() ||
+                (kind === 'RECIPE' && !stages.length)
+              "
+              @click="save"
+              >{{ shared ? tr('saveShared') : tr('savePersonal') }}</el-button
+            >
+            <el-button size="small" :disabled="loading" @click="resetForm">{{
+              tr('cancel')
+            }}</el-button>
           </div>
         </div>
       </template>
@@ -432,20 +578,57 @@ const remember = async () => {
         <summary>{{ tr('builtin') }}</summary>
         <div v-for="skill in catalogue.nativeSkills" :key="skill.id" class="knowledge-entry">
           <strong>{{ skill.name }}</strong>
-          <span class="knowledge-hint">{{ tr('version') }} {{ skill.version }} · {{ skill.retrySafety }}</span>
+          <span class="knowledge-hint"
+            >{{ tr('version') }} {{ skill.version }} · {{ skill.retrySafety }}</span
+          >
         </div>
-        <div v-for="stage in catalogue.stages" :key="stage.id" class="knowledge-hint">{{ stage.title }} · {{ stage.execution }}</div>
+        <div v-for="stage in catalogue.stages" :key="stage.id" class="knowledge-hint">
+          {{ stage.title }} · {{ stage.execution }}
+        </div>
       </details>
     </div>
   </section>
 </template>
 
 <style scoped>
-.knowledge-panel, .knowledge-body, .knowledge-form { display: grid; gap: 8px; }
-.knowledge-heading, .knowledge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.knowledge-heading { justify-content: space-between; }
-.knowledge-entry { display: grid; gap: 3px; padding: 8px; border: 1px solid #dee0e3; border-radius: 6px; }
-.knowledge-hint { font-size: 12px; line-height: 1.5; color: #646a73; overflow-wrap: anywhere; }
-.knowledge-content { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 100px; overflow: auto; }
-.knowledge-error { color: #d54941; font-size: 12px; }
+.knowledge-panel,
+.knowledge-body,
+.knowledge-form {
+  display: grid;
+  gap: 8px;
+}
+.knowledge-heading,
+.knowledge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.knowledge-heading {
+  justify-content: space-between;
+}
+.knowledge-entry {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid #dee0e3;
+  border-radius: 6px;
+}
+.knowledge-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #646a73;
+  overflow-wrap: anywhere;
+}
+.knowledge-content {
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 100px;
+  overflow: auto;
+}
+.knowledge-error {
+  color: #d54941;
+  font-size: 12px;
+}
 </style>

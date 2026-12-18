@@ -535,5 +535,5 @@ test('report assistant exposes scoped skills and explicit long-term memory contr
   assert.doesNotMatch(panel, /localStorage|sessionStorage/)
   assert.match(api, /base \+ '\/remember'/)
   assert.match(api, /base \+ '\/clear'/)
-  assert.match(assistant, /memorySession \|\| !suggestion/)
+  assert.match(assistant, /memorySession\s*\|\|\s*!suggestion\?\.reportPlan/)
 })

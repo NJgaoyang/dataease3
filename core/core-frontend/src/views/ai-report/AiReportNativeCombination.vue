@@ -53,7 +53,9 @@ const clear = () => {
   failed.value = false
 }
 const hasDates = computed(() => !!props.result.operands[0].operand.dateField)
-const distinct = computed(() => new Set(mapping.value.fieldIds).size === props.result.operands.length)
+const distinct = computed(
+  () => new Set(mapping.value.fieldIds).size === props.result.operands.length
+)
 const keyFields = computed(() => {
   const key = props.result.operands[0].key
   const source = props.choices[0].find(field => field.id === key)
@@ -172,7 +174,8 @@ async function prepare(apply: boolean) {
     )
     if (epoch !== current || !authorized() || props.disabled) return
     if (apply) {
-      if (!result.patch || previous?.expression !== result.expression) throw new Error('scope changed')
+      if (!result.patch || previous?.expression !== result.expression)
+        throw new Error('scope changed')
       emit('append', result.patch)
     } else staged.value = result
   } catch {
@@ -198,8 +201,7 @@ onBeforeUnmount(() => {
     </el-select>
     <template v-if="dataset && !loading">
       <label v-for="(item, i) in result.operands" :key="i">
-        {{ aliases[i] }} ·
-        {{ choices[i].find(f => f.id === item.operand.fieldId)?.name }} →
+        {{ aliases[i] }} · {{ choices[i].find(f => f.id === item.operand.fieldId)?.name }} →
         <el-select v-model="mapping.fieldIds[i]" filterable :placeholder="t('map')">
           <el-option v-for="f in options(i)" :key="f.id" :label="f.name" :value="f.id" />
         </el-select>
@@ -224,7 +226,9 @@ onBeforeUnmount(() => {
         <el-checkbox v-model="selector">{{ t('selector') }}</el-checkbox>
       </template>
       <el-checkbox v-model="confirmed">{{ t('confirm') }}</el-checkbox>
-      <el-button :disabled="!ready" :loading="busy" @click="prepare(false)">{{ t('preview') }}</el-button>
+      <el-button :disabled="!ready" :loading="busy" @click="prepare(false)">{{
+        t('preview')
+      }}</el-button>
     </template>
     <small v-if="failed" role="alert">{{ t('failed') }}</small>
     <template v-if="staged">
@@ -240,7 +244,9 @@ onBeforeUnmount(() => {
         </el-table-column>
       </el-table>
       <small v-if="staged.preview.limitReached">{{ t('truncated') }}</small>
-      <el-button type="primary" :disabled="!ready" @click="prepare(true)">{{ t('apply') }}</el-button>
+      <el-button type="primary" :disabled="!ready" @click="prepare(true)">{{
+        t('apply')
+      }}</el-button>
     </template>
   </template>
 </template>

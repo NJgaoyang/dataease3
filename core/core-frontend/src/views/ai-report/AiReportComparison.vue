@@ -37,7 +37,9 @@ const editing = ref('')
 const updated = ref(false)
 let signature = ''
 const existing = computed(() =>
-  props.targetId && String(canvas.dvInfo.id) === props.targetId && canvas.dvInfo.type === 'dashboard'
+  props.targetId &&
+  String(canvas.dvInfo.id) === props.targetId &&
+  canvas.dvInfo.type === 'dashboard'
     ? editableCombinations(canvas.componentData)
     : []
 )
@@ -517,11 +519,9 @@ onBeforeUnmount(() => {
           :disabled="busy"
           placeholder="组合指标组件名称"
         />
-        <el-button
-          v-if="editing"
-          :disabled="busy || !componentTitle.trim()"
-          @click="stage(true)"
-        >{{ t('update') }}</el-button>
+        <el-button v-if="editing" :disabled="busy || !componentTitle.trim()" @click="stage(true)">{{
+          t('update')
+        }}</el-button>
         <small v-if="updated" role="status">{{ t('saved') }}</small>
         <el-button :disabled="busy || !componentTitle.trim()" @click="stage(false)"
           >追加实时组合指标组件</el-button

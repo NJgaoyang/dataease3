@@ -141,7 +141,8 @@ export function referenceLayout(items: ReportReference[], columns: number) {
     const width = Math.max(1, Math.floor(crop.width * scale))
     const height = Math.max(1, Math.floor(crop.height * scale))
     const x = (index % columns) * (cellWidth + gap) + Math.floor((cellWidth - width) / 2)
-    const y = Math.floor(index / columns) * (cellHeight + gap) + Math.floor((cellHeight - height) / 2)
+    const y =
+      Math.floor(index / columns) * (cellHeight + gap) + Math.floor((cellHeight - height) / 2)
     return { x, y, width, height }
   })
   return {

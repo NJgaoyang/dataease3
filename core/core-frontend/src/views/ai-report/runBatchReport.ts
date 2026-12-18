@@ -34,7 +34,8 @@ const randomKey = () =>
 
 const instructions = {
   rename: '仅优化标题，保持原图表类型和字段。仅标题会应用，不更改数据。',
-  extend: '仅在原指标之后追加指标，最多4个。保持原柱状图或折线图类型、维度、原指标及聚合顺序。不要筛选、钻取和期间比较。',
+  extend:
+    '仅在原指标之后追加指标，最多4个。保持原柱状图或折线图类型、维度、原指标及聚合顺序。不要筛选、钻取和期间比较。',
   replace: '针对当前单个图表生成替换方案，保持未要求变动的原字段及聚合。'
 }
 
@@ -99,7 +100,9 @@ export function batchRun(canvasId: string, owner: () => boolean, isCurrent: () =
       readFirst: false,
       recovering: () => undefined,
       terminalReadError: e =>
-        [401, 403, 404, 409].includes((e as { response?: { status?: number } })?.response?.status ?? 0),
+        [401, 403, 404, 409].includes(
+          (e as { response?: { status?: number } })?.response?.status ?? 0
+        ),
       update: page => {
         guard()
         if (

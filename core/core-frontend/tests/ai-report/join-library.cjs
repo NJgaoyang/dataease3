@@ -12,7 +12,7 @@ const source = fs
   .slice(1)
   .join('\n')
   .replace(/^import[\s\S]*? from [^\n]+\n/gm, '')
-const body = stripTypeScriptTypes(source, { mode: 'transform' })
+const body = stripTypeScriptTypes(source)
 
 function fixture() {
   const calls = []

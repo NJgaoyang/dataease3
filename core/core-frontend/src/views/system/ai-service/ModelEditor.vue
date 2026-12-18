@@ -25,7 +25,8 @@ const { t: visionText } = useLocalI18n({
   messages: {
     'zh-CN': {
       fallback: '备用模型标识（选填）',
-      fallbackHint: '留空关闭。先测试主模型，再验证同地址、同密钥的备用模型。前台流式请求首次遇到限流或上游不可用时，允许将相同内容交给备用模型。需有剩余重试次数。',
+      fallbackHint:
+        '留空关闭。先测试主模型，再验证同地址、同密钥的备用模型。前台流式请求首次遇到限流或上游不可用时，允许将相同内容交给备用模型。需有剩余重试次数。',
       fallbackImage: '允许备用模型接收图片，并验证视觉能力',
       fallbackTest: '测试备用模型',
       fallbackPassed: '备用模型流式工具测试通过，保存后生效。',
@@ -38,7 +39,8 @@ const { t: visionText } = useLocalI18n({
     },
     tw: {
       fallback: '備用模型識別碼（選填）',
-      fallbackHint: '留空關閉。先測試主模型，再驗證相同位址與金鑰的備用模型。前台串流請求首次遇到限流或服務不可用時，允許將相同內容交給備用模型。需有剩餘重試次數。',
+      fallbackHint:
+        '留空關閉。先測試主模型，再驗證相同位址與金鑰的備用模型。前台串流請求首次遇到限流或服務不可用時，允許將相同內容交給備用模型。需有剩餘重試次數。',
       fallbackImage: '允許備用模型接收圖片並驗證視覺能力',
       fallbackTest: '測試備用模型',
       fallbackPassed: '備用模型串流工具測試通過，儲存後生效。',
@@ -51,7 +53,8 @@ const { t: visionText } = useLocalI18n({
     },
     en: {
       fallback: 'Fallback model identifier (optional)',
-      fallbackHint: 'Leave empty to disable. Test the primary model first. Allow the same content to go to a tested model on the same endpoint and key if the first interactive stream request is rate limited or unavailable. Requires an available retry.',
+      fallbackHint:
+        'Leave empty to disable. Test the primary model first. Allow the same content to go to a tested model on the same endpoint and key if the first interactive stream request is rate limited or unavailable. Requires an available retry.',
       fallbackImage: 'Allow images on the fallback model and test vision support',
       fallbackTest: 'Test fallback model',
       fallbackPassed: 'Streaming tool probe passed. Save to activate.',

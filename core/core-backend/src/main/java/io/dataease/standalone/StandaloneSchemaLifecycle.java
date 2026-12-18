@@ -83,16 +83,17 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureLineageInputIndex(lockConnection);
                 ensureLineageGraphIndex(lockConnection);
                 ensureDataPolicyRevision(lockConnection);
-                ensureSecurityColumn(lockConnection,"core_mfa_challenge","failed_attempts","INT NOT NULL DEFAULT 0");
-                ensureSecurityColumn(lockConnection,"core_user_security","mfa_failed_attempts","INT NOT NULL DEFAULT 0");
-                ensureSecurityColumn(lockConnection,"core_user_security","mfa_failure_window","BIGINT NOT NULL DEFAULT 0");
-                ensureSecurityColumn(lockConnection,"core_user_security","temporary_expires_at","BIGINT NOT NULL DEFAULT 0");
-                ensureSecurityColumn(lockConnection,"core_user_security","temporary_session","VARCHAR(64) NOT NULL DEFAULT ''");
-                ensureSecurityColumn(lockConnection,"core_user_session","session_family","VARCHAR(64) NULL");
-                ensureSecurityColumn(lockConnection,"core_export_task","session_family","VARCHAR(64) NULL");
+                ensureColumn(lockConnection,"core_mfa_challenge","failed_attempts","INT NOT NULL DEFAULT 0");
+                ensureColumn(lockConnection,"core_user_security","mfa_failed_attempts","INT NOT NULL DEFAULT 0");
+                ensureColumn(lockConnection,"core_user_security","mfa_failure_window","BIGINT NOT NULL DEFAULT 0");
+                ensureColumn(lockConnection,"core_user_security","temporary_expires_at","BIGINT NOT NULL DEFAULT 0");
+                ensureColumn(lockConnection,"core_user_security","temporary_session","VARCHAR(64) NOT NULL DEFAULT ''");
+                ensureColumn(lockConnection,"core_user_session","session_family","VARCHAR(64) NULL");
+                ensureColumn(lockConnection,"core_export_task","session_family","VARCHAR(64) NULL");
                 ensureTemplatePreviewTable(lockConnection);
                 ensureExternalLoginTable(lockConnection);
                 ensureAiReportHistoryTable(lockConnection);
+                ensureAiReportExtensions(lockConnection);
                 configureActions(properties,null);
             }
         } catch (Exception e) {
@@ -125,13 +126,13 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
     }
 
     // Only fixed internal identifiers and DDL literals are passed by the startup lifecycle.
-    private static void ensureSecurityColumn(Connection connection,String table,String column,String definition) throws SQLException {
+    private static void ensureColumn(Connection connection,String table,String column,String definition) throws SQLException {
         try (PreparedStatement statement=connection.prepareStatement(
                 "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?")) {
             statement.setString(1,table);
             statement.setString(2,column);
             try (ResultSet result=statement.executeQuery()) {
-                if(!result.next())throw new SQLException("Cannot inspect security schema");
+                if(!result.next())throw new SQLException("Cannot inspect metadata column: "+table+"."+column);
                 if(result.getInt(1)!=0)return;
             }
         }
@@ -158,6 +159,34 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                     )
                     """);
         }
+    }
+
+    // CoreSqlBlock 2.63–2.65 run after Hibernate validates these mappings.
+    // The startup lock serializes the additive DDL, including retries after partial upgrades.
+    static void ensureAiReportExtensions(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS core_ai_knowledge_profile (
+                        owner_key VARCHAR(64) NOT NULL PRIMARY KEY,
+                        row_version BIGINT NOT NULL,
+                        updated_at BIGINT NOT NULL,
+                        payload LONGTEXT NOT NULL
+                    )
+                    """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS core_ai_join_plan (
+                        id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        owner_id BIGINT NOT NULL,
+                        org_id BIGINT NOT NULL,
+                        created_at BIGINT NOT NULL,
+                        plan_name VARCHAR(80) NOT NULL,
+                        payload VARCHAR(8192) NOT NULL,
+                        INDEX idx_ai_join_owner (owner_id, org_id, created_at)
+                    )
+                    """);
+        }
+        ensureColumn(connection, "core_ai_model", "fallback_identifier", "VARCHAR(256) NULL");
+        ensureColumn(connection, "core_ai_model", "fallback_vision", "BIT(1) NULL");
     }
 
     private static void ensureExternalLoginTable(Connection connection) throws SQLException {

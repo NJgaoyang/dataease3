@@ -20,9 +20,7 @@ const selection = ref(0)
 const columns = ref(1)
 const result = ref('')
 const current = computed(() => items.value[selection.value])
-const valid = computed(() =>
-  items.value.every(item => fits(item.crop, item.width, item.height))
-)
+const valid = computed(() => items.value.every(item => fits(item.crop, item.width, item.height)))
 let operation: AbortController | undefined
 
 function reset() {
@@ -36,12 +34,19 @@ function reset() {
   emit('loading', false)
 }
 
-watch(open, value => {
-  if (!value) reset()
-}, { flush: 'sync' })
-watch(() => props.disabled, disabled => {
-  if (disabled) open.value = false
-})
+watch(
+  open,
+  value => {
+    if (!value) reset()
+  },
+  { flush: 'sync' }
+)
+watch(
+  () => props.disabled,
+  disabled => {
+    if (disabled) open.value = false
+  }
+)
 onBeforeUnmount(reset)
 
 async function run(job: (signal: AbortSignal) => Promise<void>) {

@@ -183,7 +183,8 @@ const run = async () => {
       },
       controller.signal
     )
-    if (current !== epoch || !identity() || controller.signal.aborted || policyRuntimeBlocked()) return
+    if (current !== epoch || !identity() || controller.signal.aborted || policyRuntimeBlocked())
+      return
     if ('limited' in response.result) nativeResult.value = response.result
     else result.value = response.result
     candidate.value = response.datasetCandidate
@@ -311,7 +312,12 @@ onBeforeUnmount(() => {
       <el-button text @click="emit('close')">返回对话</el-button>
     </div>
     <div class="heading">
-      <el-select v-model="selected" :placeholder="t('library')" :disabled="busy || writing" filterable>
+      <el-select
+        v-model="selected"
+        :placeholder="t('library')"
+        :disabled="busy || writing"
+        filterable
+      >
         <el-option
           v-for="entry in entries"
           :key="entry.id"
@@ -319,8 +325,12 @@ onBeforeUnmount(() => {
           :label="entry.name + ' · ' + new Date(entry.createdAt).toLocaleString()"
         />
       </el-select>
-      <el-button :disabled="!selected || busy || writing" @click="restore">{{ t('load') }}</el-button>
-      <el-button :disabled="!selected || busy || writing" @click="remove">{{ t('remove') }}</el-button>
+      <el-button :disabled="!selected || busy || writing" @click="restore">{{
+        t('load')
+      }}</el-button>
+      <el-button :disabled="!selected || busy || writing" @click="remove">{{
+        t('remove')
+      }}</el-button>
     </div>
     <el-radio-group v-model="engine" :disabled="busy || writing">
       <el-radio-button value="bounded">小规模独立查询</el-radio-button>
@@ -336,7 +346,12 @@ onBeforeUnmount(() => {
     </el-radio-group>
     <div v-for="(side, index) in sides" :key="index" class="side">
       <strong>{{ index === 0 ? '左侧数据集' : '右侧数据集' }}</strong>
-      <el-select v-model="side.datasetId" placeholder="选择授权数据集" filterable :disabled="busy || writing">
+      <el-select
+        v-model="side.datasetId"
+        placeholder="选择授权数据集"
+        filterable
+        :disabled="busy || writing"
+      >
         <el-option v-for="item in datasets" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
       <el-select

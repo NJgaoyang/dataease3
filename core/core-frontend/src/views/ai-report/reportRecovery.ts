@@ -88,7 +88,8 @@ export function reportCheckpoints(
     try {
       const scope = owner()
       if (!scope || !validCheckpoint(item, Date.now())) return false
-      const { submissionKey, retryKey, canvasType, ask, expiresAt, restores, queue, archived } = item
+      const { submissionKey, retryKey, canvasType, ask, expiresAt, restores, queue, archived } =
+        item
       storage().setItem(
         checkpointKey,
         JSON.stringify({

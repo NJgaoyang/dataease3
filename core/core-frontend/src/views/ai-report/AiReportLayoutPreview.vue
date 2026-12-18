@@ -215,7 +215,9 @@ function refine() {
     </div>
     <div v-if="plan.design.unmatched?.length" class="ai-layout-unmatched">
       <strong>无法自动还原（待人工确认）</strong>
-      <ul><li v-for="(item, index) in plan.design.unmatched" :key="index">{{ item }}</li></ul>
+      <ul>
+        <li v-for="(item, index) in plan.design.unmatched" :key="index">{{ item }}</li>
+      </ul>
     </div>
   </section>
 </template>
@@ -240,16 +242,57 @@ function refine() {
 .compare-positions [role='alert'] {
   color: #bf3030;
 }
-.ai-layout-comparison { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
-.ai-layout-reference, .ai-layout-result { flex: 1 1 260px; min-width: 0; }
-.ai-layout-reference img { display: block; width: 100%; max-height: 420px; object-fit: contain; }
-.ai-layout-grid { display: grid; grid-template-columns: repeat(72, minmax(0, 1fr));
-  grid-template-rows: repeat(48, minmax(7px, 1fr)); min-height: 336px;
-  margin-top: 6px; background: #edf1f5; color: #233247; padding: 4px; }
-.ai-layout-grid.dark { background: #0d1729; color: #e1eaf8; }
-.ai-layout-tile { overflow: hidden; margin: 2px; padding: 4px; border-top: 2px solid;
-  border-radius: 3px; background: #fff; font-size: 10px; }
-.dark .ai-layout-tile { background: #111d30; }
-.ai-layout-tile strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ai-layout-unmatched { flex: 1 1 100%; color: #b45309; }
+.ai-layout-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+.ai-layout-reference,
+.ai-layout-result {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.ai-layout-reference img {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+.ai-layout-grid {
+  display: grid;
+  grid-template-columns: repeat(72, minmax(0, 1fr));
+  grid-template-rows: repeat(48, minmax(7px, 1fr));
+  min-height: 336px;
+  margin-top: 6px;
+  background: #edf1f5;
+  color: #233247;
+  padding: 4px;
+}
+.ai-layout-grid.dark {
+  background: #0d1729;
+  color: #e1eaf8;
+}
+.ai-layout-tile {
+  overflow: hidden;
+  margin: 2px;
+  padding: 4px;
+  border-top: 2px solid;
+  border-radius: 3px;
+  background: #fff;
+  font-size: 10px;
+}
+.dark .ai-layout-tile {
+  background: #111d30;
+}
+.ai-layout-tile strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ai-layout-unmatched {
+  flex: 1 1 100%;
+  color: #b45309;
+}
 </style>
