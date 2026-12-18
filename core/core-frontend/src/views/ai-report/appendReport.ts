@@ -25,6 +25,10 @@ export function independentChart(
     !target ||
     target.component !== 'UserView' ||
     target.isLock ||
+    target.freeze ||
+    target.isHang ||
+    target.isShow === false ||
+    target.dashboardHidden ||
     !views[id] ||
     target.linkageFilters?.length ||
     components.some(component => component !== target && containsId(component, id)) ||
@@ -44,7 +48,13 @@ export function appendReportPatch(
   dependencies: unknown[] = []
 ) {
   const additions = JSON.parse(patch.componentData)
-  if (!Array.isArray(additions) || additions.length < 1 || additions.length > 13)
+  // Up to 24 native visualizations plus one shared VQuery control.
+  if (
+    !Array.isArray(additions) ||
+    additions.length < 1 ||
+    additions.length > 25 ||
+    additions.filter(item => item?.component === 'UserView').length > 24
+  )
     throw new Error('invalid patch')
   const ids = new Set(Object.keys(views))
   for (const component of components) ids.add(String(component.id))

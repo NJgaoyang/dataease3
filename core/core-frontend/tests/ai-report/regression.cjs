@@ -10,28 +10,37 @@ const code = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
 }).outputText
 
-const load = () => {
+const load = (options = {}) => {
   const seen = []
-  const defaults = { customAttr: { base: true }, customStyle: {}, senior: {} }
+  const defaults = { customAttr: { base: true, basicStyle: { colors: ['#000000'], innerRadius: 10 }, misc: { pieInnerRadius: 0 }, indicator: {}, indicatorName: {} }, customStyle: { text: { show: false } }, senior: {} }
   const canvas = { dashboard: { gap: 'yes' }, component: {} }
   const exports = {}
   const imports = {
-    '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults },
-    '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas, DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK: {themeId:'10002', dataVActualSizeVersion:1, width:1920,height:1080} },
+    '@/views/chart/components/editor/util/chart': { BASE_VIEW_CONFIG: defaults, getViewConfig: type => type === options.menuMissing ? null : {value:type,icon:type,render:type==='indicator'?'custom':'antv'} },
+    '@/views/chart/components/editor/util/dataVisualization': { DEFAULT_CANVAS_STYLE_DATA_LIGHT: canvas, DEFAULT_CANVAS_STYLE_DATA_DARK: {themeId:'10002'}, DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK: {themeId:'10002', dataVActualSizeVersion:1, width:1920,height:1080} },
     '@/views/chart/components/js/panel': {
       getChartView(render, type) {
-        if (type === 'bad') return undefined
+        if (type === 'bad' || type === options.rendererMissing) return undefined
         seen.push([render, type])
-        return { setupDefaultOptions: view => {
-          view.customAttr.chart = type
-          return view
-        }}
+        return {
+          name: type,
+          render,
+          properties: options.editable === false ? [] : ['title-selector'],
+          axis: type === 'indicator' ? ['yAxis'] : type === 'table-info' ? ['xAxis'] : ['xAxis','yAxis'],
+          axisConfig: { xAxis: { type: 'd' }, yAxis: { type: options.metricRole || 'q', limit: options.metricLimit } },
+          drawChart: options.drawable === false ? undefined : () => {},
+          setupDefaultOptions: view => {
+            view.customAttr.chart = type
+            if (options.missingStyle) delete view.customAttr.basicStyle.colors
+            return view
+          }
+        }
       }
     },
     'lodash-es': { cloneDeep: structuredClone }
   }
   vm.runInNewContext(code, { exports, require: name => imports[name] })
-  return { appearance: exports.reportAppearance, defaults, seen }
+  return { appearance: exports.reportAppearance, requirePlan: exports.requireNativeReportPlan, defaults, seen }
 }
 
 test('only native appearance defaults are sent, not model resource IDs, filters or axes', () => {
@@ -48,7 +57,7 @@ test('only native appearance defaults are sent, not model resource IDs, filters 
   assert.equal(result.appearances[0].customAttr.chart, 'indicator')
   assert.equal(result.appearances[1].customAttr.chart, 'bar')
   assert.equal(JSON.parse(result.canvasStyleData).dvType, 'dashboard')
-  assert.deepEqual(Object.keys(result.appearances[0]), ['customAttr','customStyle','senior'])
+  assert.deepEqual(Object.keys(result.appearances[0]), ['customAttr','customStyle','senior','nativeType','nativeRender'])
   assert.ok(!JSON.stringify(result).includes('1328420982603517952'))
   assert.equal(defaults.customAttr.chart, undefined)
 })
@@ -56,8 +65,44 @@ test('only native appearance defaults are sent, not model resource IDs, filters 
 test('rejects empty, oversized and unregistered chart plans', () => {
   const { appearance } = load()
   assert.throws(() => appearance({ charts: [] }), /invalid plan/)
-  assert.throws(() => appearance({ charts: Array(13).fill({type:'bar'}) }), /invalid plan/)
+  const bar = {type:'bar',title:'sales',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]}
+  assert.equal(appearance({ charts: Array(24).fill(bar) }).appearances.length, 24)
+  assert.throws(() => appearance({ charts: Array(25).fill(bar) }), /invalid plan/)
   assert.throws(() => appearance({ charts: [{type:'bad'}] }), /chart unavailable/)
+})
+
+test('rejects a missing native editor entry, missing renderer or incompatible native axis before saving', () => {
+  const plan = {charts: [{type: 'bar', title: '销售', dimensions: ['1'], metrics: [{fieldId:'2'}, {fieldId:'3'}]}]}
+  assert.throws(() => load({menuMissing:'bar'}).requirePlan(plan), /chart unavailable/)
+  assert.throws(() => load({rendererMissing:'bar'}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({metricLimit:1}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({metricRole:'d'}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({editable:false}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({drawable:false}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load({missingStyle:true}).appearance(plan), /chart unavailable/)
+  assert.throws(() => load().appearance({...plan,design:{theme:'light',positions:[{donut:true}]}}), /chart unavailable/)
+  assert.throws(() => load().appearance({charts:[{type:'indicator',dimensions:['1'],metrics:[{fieldId:'2'}]}]}), /chart unavailable/)
+})
+
+test('admits only the native shapes supported by simple and stacked series', () => {
+  const { appearance } = load()
+  const single = [{ fieldId: '2', aggregation: 'sum' }]
+  const pair = [...single, { fieldId: '3', aggregation: 'sum' }]
+  const prepare = (type, metrics, dimensions = ['1']) =>
+    appearance({ charts: [{ type, title: '销售', metrics, dimensions }] }).appearances[0]
+  for (const type of ['bar-stack', 'bar-stack-horizontal', 'area-stack']) {
+    assert.equal(prepare(type, pair).nativeType, type)
+    assert.throws(() => prepare(type, single), /chart unavailable/)
+  }
+  for (const type of ['pie-rose', 'pie-donut-rose', 'waterfall', 'circle-packing', 'funnel']) {
+    assert.equal(prepare(type, single).nativeType, type)
+    assert.throws(() => prepare(type, pair), /chart unavailable/)
+    assert.throws(() => prepare(type, single, []), /chart unavailable/)
+  }
+  assert.equal(prepare('scatter', pair).nativeType, 'scatter')
+  assert.throws(() => prepare('__proto__', single), /chart unavailable/)
+  assert.throws(() => prepare('constructor', single), /chart unavailable/)
+  assert.throws(() => prepare('pie-donut', single), /chart unavailable/)
 })
 
 const append = () => {
@@ -116,7 +161,7 @@ test('native filter patch binds only freshly generated charts of the same datase
 
 test('screen appearance uses native dark actual-size canvas without mutating dashboard defaults', () => {
   const { appearance } = load()
-  const plan = {charts:[{type:'bar',title:'Screen'}]}
+  const plan = {charts:[{type:'bar',title:'Screen',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]}]}
   const screen = JSON.parse(appearance(plan,'dataV').canvasStyleData)
   const board = JSON.parse(appearance(plan).canvasStyleData)
   assert.equal(screen.dvType,'dataV')
@@ -417,4 +462,78 @@ test('AI report assistant uses a centered responsive dialog and keeps the action
       scoped: style.scoped, preprocessLang: style.lang })
     assert.deepEqual(result.errors, [])
   }
+})
+
+test('applies finite AI appearance intent to native chart defaults without mutating shared settings', () => {
+  const { appearance, defaults, seen } = load()
+  const design = {
+    theme: 'dark',
+    palette: ['#112233', '#445566'],
+    positions: [
+      { x: 0, y: 0, width: 36, height: 48, donut: true },
+      { x: 36, y: 0, width: 36, height: 48 }
+    ]
+  }
+  const result = appearance({
+    name: 'restore',
+    charts: [
+      {type:'pie',title:'share',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]},
+      {type:'bar-horizontal',title:'ranking',dimensions:['1'],metrics:[{fieldId:'2',aggregation:'sum'}]}
+    ],
+    design
+  })
+  assert.deepEqual(seen, [['antv','pie-donut'],['antv','bar-horizontal']])
+  assert.equal(JSON.parse(result.canvasStyleData).themeId, '10002')
+  assert.equal(result.appearances[0].nativeType, 'pie-donut')
+  assert.equal(result.appearances[0].customAttr.basicStyle.innerRadius, 60)
+  assert.equal(result.appearances[0].customAttr.misc.pieInnerRadius, 0)
+  assert.equal(result.appearances[0].customAttr.basicStyle.colors.join(','), '#112233,#445566')
+  assert.equal(result.appearances[0].customStyle.text.color, '#ffffff')
+  assert.equal(defaults.customAttr.misc.pieInnerRadius,0)
+  assert.equal(defaults.customAttr.basicStyle.innerRadius,10)
+  assert.equal(defaults.customAttr.basicStyle.colors.join(','),'#000000')
+})
+
+test('reference raster conversion rejects unsupported input and closes decoded bitmaps', async () => {
+  const exports = {}
+  const imageSource = fs.readFileSync(path.resolve(__dirname, '../../src/views/ai-report/reportImage.ts'), 'utf8')
+  let closed = 0
+  let draws = 0
+  const canvas = { getContext: () => ({ fillRect() {}, drawImage() { draws++ } }),
+    toDataURL: () => 'data:image/jpeg;base64,abc' }
+  vm.runInNewContext(ts.transpileModule(imageSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText, {
+    exports,
+    createImageBitmap: async () => ({ width: 3840, height: 2160, close() { closed++ } }),
+    document: { createElement: () => canvas }
+  })
+  await assert.rejects(exports.prepareReportImage({type:'image/svg+xml',size:10}), /unsupported/)
+  await assert.rejects(exports.prepareReportImage({type:'image/png',size:11 * 1024 * 1024}), /unsupported/)
+  assert.equal(await exports.prepareReportImage({type:'image/png',size:1024}), 'data:image/jpeg;base64,abc')
+  assert.equal(canvas.width, 1920)
+  assert.equal(canvas.height, 1080)
+  assert.equal(closed,1)
+  assert.equal(draws,1)
+})
+
+test('report assistant exposes scoped skills and explicit long-term memory controls', () => {
+  const root = path.resolve(__dirname, '../../src')
+  const panel = fs.readFileSync(path.join(root, 'views/ai-report/AiKnowledgePanel.vue'), 'utf8')
+  const assistant = fs.readFileSync(path.join(root, 'views/ai-report/AiReportAssistant.vue'), 'utf8')
+  const api = fs.readFileSync(path.join(root, 'api/aiKnowledge.ts'), 'utf8')
+  const conversation = fs.readFileSync(path.join(root, 'api/aiConversation.ts'), 'utf8')
+  assert.match(assistant, /const knowledgeEnabled = ref\(false\)/)
+  assert.match(assistant, /task\.knowledgeEnabled,\s*task\.knowledgeSkillId/)
+  assert.match(conversation, /knowledgeEnabled/)
+  assert.match(panel, /captureAuthScope\(\)/)
+  assert.match(panel, /id !== props\.datasetId/)
+  assert.match(panel, /expectedRevision/)
+  assert.match(panel, /ElMessageBox\.confirm/)
+  assert.match(panel, /restoreAiSkill/)
+  assert.match(panel, /rememberAiReport/)
+  assert.doesNotMatch(panel, /localStorage|sessionStorage/)
+  assert.match(api, /base \+ '\/remember'/)
+  assert.match(api, /base \+ '\/clear'/)
+  assert.match(assistant, /memorySession\s*\|\|\s*!suggestion\?\.reportPlan/)
 })

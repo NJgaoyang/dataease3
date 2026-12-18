@@ -83,6 +83,40 @@ public class AiTransport {
             return response;
         }, audit, acceptedConversation);
     }
+    /** Called synchronously from the administrator HTTP endpoint only. One synthetic upstream
+     * step through the report tool transport, with no tool execution, delivery or provider retry. */
+    public AiToolProtocol.Call probeVisionTool(Connection connection, CoreAiSetting settings,
+                                               com.fasterxml.jackson.databind.node.ObjectNode payload,
+                                               long deadline, Runnable recheck) {
+        if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+        int maxTokens = payload.path(payload.has("max_completion_tokens") ? "max_completion_tokens" : "max_tokens").asInt();
+        if (maxTokens <= 0 || maxTokens > 4096 || !payload.path("stream").asBoolean()
+                || !payload.path("stream_options").path("include_usage").asBoolean())
+            throw AiErrors.error("invalid");
+        String text = AiToolProtocol.redactImagePayload(payload.toString());
+        if (settings.getMaxInputChars() > 0 && text.codePointCount(0, text.length()) > settings.getMaxInputChars())
+            throw AiErrors.error("input_limit");
+        var budget = new AiToolProtocol.Budget(maxTokens);
+        var recovery = new AiRecovery(settings);
+        recovery.freeze(new io.dataease.api.ai.config.AiConfigDtos.Recovery(0, 0, 100));
+        var response = new CompletableFuture<AiToolProtocol.Step>();
+        try (var step = toolStream(false, false)) {
+            // Use maintenance authorization and admission, never an accepted conversation grant.
+            step.start(connection, settings, payload, deadline, budget.allocate(), budget, recheck,
+                    () -> {}, ignored -> {}, response::complete, response::completeExceptionally, recovery);
+            var result = response.get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+            if (System.currentTimeMillis() >= deadline) throw AiErrors.error("timeout");
+            if (result.calls().size() != 1) throw AiErrors.error("response_invalid");
+            return result.calls().getFirst();
+        } catch (TimeoutException timeout) {
+            throw AiErrors.error("timeout");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw AiErrors.error("cancelled");
+        } catch (ExecutionException failure) {
+            throw safeFailure(failure.getCause(), deadline);
+        }
+    }
     public List<String> discover(Connection connection, CoreAiSetting settings, long deadline, Runnable recheck) {
         return execute(connection, settings, false, deadline, recheck, builder -> {
             String result = builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
@@ -235,7 +269,7 @@ public class AiTransport {
                             var options = (org.springframework.ai.openai.OpenAiChatOptions) prompt.getOptions();
                             var payload = json.createObjectNode();
                             if (acceptedConversation) payload.putObject("stream_options").put("include_usage", true);
-                            payload.put("model", options.getModel()); payload.put("stream", true); payload.put("n", 1);
+                            payload.put("model", recovery.routedIdentifier(options.getModel())); payload.put("stream", true); payload.put("n", 1);
                             if (options.getMaxTokens() != null) payload.put("max_tokens", options.getMaxTokens());
                             if (options.getMaxCompletionTokens() != null) payload.put("max_completion_tokens", options.getMaxCompletionTokens());
                             if (options.getTemperature() != null) payload.put("temperature", options.getTemperature());
@@ -252,9 +286,11 @@ public class AiTransport {
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
                                         if (response.getStatusCode().value() >= 300) throw providerError(response);
+                                        // The provider accepted the request. Never replay a partial stream.
+                                        delivered.set(true);
                                         MediaType type = response.getHeaders().getContentType();
                                         if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
-                                        readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage);
+                                        readEvents(response.getBody(), options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, delta, budget, usage);
                                         return Boolean.TRUE;
                                     });
                         }, recovery.audit(), acceptedConversation));
@@ -298,13 +334,16 @@ public class AiTransport {
                             if (next > 0) payload.put(payload.has("max_completion_tokens") ? "max_completion_tokens" : "max_tokens", next);
                         }, () -> perform(connection, settings, background, deadline, recheck, cancellation, builder -> {
                             var usage = measure(builder, recovery);
+                            routeToolPayload(payload, recovery, settings.getMaxInputChars());
                             return builder.baseUrl(connection.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + connection.key()).build()
                                 .post().uri(outbound.completionPath(connection.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                 .exchange((request, response) -> {
                                     if (response.getStatusCode().value() >= 300) throw providerError(response);
+                                    // A partial tool fragment may precede the first visible text delta.
+                                    delivered.set(true);
                                     var type = response.getHeaders().getContentType();
                                     if (type == null || !MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type)) throw AiErrors.error("unsupported");
-                                    return readToolEvents(response.getBody(), currentAllocation.get(), budget, guard, text -> { delivered.set(true); delta.accept(text); }, usage);
+                                    return readToolEvents(response.getBody(), currentAllocation.get(), budget, guard, delta, usage);
                                 });
                         }, recovery.audit(), acceptedConversation));
                         guard.run(); if (!cancellation.cancelled()) completed.accept(result);
@@ -317,6 +356,24 @@ public class AiTransport {
             closed = true; cancellation.cancel(); if (future != null) { future.cancel(true); executor.purge(); }
         }
     }
+    static void routeToolPayload(com.fasterxml.jackson.databind.node.ObjectNode payload,
+                                 AiRecovery recovery, int maxInputChars) {
+        String primary = payload.path("model").asText();
+        String selected = recovery.routedIdentifier(primary);
+        if (primary.equals(selected)) return;
+        payload.put("model", selected);
+        String serialized = payload.toString();
+        boolean image = false;
+        for (var message : payload.path("messages")) {
+            if (message.path("content").isArray()) { image = true; break; }
+        }
+        if (image) recovery.verifyRoutedImage();
+        String text = image ? AiToolProtocol.redactImagePayload(serialized) : serialized;
+        if (maxInputChars > 0 && text.codePointCount(0, text.length()) > maxInputChars
+                || serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4 * 1024 * 1024)
+            throw AiErrors.error("input_limit");
+    }
+
     public ToolStream toolStream() { return new ToolStream(false, false); }
     public ToolStream toolStream(boolean background, boolean acceptedConversation) { return new ToolStream(background, acceptedConversation); }
     public ToolStream toolStream(boolean background) { return new ToolStream(background, false); }

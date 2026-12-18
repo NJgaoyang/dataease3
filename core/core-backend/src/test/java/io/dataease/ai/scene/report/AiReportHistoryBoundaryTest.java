@@ -14,6 +14,22 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class AiReportHistoryBoundaryTest extends MessageSourceTestSupport {
+    @Test void checkpointAddressIsBoundToTheSessionFamilyAndExactAttempt() {
+        var key = "report-" + "a".repeat(32);
+        var first = new AiAccess.Identity(1L, 2L, null, null, "family-1");
+        String id = AiReportHistoryService.checkpointId(first, key, null);
+        assertEquals(id, AiReportHistoryService.checkedId(id));
+        assertEquals(id, AiReportHistoryService.checkpointId(first, key, null));
+        assertNotEquals(id, AiReportHistoryService.checkpointId(first, key, "a".repeat(32)));
+        for (var other : List.of(new AiAccess.Identity(1L, 2L, null, null, "family-2"),
+                new AiAccess.Identity(3L, 2L, null, null, "family-1"),
+                new AiAccess.Identity(1L, 4L, null, null, "family-1")))
+            assertNotEquals(id, AiReportHistoryService.checkpointId(other, key, null));
+        assertThrows(AiErrors.Failure.class, () -> AiReportHistoryService.checkpointId(
+                new AiAccess.Identity(1L, 2L, 3L, null, "family-1"), key, null));
+        assertThrows(AiErrors.Failure.class, () -> AiReportHistoryService.checkpointId(
+                new AiAccess.Identity(1L, 2L, null, null, null), key, null));
+    }
     @Test void archiveIsOwnerScopedAndFailsClosedOnPolicyChanges() {
         var jdbc=new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1","sa",""));
         jdbc.execute("CREATE TABLE core_ai_report_history(id VARCHAR(36) PRIMARY KEY, owner_id BIGINT NOT NULL, org_id BIGINT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, payload CLOB NOT NULL)");

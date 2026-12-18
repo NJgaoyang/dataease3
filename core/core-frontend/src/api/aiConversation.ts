@@ -178,6 +178,25 @@ export interface AiSqlTableEvidence {
 export interface AiReportPlan {
   name: string
   columns?: 1 | 2 | 3
+  design?: {
+    theme: 'light' | 'dark'
+    palette?: string[]
+    positions: { x: number; y: number; width: number; height: number; donut?: boolean }[]
+    unmatched?: string[]
+    skin?: {
+      background: string
+      panel: string
+      titleColor: string
+      titleSize: number
+      font: 'PingFang' | 'Microsoft YaHei'
+      align: 'left' | 'center' | 'right'
+      bold: boolean
+      radius: number
+      frame: 'plain' | 'line' | 'board'
+      heading: boolean
+      groups: number[][]
+    } | null
+  }
   linkages?: {
     sourceChart: number
     targetChart: number
@@ -189,10 +208,31 @@ export interface AiReportPlan {
     kind: 'select' | 'date'
     sourceChart?: number | null
     bindings?: { chart: number; fieldId: string }[] | null
+    sort?: 'asc' | 'desc' | null
+    multiple?: boolean | null
+    defaultFirst?: boolean | null
   }[]
+  selectorButtons?: ('sure' | 'clear' | 'reset')[] | null
   charts: {
     datasetId?: string | null
-    type: 'indicator' | 'bar' | 'line' | 'pie' | 'table-info'
+    type:
+      | 'indicator'
+      | 'bar'
+      | 'bar-horizontal'
+      | 'bar-stack'
+      | 'bar-stack-horizontal'
+      | 'line'
+      | 'area'
+      | 'area-stack'
+      | 'pie'
+      | 'pie-rose'
+      | 'pie-donut-rose'
+      | 'funnel'
+      | 'waterfall'
+      | 'scatter'
+      | 'circle-packing'
+      | 'table-info'
+      | 'table-normal'
     title: string
     dimensions: string[]
     metrics: {
@@ -227,6 +267,21 @@ export interface AiReportDatasetMatch {
   score: number
   matched: string[]
 }
+export const recommendAiReportPage = (
+  question: string,
+  datasetIds: string[],
+  revision?: string,
+  signal?: AbortSignal
+) =>
+  data<{ matches: AiReportDatasetMatch[]; revision: string }>(
+    request.post({
+      url: '/ai/report/datasets/recommend-page',
+      data: { question, datasetIds, revision },
+      signal,
+      handleErrorLocally: true
+    })
+  )
+
 export const recommendAiReportDatasets = (question: string, signal?: AbortSignal) =>
   data<AiReportDatasetMatch[]>(
     request.post({
@@ -246,8 +301,25 @@ export interface AiReportDraftRequest {
   canvasStyleData: string
   canvasType?: 'dashboard' | 'dataV'
   confirmMappings?: boolean
-  appearances: { customAttr: unknown; customStyle: unknown; senior: unknown }[]
+  confirmUnmatched?: boolean
+  appearances: {
+    customAttr: unknown
+    customStyle: unknown
+    senior: unknown
+    nativeType?: string
+    nativeRender?: string
+  }[]
 }
+export const readAiReportLabels = (proposal: AiReportDraftRequest, signal?: AbortSignal) =>
+  data<Record<string, Record<string, string>>>(
+    request.post({
+      url: '/ai/report/field-labels',
+      data: proposal,
+      signal,
+      handleErrorLocally: true
+    })
+  )
+
 export const createAiReportDraft = (value: AiReportDraftRequest) =>
   data<string>(request.post({ url: '/ai/report/drafts', data: value, handleErrorLocally: true }))
 
@@ -440,6 +512,51 @@ export interface AiReportNativeJoinResult {
   rows: (string | null)[][]
   limited: boolean
 }
+export interface AiJoinPlan {
+  engine: 'native' | 'bounded'
+  query: {
+    left: AiReportDetailJoinSide
+    right: AiReportDetailJoinSide
+    mode: 'inner' | 'left'
+    confirmed: boolean
+  }
+}
+export interface AiJoinEntry extends AiConversationResource {
+  createdAt: number
+}
+const joinPlans = '/ai/report/native-join/plans'
+export const previewJoinPlan = (plan: AiJoinPlan, signal: AbortSignal) =>
+  scopedReportRead('ai-report-' + plan.engine + '-join', signal, queryRequest =>
+    data<{
+      ticket: string
+      datasetCandidate: boolean
+      result: AiReportNativeJoinResult | AiReportDetailJoinResult
+    }>(
+      request.post({
+        url: joinPlans + '/preview',
+        data: plan,
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
+export const listJoinPlans = () =>
+  data<AiJoinEntry[]>(request.get({ url: joinPlans, handleErrorLocally: true }))
+export const readJoinPlan = (id: string) =>
+  data<AiJoinPlan>(
+    request.get({ url: joinPlans + '/' + encodeURIComponent(id), handleErrorLocally: true })
+  )
+export const removeJoinPlan = (id: string) =>
+  request.delete({ url: joinPlans + '/' + encodeURIComponent(id), handleErrorLocally: true })
+export const saveJoinPlan = (ticket: string, name: string, independentDataset: boolean) =>
+  data<AiConversationResource>(
+    request.post({
+      url: joinPlans,
+      data: { ticket, name, independentDataset },
+      handleErrorLocally: true
+    })
+  )
+
 export const joinAiReportNative = (
   left: AiReportDetailJoinSide,
   right: AiReportDetailJoinSide,
@@ -464,6 +581,43 @@ export interface AiReportCombinationDefinition {
   comparable: boolean
   formula: string
 }
+export interface AiNativeCombinationRequest {
+  canvasId: string
+  title: string
+  source: AiReportCombinationDefinition
+  mapping: {
+    datasetId: string
+    fieldIds: string[]
+    groupField?: string
+    dateField?: string
+    confirmed: boolean
+  }
+  chartType: 'indicator' | 'bar' | 'line'
+  breakdown: boolean
+  selector: boolean
+  appearances: AiReportDraftRequest['appearances']
+}
+export interface AiNativeCombinationResult {
+  expression: string
+  preview: AiReportPreview
+  patch: AiReportEditorPatch | null
+}
+export const prepareNativeCombination = (
+  input: AiNativeCombinationRequest,
+  signal: AbortSignal,
+  stage = false
+) =>
+  scopedReportRead('ai-report-native-combination', signal, queryRequest =>
+    data<AiNativeCombinationResult>(
+      request.post({
+        url: '/ai/report/compare/native-combination',
+        params: { stage },
+        data: input,
+        queryRequest,
+        handleErrorLocally: true
+      })
+    )
+  )
 export const stageAiReportCombination = (
   canvasId: string,
   title: string,
@@ -540,6 +694,13 @@ export interface AiReportPreview {
   columns: { id: string; name: string; aggregation: string; metric: boolean }[]
   rows: (string | null)[][]
   limitReached: boolean
+  outlierChecks?: {
+    column: number
+    observations: number
+    lower: string
+    upper: string
+    rowIndices: number[]
+  }[]
   facts?: AiReportFacts | null
 }
 export const previewAiReport = (
@@ -649,15 +810,28 @@ export interface AiReportHistorySummary {
   expiresAt: number
 }
 export interface AiReportArchive {
+  checkpoint?: AiReportPlan | null
   datasetIds?: string[] | null
   datasetId: string
   datasetName: string
   revision: string
   turns: { question: string; answer: string; metering?: AiAnswerMetering }[]
 }
-export const saveAiReportHistory = (sessionId: string) =>
+export const resumeAiReportHistory = (id: string, editorId: string) =>
+  data<AiConversationSession>(
+    request.post({
+      url: '/ai/report/history/' + encodeURIComponent(id) + '/resume',
+      data: { editorId },
+      handleErrorLocally: true
+    })
+  )
+export const saveAiReportHistory = (sessionId: string, includePlan = false) =>
   data<string>(
-    request.post({ url: '/ai/report/history', data: { sessionId }, handleErrorLocally: true })
+    request.post({
+      url: '/ai/report/history',
+      data: { sessionId, includePlan },
+      handleErrorLocally: true
+    })
   )
 export const listAiReportHistory = () =>
   data<AiReportHistorySummary[]>(
@@ -726,12 +900,23 @@ export const startConversationExecution = (
   contextVersion: string,
   text: string,
   submissionKey?: string,
-  generationBasis?: AiGenerationBasis
+  generationBasis?: AiGenerationBasis,
+  reportImage?: string,
+  knowledgeEnabled?: boolean,
+  knowledgeSkillId?: string
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis },
+      data: {
+        contextVersion,
+        text,
+        submissionKey,
+        generationBasis,
+        reportImage,
+        knowledgeEnabled,
+        knowledgeSkillId
+      },
       handleErrorLocally: true
     })
   )

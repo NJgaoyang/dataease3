@@ -20,6 +20,7 @@ import { isDesktop } from '@/utils/ModelUtil'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import AiComponent from '@/layout/components/AiComponent.vue'
 import { getAiReportAvailability } from '@/api/aiConversation'
+import { pendingReport } from '@/views/ai-report/reportCheckpoint'
 import { ElMessage } from 'element-plus-secondary'
 import { captureAuthScope } from '@/utils/authSessionScope'
 const AiReportAssistant = defineAsyncComponent(
@@ -152,6 +153,16 @@ const handleSqlbotClick = () => {
 } */
 
 onMounted(() => {
+  const navigation = globalThis.performance?.getEntriesByType?.('navigation')?.[0] as
+    | PerformanceNavigationTiming
+    | undefined
+  if (
+    !desktop &&
+    reportMenuAvailable.value &&
+    navigation?.type === 'reload' &&
+    pendingReport.read()
+  )
+    void openReportAi()
   initShowToolbox()
   initShowMsg()
   initAiBase()

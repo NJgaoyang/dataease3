@@ -176,7 +176,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         return new Model(m.getId(), m.getName(), m.getProvider(), m.getBaseUrl(), m.getModelIdentifier(),
                 m.getKeyEnvelope() != null, Boolean.TRUE.equals(m.getEnabled()), Objects.equals(m.getConfigRevision(), m.getValidatedRevision()),
                 m.getConfigRevision(), m.getRowVersion(), m.getProcessingLocation(), m.getProcessingNote(), m.getOutputTokenParameter(), m.getLastTestStatus(),
-                m.getLastTestTime(), m.getLastTestErrorCode(), organizations ? organizationReferences : 0L, Objects.equals(m.getId(), s.getDefaultModelId()), organizations ? organizationNames : List.of(), organizations ? 0L : organizationReferences);
+                m.getLastTestTime(), m.getLastTestErrorCode(), organizations ? organizationReferences : 0L, Objects.equals(m.getId(), s.getDefaultModelId()), organizations ? organizationNames : List.of(), organizations ? 0L : organizationReferences,
+                m.getFallbackIdentifier(), Boolean.TRUE.equals(m.getFallbackVision()));
     }
     public record Connection(Long id, long baseline, String provider, String url, String key, String identifier) {
         @Override public String toString() { return "AI connection [redacted]"; }
@@ -244,6 +245,73 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         return parameter;
     }
     private void validateParameter(String value) { if (!Set.of("MAX_TOKENS", "MAX_COMPLETION_TOKENS").contains(value == null ? "" : value)) throw AiErrors.error("proof_invalid"); }
+    /** A second identifier is never an independent URL, secret, organization policy or model record. */
+    static Connection fallback(Connection primary, String identifier) {
+        String value = identifier == null ? "" : identifier.strip();
+        if (value.isBlank() || value.equalsIgnoreCase(primary.identifier()) || value.length() > 256
+                || value.chars().anyMatch(Character::isISOControl)) throw AiErrors.error("invalid");
+        return new Connection(primary.id(), primary.baseline(), primary.provider(), primary.url(), primary.key(), value);
+    }
+
+    String fallbackParameter(Candidate candidate, Connection primary) {
+        if (candidate.getTestProof() != null) return verifyTest(candidate, primary);
+        if (candidate.getDraftHandle() != null) throw AiErrors.error("needs_test");
+        CoreAiModel current = availableForTest(primary);
+        validateParameter(current.getOutputTokenParameter());
+        return current.getOutputTokenParameter();
+    }
+
+    private CoreAiModel availableForTest(Connection primary) {
+        var current = live(primary.id());
+        if (!Objects.equals(current.getValidatedRevision(), primary.baseline())
+                || !Objects.equals(current.getProvider(), primary.provider())
+                || !Objects.equals(current.getBaseUrl(), primary.url())
+                || !Objects.equals(current.getModelIdentifier(), primary.identifier())
+                || !Objects.equals(secrets.decrypt(current.getKeyEnvelope(), current.getId()), primary.key()))
+            throw AiErrors.error("needs_test");
+        return current;
+    }
+
+    private String fallbackFingerprint(Connection primary, String identifier, String parameter, boolean vision, String kid) {
+        return secrets.fingerprint(kid, List.of(primary.provider(), primary.url(), primary.key(),
+                primary.identifier(), identifier, parameter, Boolean.toString(vision)));
+    }
+
+    String fallbackProof(Connection primary, String identifier, String parameter, boolean vision, AiAccess.Identity owner) {
+        access.verify(owner, true);
+        String kid = secrets.activeKey();
+        return secrets.sign("fallback", Map.of("actor", AiAccess.binding(owner), "id", primary.id(),
+                "baseline", primary.baseline(), "fingerprintKey", kid,
+                "connection", fallbackFingerprint(primary, identifier, parameter, vision, kid)), 600000);
+    }
+
+    private void updateFallback(CoreAiModel model, Candidate candidate, Connection primary, boolean changed) {
+        if (candidate.getFallbackIdentifier() == null && !changed) return;
+        String value = Objects.toString(candidate.getFallbackIdentifier(), "").strip();
+        String next = value.isEmpty() ? null : fallback(primary, value).identifier();
+        boolean vision = next != null && Boolean.TRUE.equals(candidate.getFallbackVision());
+        boolean modified = !Objects.equals(next, model.getFallbackIdentifier())
+                || vision != Boolean.TRUE.equals(model.getFallbackVision());
+        if (!changed && !modified) return;
+        if (next != null) {
+            if (candidate.getFallbackTestProof() == null) throw AiErrors.error("needs_test");
+            var proof = secrets.verify(candidate.getFallbackTestProof(), "fallback");
+            binding(proof, primary.id());
+            if (((Number) proof.get("baseline")).longValue() != primary.baseline()
+                    || !Objects.equals(proof.get("connection"), fallbackFingerprint(primary, next,
+                    model.getOutputTokenParameter(), vision, (String) proof.get("fingerprintKey"))))
+                throw AiErrors.error("proof_invalid");
+        }
+        if (!changed) {
+            if (!Objects.equals(model.getValidatedRevision(), model.getConfigRevision()))
+                throw AiErrors.error("needs_test");
+            model.setConfigRevision(model.getConfigRevision() + 1);
+            model.setValidatedRevision(model.getConfigRevision());
+        }
+        model.setFallbackIdentifier(next);
+        model.setFallbackVision(vision);
+    }
+
     public Model save(Candidate c, boolean create) {
         requireOwnTransaction();
         Connection connection = candidate(c, true);
@@ -269,6 +337,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 m.setBaseUrl(connection.url()); m.setModelIdentifier(connection.identifier());
                 m.setValidatedRevision(m.getConfigRevision()); m.setLastTestStatus("PASSED"); m.setLastTestTime(System.currentTimeMillis()); m.setLastTestErrorCode(null);
             }
+            updateFallback(m, c, connection, changed);
             if (!changed && !m.getKeyEnvelope().startsWith(secrets.activeKey() + ".")) m.setKeyEnvelope(secrets.encrypt(connection.key(), m.getId()));
             m.setProcessingLocation(c.getProcessingLocation()); m.setProcessingNote(c.getProcessingNote()); touch(m);
             if (create) { m.setCreateBy(V3UserUtil.getUid()); em.persist(m); }
@@ -286,6 +355,9 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 validateParameter(parameter);
                 if (!Objects.equals(model.getOutputTokenParameter(), parameter)) {
                     model.setOutputTokenParameter(parameter);
+                    // Saved-model retesting can renegotiate the token field without a standby probe.
+                    model.setFallbackIdentifier(null);
+                    model.setFallbackVision(false);
                     model.setConfigRevision(model.getConfigRevision() + 1);
                     model.setValidatedRevision(model.getConfigRevision());
                 }
@@ -326,6 +398,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
             if (delete) {
                 if (Objects.equals(id, s.getDefaultModelId())) throw AiErrors.error("referenced");
                 if (references(id) != 0) throw AiErrors.error(access.mode().organizations() ? "referenced" : "historical_referenced");
+                m.setFallbackIdentifier(null); m.setFallbackVision(false);
                 m.setDeletedAt(System.currentTimeMillis()); m.setEnabled(false); m.setKeyEnvelope(null);
                 m.setName("[deleted]"); m.setNameKey("deleted:" + id); m.setBaseUrl("deleted"); m.setModelIdentifier("deleted");
                 m.setProcessingNote(null); m.setProcessingLocation("UNKNOWN"); m.setValidatedRevision(null); m.setLastTestTime(null); m.setLastTestStatus("UNTESTED"); m.setLastTestErrorCode(null);

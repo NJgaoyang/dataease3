@@ -40,6 +40,112 @@ class AiReportPlanTest extends MessageSourceTestSupport {
         var candidate=plan();
         assertEquals(candidate,AiReportValidator.parse(new ObjectMapper().writeValueAsString(candidate),FIELDS));
     }
+    @Test void validatesDesignAndAssemblesEditableLayout() throws Exception {
+        var original=plan();
+        var design=new AiReportPlan.Design("dark",List.of("#4488FF"),
+                List.of(new AiReportPlan.Position(0,0,72,8,false),
+                        new AiReportPlan.Position(0,8,36,40,false),
+                        new AiReportPlan.Position(36,8,36,40,false)),
+                List.of("数据地图未匹配"));
+        var candidate=new AiReportPlan(original.name(),original.charts(),2,null,null,design);
+        var validated=AiReportValidator.parse(new ObjectMapper().writeValueAsString(candidate),FIELDS);
+        assertEquals(design,validated.design());
+        var sequence=new AtomicLong(1000);
+        var draft=AiReportDraftService.assemble(input(3),validated,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),sequence::incrementAndGet);
+        var charts=new ObjectMapper().readTree(draft.getComponentData());
+        assertEquals(72,charts.get(0).path("sizeX").asInt());
+        assertEquals(9,charts.get(1).path("y").asInt());
+        assertEquals(37,charts.get(2).path("x").asInt());
+        assertEquals("rgba(17,29,48,1)",charts.get(0).path("commonBackground").path("backgroundColor").asText());
+        var unsupported=new AiReportPlan("无授权字段",List.of(new AiReportPlan.Chart("area","图",List.of("9000"),
+                List.of(new AiReportPlan.Metric(SALES,"sum")))),2,null,null,
+                new AiReportPlan.Design("dark",null,null,null));
+        assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(unsupported,FIELDS));
+    }
+    @Test void nativeHeadingAndScreenLayersKeepEditableViewsAndMobileOrder() throws Exception {
+        var positions=List.of(new AiReportPlan.Position(0,0,72,8,false),
+                new AiReportPlan.Position(0,8,36,40,false),new AiReportPlan.Position(36,8,36,40,false));
+        var skin=new AiReportPlan.Skin("#010203","#0d2139","#ffffff",20,"PingFang",
+                "center",true,8,"board",true,List.of(List.of(1,2)));
+        var design=new AiReportPlan.Design("dark",List.of("#4488FF"),positions,List.of(),skin);
+        var candidate=new AiReportPlan("R&D",plan().charts(),2,null,null,design);
+        var fields=List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET));
+        var json=new ObjectMapper();
+        for(String type:List.of("dataV","dashboard")){
+            var sequence=new AtomicLong(1000);
+            var appearance=new AiReportDraftService.Appearance(Map.of(),Map.of("text",Map.of()),Map.of());
+            var input=new AiReportDraftService.Create("s","e","c","d","0","{\"dvType\":\""+type+"\"}",
+                    Collections.nCopies(3,appearance),type);
+            var draft=AiReportDraftService.assemble(input,candidate,DATASET,0L,fields,sequence::incrementAndGet);
+            assertEquals("#010203",json.readTree(draft.getCanvasStyleData()).path("backgroundColor").asText());
+            assertEquals(3,draft.getCanvasViewInfo().size());
+            var title=json.valueToTree(draft.getCanvasViewInfo().get(1001L).getCustomStyle()).path("text");
+            assertEquals("center",title.path("hPosition").asText());
+            assertEquals(20,title.path("fontSize").asInt());
+            var layers=json.readTree(draft.getComponentData());
+            assertEquals("ScrollText",layers.get(0).path("component").asText());
+            assertEquals("R&amp;D",layers.get(0).path("propValue").asText());
+            assertTrue(layers.get(1).path("commonBackground").path("backgroundImageEnable").asBoolean());
+            if("dataV".equals(type)){
+                assertEquals(3,layers.size());
+                var group=layers.get(2);
+                assertEquals("Group",group.path("component").asText());
+                assertEquals(2,group.path("propValue").size());
+                for(var child:group.path("propValue")){
+                    assertEquals("Group-"+group.path("id").asText(),child.path("canvasId").asText());
+                    assertTrue(draft.getCanvasViewInfo().containsKey(child.path("id").asLong()));
+                    assertFalse(child.path("isLock").asBoolean());
+                    assertTrue(child.path("groupStyle").path("width").asDouble()>0);
+                }
+            }else{
+                assertEquals(4,layers.size());
+                assertEquals(5,layers.get(1).path("my").asInt());
+                assertEquals(4,layers.get(1).path("y").asInt());
+                assertEquals("UserView",layers.get(2).path("component").asText());
+            }
+        }
+    }
+
+    @Test void usesNativeDonutComponentAndRejectsFabricatedTypesOrAppearances() throws Exception {
+        var pie=new AiReportPlan.Chart("pie","占比",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
+        var design=new AiReportPlan.Design("light",List.of("#4488FF"),List.of(new AiReportPlan.Position(0,0,72,48,true)),List.of());
+        var plan=new AiReportPlan("占比",List.of(pie),2,null,null,design);
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(1),plan,DATASET,0L,
+                List.of(field(SALES,3,false,DATASET),field(REGION,0,false,DATASET)),seq::incrementAndGet);
+        var component=new ObjectMapper().readTree(request.getComponentData()).get(0);
+        var view=request.getCanvasViewInfo().get(1001L);
+        assertEquals("UserView",component.path("component").asText());
+        assertEquals("pie-donut",component.path("innerType").asText());
+        assertEquals("pie-donut",component.path("icon").asText());
+        assertEquals("pie-donut",view.getType());assertEquals("antv",view.getRender());
+        assertFalse(component.path("isLock").asBoolean());assertFalse(view.getIsPlugin());
+        var invented=new AiReportPlan.Chart("fake-gauge","错误",List.of(REGION),List.of(new AiReportPlan.Metric(SALES,"sum")));
+        assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(new AiReportPlan("错误",List.of(invented)),FIELDS));
+        assertThrows(IllegalArgumentException.class,()->AiReportNativeComponents.requireAppearance(plan,input(1).appearances()));
+        var attr=new LinkedHashMap<String,Object>();
+        for(String group:List.of("basicStyle","misc","label","centerContent","tooltip","tableTotal","tableHeader","tableCell","indicator","indicatorName","map"))attr.put(group,Map.of());
+        attr.put("basicStyle",Map.of("innerRadius",60,"colors",design.palette()));
+        var style=new LinkedHashMap<String,Object>();
+        for(String group:List.of("text","legend","xAxis","yAxis","yAxisExt","misc"))style.put(group,Map.of());
+        var senior=new LinkedHashMap<String,Object>();
+        for(String group:List.of("functionCfg","assistLineCfg","threshold","scrollCfg","areaMapping","bubbleCfg"))senior.put(group,Map.of());
+        senior.put("useGlobalAreaMapping",false);
+        AiReportNativeComponents.requireAppearance(plan,List.of(new AiReportDraftService.Appearance(attr,style,senior,"pie-donut","antv")));
+        assertThrows(IllegalArgumentException.class,()->AiReportNativeComponents.requireAppearance(plan,List.of(new AiReportDraftService.Appearance(attr,style,senior,"pie","antv"))));
+        attr.put("inventedConfig",Map.of());
+        assertThrows(IllegalArgumentException.class,()->AiReportNativeComponents.requireAppearance(plan,List.of(new AiReportDraftService.Appearance(attr,style,senior,"pie-donut","antv"))));
+    }
+    @Test void unmatchedReferenceRequiresConfirmationBeforeAnyWrite() {
+        var design=new AiReportPlan.Design("light",null,null,List.of("无法映射的地图"));
+        var candidate=new AiReportPlan("销售",plan().charts(),2,null,null,design);
+        assertThrows(AiErrors.Failure.class,()->AiReportDraftService.requireUnmatchedConfirmation(input(3),candidate));
+        var base=input(3);
+        var confirmed=new AiReportDraftService.Create(base.sessionId(),base.executionId(),base.contextVersion(),base.draftVersion(),
+                base.pid(),base.canvasStyleData(),base.appearances(),base.canvasType(),null,true);
+        assertDoesNotThrow(()->AiReportDraftService.requireUnmatchedConfirmation(confirmed,candidate));
+    }
     @Test void rejectsUnknownPropertiesSqlAndForeignField() throws Exception {
         var json=new ObjectMapper().writeValueAsString(plan());
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.parse(json.replaceFirst("\\{","{\"sql\":\"SELECT 1\","),FIELDS));
@@ -52,7 +158,7 @@ class AiReportPlanTest extends MessageSourceTestSupport {
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(
                 new AiReportPlan("bad",List.of(new AiReportPlan.Chart("pie","pie",List.of(),List.of(new AiReportPlan.Metric(SALES,"sum"))))),FIELDS));
         assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(
-                new AiReportPlan("bad",Collections.nCopies(13,plan().charts().getFirst())),FIELDS));
+                new AiReportPlan("bad",Collections.nCopies(25,plan().charts().getFirst())),FIELDS));
     }
     @Test void serverAssemblesFreshNativeUnpublishedResource() throws Exception {
         var sequence=new AtomicLong(1328420982603518000L);
@@ -291,7 +397,7 @@ class AiReportPlanTest extends MessageSourceTestSupport {
             assertEquals(REGION,query.path("propValue").get(0).path("checkedFieldsMap").path(nodes.get(i).path("id").asText()).asText());
         }
         assertFalse(query.has("inMobile"));
-        for(int count=1;count<=12;count++)for(int columns=1;columns<=3;columns++)for(int index=0;index<count;index++){
+        for(int count=1;count<=24;count++)for(int columns=1;columns<=3;columns++)for(int index=0;index<count;index++){
             var rect=AiReportLayout.screenRect(index,count,columns,144);
             assertTrue((Integer)rect.get("top")>end);
             assertTrue((Integer)rect.get("top")+(Integer)rect.get("height")<=1080);

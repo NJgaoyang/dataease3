@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useI18n as useLocalI18n } from 'vue-i18n'
 import {
   aiFailureKey,
   createAiDraft,
@@ -9,6 +10,8 @@ import {
   getAiModel,
   saveAiModel,
   testAiCandidate,
+  testAiVisionCandidate,
+  testAiFallback,
   type AiCandidate,
   type AiModel
 } from '@/api/aiService'
@@ -16,6 +19,54 @@ import {
 const props = defineProps<{ model?: AiModel }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { t } = useI18n()
+const { t: visionText } = useLocalI18n({
+  useScope: 'local',
+  fallbackLocale: 'en',
+  messages: {
+    'zh-CN': {
+      fallback: '备用模型标识（选填）',
+      fallbackHint:
+        '留空关闭。先测试主模型，再验证同地址、同密钥的备用模型。前台流式请求首次遇到限流或上游不可用时，允许将相同内容交给备用模型。需有剩余重试次数。',
+      fallbackImage: '允许备用模型接收图片，并验证视觉能力',
+      fallbackTest: '测试备用模型',
+      fallbackPassed: '备用模型流式工具测试通过，保存后生效。',
+      fallbackFailed: '备用模型验证失败，请核对标识和能力。',
+      name: '图片还原能力',
+      test: '测试视觉与流式工具调用',
+      hint: '向当前模型发送随机色块，验证能否从流式响应中读取正确的工具参数。测试不会上传业务数据或修改模型状态。',
+      passed: '视觉与流式工具调用通过。图片还原效果仍需使用实际报表验证。',
+      failed: '视觉与流式工具调用测试失败。'
+    },
+    tw: {
+      fallback: '備用模型識別碼（選填）',
+      fallbackHint:
+        '留空關閉。先測試主模型，再驗證相同位址與金鑰的備用模型。前台串流請求首次遇到限流或服務不可用時，允許將相同內容交給備用模型。需有剩餘重試次數。',
+      fallbackImage: '允許備用模型接收圖片並驗證視覺能力',
+      fallbackTest: '測試備用模型',
+      fallbackPassed: '備用模型串流工具測試通過，儲存後生效。',
+      fallbackFailed: '備用模型驗證失敗，請核對識別碼和能力。',
+      name: '圖片還原能力',
+      test: '測試視覺與串流工具呼叫',
+      hint: '向目前模型送出隨機色塊，檢查串流回應中的工具參數。測試不會上傳業務資料或修改模型狀態。',
+      passed: '視覺與串流工具呼叫通過。圖片還原效果仍需使用實際報表驗證。',
+      failed: '視覺與串流工具呼叫測試失敗。'
+    },
+    en: {
+      fallback: 'Fallback model identifier (optional)',
+      fallbackHint:
+        'Leave empty to disable. Test the primary model first. Allow the same content to go to a tested model on the same endpoint and key if the first interactive stream request is rate limited or unavailable. Requires an available retry.',
+      fallbackImage: 'Allow images on the fallback model and test vision support',
+      fallbackTest: 'Test fallback model',
+      fallbackPassed: 'Streaming tool probe passed. Save to activate.',
+      fallbackFailed: 'Fallback test failed. Check the identifier and model capabilities.',
+      name: 'Image support',
+      test: 'Test vision and streaming tool calls',
+      hint: 'Send a random color swatch to this model and verify the streamed tool arguments. No business data is sent or model settings changed.',
+      passed: 'Vision and streaming tool calls passed. Verify layout accuracy with a real report.',
+      failed: 'Vision and streaming tool call test failed.'
+    }
+  }
+})
 const tr = (key: string, args: Record<string, unknown> = {}) => t(`ai_service.${key}`, args)
 const visible = ref(true)
 const ready = ref(false)
@@ -24,6 +75,12 @@ const loading = ref(false)
 const saving = ref(false)
 const discovering = ref(false)
 const testing = ref(false)
+const testingFallback = ref(false)
+const fallbackResult = ref('')
+const fallbackBaseline = ref('')
+let fallbackTimer: ReturnType<typeof setTimeout> | undefined
+const testingVision = ref(false)
+const visionResult = ref('')
 const showKey = ref(false)
 const manual = ref(false)
 const choices = ref<string[]>([])
@@ -43,6 +100,8 @@ const candidate = reactive<AiCandidate>({
   baseUrl: '',
   apiKey: '',
   modelIdentifier: '',
+  fallbackIdentifier: '',
+  fallbackVision: false,
   processingLocation: 'UNKNOWN',
   processingNote: ''
 })
@@ -70,11 +129,36 @@ const qualified = computed(
     (qualifiedBaseline.value && connection() === connectionBaseline.value) ||
     Boolean(candidate.testProof && proofExpires > Date.now())
 )
+const fallbackChoice = () =>
+  JSON.stringify([candidate.fallbackIdentifier?.trim(), candidate.fallbackVision])
+const canTestFallback = computed(
+  () =>
+    qualified.value &&
+    !testing.value &&
+    !discovering.value &&
+    !testingVision.value &&
+    !testingFallback.value &&
+    !saving.value &&
+    Boolean(candidate.fallbackIdentifier?.trim()) &&
+    candidate.fallbackIdentifier?.trim().toLowerCase() !==
+      candidate.modelIdentifier.trim().toLowerCase()
+)
+const fallbackReady = computed(
+  () =>
+    !candidate.fallbackIdentifier?.trim() ||
+    Boolean(candidate.fallbackTestProof) ||
+    (qualifiedBaseline.value &&
+      !candidate.testProof &&
+      connection() === connectionBaseline.value &&
+      fallbackChoice() === fallbackBaseline.value)
+)
 const canSave = computed(
   () =>
     ready.value &&
     Boolean(candidate.name.trim()) &&
     Boolean(candidate.modelIdentifier.trim()) &&
+    !testingFallback.value &&
+    fallbackReady.value &&
     qualified.value
 )
 const dirty = computed(
@@ -86,20 +170,56 @@ const cancelWork = () => {
   controller = undefined
   discovering.value = false
   testing.value = false
+  testingVision.value = false
+  testingFallback.value = false
+}
+const resetFallback = () => {
+  if (testingFallback.value) cancelWork()
+  clearTimeout(fallbackTimer)
+  candidate.fallbackTestProof = undefined
+  fallbackResult.value = ''
+  if (!candidate.fallbackIdentifier?.trim()) candidate.fallbackVision = false
+}
+const probeFallback = async () => {
+  if (!canTestFallback.value) return
+  cancelWork()
+  resetFallback()
+  const current = generation
+  controller = new AbortController()
+  testingFallback.value = true
+  try {
+    const result = await testAiFallback({ ...candidate }, controller.signal)
+    if (current !== generation) return
+    if (result.testProof) {
+      candidate.fallbackTestProof = result.testProof
+      fallbackResult.value = visionText('fallbackPassed')
+      fallbackTimer = setTimeout(resetFallback, 9 * 60 * 1000)
+    } else {
+      fallbackResult.value = visionText('fallbackFailed') + ' ' + tr(aiFailureKey(result.errorCode))
+    }
+  } catch {
+    if (current === generation) fallbackResult.value = visionText('fallbackFailed')
+  } finally {
+    if (current === generation) testingFallback.value = false
+  }
 }
 const invalidate = (clearIdentifier: boolean, address = false) => {
   cancelWork()
+  resetFallback()
   candidate.testProof = undefined
   clearTimeout(proofTimer)
   proofExpires = 0
   qualifiedBaseline.value = false
   testState.value = ''
+  visionResult.value = ''
   testError.value = ''
   basic.value = false
   structured.value = false
   if (clearIdentifier) {
     choices.value = []
     candidate.modelIdentifier = ''
+    candidate.fallbackIdentifier = ''
+    candidate.fallbackVision = false
     discoveryError.value = ''
     discoveryState.value = ''
   }
@@ -109,7 +229,7 @@ const invalidate = (clearIdentifier: boolean, address = false) => {
   }
 }
 const discover = async () => {
-  if (!canConnect.value || discovering.value || testing.value) return
+  if (!canConnect.value || discovering.value || testing.value || testingVision.value) return
   cancelWork()
   const current = generation
   controller = new AbortController()
@@ -139,6 +259,7 @@ const test = async () => {
   const current = generation
   controller = new AbortController()
   testing.value = true
+  resetFallback()
   candidate.testProof = undefined
   testState.value = ''
   testError.value = ''
@@ -170,8 +291,37 @@ const test = async () => {
     if (current === generation) testing.value = false
   }
 }
+const testVision = async () => {
+  if (
+    !canConnect.value ||
+    !candidate.modelIdentifier.trim() ||
+    testing.value ||
+    testingVision.value ||
+    discovering.value ||
+    saving.value
+  )
+    return
+  cancelWork()
+  const current = generation
+  controller = new AbortController()
+  testingVision.value = true
+  visionResult.value = ''
+  try {
+    const result = await testAiVisionCandidate({ ...candidate }, controller.signal)
+    if (current !== generation) return
+    visionResult.value =
+      result.basic && result.structured
+        ? visionText('passed')
+        : visionText('failed') + ' ' + tr(aiFailureKey(result.errorCode))
+  } catch {
+    if (current === generation) visionResult.value = visionText('failed')
+  } finally {
+    if (current === generation) testingVision.value = false
+  }
+}
 const clear = () => {
   cancelWork()
+  resetFallback()
   clearTimeout(proofTimer)
   candidate.apiKey = ''
   candidate.testProof = undefined
@@ -236,9 +386,12 @@ const initialize = async () => {
         provider: m.provider,
         baseUrl: m.baseUrl,
         modelIdentifier: m.modelIdentifier,
+        fallbackIdentifier: m.fallbackIdentifier ?? '',
+        fallbackVision: m.fallbackVision ?? false,
         processingLocation: m.processingLocation,
         processingNote: m.processingNote ?? ''
       })
+      fallbackBaseline.value = fallbackChoice()
       choices.value = [m.modelIdentifier]
       qualifiedBaseline.value = m.validated
       connectionBaseline.value = connection()
@@ -320,7 +473,7 @@ onBeforeUnmount(clear)
       <el-button
         class="ai-discover"
         :loading="discovering"
-        :disabled="!canConnect || testing"
+        :disabled="!canConnect || testing || testingFallback"
         @click="discover"
         >{{ tr(discovering ? 'discovering' : 'discover') }}</el-button
       >
@@ -361,6 +514,26 @@ onBeforeUnmount(clear)
           <el-option v-for="choice in choices" :key="choice" :value="choice" :label="choice" />
         </el-select>
       </el-form-item>
+      <el-form-item :label="visionText('fallback')">
+        <el-input v-model="candidate.fallbackIdentifier" :maxlength="256" @input="resetFallback" />
+        <p class="ai-form-hint">{{ visionText('fallbackHint') }}</p>
+        <el-checkbox
+          v-if="candidate.fallbackIdentifier?.trim()"
+          v-model="candidate.fallbackVision"
+          @change="resetFallback"
+        >
+          {{ visionText('fallbackImage') }}
+        </el-checkbox>
+        <el-button
+          v-if="candidate.fallbackIdentifier?.trim()"
+          :loading="testingFallback"
+          :disabled="!canTestFallback"
+          @click="probeFallback"
+        >
+          {{ visionText('fallbackTest') }}
+        </el-button>
+        <p v-if="fallbackResult" class="ai-form-hint" role="status">{{ fallbackResult }}</p>
+      </el-form-item>
       <el-form-item :label="tr('location')">
         <el-select v-model="candidate.processingLocation"
           ><el-option
@@ -377,6 +550,24 @@ onBeforeUnmount(clear)
           :maxlength="512"
           :placeholder="tr('note_placeholder')"
       /></el-form-item>
+      <el-form-item :label="visionText('name')">
+        <el-button
+          :loading="testingVision"
+          :disabled="
+            !canConnect ||
+            !candidate.modelIdentifier.trim() ||
+            testing ||
+            discovering ||
+            testingFallback ||
+            saving
+          "
+          @click="testVision"
+        >
+          {{ visionText('test') }}
+        </el-button>
+        <p class="ai-form-hint">{{ visionText('hint') }}</p>
+        <p v-if="visionResult" class="ai-form-hint" role="status">{{ visionResult }}</p>
+      </el-form-item>
       <el-alert
         v-if="testState === 'FAILED'"
         type="error"
@@ -394,7 +585,14 @@ onBeforeUnmount(clear)
         <div class="ai-test-feedback">
           <el-button
             :loading="testing"
-            :disabled="!canConnect || !candidate.modelIdentifier || discovering || saving"
+            :disabled="
+              !canConnect ||
+              !candidate.modelIdentifier ||
+              discovering ||
+              saving ||
+              testingVision ||
+              testingFallback
+            "
             @click="test"
             >{{ tr(testing ? 'testing' : testState === 'FAILED' ? 'retest' : 'test') }}</el-button
           ><span
@@ -410,7 +608,7 @@ onBeforeUnmount(clear)
           ><el-button
             type="primary"
             :loading="saving"
-            :disabled="!canSave || testing || discovering"
+            :disabled="!canSave || testing || discovering || testingVision"
             @click="save"
             >{{ tr('save') }}</el-button
           >

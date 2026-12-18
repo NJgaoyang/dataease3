@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus-secondary'
+import { useJoinPlanI18n } from './joinPlanI18n'
 import {
   getAiReportComparisonFields,
-  joinAiReportDetails,
-  joinAiReportNative,
+  listJoinPlans,
+  previewJoinPlan,
+  readJoinPlan,
+  removeJoinPlan,
+  saveJoinPlan,
+  type AiJoinEntry,
   type AiReportNativeJoinResult,
   type AiConversationResource,
   type AiReportComparisonField,
@@ -14,7 +20,20 @@ import { captureAuthScope } from '@/utils/authSessionScope'
 import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 
 const props = defineProps<{ datasets: AiConversationResource[] }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'created', dataset: AiConversationResource): void
+}>()
+const { t } = useJoinPlanI18n()
+const entries = ref<AiJoinEntry[]>([])
+const selected = ref('')
+const name = ref('')
+const message = ref('')
+const writing = ref(false)
+const ticket = ref('')
+const candidate = ref(false)
+let active = true
+let libraryEpoch = 0
 const identity = captureAuthScope()
 let releasePolicy: (() => void) | undefined
 const sides = reactive(
@@ -22,9 +41,7 @@ const sides = reactive(
     datasetId: '',
     key: '',
     fields: [] as string[],
-    filterField: '',
-    operator: 'eq',
-    value: ''
+    filters: [] as NonNullable<AiReportDetailJoinSide['filters']>
   }))
 )
 const choices = ref<AiReportComparisonField[][]>([[], []])
@@ -46,8 +63,8 @@ const physical = (index: number) =>
       (engine.value === 'native' ? [0, 2, 3] : [0, 2, 3, 5]).includes(field.deType)
   )
 const filterChoices = (index: number) => physical(index)
-const filterOperators = (index: number) => {
-  const type = filterChoices(index).find(f => f.id === sides[index].filterField)?.deType
+const filterOperators = (index: number, id: string) => {
+  const type = filterChoices(index).find(f => f.id === id)?.deType
   return [2, 3].includes(type ?? -1) ? ['eq', 'not_eq', 'lt', 'le', 'gt', 'ge'] : ['eq', 'not_eq']
 }
 const labels: Record<string, string> = {
@@ -60,6 +77,9 @@ const labels: Record<string, string> = {
 }
 const invalidate = () => {
   epoch++
+  message.value = ''
+  ticket.value = ''
+  candidate.value = false
   query?.abort()
   query = undefined
   result.value = undefined
@@ -76,9 +96,7 @@ for (const index of [0, 1]) {
       choices.value[index] = []
       sides[index].key = ''
       sides[index].fields = []
-      sides[index].filterField = ''
-      sides[index].value = ''
-      sides[index].operator = 'eq'
+      sides[index].filters = []
       loading.value[index] = false
       if (!props.datasets.some(item => item.id === id)) return
       const controller = new AbortController()
@@ -103,13 +121,6 @@ for (const index of [0, 1]) {
     },
     { flush: 'sync' }
   )
-  watch(
-    () => sides[index].filterField,
-    () => {
-      sides[index].operator = 'eq'
-      sides[index].value = ''
-    }
-  )
 }
 watch([sides, mode, engine], invalidate, { deep: true, flush: 'sync' })
 const ready = computed(() => {
@@ -118,6 +129,7 @@ const ready = computed(() => {
   )
   return (
     !busy.value &&
+    !writing.value &&
     !loading.value.some(Boolean) &&
     confirmed.value &&
     types[0] !== undefined &&
@@ -130,11 +142,14 @@ const ready = computed(() => {
         side.fields.every(
           id => id !== side.key && physical(index).some(field => field.id === id)
         ) &&
-        (!side.filterField ||
-          (filterChoices(index).some(field => field.id === side.filterField) &&
-            side.value.trim().length > 0 &&
-            side.value.length <= 100 &&
-            filterOperators(index).includes(side.operator)))
+        side.filters.length <= 6 &&
+        side.filters.every(
+          f =>
+            filterChoices(index).some(field => field.id === f.fieldId) &&
+            f.value.trim().length > 0 &&
+            f.value.length <= 100 &&
+            filterOperators(index, f.fieldId).includes(f.operator)
+        )
     )
   )
 })
@@ -144,17 +159,15 @@ const input = (index: number): AiReportDetailJoinSide => {
     datasetId: side.datasetId,
     key: side.key,
     fields: [side.key, ...side.fields],
-    ...(side.filterField
-      ? { filters: [{ fieldId: side.filterField, operator: side.operator, value: side.value }] }
-      : {})
+    ...(side.filters.length ? { filters: side.filters.map(filter => ({ ...filter })) } : {})
   }
 }
 const run = async () => {
   if (!identity() || policyRuntimeBlocked()) return
-  releasePolicy ??= retainPolicyRuntime(invalidate)
-  if (policyRuntimeBlocked()) return
   if (!ready.value || !identity()) return
   query?.abort()
+  ticket.value = ''
+  message.value = ''
   const current = ++epoch
   const controller = new AbortController()
   query = controller
@@ -163,25 +176,19 @@ const run = async () => {
   nativeResult.value = undefined
   error.value = ''
   try {
-    if (engine.value === 'native') {
-      const value = await joinAiReportNative(
-        input(0),
-        input(1),
-        mode.value,
-        true,
-        controller.signal
-      )
-      if (current === epoch && identity() && !controller.signal.aborted) nativeResult.value = value
-    } else {
-      const value = await joinAiReportDetails(
-        input(0),
-        input(1),
-        mode.value,
-        true,
-        controller.signal
-      )
-      if (current === epoch && identity() && !controller.signal.aborted) result.value = value
-    }
+    const response = await previewJoinPlan(
+      {
+        engine: engine.value,
+        query: { left: input(0), right: input(1), mode: mode.value, confirmed: true }
+      },
+      controller.signal
+    )
+    if (current !== epoch || !identity() || controller.signal.aborted || policyRuntimeBlocked())
+      return
+    if ('limited' in response.result) nativeResult.value = response.result
+    else result.value = response.result
+    candidate.value = response.datasetCandidate
+    ticket.value = response.ticket
   } catch {
     if (current === epoch && identity() && !controller.signal.aborted)
       error.value =
@@ -192,7 +199,105 @@ const run = async () => {
     if (current === epoch) busy.value = false
   }
 }
+const live = () => active && identity() && !policyRuntimeBlocked()
+const refresh = async () => {
+  const current = ++libraryEpoch
+  try {
+    const list = await listJoinPlans()
+    if (current === libraryEpoch && live()) entries.value = list
+  } catch {
+    if (current === libraryEpoch && live()) error.value = t('unavailable')
+  }
+}
+onMounted(() => {
+  releasePolicy ??= retainPolicyRuntime(() => {
+    invalidate()
+    libraryEpoch++
+    entries.value = []
+    selected.value = ''
+    name.value = ''
+    for (const side of sides) side.datasetId = ''
+  })
+  if (live()) void refresh()
+})
+const restore = async () => {
+  if (!live() || !selected.value || busy.value || writing.value) return
+  invalidate()
+  const current = epoch
+  const id = selected.value
+  writing.value = true
+  try {
+    const plan = await readJoinPlan(id)
+    if (!live() || current !== epoch || selected.value !== id) return
+    const pair = [plan.query.left, plan.query.right]
+    if (pair.some(side => !props.datasets.some(item => item.id === side.datasetId)))
+      throw new Error('scope changed')
+    engine.value = plan.engine
+    mode.value = plan.query.mode
+    pair.forEach((source, i) => {
+      const side = sides[i]
+      side.datasetId = source.datasetId
+      side.key = source.key
+      side.fields = source.fields.slice(1)
+      side.filters = (source.filters ?? []).map(filter => ({ ...filter }))
+    })
+    confirmed.value = false
+    name.value = entries.value.find(entry => entry.id === id)?.name ?? ''
+    message.value = t('restored')
+  } catch {
+    if (live()) error.value = t('unavailable')
+  } finally {
+    writing.value = false
+  }
+}
+const remove = async () => {
+  const id = selected.value
+  if (!live() || !id || writing.value || busy.value) return
+  writing.value = true
+  try {
+    await ElMessageBox.confirm(t('deleteConfirm'), t('remove'), { type: 'warning' })
+    if (!live() || id !== selected.value) return
+    await removeJoinPlan(id)
+    if (!live()) return
+    selected.value = ''
+    await refresh()
+  } catch (reason) {
+    if (live() && reason !== 'cancel' && reason !== 'close') error.value = t('failed')
+  } finally {
+    writing.value = false
+  }
+}
+const save = async (independent: boolean) => {
+  if (!live() || !ready.value || writing.value || !ticket.value || !name.value.trim()) return
+  const current = epoch
+  const token = ticket.value
+  const label = name.value.trim()
+  writing.value = true
+  try {
+    await ElMessageBox.confirm(
+      t(independent ? 'native' : 'personal'),
+      t(independent ? 'create' : 'save'),
+      { type: independent ? 'warning' : 'info' }
+    )
+    if (!live() || current !== epoch || token !== ticket.value || !confirmed.value) return
+    ticket.value = ''
+    const saved = await saveJoinPlan(token, label, independent)
+    if (!live() || current !== epoch) return
+    if (independent) emit('created', saved)
+    else {
+      selected.value = saved.id
+      message.value = t('saved')
+      await refresh()
+    }
+  } catch (reason) {
+    if (live() && current === epoch && reason !== 'cancel' && reason !== 'close')
+      error.value = t('failed')
+  } finally {
+    writing.value = false
+  }
+}
 onBeforeUnmount(() => {
+  active = false
   releasePolicy?.()
   releasePolicy = undefined
   invalidate()
@@ -206,24 +311,47 @@ onBeforeUnmount(() => {
       <strong>跨数据集明细关联</strong>
       <el-button text @click="emit('close')">返回对话</el-button>
     </div>
-    <el-radio-group v-model="engine" :disabled="busy">
+    <div class="heading">
+      <el-select
+        v-model="selected"
+        :placeholder="t('library')"
+        :disabled="busy || writing"
+        filterable
+      >
+        <el-option
+          v-for="entry in entries"
+          :key="entry.id"
+          :value="entry.id"
+          :label="entry.name + ' · ' + new Date(entry.createdAt).toLocaleString()"
+        />
+      </el-select>
+      <el-button :disabled="!selected || busy || writing" @click="restore">{{
+        t('load')
+      }}</el-button>
+      <el-button :disabled="!selected || busy || writing" @click="remove">{{
+        t('remove')
+      }}</el-button>
+    </div>
+    <el-radio-group v-model="engine" :disabled="busy || writing">
       <el-radio-button value="bounded">小规模独立查询</el-radio-button>
       <el-radio-button value="native">StarRocks 数据库 JOIN</el-radio-button>
     </el-radio-group>
     <p v-if="engine === 'bounded'">
       两个已授权数据集独立查询后按相同类型字段精确关联，不上传数据给模型、不写入报表。每侧必须完整且少于50行，输出最多200行；请先缩小筛选范围。
     </p>
-    <p v-else>
-      同一 StarRocks 数据源内执行
-      JOIN，两侧分别应用行列权限后关联。只预览最多200行，不保存或发送给模型；无排序保证。
-    </p>
-    <el-radio-group v-model="mode" :disabled="busy">
+    <p v-else>{{ t('hint') }}</p>
+    <el-radio-group v-model="mode" :disabled="busy || writing">
       <el-radio-button value="inner">内连接 INNER JOIN</el-radio-button>
       <el-radio-button value="left">左连接 LEFT JOIN</el-radio-button>
     </el-radio-group>
     <div v-for="(side, index) in sides" :key="index" class="side">
       <strong>{{ index === 0 ? '左侧数据集' : '右侧数据集' }}</strong>
-      <el-select v-model="side.datasetId" placeholder="选择授权数据集" filterable :disabled="busy">
+      <el-select
+        v-model="side.datasetId"
+        placeholder="选择授权数据集"
+        filterable
+        :disabled="busy || writing"
+      >
         <el-option v-for="item in datasets" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
       <el-select
@@ -231,7 +359,7 @@ onBeforeUnmount(() => {
         placeholder="选择关联键"
         filterable
         :loading="loading[index]"
-        :disabled="busy"
+        :disabled="busy || writing"
       >
         <el-option
           v-for="field in physical(index)"
@@ -246,7 +374,7 @@ onBeforeUnmount(() => {
         multiple
         filterable
         :multiple-limit="7"
-        :disabled="busy"
+        :disabled="busy || writing"
       >
         <el-option
           v-for="field in physical(index).filter(f => f.id !== side.key)"
@@ -255,33 +383,50 @@ onBeforeUnmount(() => {
           :value="field.id"
         />
       </el-select>
-      <el-select
-        v-model="side.filterField"
-        placeholder="筛选字段（可选）"
-        clearable
-        filterable
-        :disabled="busy"
-      >
-        <el-option
-          v-for="field in filterChoices(index)"
-          :key="field.id"
-          :label="field.name"
-          :value="field.id"
-        />
-      </el-select>
-      <div v-if="side.filterField" class="heading">
-        <el-select v-model="side.operator" :disabled="busy" aria-label="筛选条件">
+      <div v-for="(filter, position) in side.filters" :key="position" class="side">
+        <el-select
+          v-model="filter.fieldId"
+          placeholder="筛选字段"
+          filterable
+          :disabled="busy || writing"
+          @change="Object.assign(filter, { operator: 'eq', value: '' })"
+        >
           <el-option
-            v-for="op in filterOperators(index)"
-            :key="op"
-            :label="labels[op]"
-            :value="op"
+            v-for="field in filterChoices(index)"
+            :key="field.id"
+            :label="field.name"
+            :value="field.id"
           />
         </el-select>
-        <el-input v-model="side.value" maxlength="100" :disabled="busy" placeholder="筛选值" />
+        <div class="heading">
+          <el-select v-model="filter.operator" :disabled="busy || writing" aria-label="筛选条件">
+            <el-option
+              v-for="op in filterOperators(index, filter.fieldId)"
+              :key="op"
+              :label="labels[op]"
+              :value="op"
+            />
+          </el-select>
+          <el-input
+            v-model="filter.value"
+            maxlength="100"
+            :disabled="busy || writing"
+            placeholder="筛选值"
+          />
+          <el-button text :disabled="busy || writing" @click="side.filters.splice(position, 1)">
+            {{ t('remove') }}
+          </el-button>
+        </div>
       </div>
+      <el-button
+        text
+        :disabled="busy || writing || side.filters.length >= 6 || !side.datasetId"
+        @click="side.filters.push({ fieldId: '', operator: 'eq', value: '' })"
+      >
+        {{ t('filter') }} ({{ side.filters.length }}/6)
+      </el-button>
     </div>
-    <el-checkbox v-model="confirmed" :disabled="busy"
+    <el-checkbox v-model="confirmed" :disabled="busy || writing"
       >我已确认关联字段含义一致，允许按匹配行重复展开</el-checkbox
     >
     <p v-if="engine === 'bounded'">
@@ -298,6 +443,23 @@ onBeforeUnmount(() => {
       <el-button v-if="busy" @click="invalidate">取消</el-button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="message" role="status">{{ message }}</p>
+    <div v-if="ticket" class="side">
+      <el-input v-model="name" :placeholder="t('name')" maxlength="80" :disabled="writing" />
+      <div class="heading">
+        <el-button :disabled="!ready || !name.trim()" @click="save(false)">
+          {{ t('save') }}
+        </el-button>
+        <el-button
+          v-if="candidate"
+          type="primary"
+          :disabled="!ready || !name.trim()"
+          @click="save(true)"
+        >
+          {{ t('create') }}
+        </el-button>
+      </div>
+    </div>
     <template v-if="nativeResult">
       <strong>数据库关联预览 {{ nativeResult.rows.length }} 行</strong>
       <p v-if="nativeResult.limited">

@@ -3,6 +3,7 @@ package io.dataease.ai.server;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.scene.report.AiReportCreateScene;
+import io.dataease.ai.scene.report.AiReportDatasetRanker;
 import io.dataease.ai.scene.report.AiReportDraftService;
 import io.dataease.ai.scene.report.AiReportPreviewService;
 import io.dataease.ai.scene.report.AiReportCompareService;
@@ -65,6 +66,21 @@ public class AiReportServer {
             return scene.recommend(request.question());
         }));
     }
+    public record RecommendPageRequest(
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=3500) String question,
+            @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Size(min=1, max=AiReportDatasetRanker.PAGE_SIZE)
+            List<String> datasetIds,
+            @jakarta.validation.constraints.Pattern(regexp="0|[1-9][0-9]{0,18}") String revision) {}
+
+    @PostMapping("/datasets/recommend-page")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public AiReportDatasetRanker.Page recommendPage(@Valid @RequestBody RecommendPageRequest request) {
+        var owner = access.capture();
+        return access.withAcceptedUsage(access.acceptUsage(owner), () -> new AiIdentityScope(access).call(owner, () -> {
+            runtime.usageRevision(owner);
+            return scene.recommendPage(request.question(), request.datasetIds(), request.revision());
+        }));
+    }
     @GetMapping("/compare/fields/{datasetId}")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public List<AiReportCompareService.Field> comparisonFields(@PathVariable String datasetId){
@@ -89,6 +105,12 @@ public class AiReportServer {
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public String createDraft(@Valid @RequestBody AiReportDraftService.Create input) throws Exception {
         return drafts.create(input);
+    }
+
+    @PostMapping("/field-labels")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public java.util.Map<String,java.util.Map<String,String>> fieldLabels(@Valid @RequestBody AiReportDraftService.Create proposal) {
+        return drafts.fieldLabels(proposal);
     }
 
     @PostMapping("/preview")
@@ -137,16 +159,26 @@ public class AiReportServer {
     }
 
     public record ArchiveRequest(@jakarta.validation.constraints.NotBlank
-                                 @jakarta.validation.constraints.Size(max=100) String sessionId) {}
+                                 @jakarta.validation.constraints.Size(max=100) String sessionId, Boolean includePlan) {
+        public ArchiveRequest(String sessionId) { this(sessionId,null); }
+    }
     @PostMapping("/history")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
-    public String saveHistory(@Valid @RequestBody ArchiveRequest request){return history.save(request.sessionId());}
+    public String saveHistory(@Valid @RequestBody ArchiveRequest request){return history.save(request.sessionId(),Boolean.TRUE.equals(request.includePlan()));}
     @GetMapping("/history")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public List<AiReportHistoryService.Summary> history(){return history.list();}
     @GetMapping("/history/{id}")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public AiConversationManage.ReportArchive readHistory(@PathVariable String id){return history.read(id);}
+    public record ResumeRequest(@jakarta.validation.constraints.NotBlank
+                                @jakarta.validation.constraints.Size(max=100) String editorId) {}
+    @PostMapping("/history/{id}/resume")
+    @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
+    public io.dataease.api.ai.conversation.AiConversationDtos.Session resumeHistory(
+            @PathVariable String id,@Valid @RequestBody ResumeRequest request) {
+        return history.resume(id,request.editorId());
+    }
     @DeleteMapping("/history/{id}")
     @EnterpriseEndpointAccess(EnterpriseEndpointAccess.Mode.SESSION)
     public void deleteHistory(@PathVariable String id){history.delete(id);}

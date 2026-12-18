@@ -9,6 +9,50 @@ public final class AiReportNumbers {
     public record Comparison(String difference,String ratio,String percentChange){}
     public record Facts(int returnedRows,int numericRows,int missingRows,String minimum,String maximum,
                         boolean partial){}
+    /** One measure at a time. Row indices refer to the original projection, never sorted positions. */
+    public record OutlierCheck(int column, int observations, String lower, String upper,
+                               List<Integer> rowIndices) {}
+
+    private static BigDecimal middle(List<BigDecimal> values) {
+        int i = values.size()/2;
+        return values.size()%2 == 0 ? values.get(i-1).add(values.get(i)).divide(BigDecimal.valueOf(2)) : values.get(i);
+    }
+
+    /** Tukey fences computed from the medians of the lower/upper halves, excluding the middle
+     * observation for odd sizes. No extrapolation, weighting, imputation or cross-unit pooling. */
+    static List<OutlierCheck> outliers(AiReportPreviewService.Preview sample) {
+        if (sample.rows().size() < 8 || sample.rows().size() > 50 || "table-info".equals(sample.type())
+                || sample.columns().stream().filter(c -> !c.metric()).count() != 1) return List.of();
+        var checks = new ArrayList<OutlierCheck>();
+        for (int col=0; col<sample.columns().size(); col++) {
+            if (!sample.columns().get(col).metric()) continue;
+            var values = new LinkedHashMap<Integer,BigDecimal>();
+            for (int i=0; i<sample.rows().size(); i++) {
+                var row = sample.rows().get(i);
+                if (row.size()!=sample.columns().size()) return List.of();
+                if (row.get(col)==null) continue;
+                BigDecimal value = number(row.get(col));
+                if (value==null) return List.of();
+                values.put(i,value);
+            }
+            int size = values.size();
+            if (size < 8) continue;
+            var sorted = values.values().stream().sorted().toList();
+            var q1 = middle(sorted.subList(0,size/2));
+            var q3 = middle(sorted.subList(size-size/2,size));
+            var iqr = q3.subtract(q1);
+            if (iqr.signum() == 0) continue;
+            var margin = iqr.multiply(new BigDecimal("1.5"));
+            var lower = q1.subtract(margin);
+            var upper = q3.add(margin);
+            var flagged = values.entrySet().stream().filter(e ->
+                    e.getValue().compareTo(lower)<0 || e.getValue().compareTo(upper)>0)
+                    .map(Map.Entry::getKey).toList();
+            if (!flagged.isEmpty()) checks.add(new OutlierCheck(col,size,text(lower),text(upper),flagged));
+        }
+        return List.copyOf(checks);
+    }
+
     static BigDecimal number(String value){
         if(value==null||value.length()>256||!value.matches("-?[0-9]{1,128}(\\.[0-9]{1,128})?([eE][+-]?[0-9]{1,3})?"))return null;
         try{

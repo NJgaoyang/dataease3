@@ -80,6 +80,9 @@ public class AiAuditManage {
                 entry.setStepId(step); entry.setPreviousEntryId(previous.put(step, entry.getId())); entry.setKind(kind);
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
                 entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision()); entry.setCredentialRevision(row.getCredentialRevision());
+                // The first failed exchange keeps its original identifier. Each retry records its actual route.
+                if ("MODEL".equals(kind) && recovery != null)
+                    row.setModelIdentifier(recovery.routedIdentifier(row.getModelIdentifier()));
                 entry.setSettingRevision(row.getSettingRevision()); entry.setModelIdentifier(row.getModelIdentifier());
                 entry.setStartedAt(System.currentTimeMillis()); entry.setStatus("RUNNING"); entry.setIncomplete(true);
                 if (secret != null) knownSecret = secret;
@@ -88,8 +91,16 @@ public class AiAuditManage {
             }
         }
         public <T> T tool(String callId, String name, Map<String, String> arguments, Supplier<T> work) {
+            return tool(callId,name,arguments,null,work);
+        }
+        public <T> T tool(String callId,String name,Map<String,String> arguments,String skillVersion,Supplier<T> work) {
             String payload;
-            try { payload = json.writeValueAsString(Map.of("callId", callId, "name", name, "arguments", arguments)); }
+            try {
+                var evidence=new LinkedHashMap<String,Object>();
+                evidence.put("callId",callId);evidence.put("name",name);evidence.put("arguments",arguments);
+                if(skillVersion!=null)evidence.put("skillVersion",skillVersion);
+                payload=json.writeValueAsString(evidence);
+            }
             catch (IOException invalid) { payload = "{\"capture\":\"unavailable\"}"; }
             var exchange = begin("TOOL", payload, null); boolean success = false; String code = null;
             try { T result = work.get(); exchange.output(String.valueOf(result)); success = true; return result; }
@@ -112,7 +123,10 @@ public class AiAuditManage {
         private boolean truncated, redacted, ended;
         private Exchange(Session session, CoreAiAuditEntry entry, String secret) { this.session = session; this.entry = entry; this.secret = secret; }
         private String clean(String text) {
-            if (text == null || secret == null || secret.isEmpty()) return text;
+            if (text == null) return null;
+            String mediaSafe = io.dataease.ai.engine.runtime.AiToolProtocol.redactImagePayload(text);
+            if (!Objects.equals(mediaSafe, text)) { text = mediaSafe; redacted = true; }
+            if (secret == null || secret.isEmpty()) return text;
             if (text.contains(secret)) { text = text.replace(secret, "[SYSTEM_SECRET_REDACTED]"); redacted = true; }
             var nodes = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
             var originals = new ArrayList<String>();

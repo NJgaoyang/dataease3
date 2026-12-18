@@ -158,3 +158,41 @@ python3 scripts/verify-publication-live.py
 ### 工作台白屏和启动恢复专项
 
 运行 `cd tests/browser && ./node_modules/.bin/playwright test --config playwright.startup-recovery.config.mjs`。测试使用真实入口 HTML 和启动恢复脚本、隔离的模拟入口资源，覆盖十次页面刷新、资源缺失、启动失败、版本/权限错误、网络异常、超时与编辑器防误刷新。不访问实际业务报表。源码测试 `cd core/core-frontend && node --test tests/startup-recovery/regression.cjs tests/route-config-parallel/regression.cjs` 覆盖真实权限刷新代码的版本校验和有限重试；部署后仍需验证真实登录及工作台入口。
+
+### AI 报表真实预览与只读权限检查
+
+使用独立配置 `playwright.ai-report-quality.config.mjs`，只连接已有的同源开发环境。先在同一组织准备合成数据和测试登录状态，使用简体中文界面。数据集名称需唯一且在授权列表内，收入和成本为不同的物理数值字段，地区为文本字段。不要在夹具、命令行或日志中填写 Token、业务数据或客户信息。登录文件保存在已忽略的 `.auth/` 目录，测试不会替用户登录或变更授权。
+
+从仓库根目录执行，先设好开发地址和基准角色，再按需增加测试角色或启用模型。未提供某组登录状态时，该组明确跳过。基准角色应拥有 AI 报表菜单、目标数据集及两个数值字段的访问权。
+
+```sh
+export AI_REPORT_QUALITY_DEV=1
+export AI_REPORT_LIVE_URL=http://127.0.0.1:8100
+export PLAYWRIGHT_STORAGE_STATE=.auth/ai-author.json
+export AI_REPORT_DATASET=验收经营数据
+export AI_REPORT_QUALITY_REVENUE=收入
+export AI_REPORT_QUALITY_COST=成本
+
+# 以下三个独立测试只读取界面及授权元数据，不请求模型。
+export AI_REPORT_QUALITY_MENU_DENIED_STATE=.auth/no-ai-menu.json
+export AI_REPORT_QUALITY_DATASET_DENIED_STATE=.auth/no-target-dataset.json
+export AI_REPORT_QUALITY_CONTROL_DATASET=验收对照数据
+export AI_REPORT_QUALITY_COLUMN_DENIED_STATE=.auth/no-cost-column.json
+npm --prefix tests/browser test -- --config=playwright.ai-report-quality.config.mjs
+
+# 显式允许一次真实报表规划流程及原生查询。示例预期值需改为该身份授权行的 SUM(收入) - SUM(成本)。
+AI_REPORT_QUALITY_MODEL=1 AI_REPORT_QUALITY_REGION=地区 AI_REPORT_QUALITY_EXPECTED=30 \
+  npm --prefix tests/browser test -- --config=playwright.ai-report-quality.config.mjs --grep 派生指标
+```
+
+无菜单角色应能进入工作台但没有 AI 报表菜单。无数据集权限角色须保留 AI 菜单和对照数据集权限。列权限角色应能读取同一数据集及收入列，成本列需隐藏。测试分别比较入口、授权数据集列表与授权字段列表，未通过页面登录或缺少对照项会失败。权限检查不替代直接接口拒绝、会话撤权及完整行列权限验收。
+
+模型用例核对原生指标卡预览的字段名、真实返回值和页面展示值，检查公式中两个业务字段名称及降序、多选、查询、重置和清除方案。预期值填写接口返回的精确十进制文本，不带千分位。执行前确认测试环境允许将合成字段名发给已配置模型，可能产生模型费用及正常会话、审计记录。测试不会保存草稿、修改数据集或发布，关闭截图、录像和 trace，不保留失败输出文件。该检查不覆盖生成后实际编辑、保存重开及发布后的交互。
+
+同一配置也可以单独打开已经存在的原生测试草稿，使用 `AI_REPORT_NATIVE_EDITOR_PATH` 指定同源编辑页路径（`/#/dashboard?resourceId=…` 或 `/#/dvCanvas?dvId=…`），`AI_REPORT_NATIVE_EDITOR_TITLES` 传入可见且唯一的测试图表标题 JSON 数组。沿用上面的开发地址、开发环境开关和授权角色登录状态。仅运行此项无需模型开关及数据集名称。示例中的资源 ID 和标题需改为现有测试草稿的真实值。
+
+```sh
+AI_REPORT_NATIVE_EDITOR_PATH='/#/dashboard?resourceId=123' \
+AI_REPORT_NATIVE_EDITOR_TITLES='["验收收入","验收成本"]' \
+  npm --prefix tests/browser test -- --config=playwright.ai-report-quality.config.mjs ai-report-native-editor.live.spec.mjs
+```

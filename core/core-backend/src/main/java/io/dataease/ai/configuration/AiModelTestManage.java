@@ -1,6 +1,7 @@
 package io.dataease.ai.configuration;
 
 import io.dataease.ai.engine.runtime.AiTransport;
+import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
 
@@ -26,7 +27,75 @@ public class AiModelTestManage {
         var settings = configuration.setting();
         return transport.discover(connection, settings, System.currentTimeMillis() + settings.getRequestTimeoutSeconds() * 1000L, configuration.maintenanceCheck(connection, candidate));
     }
+    /** Explicit administrator probe: random synthetic color, no business data and no saved-configuration changes. */
+    public TestResult testVision(Candidate candidate) {
+        return probeTool(candidate, false);
+    }
+
+    private TestResult probeTool(Candidate candidate, boolean fallback) {
+        var primary = configuration.candidate(candidate, true);
+        var connection = fallback ? AiConfigurationManage.fallback(primary, candidate.getFallbackIdentifier()) : primary;
+        boolean vision = !fallback || Boolean.TRUE.equals(candidate.getFallbackVision());
+        String parameter = fallback ? configuration.fallbackParameter(candidate, primary) : "MAX_TOKENS";
+        var settings = configuration.setting();
+        long deadline = System.currentTimeMillis() + settings.getRequestTimeoutSeconds() * 1000L;
+        AiAccess.Identity owner = access.configurationIdentity();
+        Runnable recheck = configuration.maintenanceCheck(primary, candidate, owner);
+        try {
+            var colors = List.of("red", "green", "blue", "yellow");
+            int index = java.util.concurrent.ThreadLocalRandom.current().nextInt(colors.size());
+            var definition = new AiToolProtocol.Definition("report_vision_probe",
+                    vision ? "Report the dominant color of the supplied image." : "Report the supplied color.",
+                    Map.of("color", "Exactly one of red, green, blue, yellow"), AiToolProtocol.RetrySafety.READ_ONLY);
+            var question = vision
+                    ? new AiToolProtocol.Message("user", "What is the dominant color in this image?", List.of(),
+                            null, colorSwatch(index))
+                    : AiToolProtocol.Message.text("user", "The color is " + colors.get(index) + ".");
+            var input = new AiToolProtocol.Input(List.of(
+                    AiToolProtocol.Message.text("system", "Call report_vision_probe exactly once with the supplied color. Do not answer in prose."),
+                    question), List.of(definition));
+            var payload = AiToolProtocol.payload(input);
+            // Mirror the foreground report request, including usage frames where supported.
+            payload.putObject("stream_options").put("include_usage", true);
+            payload.put("model", connection.identifier()).put("stream", true).put("n", 1);
+            int probeTokens = settings.getMaxOutputTokens() > 0 ? Math.min(4096, settings.getMaxOutputTokens()) : 4096;
+            payload.put("MAX_COMPLETION_TOKENS".equals(parameter) ? "max_completion_tokens" : "max_tokens", probeTokens);
+            AiToolProtocol.Call call;
+            try { call = transport.probeVisionTool(connection, settings, payload, deadline, recheck); }
+            catch (AiErrors.Failure failure) {
+                if (fallback || !"max_tokens_unsupported".equals(failure.safeCode())) throw failure;
+                payload.remove("max_tokens"); payload.put("max_completion_tokens", probeTokens);
+                call = transport.probeVisionTool(connection, settings, payload, deadline, recheck);
+            }
+            if (!definition.name().equals(call.name())
+                    || !colors.get(index).equalsIgnoreCase(AiToolProtocol.arguments(definition, call).get("color").strip()))
+                throw AiErrors.error("response_invalid");
+            recheck.run();
+            String proof = fallback
+                    ? configuration.fallbackProof(primary, connection.identifier(), parameter, vision, owner) : null;
+            return new TestResult(true, true, null, proof);
+        } catch (Exception failure) {
+            String code = AiErrors.code(failure);
+            if ("forbidden".equals(code) || "conflict".equals(code)) throw AiErrors.error(code);
+            return new TestResult(false, false, code, null);
+        }
+    }
+    private static String colorSwatch(int index) throws java.io.IOException {
+        var paint = List.of(java.awt.Color.RED, java.awt.Color.GREEN, java.awt.Color.BLUE, java.awt.Color.YELLOW).get(index);
+        var image = new java.awt.image.BufferedImage(128, 128, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        try { graphics.setColor(paint); graphics.fillRect(0, 0, 128, 128); }
+        finally { graphics.dispose(); }
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var output = new javax.imageio.stream.MemoryCacheImageOutputStream(bytes)) {
+            if (!javax.imageio.ImageIO.write(image, "jpeg", output)) throw AiErrors.error("invalid");
+            output.flush();
+        }
+        return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
     public TestResult test(Candidate candidate, boolean savedSummary) {
+        if (!savedSummary && Boolean.TRUE.equals(candidate.getFallbackProbe())) return probeTool(candidate, true);
         var connection = configuration.candidate(candidate, true);
         var settings = configuration.setting(); long started = System.currentTimeMillis();
         long deadline = started + settings.getRequestTimeoutSeconds() * 1000L;

@@ -36,11 +36,18 @@ public class AiReportHistoryService {
     }
     @Transactional
     public String save(String sessionId) {
+        return save(sessionId, false);
+    }
+    @Transactional
+    public String save(String sessionId, boolean includePlan) {
         var owner=owner();
-        var archive=conversations.reportArchive(sessionId);
+        var archive=includePlan ? conversations.reportArchive(sessionId, true) : conversations.reportArchive(sessionId);
+        return store(owner, archive, UUID.randomUUID().toString());
+    }
+
+    private String store(AiAccess.Identity owner, AiConversationManage.ReportArchive archive, String id) {
         requireCurrent(archive);
         long now=System.currentTimeMillis();
-        String id=UUID.randomUUID().toString();
         String payload;
         try { payload=JSON.writeValueAsString(archive); }
         catch(java.io.IOException malformed){throw AiErrors.error("response_invalid");}
@@ -52,6 +59,48 @@ public class AiReportHistoryService {
                 (rs,n)->rs.getString(1),owner.actor(),owner.organization());
         for(int i=MAX_RECORDS;i<excess.size();i++) remove(excess.get(i),owner);
         return id;
+    }
+
+    /** Explicit one-turn consent. Use the existing user-visible, deletable history and its retention cap. */
+    @Transactional
+    public void saveCheckpoint(String submissionKey, String retryKey) {
+        var owner = owner();
+        var id = checkpointId(owner, submissionKey, retryKey);
+        var report = conversations.reportExecution(submissionKey, retryKey);
+        if (report.memory() || !"COMPLETED".equals(report.run().status())) throw AiErrors.error("forbidden");
+        var archive = conversations.reportCheckpointArchive(report.run().sessionId(), report.run().executionId());
+        if (archive.checkpoint() == null || !owner.equals(owner()))
+            throw AiErrors.error("scope_changed");
+        var existing = jdbc.query("SELECT id FROM core_ai_report_history WHERE id=? AND owner_id=? AND org_id=?",
+                (rs, n) -> rs.getString(1), id, owner.actor(), owner.organization());
+        if (existing.isEmpty()) store(owner, archive, id);
+    }
+
+    public AiConversationManage.RestoredPreview restoreCheckpoint(String submissionKey, String retryKey) {
+        var owner = owner();
+        String id = checkpointId(owner, submissionKey, retryKey);
+        var recent = jdbc.query("SELECT created_at FROM core_ai_report_history WHERE id=? AND owner_id=? AND org_id=?",
+                (rs, n) -> rs.getLong(1), id, owner.actor(), owner.organization());
+        if (recent.size() != 1 || recent.getFirst() < System.currentTimeMillis() - 1800000L)
+            throw AiErrors.error("scope_changed");
+        var archive = read(id);
+        if (!owner.equals(owner())) throw AiErrors.error("forbidden");
+        return conversations.restorePreview(archive);
+    }
+
+    static String checkpointId(AiAccess.Identity owner, String submissionKey, String retryKey) {
+        if (owner.proxy() != null || owner.organization() == null || owner.sessionFamily() == null
+                || owner.sessionFamily().isBlank() || submissionKey == null || !submissionKey.matches("report-[0-9a-f]{32}")
+                || retryKey != null && !retryKey.matches("[0-9a-f]{32}")) throw AiErrors.error("forbidden");
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            var source = "ai-report:v1:" + owner.actor() + ":" + owner.organization() + ":" + owner.sessionFamily()
+                    + ":" + submissionKey + ":" + Objects.toString(retryKey, "");
+            var raw = java.nio.ByteBuffer.wrap(digest.digest(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return new UUID(raw.getLong(), raw.getLong()).toString();
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
     }
     public List<Summary> list() {
         var owner=owner();
@@ -66,10 +115,15 @@ public class AiReportHistoryService {
         if(found.size()!=1)throw AiErrors.error("forbidden");
         try {
             var archive=JSON.readValue(found.getFirst(),AiConversationManage.ReportArchive.class);
+            if (archive.checkpoint()!=null && owner.proxy()!=null) throw AiErrors.error("forbidden");
             requireCurrent(archive);
-            owner();
+            if (!owner.equals(owner())) throw AiErrors.error("scope_changed");
             return archive;
         } catch(java.io.IOException malformed){throw AiErrors.error("response_invalid");}
+    }
+    public io.dataease.api.ai.conversation.AiConversationDtos.Session resume(String id,String editorId) {
+        var archive = read(id);
+        return conversations.resumeReport(archive,editorId);
     }
     @Transactional
     public void delete(String id) {

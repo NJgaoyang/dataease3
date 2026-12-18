@@ -7,6 +7,7 @@ import {
   type AiReportMetricPatch
 } from '@/api/aiConversation'
 import { appendReportPatch, independentChart } from '@/views/ai-report/appendReport'
+import { prepareBatch, type BatchCanvas, type BatchEdit } from '@/views/ai-report/batchReport'
 import { appendMetricExtension, metricExtensionTarget } from '@/views/ai-report/extendMetrics'
 import { relayoutAroundFixed, relayoutNestedReport } from '@/views/ai-report/relayoutReport'
 import { CopyDocument, Delete, EditPen } from '@element-plus/icons-vue'
@@ -98,6 +99,9 @@ const MultiplexingCanvasShow = ref(false)
 const AiReportAssistant = defineAsyncComponent(
   () => import('@/views/ai-report/AiReportAssistant.vue')
 )
+const AiReportBatchEditor = defineAsyncComponent(
+  () => import('@/views/ai-report/AiReportBatchEditor.vue')
+)
 const aiReportVisible = ref(false)
 const aiReportTarget = ref('')
 let aiReportScope: ReturnType<typeof captureCanvasSave>
@@ -143,6 +147,38 @@ const editorCurrent = () =>
   String(dvInfo.value.id) === aiReportTarget.value &&
   !linkageSettingStatus.value &&
   !batchOptStatus.value
+
+const readAiBatchCanvas = (): BatchCanvas => {
+  if (!editorCurrent() || !aiReportVisible.value) throw Error('editor changed')
+  return {
+    target: aiReportTarget.value,
+    components: componentData.value,
+    views: canvasViewInfo.value,
+    dependencies: aiChartDependencies()
+  }
+}
+const applyAiBatch = (edits: BatchEdit[]) => {
+  const current = readAiBatchCanvas()
+  const next = prepareBatch(current, edits)
+  if (!snapshotStore.canUndoViewBatch(next.components, next.views)) return false
+  dvMainStore.setComponentData(next.components)
+  dvMainStore.setCanvasViewInfo(next.views)
+  dvMainStore.setCurComponent({ component: null, index: null })
+  edits.forEach(({ target, mode }) =>
+    snapshotStore.recordSnapshotCache(mode === 'rename' ? 'renderChart' : 'calcData', target.id)
+  )
+  snapshotStore.snapshotCatchToStore()
+  aiReportVisible.value = false
+  nextTick(() => {
+    if (!editorCurrent()) return
+    for (const { target, mode } of edits) {
+      const view = canvasViewInfo.value[target.id]
+      if (!view || view.yAxis?.some(field => field.aiFormulaTicket)) continue
+      useEmitt().emitter.emit((mode === 'rename' ? 'renderChart-' : 'calcData-') + target.id, view)
+    }
+  })
+  return true
+}
 
 const openAiReport = async () => {
   const scope = captureCanvasSave(dvMainStore, () => dvInfo.value)
@@ -875,7 +911,15 @@ const userGroupShow = ref(false)
           @extend-metrics="extendAiReport"
           @remove="removeAiReportChart"
           @relayout="relayoutAiReport"
-        />
+        >
+          <template #batch="{ disabled }">
+            <AiReportBatchEditor
+              :disabled="disabled"
+              :read-canvas="readAiBatchCanvas"
+              :apply-batch="applyAiBatch"
+            />
+          </template>
+        </AiReportAssistant>
 
         <template v-if="editMode !== 'preview'">
           <el-tooltip

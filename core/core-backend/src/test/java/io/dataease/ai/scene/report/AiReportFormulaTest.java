@@ -40,8 +40,15 @@ class AiReportFormulaTest extends MessageSourceTestSupport {
                 new AiReportPlan.Metric(null,"formula",new AiReportPlan.Calculation("利润率",expression))))));
     }
     private static AiReportDraftService.Create input(){
+        var attr=new LinkedHashMap<String,Object>();
+        for(String group:List.of("basicStyle","misc","label","centerContent","tooltip","tableTotal","tableHeader","tableCell","indicator","indicatorName","map"))attr.put(group,Map.of());
+        var style=new LinkedHashMap<String,Object>();
+        for(String group:List.of("text","legend","xAxis","yAxis","yAxisExt","misc"))style.put(group,Map.of());
+        var senior=new LinkedHashMap<String,Object>();
+        for(String group:List.of("functionCfg","assistLineCfg","threshold","scrollCfg","areaMapping","bubbleCfg"))senior.put(group,Map.of());
+        senior.put("useGlobalAreaMapping",false);
         return new AiReportDraftService.Create("s","e","c","d","0","{\"dvType\":\"dashboard\"}",
-                List.of(new AiReportDraftService.Appearance(Map.of(),Map.of(),Map.of())));
+                List.of(new AiReportDraftService.Appearance(attr,style,senior,"indicator","custom")));
     }
     private static DatasetTableFieldDTO field(long id,boolean masked){
         var f=new DatasetTableFieldDTO();f.setId(id);f.setDatasetGroupId(19L);f.setName("metric"+id);
@@ -60,6 +67,36 @@ class AiReportFormulaTest extends MessageSourceTestSupport {
             assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(plan(bad),FIELDS),bad);
         }
     }
+    @Test void derivesBusinessMetricsFromAuthorizedFieldsAndCountsTextIdentifiers(){
+        for(String valid:List.of("SUM([102])-SUM([101])", "SUM([102])/NULLIF(COUNT([103]),0)",
+                "ROUND((SUM([102])-SUM([101]))/NULLIF(SUM([102]),0)*100,2)",
+                "COUNT([103])+COUNT([101])", "COUNT(DISTINCT [103])",
+                "SUM([102])/NULLIF(COUNT(DISTINCT [103]),0)", "SUM(CASE WHEN [101] >= 10 THEN [102] ELSE 0 END)",
+                "SUM(CASE WHEN [101] > 0 THEN 1 ELSE 0 END)", "FLOOR(AVG([102]))", "SUM([102])/100", "SUM([102])/NULLIF(ROUND(SUM([101]),2),0.00)")){
+            assertEquals(valid,AiReportValidator.validate(plan(valid),FIELDS).charts().getFirst().metrics().getFirst().calculation().expression());
+        }
+        for(String invalid:List.of("COUNT([999])","COUNT([104])","AVG([103])","COUNT(DISTINCT [104])",
+                "SUM(DISTINCT [102])","SUM(CASE WHEN [999] > 0 THEN [101] ELSE 0 END)",
+                "SUM(CASE WHEN [101] > 0 THEN [999] ELSE 0 END)", "SUM(CASE WHEN [103] = 1 THEN 1 ELSE 0 END)",
+                "COUNT(DISTINCT [101]+[102])", "SUM(CASE WHEN [101] > 0 THEN 88 ELSE 0 END)",
+                "COUNT(*)", "SUM([102])/COUNT([103])", "SUM([102])/0", "SUM([102])/0.00",
+                "SUM([102])/NULLIF(COUNT([103]),1)", "SUM([102])/NULLIF(SUM([101]),0)+SUM([102])/SUM([101])",
+                "SUM([102])/ROUND(NULLIF(SUM([101]),0),1)", "123")){
+            assertThrows(IllegalArgumentException.class,()->AiReportValidator.validate(plan(invalid),FIELDS),invalid);
+        }
+    }
+    @Test void assemblyUsesRealTextCountFieldAndNativeChartLocalExpression(){
+        var text=field(103,false);text.setDeType(0);text.setDeExtractType(0);text.setType("VARCHAR");text.setGroupType("d");
+        var expr="SUM([102])/NULLIF(COUNT([103]),0)";
+        var seq=new AtomicLong(1000);
+        var request=AiReportDraftService.assemble(input(),plan(expr),19L,0L,List.of(field(102,false),text),seq::incrementAndGet);
+        var generated=AiReportDraftService.generatedFields(request).getFirst();
+        assertEquals(expr,generated.getOriginName());assertEquals(1001L,generated.getChartId());
+        assertEquals("",generated.getSummary());assertTrue(generated.isAgg());
+        text.setDesensitized(true);
+        assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(),plan(expr),19L,0L,
+                List.of(field(102,false),text),seq::incrementAndGet));
+    }
     @Test void assemblyUsesFreshChartLocalIdentityAndNoOuterSum(){
         var seq=new AtomicLong(1000);
         var request=AiReportDraftService.assemble(input(),plan(EXPRESSION),19L,0L,
@@ -75,6 +112,36 @@ class AiReportFormulaTest extends MessageSourceTestSupport {
         assertThrows(IllegalArgumentException.class,()->AiReportDraftService.assemble(input(),plan(EXPRESSION),19L,0L,
                 List.of(field(101,false),field(102,true)),seq::incrementAndGet));
     }
+    @Test void checkpointReadVerifiesBothSidesOfAssemblyAndCannotSave() {
+        var access = mock(AiAccess.class);
+        when(access.capture()).thenReturn(new AiAccess.Identity(1L,2L,null,null,"family"));
+        var conversations = mock(AiConversationManage.class);
+        var restored = new Result("REPORT_SUGGESTION","",null,"19","销售","revision","editor","draft",
+                List.of(),null,plan(EXPRESSION));
+        when(conversations.checkRestoredPreview(eq("s"),eq("preview-test"),any())).thenReturn(restored);
+        when(conversations.checkApplication(eq("s"),eq("preview-test"),any())).thenThrow(AiErrors.error("forbidden"));
+        var metadata = mock(DatasetTableFieldManage.class);
+        when(metadata.listFieldsWithPermissions(19L)).thenReturn(List.of(field(101,false),field(102,false)));
+        var canvas = mock(DataVisualizationApi.class);
+        var service = new AiReportDraftService(conversations,access,mock(AiRuntimeManage.class),metadata,
+                mock(VisualizationResourceGuard.class),mock(ResourceAuthorizationService.class),
+                mock(RootFolderCreatePermissionManage.class),canvas,mock(VisualizationLinkageApi.class),
+                mock(ChartDataApi.class),mock(DatasetTableApi.class),new AiReportQueryAdmission());
+        var preview = new AiReportDraftService.Create("s","preview-test","c","d","0",
+                input().canvasStyleData(),input().appearances());
+        var seq = new AtomicLong(1000);
+        try (var identity = mockStatic(EnterpriseIdentityContext.class); var ids = mockStatic(IDUtils.class)) {
+            identity.when(EnterpriseIdentityContext::requireVerifiedActor).thenReturn(
+                    new EnterpriseIdentityContext.Identity(1L,2L,false,false,"session",true));
+            ids.when(IDUtils::snowID).thenAnswer(invocation -> seq.incrementAndGet());
+            assertEquals(1, service.prepare(preview,false).getCanvasViewInfo().size());
+            verify(conversations,times(2)).checkRestoredPreview(eq("s"),eq("preview-test"),any());
+            verify(conversations,never()).checkApplication(any(),any(),any());
+            assertThrows(AiErrors.Failure.class, () -> service.create(preview));
+            verifyNoInteractions(canvas);
+        }
+    }
+
     @Test void savingChecksNativeSqlBeforeCreatingCanvasAndChartField() throws Exception {
         var access=mock(AiAccess.class);
         var owner=new AiAccess.Identity(1L,2L,null,null,"family");
