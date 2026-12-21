@@ -94,7 +94,7 @@ const load = async () => {
           error.value = '仪表板不可查看'
           return
         }
-        if (!selectedDesktop && !dvInfo.mobileLayout) {
+        if (dvInfo.mobileLayout !== true) {
           error.value = '仪表板未开启移动端布局，暂无法查看。'
           return
         }

@@ -29,7 +29,7 @@
         <dependency>
             <groupId>io.dataease</groupId>
             <artifactId>dataease-license-sdk</artifactId>
-            <version>${project.version}</version>
+            <version>${dataease-license-sdk.version}</version>
         </dependency>
 
 

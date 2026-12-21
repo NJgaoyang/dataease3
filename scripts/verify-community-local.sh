@@ -17,7 +17,7 @@ else
   # Hold the same lock as package.sh for the entire compile/test sequence.
   bash scripts/with-build-lock.sh bash -euo pipefail -c '
     (cd core/core-frontend && npm ci --include=dev --no-audit --no-fund && npm run lint:check)
-    mvn -f sdk/pom.xml install -Dcheckstyle.skip=true
+    mvn -f pom.xml install -Dcheckstyle.skip=true
     mvn -f core/core-backend/pom.xml test -Dcheckstyle.skip=true
   '
 fi

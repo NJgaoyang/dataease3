@@ -34,7 +34,7 @@
         <dependency>
             <groupId>io.dataease</groupId>
             <artifactId>dataease-license-sdk</artifactId>
-            <version>${project.version}</version>
+            <version>${dataease-license-sdk.version}</version>
         </dependency>
 
         <!-- Extensions use common exception contracts and shared utilities directly. -->

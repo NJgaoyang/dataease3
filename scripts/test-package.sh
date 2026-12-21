@@ -33,11 +33,17 @@ cat > tools/mvn <<'MOCK'
 set -eu
 case "$*" in
   -version) echo 'Apache Maven 3.9.9' ;;
-  *" install "*) [[ "${FAIL:-}" != sdk ]] ;;
   *" clean package "*)
     echo backend >> "$CALLS"
     [[ "${FAIL:-}" != backend ]]
     echo server > core/core-backend/target/core-backend-1.2.3.jar ;;
+  *" clean "*)
+    [[ "$2" == "$PWD/sdk/pom.xml" ]]
+    echo sdk-clean >> "$CALLS" ;;
+  *" install "*)
+    [[ "$2" == "$PWD/pom.xml" ]]
+    echo parent-and-sdk >> "$CALLS"
+    [[ "${FAIL:-}" != sdk ]] ;;
   *dependency:list*) echo runtime > target/dependency-list.txt ;;
   *dependency:copy-dependencies*) ;;
   *) exit 76 ;;
@@ -82,7 +88,7 @@ package_fixture() {
   local backend_hash
   backend_hash="$(tar -xOzf "target/$archive" dataease-1.2.3/lib/dataease-server.jar | sha256sum | cut -d ' ' -f1)"
   grep -Fxq "backend=$backend_hash" revision
-  for step in lint:check ts:check backend; do grep -q "$step" "$CALLS"; done
+  for step in lint:check ts:check parent-and-sdk backend; do grep -q "$step" "$CALLS"; done
 }
 package_fixture
 grep -q '^ci ' "$CALLS"
@@ -105,6 +111,7 @@ grep -q '^ci ' "$CALLS"
 VITE_FIXTURE=1 package_fixture
 grep -q 'run build:base' "$CALLS"
 package_fixture --full
+grep -Fxq 'sdk-clean' "$CALLS"
 grep -q '^ci ' "$CALLS"
 grep -q 'run build:base' "$CALLS"
 mkdir target/.previous-package.Abc123

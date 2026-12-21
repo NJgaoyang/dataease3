@@ -18,8 +18,7 @@ def version(name):
 repository = Path(os.environ.get('DE_MAVEN_REPO', str(Path.home() / '.m2/repository')))
 paths = [
     root / 'sdk/extensions/extensions-datasource/target/classes',
-    repository / ('io/dataease/dataease-license-sdk/{0}/dataease-license-sdk-{0}.jar'
-                  .format(version('dataease.version'))),
+    root / 'sdk/common/target/classes',
     repository / ('org/apache/commons/commons-lang3/{0}/commons-lang3-{0}.jar'
                   .format(version('commons-lang3.version'))),
     repository / ('com/github/mwiede/jsch/{0}/jsch-{0}.jar'.format(version('jsch.version'))),

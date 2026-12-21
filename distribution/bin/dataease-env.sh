@@ -8,6 +8,7 @@ if ! command -v "$JAVA_BIN" >/dev/null 2>&1; then
 fi
 [[ -n "$JAVA_BIN" ]] || { echo "java not found; install Java 21 or set JAVA_HOME" >&2; exit 1; }
 export JAVA_BIN
+DATAEASE_MAIN_CLASS=io.dataease.standalone.dataease3
 export DATAEASE_PID_FILE="$DATAEASE_HOME/logs/dataease.pid"
 export DATAEASE_CONSOLE_LOG="$DATAEASE_HOME/logs/console.log"
 
@@ -15,10 +16,18 @@ dataease_pid_matches() {
   local pid="${1:-}"
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
-  local cmd
-  cmd="$(ps -p "$pid" -o args= 2>/dev/null || true)"
-  [[ "$cmd" == *"io.dataease.CoreApplication"* ]] || return 1
-  [[ "$cmd" == *"-Ddataease.home=$DATAEASE_HOME"* ]] || return 1
+  # Match complete arguments, including the old launcher during upgrades.
+  local arg home_matches=0
+  while IFS= read -r -d '' arg; do
+    case "$arg" in
+      "-Ddataease.home=$DATAEASE_HOME") home_matches=1 ;;
+      "$DATAEASE_MAIN_CLASS"|io.dataease.CoreApplication)
+        [[ "$home_matches" == 1 ]] && return 0
+        return 1
+        ;;
+    esac
+  done 2>/dev/null < "/proc/$pid/cmdline"
+  return 1
 }
 
 # A ready marker identifies the process and records its actual HTTP address/port.
