@@ -74,7 +74,7 @@ nohup "$JAVA_BIN" "${JVM_OPTS[@]}" \
   -Dspring.config.additional-location="file:$DATAEASE_HOME/conf/" \
   -Dspring.profiles.active=standalone \
   -cp "$DATAEASE_HOME/lib/*" \
-  io.dataease.CoreApplication \
+  "$DATAEASE_MAIN_CLASS" \
   >>"$DATAEASE_CONSOLE_LOG" 2>&1 9>&- &
 pid=$!
 # Failed or interrupted starts must not leave an unmanaged server behind.

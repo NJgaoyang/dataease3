@@ -87,10 +87,12 @@ done
 echo "Source checks: ${SECONDS}s"
 build_backend() {
   local start=$SECONDS
-  local -a goals=(install)
-  if [[ "$MODE" == --full ]]; then goals=(clean install); fi
-  echo "[3/6] install SDK artifacts"
-  mvn -f "$ROOT/sdk/pom.xml" "${goals[@]}" -Dcheckstyle.skip=true
+  echo "[3/6] install parent POM and SDK artifacts"
+  # Only clean SDK outputs. The root target holds the build lock and release archives.
+  if [[ "$MODE" == --full ]]; then
+    mvn -f "$ROOT/sdk/pom.xml" clean -Dcheckstyle.skip=true
+  fi
+  mvn -f "$ROOT/pom.xml" install -Dcheckstyle.skip=true
   echo "SDK: $((SECONDS - start))s"
   start=$SECONDS
   echo "[4/6] build plain backend jar"

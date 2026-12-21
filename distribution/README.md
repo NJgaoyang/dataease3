@@ -113,6 +113,8 @@ export DATAEASE_DB_PASSWORD='change-me'
 ./bin/status.sh
 ```
 
+通过 `bin/start.sh` 启动后，`jps` 显示 `dataease3`，`jps -l` 显示 `io.dataease.standalone.dataease3`。升级时启停脚本仍可识别同一安装目录中使用 `io.dataease.CoreApplication` 启动的旧进程。
+
 PID 文件位于 `logs/dataease.pid`。`start.sh` 等待 ApplicationReadyEvent 产生的 `logs/dataease.ready`，默认等待 180 秒（可通过 DATAEASE_START_TIMEOUT 设置），并实时访问本机 `/standalone/health` 检查 HTTP 服务、初始化状态与 MySQL 连接。`status.sh` 每次执行均重新探测，失败返回非零状态。该接口仅接受本机 GET 请求，不返回数据库详情。READY 文件第一行为 PID，第二行为运行时探测地址。如使用自定义 HTTPS 证书，可通过 DATAEASE_HEALTH_URL 指定证书匹配的本机地址（仍验证证书）。脚本会同时校验 PID、Java 主类和
 `DATAEASE_HOME`，不会因为 PID 复用而停止其他 Java 进程。停止操作默认发送
 `SIGTERM` 并等待 Spring Boot 优雅关闭，不自动使用 `kill -9`。
