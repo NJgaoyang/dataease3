@@ -33,7 +33,8 @@ public class MobileDashboardService {
     public Catalog catalog(String known) {
         var actor = EnterpriseIdentityContext.requireVerifiedActor();
         var snapshot = policy.capture();
-        String revision = actor.userId() + "." + actor.organizationId() + "." + snapshot.revision()
+        // Invalidate open WebViews' pre-filter catalogs even if no dashboard was republished.
+        String revision = "mobile-v2." + actor.userId() + "." + actor.organizationId() + "." + snapshot.revision()
                 + "." + snapshot.securityRevision() + "." + snapshot.deletionRevision();
         // 版本只用于跳过重复列表读取，直接打开报表仍通过 requireDashboard 重新鉴权。
         var items = revision.equals(known) ? null : entries(null, true);
@@ -72,6 +73,7 @@ public class MobileDashboardService {
                 JOIN core_resource r ON r.resource_type = 'panel'
                     AND r.resource_id = v.id AND r.org_id = v.org_id AND r.leaf = true
                 WHERE v.type = 'dashboard' AND v.node_type = 'leaf'
+                    AND v.mobile_layout = true
                     AND v.status IN (1, 2) AND (v.pid >= 0 OR v.pid IS NULL)
                     AND (v.delete_flag = false OR v.delete_flag IS NULL)
                 """;
