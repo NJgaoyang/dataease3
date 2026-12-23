@@ -28,6 +28,14 @@ let refreshing = false
 let generation = 0
 let lastScope: (() => boolean) | undefined
 
+const rememberPosition = () => {
+  try {
+    sessionStorage.setItem(positionKey(), String(scrollArea.value?.scrollTop || 0))
+  } catch {
+    // A full WebView storage quota must not block navigation.
+  }
+}
+
 const load = async (background = false) => {
   if (lastScope && !lastScope()) {
     window.location.reload()
@@ -86,18 +94,24 @@ const load = async (background = false) => {
 }
 
 const open = async (report: MobileDashboard) => {
-  if (opening.value || loading.value || !lastScope?.()) return
+  if (opening.value || loading.value) return
+  if (!lastScope?.()) {
+    invalidate()
+    return
+  }
   if (!reports.value.some(item => item.id === report.id)) return
   opening.value = true
   error.value = ''
-  sessionStorage.setItem(positionKey(), String(scrollArea.value?.scrollTop || 0))
   const scope = lastScope
   let checkingNative = true
   try {
+    rememberPosition()
     const opened = await openMiniProgramDashboard(report.id)
     checkingNative = false
     if (!opened && scope?.()) {
-      await router.push({ path: '/panel/mobile', query: { dvId: report.id } })
+      if (!reports.value.some(item => item.id === report.id)) return
+      const failure = await router.push({ path: '/panel/mobile', query: { dvId: report.id } })
+      if (failure && scope()) error.value = '无法打开仪表板，请重试'
     }
   } catch {
     if (scope?.())
@@ -111,8 +125,7 @@ const open = async (report: MobileDashboard) => {
 
 const revalidate = () => {
   if (document.hidden) {
-    if (reports.value.length)
-      sessionStorage.setItem(positionKey(), String(scrollArea.value?.scrollTop || 0))
+    if (reports.value.length) rememberPosition()
     reports.value = []
     generation++
     loading.value = true
@@ -173,13 +186,13 @@ onBeforeUnmount(() => {
 <template>
   <main class="mobile-report-page">
     <header class="report-brand">{{ brand }}</header>
+    <div v-if="error" class="report-state" role="alert">
+      <button type="button" class="report-retry" @click="load()">{{ error }}</button>
+    </div>
     <div ref="scrollArea" class="report-scroll">
       <div v-if="loading && !reports.length" class="report-state" role="status">加载中…</div>
       <div v-else-if="!reports.length && !error" class="report-state" role="status">
         暂无可查看的仪表板
-      </div>
-      <div v-if="error" class="report-state" role="alert">
-        <button type="button" class="report-retry" @click="load()">{{ error }}</button>
       </div>
       <div v-if="reports.length" class="report-grid">
         <ReportCard

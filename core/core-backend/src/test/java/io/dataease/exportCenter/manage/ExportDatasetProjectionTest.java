@@ -37,6 +37,127 @@ class ExportDatasetProjectionTest extends MessageSourceTestSupport {
         return f;
     }
 
+    @Test
+    void dashboardSheetsUseTabOrderDisplayNamesAndIndependentFilters() throws Exception {
+        var service = new ExportContentService() {
+            @Override public ChartViewDTO findExcelData(ChartExcelRequest part) {
+                var view = part.getViewInfo();
+                var city = field(1, "city");
+                city.setChartShowName("城市");
+                var hidden = field(2, "hidden");
+                hidden.setHide(true);
+                var amount = field(3, "在租用户数");
+                amount.setDeType(2);
+                view.setData(Map.of("fields", List.of(city, hidden, amount)));
+                assertEquals(view.getId().intValue(), view.getChartExtRequest().getResultCount());
+                part.setDetails(view.getId() == 3 ? List.of() : List.<Object[]>of(new Object[]{"上海", "secret", "12"}));
+                return view;
+            }
+        };
+        var manager = mock(io.dataease.chart.manage.ChartViewManege.class);
+        ReflectionTestUtils.setField(service, "chartViewManege", manager);
+        var views = new ArrayList<ChartViewDTO>();
+        var sheets = new ArrayList<ChartExcelRequest.SheetRequest>();
+        for (long id = 1; id <= 4; id++) {
+            var view = new ChartViewDTO();
+            view.setId(id);
+            view.setSceneId(20L);
+            view.setTableId(id + 100);
+            view.setType(id == 4 ? "line" : "table-normal");
+            if (id == 2) view.setCustomAttr(Map.of("tableHeader", Map.of("headerGroup", true,
+                    "headerGroupConfig", Map.of("columns", List.of(Map.of("field", "f1"), Map.of("field", "f3")),
+                            "meta", List.of(Map.of("field", "f3", "name", "展示人数"))))));
+            views.addFirst(view);
+            var sheet = new ChartExcelRequest.SheetRequest();
+            sheet.setViewId(id);
+            sheet.setTableId(view.getTableId());
+            sheet.setSheetName(id == 1 ? "收入统计" : "订单/统计");
+            sheet.setChartExtRequest(new io.dataease.extensions.view.dto.ChartExtRequest());
+            sheet.getChartExtRequest().setResultCount((int) id);
+            sheets.add(sheet);
+        }
+        when(manager.listBySceneId(eq(20L), anyString(), eq(java.util.Set.of(1L, 2L, 3L, 4L)))).thenReturn(views);
+        var request = new ChartExcelRequest();
+        request.setDvId("20");
+        request.setSheets(sheets);
+        var progress = new ArrayList<Double>();
+        try (var wb = new SXSSFWorkbook(1); var out = new java.io.ByteArrayOutputStream()) {
+            service.writeTable(request, wb, wb.createCellStyle(), 2, new ExcelExportContentService(), () -> {}, progress::add);
+            assertEquals(List.of(0.25, 0.5, 0.75, 1.0), progress);
+            wb.write(out);
+            try (var result = new XSSFWorkbook(new java.io.ByteArrayInputStream(out.toByteArray()))) {
+                assertEquals(4, result.getNumberOfSheets());
+                assertEquals("收入统计", result.getSheetName(0));
+                assertEquals("订单_统计", result.getSheetName(1));
+                assertEquals("订单_统计 (2)", result.getSheetName(2));
+                for (int index = 0; index < 4; index++) {
+                    var sheet = result.getSheetAt(index);
+                    var header = sheet.getRow(0);
+                    assertEquals(2, header.getPhysicalNumberOfCells());
+                    assertEquals("城市", header.getCell(0).getStringCellValue());
+                    assertEquals(index == 1 ? "展示人数" : "在租用户数", header.getCell(1).getStringCellValue());
+                    if (index == 2) assertEquals(0, sheet.getLastRowNum());
+                    else assertEquals(12, sheet.getRow(1).getCell(1).getNumericCellValue());
+                }
+            }
+        }
+        views.getFirst().setTableId(999L);
+        try (var wb = new SXSSFWorkbook(1)) {
+            assertThrows(IllegalStateException.class, () -> service.writeTable(request, wb, wb.createCellStyle(),
+                    2, new ExcelExportContentService(), () -> {}, ignored -> {}));
+        }
+    }
+
+    @Test
+    void mixedChartUsesOneSheetAndIndependentAuthorizedRowsForBothAxes() throws Exception {
+        var city = field(1, "城市");
+        var users = field(2, "users");
+        users.setChartShowName("用户数");
+        users.setDeType(DeTypeConstants.DE_INT);
+        var hidden = field(3, "不可导出");
+        hidden.setHide(true);
+        var view = new ChartViewDTO();
+        view.setId(1L);
+        view.setSceneId(20L);
+        view.setTableId(101L);
+        view.setType("chart-mix-dual-line");
+        var service = new ExportContentService() {
+            @Override public ChartViewDTO findExcelData(ChartExcelRequest part) {
+                var left = Map.of("fields", List.of(city, hidden, users), "tableRow",
+                        java.util.Collections.nCopies(1001, Map.of("f1", "南京", "f2", "42", "f3", "private")));
+                var right = Map.of("fields", List.of(field(4, "月份")), "tableRow", List.of(Map.of("f4", "2026-12")));
+                view.setData(Map.of("left", left, "right", right));
+                return view;
+            }
+        };
+        var manager = mock(io.dataease.chart.manage.ChartViewManege.class);
+        ReflectionTestUtils.setField(service, "chartViewManege", manager);
+        when(manager.listBySceneId(eq(20L), anyString(), eq(java.util.Set.of(1L)))).thenReturn(List.of(view));
+        var part = new ChartExcelRequest.SheetRequest();
+        part.setViewId(1L);
+        part.setTableId(101L);
+        part.setSheetName("用户统计");
+        part.setChartExtRequest(new io.dataease.extensions.view.dto.ChartExtRequest());
+        var request = new ChartExcelRequest();
+        request.setDvId("20");
+        request.setSheets(List.of(part));
+        try (var wb = new SXSSFWorkbook(1); var out = new java.io.ByteArrayOutputStream()) {
+            service.writeTable(request, wb, wb.createCellStyle(), 10, new ExcelExportContentService(),
+                    () -> {}, ignored -> {});
+            wb.write(out);
+            try (var result = new XSSFWorkbook(new java.io.ByteArrayInputStream(out.toByteArray()))) {
+                assertEquals(1, result.getNumberOfSheets());
+                var sheet = result.getSheet("用户统计");
+                assertEquals(2, sheet.getRow(0).getPhysicalNumberOfCells());
+                assertEquals("用户数", sheet.getRow(0).getCell(1).getStringCellValue());
+                assertEquals(42, sheet.getRow(1001).getCell(1).getNumericCellValue());
+                assertNull(sheet.getRow(1002));
+                assertEquals("月份", sheet.getRow(1003).getCell(0).getStringCellValue());
+                assertEquals("2026-12", sheet.getRow(1004).getCell(0).getStringCellValue());
+            }
+        }
+    }
+
     @Test void finalProjectionProducesWorkbookWithoutChartHeaderSettings() throws Exception {
         var request=new ChartExcelRequest();
         request.setHeader(new String[]{"secret","region","group"});

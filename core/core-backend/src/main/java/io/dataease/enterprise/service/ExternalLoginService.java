@@ -4,6 +4,9 @@ import io.dataease.enterprise.domain.UserEntity;
 import io.dataease.enterprise.repository.UserRepository;
 import io.dataease.enterprise.repository.UserSecurityRepository;
 import io.dataease.enterprise.security.*;
+import io.dataease.enterprise.security.ExternalLoginAttempt.Flow;
+import io.dataease.enterprise.security.ExternalLoginAttempt.Reason;
+import io.dataease.exception.DEException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -43,8 +46,16 @@ public class ExternalLoginService {
     }
 
     public boolean isAvailable() {
-        return enabled && appId != null && appId.matches("[A-Za-z0-9_.-]{1,64}")
-                && secret != null && secret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length >= 32;
+        return configurationFailure() == null;
+    }
+
+    private Reason configurationFailure() {
+        if (!enabled) return Reason.SSO_DISABLED;
+        if (appId == null || !appId.matches("[A-Za-z0-9_.-]{1,64}")) return Reason.APP_ID_CONFIG_INVALID;
+        if (secret == null || secret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length < 32) {
+            return Reason.SECRET_CONFIG_INVALID;
+        }
+        return null;
     }
 
     public record SignedRequest(String mobile,String timestamp,String nonce,String sign,String redirectUrl) {}
@@ -52,39 +63,70 @@ public class ExternalLoginService {
     public record UrlResult(String url,long expiresIn) {}
     public record ExchangeResult(String token,long exp,long expiresIn,String redirectUrl) {}
 
-    private void verify(String caller,String action,SignedRequest request) {
-        long now=System.currentTimeMillis();
-        if(!isAvailable()||request==null||!Objects.equals(appId,caller)
-                ||!ExternalLoginSignature.verify(secret,appId,action,request.mobile(),request.timestamp(),
-                        request.nonce(),request.redirectUrl()==null?"":request.redirectUrl(),request.sign(),now,toleranceMs))
+    private ExternalLoginAttempt verify(String caller, String action, SignedRequest request) {
+        long now = System.currentTimeMillis();
+        // Only /url accepts the three-field protocol. Mixed requests must use the full signature.
+        boolean simple = "url".equals(action) && request != null && caller == null
+                && request.nonce() == null && request.redirectUrl() == null;
+        Flow flow = simple ? Flow.URL_SIMPLE : "url".equals(action) ? Flow.URL_FULL : Flow.TOKEN_FULL;
+        var attempt = new ExternalLoginAttempt(flow, caller != null, request != null && request.nonce() != null,
+                request != null && request.redirectUrl() != null);
+        Reason config = configurationFailure();
+        if (config != null) throw attempt.deny(config);
+        if (request == null) throw attempt.deny(Reason.REQUEST_MISSING);
+        if (!simple && caller == null) throw attempt.deny(Reason.APP_ID_MISSING);
+        if (!simple && !appId.equals(caller)) throw attempt.deny(Reason.APP_ID_MISMATCH);
+
+        long window = simple ? SIMPLE_URL_TOLERANCE_MS : toleranceMs;
+        Reason failure = simple
+                ? ExternalLoginSignature.simpleFailure(secret, request.mobile(), request.timestamp(), request.sign(), now, window)
+                : ExternalLoginSignature.fullFailure(secret, appId, action, request.mobile(), request.timestamp(),
+                        request.nonce(), Objects.toString(request.redirectUrl(), ""), request.sign(), now, window);
+        if (failure != null) {
+            Long age = failure == Reason.TIMESTAMP_EXPIRED || failure == Reason.TIMESTAMP_IN_FUTURE
+                    ? now - Long.parseLong(request.timestamp()) : null;
+            attempt.log(failure, age, window);
             throw ExternalLoginCredentials.denied();
-        long deadline=Long.parseLong(request.timestamp())+toleranceMs+1;
-        credentials.reserve(appId,request.nonce(),deadline);
-        if(System.currentTimeMillis()>=deadline)throw ExternalLoginCredentials.denied();
+        }
+        long signedAt = Long.parseLong(request.timestamp());
+        long deadline = signedAt + window + 1;
+        try {
+            if (simple) credentials.reserveSignature(request.sign(), deadline);
+            else credentials.reserve(appId, request.nonce(), deadline);
+        } catch (DEException replay) {
+            attempt.log(simple ? Reason.SIGNATURE_REPLAY : Reason.NONCE_REPLAY, null, window);
+            throw replay;
+        }
+        long reservedAt = System.currentTimeMillis();
+        if (reservedAt >= deadline) {
+            attempt.log(Reason.EXPIRED_AFTER_RESERVATION, reservedAt - signedAt, window);
+            throw ExternalLoginCredentials.denied();
+        }
+        return attempt;
     }
 
-    // Only the URL endpoint accepts the three-field protocol. No mixed/unsigned redirect.
-    private void verifySimpleUrl(SignedRequest request) {
-        long now=System.currentTimeMillis();
-        if(!isAvailable()||!ExternalLoginSignature.verifySimpleUrl(secret,request.mobile(),request.timestamp(),
-                request.sign(),now,SIMPLE_URL_TOLERANCE_MS))
-            throw ExternalLoginCredentials.denied();
-        long deadline=Long.parseLong(request.timestamp())+SIMPLE_URL_TOLERANCE_MS+1;
-        credentials.reserveSignature(request.sign(),deadline);
-        if(System.currentTimeMillis()>=deadline)throw ExternalLoginCredentials.denied();
-    }
-
-    private UserEntity eligible(String account) {
+    private UserEntity eligible(String account, ExternalLoginAttempt attempt) {
         revision.lockCurrent();
-        var user=users.findByAccountForUpdate(account).orElseThrow(ExternalLoginCredentials::denied);
-        if(!account.equals(user.getAccount())||!user.isEnabled()||user.isLocked()
-                ||user.getDefaultOrgId()==null||access.isSystemAdmin(user.getId())
-                ||!access.hasOrganization(user.getId(),user.getDefaultOrgId()))throw ExternalLoginCredentials.denied();
-        access.requireOrganization(user.getDefaultOrgId());
+        var user = users.findByAccountForUpdate(account).orElseThrow(() -> attempt.deny(Reason.ACCOUNT_NOT_FOUND));
+        if (!account.equals(user.getAccount())) throw attempt.deny(Reason.ACCOUNT_MISMATCH);
+        if (!user.isEnabled()) throw attempt.deny(Reason.ACCOUNT_DISABLED);
+        if (user.isLocked()) throw attempt.deny(Reason.ACCOUNT_LOCKED);
+        if (user.getDefaultOrgId() == null) throw attempt.deny(Reason.DEFAULT_ORG_MISSING);
+        if (access.isSystemAdmin(user.getId())) throw attempt.deny(Reason.SYSTEM_ADMIN);
+        if (!access.hasOrganization(user.getId(), user.getDefaultOrgId())) {
+            throw attempt.deny(Reason.ORG_MEMBERSHIP_MISSING);
+        }
+        try {
+            access.requireOrganization(user.getDefaultOrgId());
+        } catch (DEException unavailable) {
+            attempt.log(Reason.ORG_UNAVAILABLE, null, null);
+            throw unavailable;
+        }
         // External authentication must not bypass forced password rotation or local MFA.
-        var state=security.findById(user.getId()).orElseThrow(ExternalLoginCredentials::denied);
-        if(state.isMustChangePassword()||state.isMfaEnabled()||settings.boolValue("security.mfa.required",false))
-            throw ExternalLoginCredentials.denied();
+        var state = security.findById(user.getId()).orElseThrow(() -> attempt.deny(Reason.SECURITY_STATE_MISSING));
+        if (state.isMustChangePassword()) throw attempt.deny(Reason.PASSWORD_CHANGE_REQUIRED);
+        if (state.isMfaEnabled()) throw attempt.deny(Reason.ACCOUNT_MFA_ENABLED);
+        if (settings.boolValue("security.mfa.required", false)) throw attempt.deny(Reason.GLOBAL_MFA_REQUIRED);
         return user;
     }
 
@@ -101,24 +143,31 @@ public class ExternalLoginService {
 
     @Transactional
     public TokenResult token(String caller,SignedRequest request,HttpServletRequest http) {
-        verify(caller,"token",request);
-        if(request.redirectUrl()!=null&&!request.redirectUrl().isEmpty())throw ExternalLoginCredentials.denied();
-        return issue(eligible(request.mobile()),http);
+        var attempt = verify(caller, "token", request);
+        if (request.redirectUrl() != null && !request.redirectUrl().isEmpty()) {
+            throw attempt.deny(Reason.REDIRECT_INVALID);
+        }
+        return issue(eligible(request.mobile(), attempt), http);
     }
 
     @Transactional
-    public UrlResult url(String caller,SignedRequest request,HttpServletRequest http) {
-        boolean simple=request!=null&&caller==null&&request.nonce()==null&&request.redirectUrl()==null;
+    public UrlResult url(String caller, SignedRequest request, HttpServletRequest http) {
+        var attempt = verify(caller, "url", request);
         String redirect;
-        if(simple) {
-            verifySimpleUrl(request);
-            redirect=SIMPLE_URL_REDIRECT;
-        } else {
-            verify(caller,"url",request);
-            redirect=safeRedirect(request.redirectUrl());
+        try {
+            redirect = attempt.flow() == Flow.URL_SIMPLE ? SIMPLE_URL_REDIRECT : safeRedirect(request.redirectUrl());
+        } catch (DEException invalid) {
+            attempt.log(Reason.REDIRECT_INVALID, null, null);
+            throw invalid;
         }
-        String base=validatedBase(baseUrl);
-        var user=eligible(request.mobile());
+        String base;
+        try {
+            base = validatedBase(baseUrl);
+        } catch (DEException invalid) {
+            attempt.log(Reason.BASE_URL_INVALID, null, null);
+            throw invalid;
+        }
+        var user = eligible(request.mobile(), attempt);
         String ticket=credentials.create(user.getId(),user.getDefaultOrgId(),user.getAccount(),redirect,System.currentTimeMillis()+ticketMs);
         audit(user,null,http);
         return new UrlResult(base+"/#/authorization?ticket="+ticket,ticketMs/1000);
@@ -126,12 +175,14 @@ public class ExternalLoginService {
 
     @Transactional
     public ExchangeResult exchange(String ticket,HttpServletRequest http) {
-        if(!isAvailable())
-            throw ExternalLoginCredentials.denied();
-        var stored=credentials.consume(ticket,System.currentTimeMillis());
-        var user=eligible(stored.account());
-        if(!Objects.equals(stored.userId(),user.getId())||!Objects.equals(stored.orgId(),user.getDefaultOrgId()))
-            throw ExternalLoginCredentials.denied();
+        var attempt = ExternalLoginAttempt.EXCHANGE;
+        Reason config = configurationFailure();
+        if (config != null) throw attempt.deny(config);
+        var stored = credentials.consume(ticket, System.currentTimeMillis());
+        var user = eligible(stored.account(), attempt);
+        if (!Objects.equals(stored.userId(), user.getId()) || !Objects.equals(stored.orgId(), user.getDefaultOrgId())) {
+            throw attempt.deny(Reason.TICKET_IDENTITY_CHANGED);
+        }
         var token=issue(user,http);
         return new ExchangeResult(token.token(),token.exp(),token.expiresIn(),stored.redirect());
     }

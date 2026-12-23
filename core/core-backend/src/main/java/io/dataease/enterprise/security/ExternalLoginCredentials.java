@@ -1,5 +1,6 @@
 package io.dataease.enterprise.security;
 
+import io.dataease.enterprise.security.ExternalLoginAttempt.Reason;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import org.springframework.dao.DuplicateKeyException;
@@ -60,12 +61,19 @@ public class ExternalLoginCredentials {
     /** Serialize competing exchanges, then permanently consume before issuing a session. */
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public Ticket consume(String ticket,long now) {
-        if(ticket==null||!ticket.matches("[A-Za-z0-9_-]{43}"))throw denied();
+        if (ticket == null || !ticket.matches("[A-Za-z0-9_-]{43}")) {
+            throw ExternalLoginAttempt.EXCHANGE.deny(Reason.TICKET_FORMAT_INVALID);
+        }
         String id="t:"+hash(ticket);
         var rows=jdbc.query("SELECT user_id,org_id,account,redirect_path,expires_at FROM core_external_login_credential WHERE id=? FOR UPDATE",
                 (r,i)->new Ticket(r.getLong(1),r.getLong(2),r.getString(3),r.getString(4),r.getLong(5)),id);
-        if(rows.size()!=1||rows.getFirst().expiresAt()<=Math.max(now,System.currentTimeMillis()))throw denied();
-        if(jdbc.update("DELETE FROM core_external_login_credential WHERE id=?",id)!=1)throw denied();
+        if (rows.size() != 1) throw ExternalLoginAttempt.EXCHANGE.deny(Reason.TICKET_NOT_FOUND_OR_USED);
+        if (rows.getFirst().expiresAt() <= Math.max(now, System.currentTimeMillis())) {
+            throw ExternalLoginAttempt.EXCHANGE.deny(Reason.TICKET_EXPIRED);
+        }
+        if (jdbc.update("DELETE FROM core_external_login_credential WHERE id=?", id) != 1) {
+            throw ExternalLoginAttempt.EXCHANGE.deny(Reason.TICKET_NOT_FOUND_OR_USED);
+        }
         return rows.getFirst();
     }
 

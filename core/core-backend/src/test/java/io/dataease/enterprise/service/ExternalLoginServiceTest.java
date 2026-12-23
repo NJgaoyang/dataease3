@@ -1,6 +1,17 @@
 package io.dataease.enterprise.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.dataease.testutil.MessageSourceTestSupport;
+import io.dataease.filter.RequestIdFilter;
+import io.dataease.enterprise.web.ExternalLoginServer;
+import io.dataease.enterprise.web.ExternalLoginUrlErrorAdvice;
+import io.dataease.exception.GlobalExceptionHandler;
+import org.slf4j.LoggerFactory;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import io.dataease.enterprise.domain.UserEntity;
 import io.dataease.enterprise.domain.UserSecurityEntity;
 import io.dataease.enterprise.repository.*;
@@ -208,5 +219,81 @@ class ExternalLoginServiceTest extends MessageSourceTestSupport {
             assertThrows(DEException.class,()->ExternalLoginService.safeRedirect(url),url);
         assertEquals("/workbranch/index",ExternalLoginService.safeRedirect(""));
         assertEquals("/preview?dvId=123",ExternalLoginService.safeRedirect("/preview?dvId=123"));
+    }
+
+    @Test
+    void urlFailureIsCorrelatedWithoutDisclosingTheCauseOrCredentialsToTheCaller() throws Exception {
+        var logger = (Logger) LoggerFactory.getLogger(ExternalLoginAttempt.class);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            var mvc = MockMvcBuilders.standaloneSetup(new ExternalLoginServer(service))
+                    .addFilters(new RequestIdFilter())
+                    .setControllerAdvice(new GlobalExceptionHandler(), new ExternalLoginUrlErrorAdvice())
+                    .build();
+            String id = "471a6307b1b1490fbebda9da8529a13f";
+            String sign = "d".repeat(64);
+            String body = """
+                    {"mobile":"%s","timestamp":"%s","sign":"%s"}
+                    """.formatted(ACCOUNT, System.currentTimeMillis(), sign);
+            mvc.perform(post("/tpa/wechat-mini-app/url").header("X-DE-Request-ID", id)
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string("X-DE-Request-ID", id))
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.data").isEmpty())
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("SIGNATURE_MISMATCH"))));
+            assertEquals(1, events.list.size());
+            var event = events.list.getFirst();
+            assertEquals(ch.qos.logback.classic.Level.WARN, event.getLevel());
+            String log = event.getFormattedMessage();
+            assertTrue(log.contains("SSO_DENIED flow=URL_SIMPLE reason=SIGNATURE_MISMATCH requestId=" + id));
+            assertFalse(log.contains(ACCOUNT) || log.contains(sign) || log.contains(SECRET));
+            assertNull(event.getThrowableProxy());
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
+    @Test
+    void distinguishesClockProtocolReplayAndAccountFailuresWithoutLoggingInputs() throws Exception {
+        var logger = (Logger) LoggerFactory.getLogger(ExternalLoginAttempt.class);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            var now = simple(Long.toString(System.currentTimeMillis()));
+            service.url(null, now, request);
+            assertTrue(events.list.isEmpty());
+            assertThrows(DEException.class, () -> service.url(null, simple(Long.toString(System.currentTimeMillis() - 90_000)), request));
+            assertThrows(DEException.class, () -> service.url(null, simple(Long.toString(System.currentTimeMillis() + 90_000)), request));
+            assertThrows(DEException.class, () -> service.url(APP, now, request));
+            assertThrows(DEException.class, () -> service.url("untrusted-header", now, request));
+            assertThrows(DEException.class, () -> service.url(null, simple("1234567890"), request));
+            assertThrows(DEException.class, () -> service.url(APP, signed("url", "https://example.org/private"), request));
+            doThrow(ExternalLoginCredentials.denied()).when(credentials).reserveSignature(anyString(), anyLong());
+            assertThrows(DEException.class, () -> service.url(null, now, request));
+            user.setLocked(true);
+            assertThrows(DEException.class, () -> service.token(APP, signed("token", ""), request));
+            var logs = events.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertEquals(8, logs.size());
+            assertTrue(logs.get(0).matches(".*reason=TIMESTAMP_EXPIRED .*ageMs=[0-9]+ toleranceMs=60000"));
+            assertTrue(logs.get(1).matches(".*reason=TIMESTAMP_IN_FUTURE .*ageMs=-[0-9]+ toleranceMs=60000"));
+            assertTrue(logs.get(2).contains("flow=URL_FULL reason=NONCE_FORMAT_INVALID"));
+            assertTrue(logs.get(2).contains("appIdPresent=true noncePresent=false redirectPresent=false"));
+            assertTrue(logs.get(3).contains("reason=APP_ID_MISMATCH"));
+            assertTrue(logs.get(4).contains("reason=TIMESTAMP_FORMAT_INVALID"));
+            assertTrue(logs.get(5).contains("reason=REDIRECT_INVALID"));
+            assertTrue(logs.get(6).contains("reason=SIGNATURE_REPLAY"));
+            assertTrue(logs.get(7).contains("flow=TOKEN_FULL reason=ACCOUNT_LOCKED"));
+            for (String value : java.util.List.of(ACCOUNT, SECRET, APP, now.sign(), NONCE, "untrusted-header", "example.org")) {
+                assertFalse(logs.stream().anyMatch(line -> line.contains(value)));
+            }
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 }

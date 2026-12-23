@@ -153,6 +153,7 @@ public class ExcelExportContentService {
         private final List<CellStyle> styles = new ArrayList<>();
         private final Map<String, CellStyle> auto = new HashMap<>();
         private final Map<String, CellStyle> numeric = new HashMap<>();
+        private int blockStart;
         private int offset;
         private String[] previous;
         private int[] starts;
@@ -185,6 +186,47 @@ public class ExcelExportContentService {
         }
     }
 
+    /** 两个轴的维度和行数可能不同。按原顺序分段写入同一张表，不按行号拼接。 */
+    public void writeMixedChart(Sheet sheet, CellStyle style, ChartViewDTO view, Runnable check) {
+        int start = 0;
+        for (String side : List.of("left", "right")) {
+            check.run();
+            if (!(view.getData().get(side) instanceof Map<?, ?> block)
+                    || !(block.get("fields") instanceof List<?> fields)
+                    || !(block.get("tableRow") instanceof List<?> rows)) {
+                throw new IllegalStateException("Missing mixed chart export projection");
+            }
+            var columns = fields.stream().map(ChartViewFieldDTO.class::cast).filter(f -> !f.isHide()).toList();
+            if (columns.isEmpty()) continue;
+            Object[] header = columns.stream().map(this::getExportFieldName).toArray();
+            Integer[] types = columns.stream().map(ChartViewFieldDTO::getDeType).toArray(Integer[]::new);
+            var section = new ChartViewDTO();
+            section.setType(view.getType());
+            section.setData(Map.of("fields", columns));
+            var state = new TablePageState();
+            state.blockStart = start;
+            // Only read the already filtered and masked rows returned by MixHandler.
+            for (int from = 0; ; from += 1000) {
+                int end = Math.min(from + 1000, rows.size());
+                var details = new ArrayList<Object[]>(end - from + 1);
+                details.add(header);
+                for (int i = from; i < end; i++) {
+                    var record = (Map<?, ?>) rows.get(i);
+                    Object[] values = new Object[columns.size()];
+                    for (int j = 0; j < columns.size(); j++) {
+                        values[j] = record.get(columns.get(j).getDataeaseName());
+                    }
+                    details.add(values);
+                }
+                writePage(sheet, style, header, details, null, types, section, sheet.getWorkbook(),
+                        false, state, end == rows.size());
+                if (end == rows.size()) break;
+            }
+            start += rows.size() + 2;
+        }
+        if (start == 0) throw new IllegalStateException("No visible mixed chart columns");
+    }
+
     public void writePage(Sheet detailsSheet, CellStyle cellStyle, Object[] header, List<Object[]> details,
                           ViewDetailField[] detailFields, Integer[] excelTypes, ChartViewDTO viewInfo, Workbook wb,
                           boolean hasSummaryRow, TablePageState state, boolean finish) {
@@ -213,6 +255,7 @@ public class ExcelExportContentService {
             // Chart header grouping is optional and must not affect raw dataset exports.
             Object headerConfig = customAttr.get("tableHeader");
             if (!rawDataset && headerConfig instanceof Map<?, ?> tableHeaderMap
+                    && !Boolean.FALSE.equals(tableHeaderMap.get("showTableHeader"))
                     && Boolean.parseBoolean(Objects.toString(tableHeaderMap.get("headerGroup"), "false"))) {
                 var tmpHeader = JsonUtil.parseObject((String) JsonUtil.toJSONString(customAttr.get("tableHeader")), TableHeader.class);
                 // 校验字段数量和顺序
@@ -322,7 +365,7 @@ public class ExcelExportContentService {
                 } else {
                     rowIndex = realDetailRowIndex > 2 ? realDetailRowIndex : i;
                 }
-                Row row = detailsSheet.createRow(rowIndex + state.offset);
+                Row row = detailsSheet.createRow(state.blockStart + rowIndex + state.offset);
                 Object[] rowData = details.get(i);
                 if (rowData != null) {
                     for (int j = 0; j < rowData.length; j++) {
@@ -496,7 +539,7 @@ public class ExcelExportContentService {
         }
     }
 
-    private String getExportFieldName(ChartViewFieldDTO field) {
+    public String getExportFieldName(ChartViewFieldDTO field) {
         return StringUtils.isNotBlank(field.getChartShowName()) ? field.getChartShowName() : field.getName();
     }
 
@@ -580,11 +623,11 @@ public class ExcelExportContentService {
             if (depth.equals(toDepth)) {
                 Cell cell = rowMap.get("row" + depth).createCell(width);
                 cell.setCellStyle(cellStyle);
-                cell.setCellValue(getDeFieldName(xAxis, getHeaderColumnField(column)));
+                cell.setCellValue(getDeFieldName(tableHeader, xAxis, getHeaderColumnField(column)));
             } else {
                 for (int i = depth; i <= toDepth; i++) {
                     Cell cell1 = rowMap.get("row" + i).createCell(width);
-                    cell1.setCellValue(getDeFieldName(xAxis, getHeaderColumnField(column)));
+                    cell1.setCellValue(getDeFieldName(tableHeader, xAxis, getHeaderColumnField(column)));
                     cell1.setCellStyle(cellStyle);
                 }
                 CellRangeAddress region = new CellRangeAddress(depth, toDepth, width, width);
@@ -638,10 +681,19 @@ public class ExcelExportContentService {
         return "";
     }
 
-    private String getDeFieldName(List<ChartViewFieldDTO> xAxis, String key) {
+    private String getDeFieldName(TableHeader header, List<ChartViewFieldDTO> xAxis, String key) {
+        // PC grouped headers let a field-specific display name override the chart alias.
+        var meta = header.getHeaderGroupConfig().getMeta();
+        if (meta != null) {
+            for (var item : meta) {
+                if (StringUtils.equals(item.getField(), key) && StringUtils.isNotBlank(item.getName())) {
+                    return item.getName();
+                }
+            }
+        }
         for (ChartViewFieldDTO xAxi : xAxis) {
             if (xAxi.getDataeaseName().equals(key)) {
-                return StringUtils.isNotBlank(xAxi.getChartShowName()) ? xAxi.getChartShowName() : xAxi.getName();
+                return getExportFieldName(xAxi);
             }
         }
         return "";

@@ -22,6 +22,7 @@ import ShareVisualHead from '@/views/share/share/ShareVisualHead.vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { useShareStoreWithOut } from '@/store/modules/share'
 import { exportPermission } from '@/utils/utils'
+import { dashboardCharts, downloadDashboardExcel } from '@/utils/dashboardExcel'
 import { useCache } from '@/hooks/web/useCache'
 import { isDesktop } from '@/utils/ModelUtil'
 const OpenHandler = defineAsyncComponent(
@@ -55,6 +56,18 @@ const isIframe = computed(() => appStore.getIsIframe)
 const shareDisable = computed(() => shareStore.getShareDisable || isDesktop())
 const exportPermissions = computed(() =>
   exportPermission(dvInfo.value['weight'], dvInfo.value['ext'])
+)
+const excelCanvas = computed(() => ({
+  dvInfo: dvInfo.value,
+  componentData: dvMainStore.componentData,
+  canvasStyleData: dvMainStore.canvasStyleData,
+  canvasViewInfo: dvMainStore.canvasViewInfo
+}))
+const canExportExcel = computed(
+  () =>
+    dvInfo.value.type === 'dashboard' &&
+    exportPermissions.value[1] &&
+    dashboardCharts(excelCanvas.value).length > 0
 )
 const reload = () => {
   emit('reload', dvInfo.value.id)
@@ -207,7 +220,7 @@ const initOpenHandler = newWindow => {
               trigger="hover"
               popper-class="pad12"
               placement="left-start"
-              v-if="exportPermissions[0]"
+              v-if="exportPermissions[0] || canExportExcel"
             >
               <div class="ed-dropdown-menu__item flex-align-center icon">
                 <el-icon color="#646A73" size="16"><icon_download_outlined /></el-icon>
@@ -216,16 +229,23 @@ const initOpenHandler = newWindow => {
               </div>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item @click="download('pdf')">PDF</el-dropdown-item>
-                  <el-dropdown-item @click="downloadAsAppTemplate('template')">{{
-                    t('visualization.style_template')
-                  }}</el-dropdown-item>
-                  <el-dropdown-item @click="downloadAsAppTemplate('app')">{{
-                    t('visualization.apply_template')
-                  }}</el-dropdown-item>
-                  <el-dropdown-item @click="download('img')">{{
-                    t('chart.image')
-                  }}</el-dropdown-item>
+                  <el-dropdown-item
+                    v-if="canExportExcel"
+                    @click="downloadDashboardExcel(excelCanvas)"
+                    >Excel</el-dropdown-item
+                  >
+                  <template v-if="exportPermissions[0]">
+                    <el-dropdown-item @click="download('pdf')">PDF</el-dropdown-item>
+                    <el-dropdown-item @click="downloadAsAppTemplate('template')">{{
+                      t('visualization.style_template')
+                    }}</el-dropdown-item>
+                    <el-dropdown-item @click="downloadAsAppTemplate('app')">{{
+                      t('visualization.apply_template')
+                    }}</el-dropdown-item>
+                    <el-dropdown-item @click="download('img')">{{
+                      t('chart.image')
+                    }}</el-dropdown-item>
+                  </template>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
