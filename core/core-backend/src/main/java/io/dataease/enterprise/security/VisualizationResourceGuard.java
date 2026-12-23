@@ -1,5 +1,6 @@
 package io.dataease.enterprise.security;
 
+import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
 import io.dataease.constant.AuthEnum;
@@ -301,23 +302,57 @@ public class VisualizationResourceGuard {
         var stored=charts.findById(view.getId()).orElseThrow(VisualizationResourceGuard::denied);
         if(!matchesExportIdentity(request,stored.getId(),stored.getSceneId(),stored.getTableId()))throw denied();
         var resource=canvas(stored.getSceneId(),AuthEnum.READ);
-        if(resource.getStatus()==null||resource.getStatus()==0||!VisualizationUtils.canvasViewIds(resource.getComponentData()).contains(stored.getId()))throw denied();
-        authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,stored.getTableId(),resource.getOrgId());
-        boolean detail="dataset".equalsIgnoreCase(request.getDownloadType());
-        AuthEnum mode=detail?AuthEnum.EXPORT_DETAIL:AuthEnum.EXPORT_VIEW;
-        var link=V3UserUtil.getLink();
-        if(link!=null){
-            if(!authorization.checkFor(link.creator(),link.orgId(),new BusiPerCheckDTO(stored.getSceneId(),type(resource),mode))
-                    ||!authorization.checkFor(link.creator(),link.orgId(),new BusiPerCheckDTO(stored.getTableId(),BusiResourceEnum.DATASET,detail?AuthEnum.EXPORT:AuthEnum.READ)))throw denied();
-        }else{
-            authorization.require(new BusiPerCheckDTO(stored.getSceneId(),type(resource),mode));
-            dataset(stored.getTableId(),detail?AuthEnum.EXPORT:AuthEnum.READ);
+        if (resource.getStatus() == null || resource.getStatus() == 0) throw denied();
+        var datasets = exportDatasets(request, resource, charts);
+        boolean detail = "dataset".equalsIgnoreCase(request.getDownloadType());
+        AuthEnum mode = detail ? AuthEnum.EXPORT_DETAIL : AuthEnum.EXPORT_VIEW;
+        AuthEnum dataMode = detail ? AuthEnum.EXPORT : AuthEnum.READ;
+        var link = V3UserUtil.getLink();
+        var permission = new BusiPerCheckDTO(stored.getSceneId(), type(resource), mode);
+        if (link == null) authorization.require(permission);
+        else if (!authorization.checkFor(link.creator(), link.orgId(), permission)) throw denied();
+        for (Long id : datasets) {
+            authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, id, resource.getOrgId());
+            if (link == null) dataset(id, dataMode);
+            else if (!authorization.checkFor(link.creator(), link.orgId(),
+                    new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, dataMode))) throw denied();
         }
         // A client cannot convert an existing stored dataset chart into a template-data chart.
         if(!Objects.equals(stored.getDataFrom(),view.getDataFrom()))throw denied();
         request.setBusiFlag(resource.getType());
         if(view.getChartExtRequest()==null)view.setChartExtRequest(new io.dataease.extensions.view.dto.ChartExtRequest());
         view.getChartExtRequest().setUser(V3UserUtil.getUid());
+    }
+
+    // Reused by the worker and download checks. Never infer permission for other sheets from the first chart.
+    static Set<Long> exportDatasets(ChartExcelRequest request, DataVisualizationInfo canvas,
+                                    CoreChartViewRepository charts) {
+        var anchor = request.getViewInfo();
+        var sheets = request.getSheets();
+        if (sheets == null) {
+            if (!VisualizationUtils.canvasViewIds(canvas.getComponentData()).contains(anchor.getId())) throw denied();
+            return Set.of(anchor.getTableId());
+        }
+        if (!"dashboard".equals(canvas.getType()) || sheets.isEmpty() || request.getDownloadType() != null
+                || request.getMultiInfo() != null || !Objects.equals(anchor.getSceneId(), canvas.getId())) throw denied();
+        var visible = VisualizationUtils.visibleExportChartIds(canvas.getComponentData());
+        if (sheets.size() > visible.size()) throw denied();
+        var bindings = new java.util.LinkedHashMap<Long, Long>();
+        for (var sheet : sheets) {
+            if (sheet == null || !visible.contains(sheet.getViewId()) || sheet.getTableId() == null
+                    || sheet.getChartExtRequest() == null
+                    || bindings.put(sheet.getViewId(), sheet.getTableId()) != null) throw denied();
+        }
+        if (!Objects.equals(sheets.getFirst().getViewId(), anchor.getId())
+                || !Objects.equals(bindings.get(anchor.getId()), anchor.getTableId())) throw denied();
+        var stored = charts.findBySceneIdAndIdIn(canvas.getId(), bindings.keySet());
+        if (stored.size() != sheets.size()) throw denied();
+        for (var view : stored) {
+            if (!Objects.equals(canvas.getId(), view.getSceneId()) || view.getTableId() == null
+                    || CommonConstants.VIEW_DATA_FROM.TEMPLATE.equalsIgnoreCase(view.getDataFrom())
+                    || !Objects.equals(bindings.get(view.getId()), view.getTableId())) throw denied();
+        }
+        return new java.util.LinkedHashSet<>(bindings.values());
     }
 
     static boolean matchesExportIdentity(io.dataease.api.chart.request.ChartExcelRequest request,Long chart,Long scene,Long dataset){

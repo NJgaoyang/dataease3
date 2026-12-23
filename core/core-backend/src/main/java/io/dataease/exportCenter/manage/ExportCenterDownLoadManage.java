@@ -394,7 +394,7 @@ public class ExportCenterDownLoadManage {
                     cellStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
                     cellStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
 
-                    if ("dataset".equals(request.getDownloadType()) || request.getViewInfo().getType().equalsIgnoreCase("table-info") || request.getViewInfo().getType().equalsIgnoreCase("table-normal")) {
+                    if (ExportContentService.usesSheetWriter(request)) {
                         exportContentService.writeTable(request, wb, cellStyle, extractPageSize, excelExportContentService,
                                 () -> {
                                     if (isCancelled(exportTarget.taskId())) throw new java.util.concurrent.CancellationException();

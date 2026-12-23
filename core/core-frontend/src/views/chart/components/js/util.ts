@@ -458,7 +458,9 @@ const getExcelDownloadRequest = (data, type?) => {
     })
   }
   const tableRow = JSON.parse(JSON.stringify(data.tableRow))
-  const excelHeader = fields.map(item => item.chartShowName ?? item.name)
+  const excelHeader = fields.map(item =>
+    item.chartShowName?.trim() ? item.chartShowName : item.name
+  )
   const excelTypes = fields.map(item => item.deType)
   const excelHeaderKeys = fields.map(item => item.dataeaseName)
   let excelData = tableRow.map(item => excelHeaderKeys.map(i => item[i]))
@@ -493,7 +495,7 @@ const getExcelDownloadRequest = (data, type?) => {
   }
 }
 
-function getChartExcelTitle(preFix, viewTitle) {
+export function getChartExcelTitle(preFix, viewTitle) {
   const now = new Date()
   const pad = n => n.toString().padStart(2, '0')
   const year = now.getFullYear()
@@ -546,6 +548,10 @@ export const exportExcelDownload = (chart, preFix, callBack?) => {
     request.detailFields = []
   }
 
+  submitExcelDownload(request, callBack)
+}
+
+export const submitExcelDownload = (request, callBack?: (response: unknown) => void) => {
   const linkStore = useLinkStoreWithOut()
   const embeddedAsyncExport =
     (isDataEaseBi.value || appStore.getIsIframe) &&
@@ -568,17 +574,18 @@ export const exportExcelDownload = (chart, preFix, callBack?) => {
         const link = document.createElement('a')
         link.style.display = 'none'
         link.href = URL.createObjectURL(blob)
-        link.download = excelName + '.xlsx' // 下载的文件名
+        link.download = request.viewName + '.xlsx' // 下载的文件名
         document.body.appendChild(link)
         link.click()
         document.body.removeChild(link)
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000)
       } else {
         callBack && callBack(res)
       }
     })
     .catch(() => {
       console.error('Excel download error')
-      callBack('error')
+      callBack?.('error')
     })
 }
 

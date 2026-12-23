@@ -14,15 +14,19 @@ import java.util.Set;
 public class VisualizationUtils {
 
     public static Set<Long> activeChartIds(String componentData) {
-        return viewIds(componentData, false);
+        return viewIds(componentData, false, false);
     }
 
     /** 需要随画布保存、回读的视图 ID：查询组件的自定义样式存放在视图上，不能按图表过滤掉。 */
     public static Set<Long> canvasViewIds(String componentData) {
-        return viewIds(componentData, true);
+        return viewIds(componentData, true, false);
     }
 
-    private static Set<Long> viewIds(String componentData, boolean includeQuery) {
+    public static Set<Long> visibleExportChartIds(String componentData) {
+        return viewIds(componentData, false, true);
+    }
+
+    private static Set<Long> viewIds(String componentData, boolean includeQuery, boolean visibleOnly) {
         Set<Long> ids = new LinkedHashSet<>();
         if (componentData == null || componentData.isBlank()) {
             return ids;
@@ -31,15 +35,18 @@ public class VisualizationUtils {
         if (components == null || !components.isArray()) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
-        collectViewIds(components, ids, includeQuery);
+        collectViewIds(components, ids, includeQuery, visibleOnly);
         return ids;
     }
 
-    private static void collectViewIds(JsonNode components, Set<Long> ids, boolean includeQuery) {
+    private static void collectViewIds(JsonNode components, Set<Long> ids, boolean includeQuery, boolean visibleOnly) {
         if (!components.isArray()) {
             return;
         }
         for (JsonNode component : components) {
+            if (visibleOnly && (component.path("dashboardHidden").asBoolean()
+                    || !component.path("isShow").asBoolean(true)
+                    || "hidden".equals(component.path("category").asText()))) continue;
             switch (component.path("component").asText()) {
                 case "VQuery" -> {
                     if (includeQuery) {
@@ -47,15 +54,21 @@ public class VisualizationUtils {
                     }
                 }
                 case "UserView" -> {
-                    if (includeQuery || !"VQuery".equals(component.path("innerType").asText())) {
+                    String innerType = component.path("innerType").asText();
+                    if (visibleOnly && ("picture-group".equals(innerType) || "rich-text".equals(innerType))) continue;
+                    if (includeQuery || !"VQuery".equals(innerType)) {
                         addViewId(component, ids);
                     }
                 }
-                case "Group" -> collectViewIds(component.path("propValue"), ids, includeQuery);
+                case "Group" -> collectViewIds(component.path("propValue"), ids, includeQuery, visibleOnly);
                 case "DeTabs", "DeScreen" -> {
                     JsonNode tabs = component.path("propValue");
                     if (tabs.isArray()) {
-                        tabs.forEach(tab -> collectViewIds(tab.path("componentData"), ids, includeQuery));
+                        for (JsonNode tab : tabs) {
+                            if (!visibleOnly || !tab.path("hidden").asBoolean()) {
+                                collectViewIds(tab.path("componentData"), ids, includeQuery, visibleOnly);
+                            }
+                        }
                     }
                 }
                 default -> {

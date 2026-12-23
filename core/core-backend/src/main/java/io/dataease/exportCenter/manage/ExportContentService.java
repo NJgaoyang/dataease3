@@ -4,30 +4,34 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.chart.constant.ChartConstants;
 import io.dataease.chart.manage.ChartDataManage;
+import io.dataease.chart.manage.ChartViewManege;
 import io.dataease.chart.manage.ExcelExportContentService;
-import io.dataease.extensions.view.dto.ChartExtRequest;
-import org.apache.poi.ss.usermodel.CellStyle;
-import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
-import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.Map;
-import java.util.function.DoubleConsumer;
 import io.dataease.constant.CommonConstants;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.exportCenter.util.ExportCenterUtils;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.view.dto.ChartExtRequest;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.utils.JsonUtil;
 import io.dataease.visualization.manage.VisualizationTemplateExtendDataManage;
 import jakarta.annotation.Resource;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.WorkbookUtil;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.DoubleConsumer;
+import java.util.stream.Collectors;
 
 /**
  * 导出内容准备服务：为导出执行器逐页准备图表/明细数据。
@@ -44,6 +48,8 @@ public class ExportContentService {
     private VisualizationTemplateExtendDataManage extendDataManage;
     @Resource
     private ChartDataManage chartDataManage;
+    @Resource
+    private ChartViewManege chartViewManege;
 
     public ChartViewDTO findExcelData(ChartExcelRequest request) {
         ChartViewDTO chartViewInfo = new ChartViewDTO();
@@ -104,15 +110,65 @@ public class ExportContentService {
         return cap != null && cap > 0 ? Math.min(limit, cap) : limit;
     }
 
-    /** 同步和异步表格导出只读取每批一次，按最终授权投影写入，最后追加一条汇总。 */
-    @SuppressWarnings("unchecked")
+    public static boolean usesSheetWriter(ChartExcelRequest request) {
+        return request.getSheets() != null || "dataset".equals(request.getDownloadType())
+                || isTable(request.getViewInfo());
+    }
+
+    private static boolean isTable(ChartViewDTO view) {
+        return "table-info".equalsIgnoreCase(view.getType()) || "table-normal".equalsIgnoreCase(view.getType());
+    }
+
+    /** Both the synchronous download and export center write one chart at a time, in dashboard order. */
     public void writeTable(ChartExcelRequest request, Workbook workbook, CellStyle style, int batchSize,
                            ExcelExportContentService writer, Runnable check, DoubleConsumer progress) {
+        var sheets = request.getSheets();
+        if (sheets == null) {
+            writeSheet(request, null, workbook, style, batchSize, writer, check, progress);
+            return;
+        }
+        check.run();
+        var ids = sheets.stream().map(ChartExcelRequest.SheetRequest::getViewId).collect(Collectors.toSet());
+        Long sceneId = Long.valueOf(request.getDvId());
+        var views = chartViewManege.listBySceneId(sceneId, CommonConstants.RESOURCE_TABLE.CORE, ids)
+                .stream().collect(Collectors.toMap(ChartViewDTO::getId, view -> view));
+        for (int index = 0; index < sheets.size(); index++) {
+            var sheet = sheets.get(index);
+            var view = views.remove(sheet.getViewId());
+            if (view == null || !Objects.equals(sceneId, view.getSceneId())
+                    || !Objects.equals(view.getTableId(), sheet.getTableId())) {
+                throw new IllegalStateException("Dashboard chart changed during export");
+            }
+            view.setChartExtRequest(sheet.getChartExtRequest());
+            var part = new ChartExcelRequest();
+            part.setViewInfo(view);
+            int completed = index;
+            writeSheet(part, sheet.getSheetName(), workbook, style, batchSize, writer, check,
+                    fraction -> progress.accept((completed + fraction) / sheets.size()));
+        }
+    }
+
+    private static Sheet createSheet(Workbook workbook, String title) {
+        String base = title == null || title.isBlank() ? "数据" + (workbook.getNumberOfSheets() + 1) : title.strip();
+        for (int number = 1; ; number++) {
+            String suffix = number == 1 ? "" : " (" + number + ")";
+            int end = Math.min(base.length(), 31 - suffix.length());
+            if (Character.isHighSurrogate(base.charAt(end - 1))) end--;
+            String name = WorkbookUtil.createSafeSheetName(base.substring(0, end) + suffix, '_');
+            if (workbook.getSheet(name) == null) return workbook.createSheet(name);
+        }
+    }
+
+    /** 同步和异步表格导出只读取每批一次，按最终授权投影写入，最后追加一条汇总。 */
+    @SuppressWarnings("unchecked")
+    private void writeSheet(ChartExcelRequest request, String title, Workbook workbook, CellStyle style,
+                            int batchSize, ExcelExportContentService writer, Runnable check, DoubleConsumer progress) {
         var view = request.getViewInfo();
         if (view.getChartExtRequest() == null) view.setChartExtRequest(new ChartExtRequest());
         var ext = view.getChartExtRequest();
-        ext.setPageSize((long) Math.min(1_000_000, batchSize));
-        ext.setGoPage(1L);
+        boolean paged = isTable(view) || "dataset".equals(request.getDownloadType());
+        ext.setPageSize(paged ? (long) Math.min(1_000_000, batchSize) : null);
+        ext.setGoPage(paged ? 1L : null);
         ext.setMobileCityKey(null);
         // 屏幕上选择滚动展示的表也要分批查询。只改本次导出副本，保留图表的原始展示设置。
         var attr = new HashMap<String, Object>();
@@ -125,12 +181,23 @@ public class ExportContentService {
         if (view.getExtStack() != null) view.setExtStack(view.getExtStack().stream().filter(f -> !f.isHide()).toList());
         check.run();
         var first = findExcelData(request);
+        if (!paged && view.getType() != null && view.getType().startsWith("chart-mix")) {
+            writer.writeMixedChart(createSheet(workbook, title), style, view, check);
+            view.setData(null);
+            request.setData(null);
+            check.run();
+            progress.accept(1);
+            return;
+        }
         long total = first.getTotalItems();
-        long pages = Math.max(1, first.getTotalPage());
+        long pages = paged ? Math.max(1, first.getTotalPage()) : 1;
+        if (!paged && (!(first.getData().get("fields") instanceof List<?> fields) || fields.isEmpty())) {
+            throw new IllegalStateException("Missing chart export projection");
+        }
         var columns = writer.resolveExportFields(view, null);
         var keys = columns.stream().map(ChartViewFieldDTO::getDataeaseName).toList();
         boolean dataset = "dataset".equals(request.getDownloadType());
-        var config = !dataset && writer.isSummaryEnabled(view) ? writer.parseSummaryConfig(view) : null;
+        var config = paged && !dataset && writer.isSummaryEnabled(view) ? writer.parseSummaryConfig(view) : null;
         Map<?, ?> empty = !dataset && view.getSenior() != null && view.getSenior().get("functionCfg") instanceof Map<?, ?> cfg
                 ? cfg : Map.of();
         var controlled = empty.get("emptyDataFieldCtrl") instanceof List<?> fields ? fields : List.of();
@@ -138,10 +205,13 @@ public class ExportContentService {
         for (int i = 0; i < keys.size(); i++) if (controlled.contains(keys.get(i))) emptyColumns.add(i);
         var stats = new ExcelExportContentService.SummaryAccumulator();
         var custom = (Map<String, BigDecimal>) first.getData().get("customSumResult");
-        Object[] header = columns.stream().map(field -> !dataset && field.getChartShowName() != null
-                && !field.getChartShowName().isBlank() ? field.getChartShowName() : field.getName()).toArray();
+        Object[] header = columns.stream().map(field -> dataset ? field.getName() : writer.getExportFieldName(field)).toArray();
         var hidden = new ArrayList<Integer>();
         for (int i = 0; i < columns.size(); i++) if (columns.get(i).isHide()) hidden.add(i);
+        if (!paged) {
+            request.setExcelTypes(columns.stream().filter(field -> !field.isHide())
+                    .map(ChartViewFieldDTO::getDeType).toArray(Integer[]::new));
+        }
         Sheet sheet = null;
         var state = new ExcelExportContentService.TablePageState();
         int written = 0;
@@ -175,7 +245,7 @@ public class ExportContentService {
             if (config != null) writer.accumulatePageStats(stats, details, columns, config);
             boolean summary = index == pages && config != null && stats.totalCount > 0;
             if (summary) details.add(writer.buildSummaryRow(columns, config, stats, custom));
-            if (sheet == null) sheet = workbook.createSheet("数据" + (workbook.getNumberOfSheets() + 1));
+            if (sheet == null) sheet = createSheet(workbook, title);
             written += details.size();
             boolean finish = index == pages || written + ext.getPageSize() > 1_000_000;
             if (!details.isEmpty() || finish) {

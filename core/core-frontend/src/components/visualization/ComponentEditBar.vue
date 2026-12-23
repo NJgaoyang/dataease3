@@ -193,10 +193,16 @@
         </el-tooltip>
       </el-icon>
       <template #dropdown>
-        <el-dropdown-menu style="width: 118px">
-          <el-dropdown-item @click="exportAsExcel" v-if="exportPermissions[1]"
-            >Excel</el-dropdown-item
+        <el-dropdown-menu style="min-width: 118px">
+          <el-dropdown-item
+            v-if="exportPermissions[1] && tabCharts.length > 1"
+            @click="exportAllTabs"
           >
+            {{ t('visualization.excel_all_tabs') }}
+          </el-dropdown-item>
+          <el-dropdown-item @click="exportAsExcel" v-if="exportPermissions[1]">
+            {{ tabCharts.length > 1 ? t('visualization.excel_current_chart') : 'Excel' }}
+          </el-dropdown-item>
           <el-dropdown-item
             v-if="exportPermissions[1] && element.innerType === 'table-pivot'"
             @click="exportAsFormattedExcel"
@@ -228,8 +234,10 @@
 </template>
 
 <script lang="ts" setup>
-import { useChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
+import { useCanvasRuntime, useChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
+import { dashboardCharts, downloadDashboardExcel, showExcelProgress } from '@/utils/dashboardExcel'
 const chartRuntime = useChartRuntimeCache()
+const canvasRuntime = useCanvasRuntime()
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import dvBarEnlarge from '@/assets/svg/dv-bar-enlarge.svg'
@@ -241,7 +249,6 @@ import icon_more_outlined from '@/assets/svg/icon_more_outlined.svg'
 import dvPreviewDownload from '@/assets/svg/icon_download_outlined.svg'
 import {
   computed,
-  h,
   onBeforeUnmount,
   onMounted,
   reactive,
@@ -259,8 +266,8 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { copyStoreWithOut } from '@/store/modules/data-visualization/copy'
 import { exportExcelDownload } from '@/views/chart/components/js/util'
 import FieldsList from '@/custom-component/rich-text/FieldsList.vue'
-import { RefreshLeft, ArrowRight, Sort } from '@element-plus/icons-vue'
-import { ElMessage, ElTooltip, ElButton } from 'element-plus-secondary'
+import { ArrowRight, Sort } from '@element-plus/icons-vue'
+import { ElTooltip } from 'element-plus-secondary'
 import CustomTabsSort from '@/custom-component/de-tabs/CustomTabsSort.vue'
 import { exportPivotExcel } from '@/views/chart/components/js/panel/common/common_table'
 import { exportPermission, isMobile, shareAllows } from '@/utils/utils'
@@ -457,44 +464,6 @@ const showBarTooltipPosition = computed(() => {
   }
 })
 
-const openMessageLoading = cb => {
-  const customClass = `de-message-loading de-message-export`
-  // 分页组件内嵌 tab 场景下，无法跳转到导出中心，仅提示后台导出中即可
-  if (appStore.getEmbeddedTab) {
-    ElMessage({
-      message: '后台导出中',
-      icon: h(RefreshLeft),
-      showClose: true,
-      customClass
-    })
-    return
-  }
-  ElMessage({
-    message: h('p', null, [
-      '后台导出中,可前往',
-      h(
-        ElButton,
-        {
-          text: true,
-          size: 'small',
-          class: 'btn-text',
-          onClick: () => {
-            cb()
-          }
-        },
-        t('data_export.export_center')
-      ),
-      '查看进度，进行下载'
-    ]),
-    icon: h(RefreshLeft),
-    showClose: true,
-    customClass
-  })
-}
-
-const callbackExport = () => {
-  useEmitt().emitter.emit('data-export-center', { activeName: 'IN_PROGRESS' })
-}
 const exportAsFormattedExcel = () => {
   if (!shareAllows(2)) return
   const s2Instance =
@@ -509,6 +478,18 @@ const exportAsFormattedExcel = () => {
       ? chartRuntime.view
       : dvMainStore.getViewDetails(element.value.id)
   exportPivotExcel(s2Instance, chart)
+}
+
+const tabCharts = computed(() => {
+  const canvas = canvasRuntime?.()
+  if (!canvas || canvas.dvInfo.type !== 'dashboard' || !canvasId.value?.includes('--')) return []
+  return dashboardCharts(canvas, element.value.id)
+})
+const exportAllTabs = () => {
+  const canvas = canvasRuntime?.()
+  if (canvas && exportPermissions.value[1] && tabCharts.value.length > 1) {
+    downloadDashboardExcel(canvas, tabCharts.value)
+  }
 }
 
 const exportAsExcel = () => {
@@ -531,9 +512,7 @@ const exportAsExcel = () => {
     data: viewDataInfo,
     busiFlag: chartRuntime?.canvasInfo?.type || dvInfo.value.type
   }
-  exportExcelDownload(chart, chartRuntime?.canvasInfo?.name || dvInfo.value.name, () => {
-    openMessageLoading(callbackExport)
-  })
+  exportExcelDownload(chart, chartRuntime?.canvasInfo?.name || dvInfo.value.name, showExcelProgress)
 }
 const exportAsImage = () => {
   if (!shareAllows(4)) return

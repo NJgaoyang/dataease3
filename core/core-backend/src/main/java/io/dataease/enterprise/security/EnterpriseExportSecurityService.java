@@ -149,17 +149,23 @@ public class EnterpriseExportSecurityService {
                         ||!java.util.Objects.equals(chart.getTableId(),request.getViewInfo().getTableId()))break;
                 var canvas=canvases.findById(chart.getSceneId()).orElse(null);
                 if(canvas==null||Boolean.TRUE.equals(canvas.getDeleteFlag())||canvas.getStatus()==null||canvas.getStatus()==0
-                        ||canvas.getOrgId()==null||(!systemAdmin&&!java.util.Objects.equals(canvas.getOrgId(),organizationId))
-                        ||!io.dataease.visualization.utils.VisualizationUtils.canvasViewIds(canvas.getComponentData()).contains(chartId))break;
+                        ||canvas.getOrgId()==null||(!systemAdmin&&!java.util.Objects.equals(canvas.getOrgId(),organizationId)))break;
+                var datasets = VisualizationResourceGuard.exportDatasets(request, canvas, charts);
                 BusiResourceEnum resourceType="dashboard".equals(canvas.getType())?BusiResourceEnum.PANEL:
                         "dataV".equals(canvas.getType())?BusiResourceEnum.SCREEN:null;
                 if(resourceType==null)break;
                 authorization.requireReferenceOrganization(resourceType,canvas.getId(),canvas.getOrgId());
-                authorization.requireReferenceOrganization(BusiResourceEnum.DATASET,chart.getTableId(),canvas.getOrgId());
                 boolean detail="dataset".equalsIgnoreCase(request.getDownloadType());
                 AuthEnum required=detail?AuthEnum.EXPORT_DETAIL:AuthEnum.EXPORT_VIEW;
-                allowed=authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getSceneId(),resourceType,required))
-                        &&authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getTableId(),BusiResourceEnum.DATASET,detail?AuthEnum.EXPORT:AuthEnum.READ));
+                allowed=authorization.checkFor(userId,organizationId,new BusiPerCheckDTO(chart.getSceneId(),resourceType,required));
+                for (Long dataset : datasets) {
+                    authorization.requireReferenceOrganization(BusiResourceEnum.DATASET, dataset, canvas.getOrgId());
+                    if (!authorization.checkFor(userId, organizationId, new BusiPerCheckDTO(dataset,
+                            BusiResourceEnum.DATASET, detail ? AuthEnum.EXPORT : AuthEnum.READ))) {
+                        allowed = false;
+                        break;
+                    }
+                }
             }
             case "data_filling" -> allowed=false; // Retired feature, never authorize legacy artifacts.
             case "log" -> allowed=access.isSystemAdmin(userId)||access.isOrganizationAdmin(userId,organizationId);

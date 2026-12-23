@@ -1,5 +1,6 @@
 package io.dataease.api.chart.request;
 
+import io.dataease.extensions.view.dto.ChartExtRequest;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import lombok.Data;
 
@@ -26,6 +27,17 @@ public class ChartExcelRequest extends ChartExcelRequestInner {
     private ChartViewDTO viewInfo;
 
     private List<ChartExcelRequestInner> multiInfo;
+
+    /** Ordered dashboard sheets. The server loads the published chart definitions. */
+    private List<SheetRequest> sheets;
+
+    @Data
+    public static class SheetRequest implements java.io.Serializable {
+        private Long viewId;
+        private Long tableId;
+        private String sheetName;
+        private ChartExtRequest chartExtRequest;
+    }
 
     private boolean dataEaseBi = false;
 

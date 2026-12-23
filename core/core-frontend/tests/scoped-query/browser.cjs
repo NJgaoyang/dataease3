@@ -47,7 +47,11 @@ test.beforeAll(async () => {
 import {ref, reactive, shallowRef} from 'vue'
 import {useLatestQuery} from '@/hooks/web/useQueryScope'
 import {provideChartRuntimeCache} from '@/hooks/web/useChartRuntimeCache'
+import {rendererChartRequest} from '@/utils/chartRequestSnapshot'
+import {chartRenderFrame} from '@/utils/chartRenderFrame'
 const props=defineProps<{name:string}>()
+const showPosition=ref('preview'),inMobile=ref(false),mobileTable=ref(null)
+let retryCount,summaryAt=0
 const view={id:'same-resource',title:'synthetic-chart',tableId:1,customAttr:{basicStyle:{}},chartExtRequest:{},type:'bar'}
 const chartRuntime=provideChartRuntimeCache(()=>view as Chart,()=> 'preview')
 const chartData=shallowRef({}), state=reactive({pageInfo:{},currentPageSize:0,totalItems:0})
@@ -61,7 +65,7 @@ const getData=(input,query)=>fetch('/synthetic/chart?marker='+encodeURIComponent
 const renderChart=async (res,callback)=>{if('${engine}'==='G2'&&typeof callback==='function')callback()}
 ${methods}
 const shareAllows=()=>true, dvInfo={value:{type:'dashboard',name:'synthetic'}}
-const callbackExport=()=>undefined,openMessageLoading=()=>undefined
+const showExcelProgress=()=>undefined
 const exportExcelDownload=chart=>{exported.value=JSON.stringify({data:chart.data,request:chart.chartExtRequest})}
 const exportPivotExcel=instance=>{exported.value=instance.marker}
 ${actionMethods}
@@ -94,10 +98,25 @@ provideQueryScope();const visible=ref(true)
   )
   await fs.writeFile(
     path.join(directory, 'main.ts'),
-    "import {createApp} from 'vue';import App from './App.vue';createApp(App).mount('#app')"
+    `import {createApp} from 'vue'
+import App from './App.vue'
+import {useCache} from '@/hooks/web/useCache'
+import {registerPolicyService} from '@/config/axios/policyService'
+const {wsCache}=useCache()
+wsCache.set('user.uid','123')
+wsCache.set('user.oid','456')
+wsCache.set('user.token','fixture-session')
+registerPolicyService(async()=>({data:{revision:'1'}}))
+createApp(App).mount('#app')`
   )
   const { createServer } = await import(pathToFileURL(require.resolve('vite')).href)
   const vue = (await import(pathToFileURL(require.resolve('@vitejs/plugin-vue')).href)).default
+  // A preview must never load the editor and its optional material plugins to save a draft.
+  const editor = path.join(directory, 'editor.ts')
+  await fs.writeFile(
+    editor,
+    "export function preserveEditorDraft(){throw Error('preview accessed editor draft')}"
+  )
   server = await createServer({
     configFile: false,
     root: directory,
@@ -105,9 +124,13 @@ provideQueryScope();const visible=ref(true)
     logLevel: 'error',
     resolve: {
       alias: [
+        { find: '@/utils/preserveEditorDraft', replacement: editor },
         { find: '@', replacement: path.join(frontend, 'src') },
         { find: /^vue$/, replacement: require.resolve('vue/dist/vue.runtime.esm-bundler.js') },
-        { find: 'lodash-es', replacement: path.join(frontend, 'node_modules/lodash-es/lodash.js') }
+        {
+          find: /^lodash-es$/,
+          replacement: path.join(frontend, 'node_modules/lodash-es/lodash.js')
+        }
       ],
       dedupe: ['vue']
     },
@@ -192,6 +215,10 @@ test('S2 pagination and filtering share one generation and obsolete completions 
   await expect(a.getByTestId('data')).toContainText('table-A-new')
   await expect(a.getByTestId('loading')).toHaveText('ready')
   await expect(b.getByTestId('data')).toContainText('table-B-new')
+  await a.getByRole('button', { name: '导出数据', exact: true }).click()
+  await expect(a.getByTestId('export')).toContainText('table-A-new')
+  await expect(a.getByTestId('export')).not.toContainText('table-A-page')
+  await expect(a.getByTestId('export')).not.toContainText('table-B-new')
   expect(errors).toEqual([])
 })
 
