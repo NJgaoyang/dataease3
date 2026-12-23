@@ -1,5 +1,9 @@
 package io.dataease.enterprise.security;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import io.dataease.testutil.MessageSourceTestSupport;
 import io.dataease.exception.DEException;
 import org.junit.jupiter.api.Test;
@@ -42,6 +46,39 @@ class ExternalLoginCredentialsTest extends MessageSourceTestSupport {
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM core_external_login_credential WHERE id=?",Integer.class,sign));
         tx.executeWithoutResult(s->restarted.cleanup());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM core_external_login_credential",Integer.class));
+    }
+
+    @Test void exchangeFailureReasonsDoNotLogTicketsOrAccount() {
+        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        var jdbc = new JdbcTemplate(ds);
+        jdbc.execute("CREATE TABLE core_external_login_credential(id VARCHAR(66) PRIMARY KEY,user_id BIGINT,org_id BIGINT,account VARCHAR(128),redirect_path VARCHAR(2048),expires_at BIGINT NOT NULL)");
+        var credentials = new ExternalLoginCredentials(jdbc);
+        long now = System.currentTimeMillis();
+        String account = "13800138001";
+        String expired = credentials.create(7L, 10L, account, "/private", now - 1);
+        String used = credentials.create(7L, 10L, account, "/private", now + 60000);
+        var logger = (Logger) LoggerFactory.getLogger(ExternalLoginAttempt.class);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            credentials.consume(used, now);
+            assertTrue(events.list.isEmpty());
+            assertThrows(DEException.class, () -> credentials.consume(used, now));
+            assertThrows(DEException.class, () -> credentials.consume(expired, now));
+            assertThrows(DEException.class, () -> credentials.consume("invalid-input", now));
+            var logs = events.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertEquals(3, logs.size());
+            assertTrue(logs.get(0).contains("flow=EXCHANGE reason=TICKET_NOT_FOUND_OR_USED"));
+            assertTrue(logs.get(1).contains("flow=EXCHANGE reason=TICKET_EXPIRED"));
+            assertTrue(logs.get(2).contains("flow=EXCHANGE reason=TICKET_FORMAT_INVALID"));
+            for (String value : java.util.List.of(used, expired, account, "invalid-input", "/private")) {
+                assertFalse(logs.stream().anyMatch(line -> line.contains(value)));
+            }
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 
     @Test void persistentReplayAndConcurrentTicketConsumption() throws Exception {
