@@ -43,9 +43,21 @@ test('native navigation passes only a string dashboard ID, with configurable reg
   assert.throws(()=>b.miniProgramPreviewUrl('/pages/bi/preview','7&token=abc'))
   assert.throws(()=>b.miniProgramPreviewUrl('/pages/../view','7'))
 })
+test('三参数免登录在微信中直接走网页预览，不依赖 SDK 或上一次登录的原生页', async () => {
+  const b = bridge()
+  b.configureMiniProgramView('/index?miniProgram=1&miniProgramPreviewPath=%2Fpages%2Fbi%2Fpreview')
+  b.configureMiniProgramView('/index?miniProgram=1')
+  assert.equal(b.isMiniProgramView(), true)
+  assert.equal(await b.openMiniProgramDashboard('7534457799065997312'), false)
+  assert.deepEqual(b.urls, [])
+  delete b.window.wx
+  assert.equal(await b.openMiniProgramDashboard('7'), false)
+  b.configureMiniProgramView('/index?miniProgram=1&miniProgramPreviewPath=https://evil.invalid')
+  assert.equal(await b.openMiniProgramDashboard('7'), false)
+})
 test('native navigation failure is explicit; ordinary browser does not enter native bridge', async () => {
   const b = bridge(true,'/mobile.html',true)
-  b.configureMiniProgramView('/index')
+  b.configureMiniProgramView('/index?miniProgram=1&miniProgramPreviewPath=/pages/bi/preview')
   await assert.rejects(b.openMiniProgramDashboard('7'))
   assert.deepEqual(b.urls,['/pages/bi/preview?dvId=7'])
   const ordinary=bridge(false)
@@ -67,7 +79,7 @@ test('signed mini program presentation does not require native navigation in a b
 test('an existing bridge can confirm native navigation even without UA or environment hints', async () => {
   const b = bridge()
   b.window.__wxjs_environment = 'browser'
-  b.configureMiniProgramView('/index?miniProgram=1')
+  b.configureMiniProgramView('/index?miniProgram=1&miniProgramPreviewPath=/pages/bi/preview')
   assert.equal(b.isMiniProgramEnvironment(), false)
   assert.equal(await b.openMiniProgramDashboard('7'), true)
   assert.deepEqual(b.urls, ['/pages/bi/preview?dvId=7'])
@@ -75,6 +87,7 @@ test('an existing bridge can confirm native navigation even without UA or enviro
 test('a detected native environment never silently falls back when getEnv disagrees', async () => {
   const b = bridge(false)
   b.window.__wxjs_environment = 'miniprogram'
+  b.configureMiniProgramView('/index?miniProgram=1&miniProgramPreviewPath=/pages/bi/preview')
   await assert.rejects(b.openMiniProgramDashboard('7'), /Not a mini program/)
   assert.deepEqual(b.urls, [])
 })

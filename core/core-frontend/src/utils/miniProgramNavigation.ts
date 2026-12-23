@@ -10,7 +10,6 @@ type MiniWindow = Window & {
 const miniWindow = () => window as MiniWindow
 const marker = 'de-mini-program-view'
 const pathKey = 'de-mini-program-preview-path'
-const defaultPath = '/pages/bi/preview'
 const mobilePage = () => window.location.pathname.endsWith('/mobile.html')
 
 export const isMiniProgramEnvironment = () =>
@@ -87,13 +86,17 @@ const loadMiniProgramApi = (): Promise<MiniProgramApi> => {
 
 // Never pass JWTs, tickets or the external application's secret to the native page.
 export const openMiniProgramDashboard = async (id: string): Promise<boolean> => {
+  // A WebView can host the list and detail on its own. Only a signed redirect
+  // specifying a registered host page opts into native navigation.
+  const path = sessionStorage.getItem(pathKey)
+  if (!validMiniProgramPath(path)) return false
   // The signed presentation flag is not proof of a native WeChat environment.
   // In an ordinary browser do not load the SDK or attempt native navigation.
   const environment = isMiniProgramEnvironment()
   const existing = miniWindow().wx?.miniProgram
   if (!environment && !(existing?.getEnv && existing?.navigateTo)) return false
   const api = await loadMiniProgramApi()
-  const url = miniProgramPreviewUrl(sessionStorage.getItem(pathKey) || defaultPath, id)
+  const url = miniProgramPreviewUrl(path, id)
   return new Promise<boolean>((resolve, reject) => {
     let settled = false
     const finish = (error?: Error, opened = true) => {

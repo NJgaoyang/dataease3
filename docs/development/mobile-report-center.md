@@ -9,7 +9,7 @@
 
 列表和移动预览接口 `GET /de2api/community/mobile/dashboards/{id}` 均要求正式表的 `mobile_layout = true`，管理员和宽屏设备同样适用。开关关闭或为空时，报表不出现在列表中，也无法通过旧的移动预览链接打开。修改“开启移动端”后需重新发布才生效，仅保存草稿不影响已发布版本。现有图表查询及行列权限保持不变。
 
-普通浏览器（包括使用 /index?miniProgram=1 免登录的 PC/手机浏览器）点击卡片使用现有 /panel/mobile?dvId=ID 路由，浏览器原生后退返回列表。miniProgram=1 仅标记小程序展示及会话模式，不证明微信原生导航能力；只有实际微信环境提示或已存在且 getEnv 确认的小程序桥接才使用原生导航。普通浏览器无桥接时不加载微信 SDK。列表恢复滚动位置，前台定期及恢复可见时重验授权；会话变化清除旧列表及预览内容。小程序会话过期显示重新进入提示，不提供密码登录入口。普通移动浏览器保留账号密码登录。完整签名协议的默认 SSO redirectUrl /workbranch/index：普通浏览器按 768px 宽度决定入口，小程序始终进入 /index。三参数免登录 URL 固定 /index?miniProgram=1，普通浏览器也可直接打开报表。
+普通浏览器和微信小程序默认在当前 WebView 内打开 `/panel/mobile?dvId=ID`，使用当前会话重新校验查看权限。三参数免登录返回的 `/index?miniProgram=1` 可以直接用于单个 WebView，点击报表无需加载微信 SDK 或重新申请票据。通过网页历史后退可回到列表并恢复滚动位置。宿主直接关闭 WebView 时会离开报表。列表定期及恢复可见时重验授权，会话变化后清除旧列表和预览。小程序会话过期显示重新进入提示，普通移动浏览器保留账号密码登录。完整签名协议的默认 SSO 路径 `/workbranch/index` 在普通浏览器按 768px 宽度决定入口，小程序始终进入 `/index`。
 
 ## 手机和平板自适应
 
@@ -28,9 +28,9 @@
 
 移动布局设计器通过 iframe 加载 mobile.html#/panel。各窗口的资源树初始化可能暂时清空共享 panel-weight/screen-weight 缓存，这不是权限撤销。PC 仪表板和大屏编辑器统一使用服务端 checkCanvasChange 的 MANAGE 校验；共享缓存变化仅触发合并后的重新验证，另每 15 秒轻量复核一次。版本比较返回 Success 或 Repeat 均表示当前用户通过了服务端权限检查。真实拒绝或会话身份变化时作废编辑会话及未完成查询；临时网络失败不触发误关编辑器，保存、发布仍由后端独立校验。离开编辑器时销毁监听器及定时器。不对 admin 或其他角色增加前端权限豁免。
 
-## 小程序原生返回（需要宿主小程序页面接线）
+## 可选的原生预览页
 
-DataEase 已实现 wx.miniProgram.navigateTo 适配，优先使用宿主已有微信 SDK，缺失时按需加载官方 HTTPS JS-SDK。原生预览页默认路径 /pages/bi/preview；宿主可以在列表免登录请求的**签名 redirectUrl** 中指定已注册页面，例如：
+需要微信原生页面栈的宿主应在列表免登录请求的签名 `redirectUrl` 中明确指定已注册的 `miniProgramPreviewPath`，包括曾经使用默认路径 `/pages/bi/preview` 的宿主。DataEase 在小程序环境下按需使用微信 SDK 调用 `wx.miniProgram.navigateTo`。普通浏览器无微信桥接时仍使用网页预览。示例路径如下。
 
 ```
 /index?miniProgram=1&miniProgramPreviewPath=%2Fpages%2Fbi%2Fpreview
@@ -38,11 +38,11 @@ DataEase 已实现 wx.miniProgram.navigateTo 适配，优先使用宿主已有�
 
 小程序业务后端完成手机号身份核验和 HMAC 签名，继续请求现有 POST /de2api/tpa/wechat-mini-app/url。报表列表可使用 mobile、timestamp、sign 三参数协议；原生预览页或自定义路径必须使用完整签名协议（签名的最后一行必须是完整 redirectUrl）。返回一次性 URL。不要向小程序发送 JWT、密钥，不要把签名接口作为匿名按手机号换 token 服务。
 
-建议小程序注册两个页面（可复用已有业务页面，只需匹配路径）：
+使用原生预览时需注册两个页面，也可以复用路径匹配的已有页面。
 - /pages/bi/index：调用业务后端取得列表免登录 URL，以 web-view src 打开。
 - /pages/bi/preview：接收字符串 dvId。调用业务后端取得新的一次性 URL，签名 redirectUrl 为 /panel/mobile?dvId=实际ID&miniProgram=1。后端从自身已认证用户会话取得手机号，不信任小程序传入账号。服务器再次校验仪表板权限。
 
-页面栈：业务首页 → BI 列表 → BI 预览；微信左上角返回依次回到 BI 列表、业务首页。无需网页返回按钮。不依赖两个 WebView 共享 token。已确认或检测到真实微信小程序环境时，原生导航失败给出微信环境或预览页配置错误提示，不静默回退到无法保证原生返回的模式。普通浏览器可使用相同签名 redirectUrl 调试 BI 内部预览；这不代表宿主原生返回已通过验收。小程序尚未注册原生预览页时必须完成以下接线，不能仅靠 DataEase 代码创建宿主页面。
+原生页面栈为业务首页 → BI 列表 → BI 预览。微信左上角返回依次回到 BI 列表、业务首页。两个 WebView 各自建立会话。明确配置原生预览后，微信导航失败时会在列表顶部提示检查微信环境或预览页配置。
 
 示例 WXML（两个原生页面均可复用）：
 

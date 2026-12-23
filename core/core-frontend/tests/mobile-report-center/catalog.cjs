@@ -24,7 +24,7 @@ const script = ts.transpileModule(src, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
 }).outputText
 
-function home({ mini = false, query = {} } = {}) {
+function home({ mini = false, query = {}, aborted = false, fullStorage = false } = {}) {
   const uid = '1'
   const org = '10'
   const state = new Map([
@@ -38,7 +38,13 @@ function home({ mini = false, query = {} } = {}) {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     'vue-router_2': {
       useRoute: () => ({ query }),
-      useRouter: () => ({ push: target => opened.push(target.query.dvId) })
+      useRouter: () => ({
+        push: target => {
+          assert.equal(target.path, '/panel/mobile')
+          if (aborted) return new Error('Navigation aborted')
+          opened.push(target.query.dvId)
+        }
+      })
     },
     '@/store/modules/appearance': { useAppearanceStoreWithOut: () => ({}) },
     '@/store/modules/user': { useUserStoreWithOut: () => ({ getUid: uid }) },
@@ -60,7 +66,12 @@ function home({ mini = false, query = {} } = {}) {
   const context = {
     exports: {},
     require: name => dependencies[name] || {},
-    sessionStorage: { getItem: () => null, setItem() {} },
+    sessionStorage: {
+      getItem: () => null,
+      setItem() {
+        if (fullStorage) throw new Error('QuotaExceededError')
+      }
+    },
     localStorage: {
       getItem: () => assert.fail('首页不应读取历史偏好'),
       setItem: () => assert.fail('首页不应写入历史偏好')
@@ -87,7 +98,7 @@ async function start(app) {
   await loading
 }
 
-test('移动浏览器和小程序使用同一份授权列表，只显示图标和名称，分别使用网页和原生导航', async () => {
+test('移动浏览器和小程序使用同一份授权列表，仅配置原生预览时交给宿主打开', async () => {
   let first
   for (const options of [{}, { mini: true }, { query: { miniProgram: '1' } }]) {
     const app = home(options)
@@ -103,6 +114,30 @@ test('移动浏览器和小程序使用同一份授权列表，只显示图标�
     await app.open(app.reports.value[0])
     assert.deepEqual(app.opened, [options.mini ? 'native:123' : '123'])
   }
+})
+
+test('WebView 存储已满仍可点击，大整数 ID 完整传递，连续点击只跳转一次', async () => {
+  const app = home({ fullStorage: true })
+  const report = { id: '7534457799065997312', name: '日报' }
+  const loading = app.load()
+  app.pending.shift().resolve({ data: { revision: '1', items: [report] } })
+  await loading
+  await Promise.all([app.open(report), app.open(report)])
+  assert.deepEqual(app.opened, [report.id])
+  assert.equal(app.error.value, '')
+  assert.equal(app.opening.value, false)
+})
+
+test('路由取消或账号切换后显示提示，不会沿用旧授权打开报表', async () => {
+  const app = home({ aborted: true })
+  await start(app)
+  await app.open(items[0])
+  assert.match(await app.html(), /无法打开仪表板，请重试/)
+  app.state.set('user.uid', '2')
+  await app.open(items[0])
+  assert.match(await app.html(), /权限或会话需要重新验证/)
+  assert.equal(app.reports.value.length, 0)
+  assert.deepEqual(app.opened, [])
 })
 
 test('版本未变时保留列表，后台检查期间仍能打开报表，撤回后拒绝原卡片', async () => {
