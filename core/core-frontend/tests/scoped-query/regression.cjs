@@ -40,7 +40,7 @@ function environment() {
     '@/store/modules/user': { useUserStoreWithOut: () => ({ clear() {} }) },
     '@/store/modules/embedded': { useEmbedded: () => ({}) },
     '@/store/modules/link': { useLinkStoreWithOut: () => ({}) },
-    '@/utils/utils': { isMobile: () => false, getLocale: () => 'en', isLink: () => false },
+    '@/utils/utils': { isMobileClient: () => false, getLocale: () => 'en', isLink: () => false },
     '@/hooks/web/useI18n': { useI18n: () => ({ t: key => key }) },
     '@/store/modules/request': {
       useRequestStoreWithOut: () => ({

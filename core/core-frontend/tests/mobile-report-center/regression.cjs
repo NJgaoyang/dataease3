@@ -146,7 +146,10 @@ test('mobile homepage mounts the responsive grid and loads only metadata', () =>
 })
 test('preview checks published dashboard first and retains original canvas, no secondary navigation', () => {
   const preview=read('views/mobile/panel/Mobile.vue')
-  assert.ok(preview.indexOf("await checkMobileDashboard(id, query.fork('authorize'))") < preview.indexOf('await initPreview('))
+  const authorization = preview.indexOf("checkMobileDashboard(id, query.fork('authorize'))")
+  assert.ok(authorization > 0 && authorization < preview.indexOf('await initPreview('))
+  assert.doesNotMatch(preview, /canvasDownload|downloadCanvas|imgUtils|from '@\/utils\/canvasUtils'/)
+  assert.match(preview, /class="report-skeleton"/)
   assert.match(preview,/resourceTable: 'core'/)
   assert.match(preview,/if \(dvInfo\.mobileLayout !== true\)/)
   assert.match(preview,/selectedDesktop \? initCanvasData : initCanvasDataMobile/)
@@ -268,7 +271,7 @@ test('live preview switches published canvases across 768px, cancels old work, a
   })
   const dependencies = {
     vue: {
-      reactive: value => value, ref,
+      reactive: value => value, ref, shallowRef: ref,
       nextTick: fn => Promise.resolve().then(fn),
       onMounted: fn => { callbacks.mount = fn },
       onBeforeUnmount: fn => { callbacks.unmount = fn },
@@ -276,20 +279,23 @@ test('live preview switches published canvases across 768px, cancels old work, a
     },
     'vue-router_2': { useRoute: () => ({ query: { dvId: '123' } }) },
     '@/hooks/web/useQueryScope': { useLatestQuery: () => query },
-    '@/utils/canvasUtils': { initCanvasData: init('pc'), initCanvasDataMobile: init('mobile') },
+    '@/utils/mobileReportLoader': {
+      takeReportClick: () => 0,
+      loadMobileReportRuntime: async () => ({
+        initCanvasData: init('pc'), initCanvasDataMobile: init('mobile'),
+        dvMainStoreWithOut: () => store, MobileReportCanvas: {}
+      })
+    },
     '@/utils/mobileReportLayout': {
       useDesktopReportLayout: () => false,
       observeReportLayout: fn => { layoutListener = fn; return () => { stopCount++ } }
     },
     '@/utils/authSessionScope': { captureAuthScope: () => () => authorized },
     '@/api/mobile/report': { checkMobileDashboard: async (id, req) => { calls.push(['check', id, req.isCurrent()]) } },
-    '@/store/modules/data-visualization/dvMain': { dvMainStoreWithOut: () => store },
-    '@/utils/imgUtils': { downloadCanvas2() {} },
-    '@/hooks/web/useEmitt': { useEmitt() {} },
     '@/config/axios/policyRuntime': { retainPolicyRuntime: fn => { policyInvalidator = fn; return () => {} } }
   }
   const context = {
-    exports: {}, require: name => dependencies[name] || {},
+    exports: {}, performance, require: name => dependencies[name] || {},
     window: { addEventListener() {}, removeEventListener() {} },
     document: { addEventListener() {}, removeEventListener() {} },
     console

@@ -21,7 +21,7 @@ import { useCache } from '@/hooks/web/useCache'
 import Board from '@/components/de-board/Board.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { activeWatermarkCheckUser, removeActiveWatermark } from '@/components/watermark/watermark'
-import { isMobile } from '@/utils/utils'
+import { isMobile, shareAllows } from '@/utils/utils'
 import { isDashboard, isMainCanvas } from '@/utils/canvasUtils'
 import { isBlurBgEnabled, getBlurBgStyle } from '@/utils/backgroundStyleUtils'
 import { useAppStoreWithOut } from '@/store/modules/app'
@@ -184,6 +184,7 @@ const viewDemoInnerId = computed(
   () => 'enlarge-inner-content-' + config.value.id + '-' + chartRuntime.id
 )
 const htmlToImage = () => {
+  if (!shareAllows(4)) return
   downLoading.value = true
   setTimeout(() => {
     const vueDom = componentWrapperInnerRef.value
@@ -393,6 +394,7 @@ const eventEnable = computed(
       config.value.materialPicture) &&
     config.value.events &&
     config.value.events.checked &&
+    (config.value.events.type !== 'download' || shareAllows(4)) &&
     showPositionActive.value !== 'canvas-multiplexing'
 )
 

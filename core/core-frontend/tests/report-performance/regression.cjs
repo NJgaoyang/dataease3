@@ -208,3 +208,18 @@ test('deferred pagination is explicit and count errors preserve the visible page
   const template=compileTemplate({source:descriptor.template.content,filename,id:filename,compilerOptions:{bindingMetadata:script.bindings,expressionPlugins:['typescript']}})
   assert.deepEqual(template.errors,[])
 })
+
+test('mobile timing includes the click and parallel module and authorization waits only once', async () => {
+  const m = setup()
+  m.advance(180)
+  const finish = m.beginReportPerformance('123', 10)
+  m.advance(60)
+  finish(true, { queue: 20, prepare: 150, auth: 90, canvasResponse: 60 })
+  m.advance(500)
+  await m.flushTimers()
+  await settle()
+  const [record] = m.requests[0].data
+  assert.equal(record.elapsedMs, 230)
+  assert.equal(record.stages.prepare, 150)
+  assert.equal(record.stages.auth, 90)
+})

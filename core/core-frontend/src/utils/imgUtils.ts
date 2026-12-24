@@ -2,8 +2,6 @@ import { presentError } from '@/config/axios/errorPresenter'
 import { collectChartRuntimeCaches, getCanvasRuntime } from '@/hooks/web/useChartRuntimeCache'
 import { withMapPictures } from './mapExport'
 import { prepareViewportChartsForExport } from '@/hooks/web/useChartViewportLoad'
-import html2canvas from 'html2canvas'
-import JsPDF from 'jspdf'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import { authenticatedImageUrl } from './resourceImages'
@@ -13,14 +11,17 @@ import { exportMaterialBundle, remapMaterialDocument } from '@/api/material'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import FileSaver from 'file-saver'
 import { deepCopy } from '@/utils/utils'
-import { toPng } from 'html-to-image'
-import { domToPng } from 'modern-screenshot'
 import { initCanvasDataPrepare } from '@/utils/canvasUtils'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 const dvMainStore = dvMainStoreWithOut()
 const { canvasStyleData, componentData, canvasViewInfo, canvasViewDataInfo, dvInfo } =
   storeToRefs(dvMainStore)
+
+async function domToPng(node: Node, options: import('modern-screenshot').Options) {
+  const screenshot = await import('modern-screenshot')
+  return screenshot.domToPng(node, options)
+}
 
 export function formatterUrl(url: string) {
   return url.replace('//de2api', '/de2api')
@@ -159,8 +160,9 @@ export function downloadCanvas(type, canvasDom, name, callBack?) {
   if (canvasDom) {
     prepareViewportChartsForExport(canvasDom)
       .then(() => waitForResourceImages(canvasDom))
-      .then(() => html2canvas(canvasDom))
-      .then(canvas => {
+      .then(() => import('html2canvas'))
+      .then(({ default: html2canvas }) => html2canvas(canvasDom))
+      .then(async canvas => {
         const dom = document.body.appendChild(canvas)
         dom.style.display = 'none'
         document.body.removeChild(dom)
@@ -176,6 +178,7 @@ export function downloadCanvas(type, canvasDom, name, callBack?) {
           const contentWidth = canvasDom.offsetWidth
           const contentHeight = canvasDom.offsetHeight
           const lp = contentWidth > contentHeight ? 'l' : 'p'
+          const { default: JsPDF } = await import('jspdf')
           const PDF = new JsPDF(lp, 'pt', [contentWidth, contentHeight])
           PDF.addImage(dataUrl, 'PNG', 0, 0, contentWidth, contentHeight)
           PDF.save(name + '.pdf')
@@ -207,7 +210,7 @@ export function downloadCanvas2(type, canvasDom, name, callBack?) {
         })
       })
     )
-    .then(dataUrl => {
+    .then(async dataUrl => {
       if (type === 'img') {
         const a = document.createElement('a')
         a.setAttribute('download', name + '.png')
@@ -219,6 +222,7 @@ export function downloadCanvas2(type, canvasDom, name, callBack?) {
         const contentWidth = canvasDom.offsetWidth
         const contentHeight = canvasDom.offsetHeight
         const lp = contentWidth > contentHeight ? 'l' : 'p'
+        const { default: JsPDF } = await import('jspdf')
         const PDF = new JsPDF(lp, 'pt', [contentWidth, contentHeight])
         PDF.addImage(dataUrl, 'PNG', 0, 0, contentWidth, contentHeight)
         PDF.save(name + '.pdf')

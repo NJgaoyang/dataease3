@@ -103,9 +103,15 @@ public class AuthenticationService {
         boolean mfaRequired = settings.boolValue("security.mfa.required", false) || state.isMfaEnabled();
         long deadline=TemporaryCredential.rotationDeadline(state,now);
         // A forced-rotation token is not an ordinary MFA-verified session.
-        EnterpriseJwtService.IssuedToken issued = state.isMustChangePassword()
-                ? jwt.issue(user.getId(),user.getDefaultOrgId(),false,ip(),userAgent(),deadline)
-                : jwt.issue(user.getId(),user.getDefaultOrgId(),!mfaRequired,ip(),userAgent());
+        EnterpriseJwtService.IssuedToken issued;
+        if (MobileReportAccess.mobileRequest(request())) {
+            issued = jwt.issueMobile(user.getId(), user.getDefaultOrgId(), !state.isMustChangePassword() && !mfaRequired,
+                    ip(), userAgent(), state.isMustChangePassword() ? deadline : Long.MAX_VALUE);
+        } else {
+            issued = state.isMustChangePassword()
+                    ? jwt.issue(user.getId(),user.getDefaultOrgId(),false,ip(),userAgent(),deadline)
+                    : jwt.issue(user.getId(),user.getDefaultOrgId(),!mfaRequired,ip(),userAgent());
+        }
 
         TemporaryCredential.consume(state,issued.sessionId(),now);
         if(state.isMustChangePassword())userSecurity.save(state);

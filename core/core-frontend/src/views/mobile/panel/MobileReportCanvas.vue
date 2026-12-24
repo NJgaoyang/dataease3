@@ -14,7 +14,6 @@ const props = defineProps<{
   componentData: ReportComponent[]
   canvasStyleData: object
   canvasViewInfo: object
-  downloadStatus?: boolean
 }>()
 const filtersApplied = ref(false)
 const session = captureAuthScope()
@@ -49,7 +48,6 @@ defineExpose({ restore: () => preview.value?.restore() })
         :component-data="componentData"
         :canvas-style-data="canvasStyleData"
         :canvas-view-info="canvasViewInfo"
-        :download-status="downloadStatus"
         :show-linkage-button="false"
         @filters-applied="onApplied"
       />

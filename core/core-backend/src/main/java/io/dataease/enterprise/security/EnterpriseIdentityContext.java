@@ -30,5 +30,10 @@ public final class EnterpriseIdentityContext {
     public static void clear() { CURRENT.remove(); }
 
     public record Identity(Long userId, Long organizationId, boolean systemAdmin,
-                           boolean organizationAdmin, String sessionId, boolean mfaVerified) { }
+                           boolean organizationAdmin, String sessionId, boolean mfaVerified, boolean mobile) {
+        public Identity(Long userId, Long organizationId, boolean systemAdmin, boolean organizationAdmin,
+                        String sessionId, boolean mfaVerified) {
+            this(userId, organizationId, systemAdmin, organizationAdmin, sessionId, mfaVerified, false);
+        }
+    }
 }

@@ -214,6 +214,15 @@ class ExternalLoginServiceTest extends MessageSourceTestSupport {
         verify(jwt,times(1)).issue(anyLong(),anyLong(),anyBoolean(),any(),any());
     }
 
+    @Test void signedMiniProgramDestinationRestrictsSessionEvenOnDesktopAgent() {
+        when(credentials.consume(eq("mini-ticket"), anyLong())).thenReturn(
+                new ExternalLoginCredentials.Ticket(7L, 10L, ACCOUNT, "/index?miniProgram=1", System.currentTimeMillis()+10000));
+        when(jwt.issueMobile(eq(7L), eq(10L), eq(true), any(), any(), eq(Long.MAX_VALUE)))
+                .thenReturn(new EnterpriseJwtService.IssuedToken("mini-token", "session", System.currentTimeMillis()+3600000));
+        assertEquals("mini-token", service.exchange("mini-ticket", request).token());
+        verify(jwt, never()).issue(anyLong(), anyLong(), anyBoolean(), any(), any());
+    }
+
     @Test void externalAndAmbiguousRedirectsAreRejected() {
         for(String url:new String[]{"https://evil.invalid","//evil.invalid","/%2fexample","/\\evil","/a/../login","/login","/authorization","/preview#x"})
             assertThrows(DEException.class,()->ExternalLoginService.safeRedirect(url),url);

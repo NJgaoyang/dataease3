@@ -52,7 +52,6 @@ import {
 import { cloneDeep, filter, find, intersection, keys, merge, repeat } from 'lodash-es'
 import { createVNode, render } from 'vue'
 import TableTooltip from '@/views/chart/components/editor/common/TableTooltip.vue'
-import Exceljs from 'exceljs'
 import { saveAs } from 'file-saver'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -2045,6 +2044,15 @@ export function getTooltipPosition(event) {
   return result
 }
 
+async function createExportWorkbook() {
+  try {
+    const { default: Exceljs } = await import('exceljs')
+    return new Exceljs.Workbook()
+  } catch {
+    ElMessage.error(i18nt('material.export_failed'))
+  }
+}
+
 export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
   const layoutResult = instance.facet.getLayoutResult()
   const { meta, fields } = instance.dataCfg
@@ -2056,7 +2064,8 @@ export async function exportGridPivot(instance: PivotSheet, chart: ChartObj) {
     ElMessage.warning(i18nt('chart.pivot_export_invalid_col_exceed'))
     return
   }
-  const workbook = new Exceljs.Workbook()
+  const workbook = await createExportWorkbook()
+  if (!workbook) return
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
   const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
     if (typeof n.field === 'string') {
@@ -2250,7 +2259,8 @@ export async function exportRowQuotaGridPivot(instance: PivotSheet, chart: Chart
     ElMessage.warning(i18nt('chart.pivot_export_invalid_col_exceed'))
     return
   }
-  const workbook = new Exceljs.Workbook()
+  const workbook = await createExportWorkbook()
+  if (!workbook) return
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
   const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
     if (typeof n.field === 'string') {
@@ -2432,7 +2442,8 @@ export async function exportTreePivot(instance: PivotSheet, chart: ChartObj) {
   }
   const { meta, fields } = instance.dataCfg
   const colLength = Math.max(layoutResult.colsHierarchy.maxLevel, 0)
-  const workbook = new Exceljs.Workbook()
+  const workbook = await createExportWorkbook()
+  if (!workbook) return
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
   const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
     if (typeof n.field === 'string') {
@@ -2574,7 +2585,8 @@ export async function exportRowQuotaTreePivot(instance: PivotSheet, chart: Chart
   }
   const { meta, fields } = instance.dataCfg
   const colLength = fields?.columns?.length || 0
-  const workbook = new Exceljs.Workbook()
+  const workbook = await createExportWorkbook()
+  if (!workbook) return
   const worksheet = workbook.addWorksheet(i18nt('chart.chart_data'))
   const metaMap: Record<string, Meta> = meta?.reduce<Record<string, Meta>>((p, n) => {
     if (typeof n.field === 'string') {

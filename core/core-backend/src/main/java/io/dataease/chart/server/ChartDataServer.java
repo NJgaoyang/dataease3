@@ -86,6 +86,10 @@ public class ChartDataServer implements ChartDataApi {
     @io.dataease.enterprise.security.EnterpriseEndpointAccess(io.dataease.enterprise.security.EnterpriseEndpointAccess.Mode.SESSION)
     @Override
     public ChartViewDTO getData(ChartViewDTO chartViewDTO) throws Exception {
+        if (Boolean.TRUE.equals(chartViewDTO.getIsExcelExport())
+                && io.dataease.enterprise.security.MobileReportAccess.restricted()) {
+            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        }
         long started = System.nanoTime();
         JdbcQueryCancellation.requireNotCancelled();
         var securitySnapshot = queryPolicy.capture();

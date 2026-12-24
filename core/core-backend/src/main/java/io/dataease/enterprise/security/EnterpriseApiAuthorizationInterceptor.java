@@ -28,6 +28,11 @@ public class EnterpriseApiAuthorizationInterceptor implements HandlerInterceptor
         if(disabledCommunityEndpoint(controllerType,method.getMethod().getName())){
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);return false;
         }
+        if (MobileReportAccess.exportOperation(controllerType, method.getMethod().getName())
+                && MobileReportAccess.restricted(request)) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return false;
+        }
         // Share access never authorizes administrative policy controllers, including gateway aliases.
         if(V3UserUtil.getLink()!=null){
             if(shareForbiddenController(controllerType)){

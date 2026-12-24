@@ -202,6 +202,10 @@ const detailRows = computed(() => {
   const row = selected.value
   if (!row) return []
   const values = Object.fromEntries(stages(row))
+  const mobileStages: Record<string, string> =
+    row.kind === 'REPORT' && 'prepare' in values
+      ? { queue: '点击至报表页加载', prepare: '报表组件加载', auth: '移动报表权限校验' }
+      : {}
   const order =
     row.kind === 'CHART_CLIENT'
       ? [
@@ -306,7 +310,7 @@ const detailRows = computed(() => {
   }
   return [...new Set([...order, ...Object.keys(values)])].map(key => ({
     key,
-    name: stageLabels[key],
+    name: mobileStages[key] ?? stageLabels[key],
     value: values[key] as number | undefined,
     nested: nested.includes(key),
     unit: [
@@ -340,7 +344,10 @@ const detailRows = computed(() => {
         ].includes(key)
       ? '个'
       : 'ms',
-    note: notes[key] || (nested.includes(key) ? '后端计算子阶段' : '')
+    note:
+      mobileStages[key] && key !== 'queue'
+        ? '组件加载与权限校验并行执行，耗时不可相加'
+        : notes[key] || (nested.includes(key) ? '后端计算子阶段' : '')
   }))
 })
 const formatTime = (value: number) => dayjs(value).format('YYYY-MM-DD HH:mm:ss')

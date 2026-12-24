@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, computed } from 'vue'
+import { isMobileClient } from '@/utils/utils'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { retainPolicyRuntime, policyRuntimeBlocked } from '@/config/axios/policyRuntime'
 import { useLinkStoreWithOut } from '@/store/modules/link'
@@ -112,6 +113,7 @@ const query = async (key?: string) => {
 }
 const download = async () => {
   if (
+    isMobileClient() ||
     draft.value ||
     busy.value ||
     exporting.value ||
@@ -210,7 +212,7 @@ onBeforeUnmount(() => {
         >
         <el-button v-else size="small" text @click.stop="reset">取消</el-button>
         <el-button
-          v-if="!draft && result"
+          v-if="!draft && result && !isMobileClient()"
           size="small"
           text
           :disabled="busy || exporting"

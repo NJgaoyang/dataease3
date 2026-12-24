@@ -130,8 +130,11 @@ public class ExternalLoginService {
         return user;
     }
 
-    private TokenResult issue(UserEntity user,HttpServletRequest request) {
-        var token=jwt.issue(user.getId(),user.getDefaultOrgId(),true,request.getRemoteAddr(),request.getHeader("User-Agent"));
+    private TokenResult issue(UserEntity user,HttpServletRequest request, String redirect) {
+        var token = MobileReportAccess.mobileRedirect(redirect) || MobileReportAccess.mobileRequest(request)
+                ? jwt.issueMobile(user.getId(), user.getDefaultOrgId(), true, request.getRemoteAddr(),
+                        request.getHeader("User-Agent"), Long.MAX_VALUE)
+                : jwt.issue(user.getId(),user.getDefaultOrgId(),true,request.getRemoteAddr(),request.getHeader("User-Agent"));
         audit(user,token.sessionId(),request);
         return new TokenResult(token.token(),token.expiresAt(),Math.max(0,(token.expiresAt()-System.currentTimeMillis())/1000));
     }
@@ -147,7 +150,7 @@ public class ExternalLoginService {
         if (request.redirectUrl() != null && !request.redirectUrl().isEmpty()) {
             throw attempt.deny(Reason.REDIRECT_INVALID);
         }
-        return issue(eligible(request.mobile(), attempt), http);
+        return issue(eligible(request.mobile(), attempt), http, null);
     }
 
     @Transactional
@@ -183,7 +186,7 @@ public class ExternalLoginService {
         if (!Objects.equals(stored.userId(), user.getId()) || !Objects.equals(stored.orgId(), user.getDefaultOrgId())) {
             throw attempt.deny(Reason.TICKET_IDENTITY_CHANGED);
         }
-        var token=issue(user,http);
+        var token=issue(user,http,stored.redirect());
         return new ExchangeResult(token.token(),token.exp(),token.expiresIn(),stored.redirect());
     }
 

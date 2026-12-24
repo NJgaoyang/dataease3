@@ -38,6 +38,6 @@ public class QueryIdentityReader {
             throw new SecurityException("query session or membership invalid");
         var roles=rows.getFirst();
         return new EnterpriseIdentityContext.Identity(claims.userId(),claims.organizationId(),
-                roles[0],roles[1],claims.sessionId(),claims.mfaVerified());
+                roles[0],roles[1],claims.sessionId(),claims.mfaVerified(), claims.mobile());
     }
 }

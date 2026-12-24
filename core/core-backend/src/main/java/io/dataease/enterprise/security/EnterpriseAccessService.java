@@ -67,7 +67,7 @@ public class EnterpriseAccessService {
         var identity = new EnterpriseIdentityContext.Identity(user.getId(), claims.organizationId(),
                 systemAdmin, assigned.stream().anyMatch(a -> Objects.equals(a.organizationId(), claims.organizationId())
                         && a.role().getTypeCode() == EnterpriseRoles.ORG_ADMIN),
-                claims.sessionId(), claims.mfaVerified());
+                claims.sessionId(), claims.mfaVerified(), claims.mobile());
         return new AuthenticatedActor(identity,user);
     }
 
@@ -97,7 +97,7 @@ public class EnterpriseAccessService {
                 ||!Objects.equals(expected.organizationId(),session.getOrganizationId()))throw forbidden();
         try{
             var current=identity(new EnterpriseJwtService.Claims(expected.userId(),expected.organizationId(),
-                    expected.sessionId(),Long.MAX_VALUE,expected.mfaVerified()));
+                    expected.sessionId(),Long.MAX_VALUE,expected.mfaVerified(),expected.mobile()));
             if(!expected.equals(current))throw forbidden();
         }catch(SecurityException ex){throw forbidden();}
     }

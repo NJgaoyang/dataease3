@@ -1,3 +1,4 @@
+import { isMiniProgramEnvironment } from './miniProgramNavigation'
 import { useLinkStoreWithOut } from '@/store/modules/link'
 import { BusiTreeNode } from '@/models/tree/TreeNode'
 import { useCache } from '@/hooks/web/useCache'
@@ -267,7 +268,12 @@ export const isNull = arg => {
   return typeof arg === 'undefined' || arg === null || arg === 'null'
 }
 
+export const isMobileClient = () =>
+  window.location.pathname.endsWith('/mobile.html') || isMiniProgramEnvironment() || !!isMobile()
+
 export const shareAllows = (permission: number) => {
+  // View details (1) remains available. Excel (2) and image/PDF (4) are desktop only.
+  if ((permission & 6) !== 0 && isMobileClient()) return false
   const link = useLinkStoreWithOut()
   return !link.getLinkToken || (link.visitorPermissions & permission) === permission
 }
