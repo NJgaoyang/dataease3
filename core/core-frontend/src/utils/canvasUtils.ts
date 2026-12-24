@@ -632,7 +632,9 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
   const busiFlagCustom = copyFlag ? busiFlag.split('-')[0] : busiFlag
   const method = copyFlag ? findCopyResource : findById
   const reportMonitor =
-    !copyFlag && params.resourceTable !== 'snapshot' ? beginReportPerformance(dvId) : undefined
+    !copyFlag && params.resourceTable !== 'snapshot'
+      ? beginReportPerformance(dvId, params.mobileTiming?.start)
+      : undefined
   let attachInfo: { source: string; taskId?: string } = {
     source: params.source ? params.source : 'main'
   }
@@ -649,7 +651,7 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
   }
   attachInfo['resourceTable'] = params.resourceTable ? params.resourceTable : 'core'
   const canvasStarted = performance.now()
-  const canvasStages: Record<string, number> = {}
+  const canvasStages: Record<string, number> = { ...params.mobileTiming?.stages }
   return method(dvId, busiFlagCustom, attachInfo, params.queryRequest)
     .then(async res => {
       if (params.queryRequest && !params.queryRequest.isCurrent()) return

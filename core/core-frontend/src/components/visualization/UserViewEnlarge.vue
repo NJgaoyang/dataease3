@@ -177,7 +177,6 @@ import { activeWatermarkCheckUser } from '@/components/watermark/watermark'
 import { getCanvasStyle } from '@/utils/style'
 import EmptyBackground from '../empty-background/src/EmptyBackground.vue'
 import G2TooltipCarousel from '@/views/chart/components/js/G2TooltipCarousel'
-import { toPng } from 'html-to-image'
 
 const downLoading = ref(false)
 const dvMainStore = dvMainStoreWithOut()
@@ -460,7 +459,8 @@ const htmlToImage = () => {
   setTimeout(() => {
     initWatermark()
     waitForResourceImages(viewContainer.value)
-      .then(() => toPng(viewContainer.value))
+      .then(() => import('html-to-image'))
+      .then(({ toPng }) => toPng(viewContainer.value))
       .then(dataUrl => {
         downLoading.value = false
         const a = document.createElement('a')

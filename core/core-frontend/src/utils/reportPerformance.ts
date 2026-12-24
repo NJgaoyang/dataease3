@@ -64,7 +64,7 @@ export const reportTrace = (id: unknown) => {
   return entry?.current() ? entry.trace : undefined
 }
 
-export const beginReportPerformance = (id: unknown) => {
+export const beginReportPerformance = (id: unknown, start = performance.now()) => {
   const key = String(id)
   if (!/^[1-9]\d*$/.test(key) || !wsCache.get('user.token') || isLink()) return
   const current = captureAuthScope()
@@ -75,7 +75,6 @@ export const beginReportPerformance = (id: unknown) => {
     return
   }
   startLongTaskObserver()
-  const start = performance.now()
   traces.delete(key)
   if (traces.size >= 128) traces.delete(traces.keys().next().value)
   const first: FirstScreen = {

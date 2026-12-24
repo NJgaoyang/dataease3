@@ -59,6 +59,10 @@ function home({ mini = false, query = {}, aborted = false, fullStorage = false }
         return mini
       }
     },
+    '@/utils/mobileReportLoader': {
+      scheduleMobileReportWarmup: () => () => {},
+      markReportClick: () => () => {}
+    },
     '@/api/mobile/report': {
       mobileCatalog: rev => new Promise(resolve => pending.push({ rev, resolve }))
     }

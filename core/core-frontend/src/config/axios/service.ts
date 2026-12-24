@@ -25,7 +25,7 @@ import { useEmbedded } from '@/store/modules/embedded'
 import { useLinkStoreWithOut } from '@/store/modules/link'
 import { config } from './config'
 import { configHandler } from './refresh'
-import { isMobile, getLocale, isLink } from '@/utils/utils'
+import { isMobileClient, getLocale, isLink } from '@/utils/utils'
 import { requestLanguageTag } from '@/utils/locale'
 import { useI18n } from '@/hooks/web/useI18n'
 // 注意：不得在模块顶层 const { t } = useI18n() —— 本模块求值早于 setupI18n，
@@ -198,7 +198,7 @@ service.interceptors.request.use(
       config.data = qs.stringify(config.data)
     }
 
-    if (isMobile()) {
+    if (isMobileClient()) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-MOBILE'] = true
     }
     if (shareRoute !== (isLink() ? window.location.hash : null)) {

@@ -42,11 +42,17 @@ public class EnterpriseJwtService {
 
     @Transactional
     public IssuedToken issue(Long userId, Long orgId, boolean mfaVerified, String ip, String userAgent, long notAfter) {
-        return issue(userId, orgId, mfaVerified, ip, userAgent, notAfter, null);
+        return issue(userId, orgId, mfaVerified, ip, userAgent, notAfter, null, false);
+    }
+
+    @Transactional
+    public IssuedToken issueMobile(Long userId, Long orgId, boolean mfaVerified, String ip, String userAgent,
+                                   long notAfter) {
+        return issue(userId, orgId, mfaVerified, ip, userAgent, notAfter, null, true);
     }
 
     private IssuedToken issue(Long userId, Long orgId, boolean mfaVerified, String ip, String userAgent,
-                              long notAfter, String family) {
+                              long notAfter, String family, boolean mobile) {
         long now = System.currentTimeMillis();
         long effectiveTtl = Math.max(300_000L, settings.longValue("security.session.ttlMillis", ttlMillis));
         long expiresAt = Math.min(now+effectiveTtl,notAfter);
@@ -63,7 +69,7 @@ public class EnterpriseJwtService {
         session.setUserAgent(userAgent == null ? null : userAgent.substring(0, Math.min(userAgent.length(), 512)));
         sessions.save(session);
         String token = JWT.create().withIssuer("dataease").withJWTId(sid)
-                .withClaim("uid", userId).withClaim("oid", orgId).withClaim("mfa", mfaVerified)
+                .withClaim("uid", userId).withClaim("oid", orgId).withClaim("mfa", mfaVerified).withClaim("mobile", mobile)
                 .withIssuedAt(Date.from(Instant.ofEpochMilli(now)))
                 .withExpiresAt(Date.from(Instant.ofEpochMilli(expiresAt))).sign(algorithm);
         return new IssuedToken(token, sid, expiresAt);
@@ -77,7 +83,7 @@ public class EnterpriseJwtService {
         if(uid==null||oid==null||signed.getId()==null||signed.getExpiresAt()==null)
             throw new SecurityException("invalid signed identity");
         return new Claims(uid,oid,signed.getId(),signed.getExpiresAt().getTime(),
-                Boolean.TRUE.equals(signed.getClaim("mfa").asBoolean()));
+                Boolean.TRUE.equals(signed.getClaim("mfa").asBoolean()), Boolean.TRUE.equals(signed.getClaim("mobile").asBoolean()));
     }
 
     public Claims verify(String token) {
@@ -91,7 +97,8 @@ public class EnterpriseJwtService {
         if (uid == null || oid == null || !uid.equals(session.getUserId()) || !oid.equals(session.getOrganizationId())) {
             throw new SecurityException("session identity mismatch");
         }
-        return new Claims(uid, oid, jwt.getId(), session.getExpiresAt(), Boolean.TRUE.equals(mfa));
+        return new Claims(uid, oid, jwt.getId(), session.getExpiresAt(), Boolean.TRUE.equals(mfa),
+                Boolean.TRUE.equals(jwt.getClaim("mobile").asBoolean()));
     }
 
     @Transactional
@@ -132,7 +139,7 @@ public class EnterpriseJwtService {
                     .map(s -> s.getSessionFamily() == null ? s.getId() : s.getSessionFamily())
                     .orElse(identity.sessionId());
         }
-        return issue(identity.userId(),targetOrg,true,ip,userAgent,Long.MAX_VALUE,family);
+        return issue(identity.userId(),targetOrg,true,ip,userAgent,Long.MAX_VALUE,family,identity.mobile());
     }
 
     /** Consume the pending login session only after successful MFA verification. */
@@ -142,9 +149,13 @@ public class EnterpriseJwtService {
                 ||identity.userId()==null||identity.organizationId()==null
                 ||sessions.consumeActive(identity.sessionId(),identity.userId(),identity.organizationId(),System.currentTimeMillis())!=1)
             throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.UNAUTHENTICATED,"i18n_user_not_logged_in");
-        return issue(identity.userId(),identity.organizationId(),true,ip,userAgent);
+        return issue(identity.userId(),identity.organizationId(),true,ip,userAgent,Long.MAX_VALUE,null,identity.mobile());
     }
 
     public record IssuedToken(String token, String sessionId, long expiresAt) { }
-    public record Claims(Long userId, Long organizationId, String sessionId, long expiresAt, boolean mfaVerified) { }
+    public record Claims(Long userId, Long organizationId, String sessionId, long expiresAt, boolean mfaVerified, boolean mobile) {
+        public Claims(Long userId, Long organizationId, String sessionId, long expiresAt, boolean mfaVerified) {
+            this(userId, organizationId, sessionId, expiresAt, mfaVerified, false);
+        }
+    }
 }

@@ -13,8 +13,7 @@ import SvgTriangle from '@/custom-component/svgs/svg-triangle/Component.vue'
 import DeTimeClock from '@/custom-component/de-time-clock/Component.vue'
 import GroupArea from '@/custom-component/group-area/Component.vue'
 import DeFrame from '@/custom-component/de-frame/ComponentFrame.vue'
-import DeVideo from '@/custom-component/de-video/Component.vue'
-import DeStreamMedia from '@/custom-component/de-stream-media/Component.vue'
+import { defineAsyncComponent } from 'vue'
 import ScrollText from '@/custom-component/scroll-text/Component.vue'
 import PopArea from '@/custom-component/pop-area/Component.vue'
 import PictureGroup from '@/custom-component/picture-group/Component.vue'
@@ -37,8 +36,10 @@ export const componentsMap = {
   DeTimeClock: DeTimeClock,
   GroupArea: GroupArea,
   DeFrame: DeFrame,
-  DeVideo: DeVideo,
-  DeStreamMedia: DeStreamMedia,
+  DeVideo: defineAsyncComponent(() => import('@/custom-component/de-video/Component.vue')),
+  DeStreamMedia: defineAsyncComponent(
+    () => import('@/custom-component/de-stream-media/Component.vue')
+  ),
   ScrollText: ScrollText,
   PopArea: PopArea,
   PictureGroup: PictureGroup,

@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router_2'
 import type { RouteRecordRaw } from 'vue-router_2'
 import type { App } from 'vue'
+import MobileReport from '@/views/mobile/panel/Mobile.vue'
 
 export const routes: AppRouteRecordRaw[] = [
   {
@@ -64,7 +65,7 @@ export const routes: AppRouteRecordRaw[] = [
     name: 'mobile',
     hidden: true,
     meta: {},
-    component: () => import('@/views/mobile/panel/Mobile.vue')
+    component: MobileReport
   },
   {
     path: '/DashboardEmpty',

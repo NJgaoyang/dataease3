@@ -23,6 +23,14 @@ export const validMiniProgramPath = (value: unknown): value is string =>
   value.length <= 180 &&
   /^\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_-]+$/.test(value)
 
+export const hasNativeReportPage = () => {
+  try {
+    return validMiniProgramPath(sessionStorage.getItem(pathKey))
+  } catch {
+    return false
+  }
+}
+
 // The signed SSO redirect can choose the host application's registered preview page.
 // This flag changes UI/navigation only; it never grants a resource permission.
 const redirectQuery = (redirect: unknown) =>

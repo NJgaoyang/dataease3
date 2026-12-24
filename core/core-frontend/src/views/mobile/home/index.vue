@@ -7,6 +7,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { captureAuthScope } from '@/utils/authSessionScope'
 import { mobileCatalog, type MobileDashboard } from '@/api/mobile/report'
 import { openMiniProgramDashboard, showMiniProgramExpired } from '@/utils/miniProgramNavigation'
+import { markReportClick, scheduleMobileReportWarmup } from '@/utils/mobileReportLoader'
 import ReportCard from '../components/ReportCard.vue'
 
 const router = useRouter()
@@ -24,6 +25,7 @@ const opening = ref(false)
 const scrollArea = ref<HTMLElement>()
 const positionKey = () => 'de-mobile-report-scroll:' + user.getUid + ':' + wsCache.get('user.oid')
 let revision = ''
+let cancelWarmup: (() => void) | undefined
 let refreshing = false
 let generation = 0
 let lastScope: (() => boolean) | undefined
@@ -77,8 +79,14 @@ const load = async (background = false) => {
     revision = next
     reports.value = items
     await nextTick()
-    if (current === generation && scope() && scrollArea.value)
-      scrollArea.value.scrollTop = Math.max(0, position)
+    if (current !== generation || !scope()) return
+    if (scrollArea.value) scrollArea.value.scrollTop = Math.max(0, position)
+    cancelWarmup?.()
+    if (items.length) {
+      cancelWarmup = scheduleMobileReportWarmup(
+        () => scope() && reports.value.length > 0 && !opening.value && !loading.value
+      )
+    }
   } catch {
     if (current === generation && scope()) {
       revision = ''
@@ -100,6 +108,7 @@ const open = async (report: MobileDashboard) => {
     return
   }
   if (!reports.value.some(item => item.id === report.id)) return
+  const clearClick = markReportClick(report.id)
   opening.value = true
   error.value = ''
   const scope = lastScope
@@ -119,6 +128,7 @@ const open = async (report: MobileDashboard) => {
         ? '小程序预览跳转失败，请检查微信环境或预览页配置'
         : '无法打开仪表板，请重试'
   } finally {
+    clearClick()
     opening.value = false
   }
 }
@@ -175,6 +185,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   generation++
+  cancelWarmup?.()
   clearInterval(timer)
   document.removeEventListener('visibilitychange', revalidate)
   window.removeEventListener('pageshow', onPageShow)
