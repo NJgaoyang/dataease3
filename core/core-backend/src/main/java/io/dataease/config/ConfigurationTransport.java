@@ -31,6 +31,7 @@ public class ConfigurationTransport {
     private static final String CACHE = "configuration-transport";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> PATHS = Set.of(
+            "/community/metric-alert/channels",
             "/sensitive/reveal", "/datasource/checkRepeat", "/datasource/save", "/datasource/update", "/datasource/validate", "/datasource/getSchema",
             "/datasource/checkApiDatasource", "/datasource/loadRemoteFile", "/datasource/multidimensionalTables",
             "/engine/save", "/engine/validate",

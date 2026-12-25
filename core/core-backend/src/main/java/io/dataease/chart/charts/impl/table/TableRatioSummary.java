@@ -71,7 +71,7 @@ public final class TableRatioSummary {
     private record Ratio(ChartViewFieldDTO field, int numerator, int denominator) {}
 
     // 字段为原始小数时由百分比格式乘 100。数值格式加 % 后缀的明细已经使用百分点。
-    static BigDecimal displayRatio(ChartViewFieldDTO field, BigDecimal value) {
+    public static BigDecimal displayRatio(ChartViewFieldDTO field, BigDecimal value) {
         var formatter = field.getFormatterCfg();
         if (formatter != null && !"percent".equalsIgnoreCase(formatter.getType())
                 && formatter.getSuffix() != null && formatter.getSuffix().matches(".*[%％].*")) {

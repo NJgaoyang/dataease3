@@ -41,6 +41,14 @@ class ResourceAuthorizationServiceTest extends io.dataease.testutil.MessageSourc
     void clear(){EnterpriseIdentityContext.clear();}
 
     @Test
+    void metricAlertMenuCannotBeDelegatedToViewers() {
+        long menu = io.dataease.enterprise.init.EnterpriseMenuBootstrap.METRIC_ALERT;
+        assertThat(service.currentReadableMenus(List.of(menu))).isEmpty();
+        EnterpriseIdentityContext.set(new EnterpriseIdentityContext.Identity(100L, 10L, false, true, "s", true));
+        assertThat(service.currentReadableMenus(List.of(menu))).containsExactly(menu);
+    }
+
+    @Test
     void datasetDeletionRemovesPoliciesAndGrants() {
         var rowPolicies = mock(RowPolicyRepository.class);
         var columnPolicies = mock(ColumnPolicyRepository.class);

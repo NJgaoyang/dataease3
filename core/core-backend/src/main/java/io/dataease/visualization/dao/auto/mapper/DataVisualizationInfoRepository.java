@@ -15,6 +15,19 @@ import java.util.Optional;
 
 public interface DataVisualizationInfoRepository extends JpaRepository<DataVisualizationInfo, Long>, JpaSpecificationExecutor<DataVisualizationInfo> {
 
+    interface AlertDashboard {
+        Long getId();
+        String getName();
+    }
+
+    @Query("""
+            select d.id as id, d.name as name from DataVisualizationInfo d
+            where d.orgId = ?1 and d.type = 'dashboard' and d.nodeType = 'leaf'
+              and d.status > 0 and d.pid <> -1 and (d.deleteFlag is null or d.deleteFlag = false)
+            order by d.name, d.id
+            """)
+    List<AlertDashboard> alertDashboards(Long orgId);
+
     @Transactional
     default void updateMobileLayout() {
         List<DataVisualizationInfo> dataVisualizationInfos = findAll();

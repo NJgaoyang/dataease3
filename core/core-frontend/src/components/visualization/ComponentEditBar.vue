@@ -177,6 +177,9 @@
         </el-dropdown-menu>
       </template>
     </el-dropdown>
+    <el-tooltip v-if="canConfigureAlert" :content="t('metric_alert.title')" placement="bottom">
+      <el-icon class="bar-base-icon" @click.stop="openMetricAlert"><Bell /></el-icon>
+    </el-tooltip>
     <el-dropdown
       trigger="click"
       placement="right-start"
@@ -266,7 +269,8 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { copyStoreWithOut } from '@/store/modules/data-visualization/copy'
 import { exportExcelDownload } from '@/views/chart/components/js/util'
 import FieldsList from '@/custom-component/rich-text/FieldsList.vue'
-import { ArrowRight, Sort } from '@element-plus/icons-vue'
+import { useUserStoreWithOut } from '@/store/modules/user'
+import { ArrowRight, Bell, Sort } from '@element-plus/icons-vue'
 import { ElTooltip } from 'element-plus-secondary'
 import CustomTabsSort from '@/custom-component/de-tabs/CustomTabsSort.vue'
 import { exportPivotExcel } from '@/views/chart/components/js/panel/common/common_table'
@@ -662,6 +666,27 @@ const initCurFields = () => {
       }
     }
   }
+}
+
+const canConfigureAlert = computed(() => {
+  const user = useUserStoreWithOut()
+  const info = chartRuntime?.canvasInfo || dvInfo.value
+  return (
+    showPosition.value === 'preview' &&
+    element.value.component === 'UserView' &&
+    info?.type === 'dashboard' &&
+    !isPopWindow.value &&
+    !publicLinkStatus.value &&
+    (user.getSystemAdmin || user.getOrgAdmin) &&
+    canvasViewInfo.value[element.value.id]?.dataFrom !== 'template'
+  )
+})
+const openMetricAlert = () => {
+  window.open(
+    '#/metric-alert/index?chartId=' + encodeURIComponent(element.value.id),
+    '_blank',
+    'noopener'
+  )
 }
 
 const showDownload = computed(

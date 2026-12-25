@@ -1,4 +1,5 @@
 const protectedPaths = new Set([
+  '/community/metric-alert/channels',
   '/sensitive/reveal',
   '/datasource/checkRepeat',
   '/datasource/save',

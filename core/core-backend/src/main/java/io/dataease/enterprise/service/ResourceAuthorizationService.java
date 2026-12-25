@@ -153,6 +153,11 @@ public class ResourceAuthorizationService {
             return exists ? EnumSet.copyOf(wanted) : result;
         }
         String key=type(kind);
+        // Sending business data to a group is reserved for administrators, never a transferable menu grant.
+        if (kind == BusiResourceEnum.MENU && id == EnterpriseMenuBootstrap.METRIC_ALERT) {
+            if (actor.organizationAdmin() && wanted.contains(AuthEnum.READ)) result.add(AuthEnum.READ);
+            return result;
+        }
         // System settings are not ordinary delegable business capabilities.
         if (kind == BusiResourceEnum.MENU && systemOnlyMenu(id)) return result;
         if (kind == BusiResourceEnum.MENU && Objects.equals(id,EnterpriseMenuBootstrap.ROOT)) {
@@ -312,7 +317,7 @@ public class ResourceAuthorizationService {
         Set<Long> organizationBranches = Set.of(EnterpriseMenuBootstrap.ORG,EnterpriseMenuBootstrap.MEMBER,
                 EnterpriseMenuBootstrap.AUTH);
         Set<Long> global = Set.of(EnterpriseMenuBootstrap.USER,EnterpriseMenuBootstrap.VARIABLE,
-                EnterpriseMenuBootstrap.PERFORMANCE,
+                EnterpriseMenuBootstrap.PERFORMANCE, EnterpriseMenuBootstrap.METRIC_ALERT,
                 AuthResourceEnum.SYS_PARAM.getMenuId(),AuthResourceEnum.AI_CONFIG.getMenuId(),
                 AuthResourceEnum.AI_RECORDS.getMenuId(),AuthResourceEnum.EMBEDDED.getMenuId());
         Long current = id;

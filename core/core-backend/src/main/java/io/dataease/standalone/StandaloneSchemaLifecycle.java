@@ -94,6 +94,7 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                 ensureExternalLoginTable(lockConnection);
                 ensureAiReportHistoryTable(lockConnection);
                 ensureAiReportExtensions(lockConnection);
+                ensureMetricAlerts(lockConnection);
                 configureActions(properties,null);
             }
         } catch (Exception e) {
@@ -156,6 +157,49 @@ public class StandaloneSchemaLifecycle implements HibernatePropertiesCustomizer 
                         payload LONGTEXT NOT NULL,
                         INDEX idx_ai_report_history_owner (owner_id, org_id, created_at),
                         INDEX idx_ai_report_history_expiry (expires_at)
+                    )
+                    """);
+        }
+    }
+
+    // Existing installations validate mapped tables before the versioned index migration.
+    static void ensureMetricAlerts(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS de_metric_alert_channel (
+                        id BIGINT NOT NULL PRIMARY KEY,
+                        owner_id BIGINT NOT NULL,
+                        org_id BIGINT NOT NULL,
+                        channel_name VARCHAR(80) NOT NULL,
+                        protected_token VARCHAR(1024) NOT NULL,
+                        protected_secret VARCHAR(1024) NOT NULL
+                    )
+                    """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS de_metric_alert_rule (
+                        id BIGINT NOT NULL PRIMARY KEY,
+                        owner_id BIGINT NOT NULL,
+                        org_id BIGINT NOT NULL,
+                        chart_id BIGINT NOT NULL,
+                        channel_id BIGINT NOT NULL,
+                        spec_json VARCHAR(3000) NOT NULL,
+                        enabled BIT(1) NOT NULL,
+                        firing BIT(1) NOT NULL,
+                        next_at BIGINT NOT NULL,
+                        lease_until BIGINT NOT NULL,
+                        generation BIGINT NOT NULL
+                    )
+                    """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS de_metric_alert_run (
+                        id BIGINT NOT NULL PRIMARY KEY,
+                        owner_id BIGINT NOT NULL,
+                        org_id BIGINT NOT NULL,
+                        rule_id BIGINT NOT NULL,
+                        rule_name VARCHAR(80) NOT NULL,
+                        executed_at BIGINT NOT NULL,
+                        outcome VARCHAR(32) NOT NULL,
+                        detail VARCHAR(1600) NOT NULL
                     )
                     """);
         }

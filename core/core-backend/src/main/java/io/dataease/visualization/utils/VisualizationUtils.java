@@ -7,6 +7,7 @@ import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.utils.JsonUtil;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -27,19 +28,48 @@ public class VisualizationUtils {
     }
 
     private static Set<Long> viewIds(String componentData, boolean includeQuery, boolean visibleOnly) {
-        Set<Long> ids = new LinkedHashSet<>();
+        var ids = new LinkedHashSet<Long>();
+        visitViews(componentData, includeQuery, visibleOnly, (id, component, tab, container) -> ids.add(id));
+        return ids;
+    }
+
+    public record ChartLocation(String name, String tab, String heading) {}
+
+    /** 与导出共用可见性和遍历顺序，保留图表所属的选项卡。 */
+    public static Map<Long, ChartLocation> visibleChartLocations(String componentData) {
+        var locations = new LinkedHashMap<Long, ChartLocation>();
+        visitViews(componentData, false, true, (id, component, tab, container) -> {
+            var heading = container.path("tabHeading");
+            String text = heading.path("enabled").asBoolean() ? heading.path("text").asText("").strip() : "";
+            if (text.isEmpty() && heading.path("enabled").asBoolean()) text = componentName(container);
+            locations.putIfAbsent(id, new ChartLocation(componentName(component), tab.path("title").asText("").strip(), text));
+        });
+        return locations;
+    }
+
+    private static String componentName(JsonNode component) {
+        String name = component.path("name").asText("").strip();
+        return name.isEmpty() ? component.path("label").asText("").strip() : name;
+    }
+
+    private interface ViewVisitor {
+        void accept(Long id, JsonNode component, JsonNode tab, JsonNode container);
+    }
+
+    private static void visitViews(String componentData, boolean includeQuery, boolean visibleOnly, ViewVisitor visitor) {
         if (componentData == null || componentData.isBlank()) {
-            return ids;
+            return;
         }
         JsonNode components = JsonUtil.parseObject(componentData, JsonNode.class);
         if (components == null || !components.isArray()) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
-        collectViewIds(components, ids, includeQuery, visibleOnly);
-        return ids;
+        var root = com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+        visitComponents(components, includeQuery, visibleOnly, visitor, root, root);
     }
 
-    private static void collectViewIds(JsonNode components, Set<Long> ids, boolean includeQuery, boolean visibleOnly) {
+    private static void visitComponents(JsonNode components, boolean includeQuery, boolean visibleOnly,
+                                        ViewVisitor visitor, JsonNode parentTab, JsonNode container) {
         if (!components.isArray()) {
             return;
         }
@@ -50,23 +80,23 @@ public class VisualizationUtils {
             switch (component.path("component").asText()) {
                 case "VQuery" -> {
                     if (includeQuery) {
-                        addViewId(component, ids);
+                        visitView(component, visitor, parentTab, container);
                     }
                 }
                 case "UserView" -> {
                     String innerType = component.path("innerType").asText();
                     if (visibleOnly && ("picture-group".equals(innerType) || "rich-text".equals(innerType))) continue;
                     if (includeQuery || !"VQuery".equals(innerType)) {
-                        addViewId(component, ids);
+                        visitView(component, visitor, parentTab, container);
                     }
                 }
-                case "Group" -> collectViewIds(component.path("propValue"), ids, includeQuery, visibleOnly);
+                case "Group" -> visitComponents(component.path("propValue"), includeQuery, visibleOnly, visitor, parentTab, container);
                 case "DeTabs", "DeScreen" -> {
                     JsonNode tabs = component.path("propValue");
                     if (tabs.isArray()) {
                         for (JsonNode tab : tabs) {
                             if (!visibleOnly || !tab.path("hidden").asBoolean()) {
-                                collectViewIds(tab.path("componentData"), ids, includeQuery, visibleOnly);
+                                visitComponents(tab.path("componentData"), includeQuery, visibleOnly, visitor, tab, component);
                             }
                         }
                     }
@@ -77,10 +107,10 @@ public class VisualizationUtils {
         }
     }
 
-    private static void addViewId(JsonNode component, Set<Long> ids) {
+    private static void visitView(JsonNode component, ViewVisitor visitor, JsonNode tab, JsonNode container) {
         Long id = chartId(component.path("id"));
         if (id != null) {
-            ids.add(id);
+            visitor.accept(id, component, tab, container);
         }
     }
 
